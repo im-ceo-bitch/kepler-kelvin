@@ -1,1 +1,115 @@
+name: Unpack Kelvin update
 
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'kelvin-update-*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kelvin-unpack-main
+  cancel-in-progress: false
+
+jobs:
+  unpack:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Validate and unpack update
+        id: unpack
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re, stat, zipfile, shutil, tempfile
+          from pathlib import Path, PurePosixPath
+          root = Path.cwd().resolve()
+          archives = sorted(root.glob('kelvin-update-*.zip'))
+          if not archives:
+              print('No updates pending.')
+              raise SystemExit(0)
+          if len(archives) != 1:
+              raise SystemExit('Upload exactly one update at a time.')
+          archive = archives[0]
+          if archive.is_symlink() or not archive.is_file():
+              raise SystemExit('Invalid archive')
+          allowed_roots = {'Kelvin', 'Kelvin.xcodeproj', 'KelvinTests', 'docs'}
+          allowed_files = {'README.md', '.gitignore'}
+          def ignored(parts):
+              return any(p in {'__MACOSX', '.DS_Store', 'Thumbs.db'} or p.startswith('._') for p in parts)
+          with tempfile.TemporaryDirectory() as temp:
+              staging = Path(temp)
+              with zipfile.ZipFile(archive) as z:
+                  entries = z.infolist()
+                  if len(entries) > 10000 or sum(x.file_size for x in entries) > 250*1024*1024:
+                      raise SystemExit('Archive exceeds safety limits')
+                  seen = set()
+                  for item in entries:
+                      name = item.filename
+                      p = PurePosixPath(name)
+                      parts = p.parts
+                      if not parts or name.startswith('/') or '\\' in name or any(x in ('.','..') for x in name.rstrip('/').split('/')) or any(not x for x in name.rstrip('/').split('/')):
+                          raise SystemExit(f'Unsafe path: {name}')
+                      if ignored(parts):
+                          continue
+                      mode = stat.S_IFMT(item.external_attr >> 16)
+                      if mode not in (0, stat.S_IFREG, stat.S_IFDIR):
+                          raise SystemExit(f'Unsupported entry: {name}')
+                      if any(x.startswith('.') for x in parts) and tuple(parts) != ('.gitignore',):
+                          raise SystemExit(f'Hidden path rejected: {name}')
+                      if parts[0] not in allowed_roots and not (len(parts)==1 and parts[0] in allowed_files):
+                          raise SystemExit(f'Path not allowed: {name}')
+                      if any(x.lower() in {'xcuserdata','deriveddata','node_modules'} or x.lower().endswith(('.p12','.pem','.mobileprovision','.key','.zip')) for x in parts):
+                          raise SystemExit(f'Local or secret file rejected: {name}')
+                      key = str(p).casefold()
+                      if key in seen:
+                          raise SystemExit(f'Duplicate path: {name}')
+                      seen.add(key)
+                      if item.is_dir():
+                          continue
+                      dest = staging.joinpath(*parts)
+                      dest.parent.mkdir(parents=True, exist_ok=True)
+                      with z.open(item) as src, dest.open('wb') as out:
+                          shutil.copyfileobj(src,out)
+              files = sorted(p for p in staging.rglob('*') if p.is_file())
+              if not files:
+                  raise SystemExit('Empty update')
+              # Validate every destination before changing the checkout.
+              for src in files:
+                  rel = src.relative_to(staging)
+                  target = root / rel
+                  for parent in (target, *target.parents):
+                      if parent == root:
+                          break
+                      if parent.is_symlink():
+                          raise SystemExit(f'Symlink in destination: {rel}')
+                  if target.exists() and not target.is_file():
+                      raise SystemExit(f'Destination conflict: {rel}')
+                  if any(p.exists() and not p.is_dir() for p in target.parents if p != root):
+                      raise SystemExit(f'Parent conflict: {rel}')
+              for src in files:
+                  target = root / src.relative_to(staging)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copyfile(src,target)
+          archive.unlink()
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              out.write('changed=true\n')
+          print(f'Unpacked {len(files)} files; removed {archive.name}')
+          PY
+      - name: Commit unpacked files
+        if: steps.unpack.outputs.changed == 'true'
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Apply Kelvin ZIP update'
+          git push origin HEAD:main
