@@ -29,11 +29,17 @@ private enum KelvinAppearance: String, CaseIterable {
     @AppStorage("kelvin.ui.introductionSeen") private var introductionSeen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var page: KelvinPage = .home
     @State private var drawer = false
     @State private var started = false
     @State private var operation = false
     @State private var showIntro = false
+    @State private var introStep = 0
+    @State private var showVoiceInfo = false
+    @State private var showWorkspacePicker = false
+    @State private var confirmDraftDiscard = false
+    @State private var pendingWorkspace: UUID?
     @State private var provider: Provider = .gemini
     @State private var model = ""
     @State private var key = ""
@@ -67,7 +73,13 @@ private enum KelvinAppearance: String, CaseIterable {
     private var validModel: Bool {
         modelID.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", options: .regularExpression) != nil && (provider != .gemini || !modelID.contains(":"))
     }
-    private var canSend: Bool { ready && !state.busy && validModel && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var inputBytes: Int { prompt.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count }
+    private var historyBytes: Int {
+        guard page == .chat, state.conversation != nil else { return 0 }
+        return (currentChat?.messages.suffix(11) ?? []).reduce(0) { $0 + $1.text.utf8.count }
+    }
+    private var exceedsBudget: Bool { inputBytes + historyBytes > 24_000 }
+    private var canSend: Bool { ready && !state.busy && validModel && inputBytes > 0 && !exceedsBudget }
     private var expression: FormaExpression { state.busy ? .thinking : chatOutcome }
     private var visibleChats: [Conversation] {
         state.conversations.reversed().filter { c in
@@ -90,8 +102,7 @@ private enum KelvinAppearance: String, CaseIterable {
     private func newConversation() {
         guard canChangeContext else { return }
         state.conversation = nil; prompt = ""; chatOutcome = .idle; state.status = ""
-        operation = true
-        Task { await state.newChat(); if state.conversation != nil { setPage(.chat) }; operation = false }
+        setPage(.home) // Create the stored conversation only when its first message is sent.
     }
     private func openConversation(_ c: Conversation) {
         guard (canChangeContext || (state.busy && c.id == state.conversation)), c.workspaceID == state.workspace else { return }
@@ -108,9 +119,16 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private func changeWorkspace(_ id: UUID) {
         guard canChangeContext else { return }
-        if id == state.workspace { setPage(.home); return }
+        if id == state.workspace { return }
         rememberConfig(); operation = true; state.status = ""
         Task { await state.select(id); restoreConfig(); state.conversation = nil; operation = false; setPage(.home) }
+    }
+    private func requestWorkspace(_ id: UUID) {
+        guard id != state.workspace, canChangeContext else { return }
+        if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pendingWorkspace = id
+            if showWorkspacePicker { showWorkspacePicker = false } else { confirmDraftDiscard = true }
+        } else { showWorkspacePicker = false; changeWorkspace(id) }
     }
     private func createWorkspace() {
         guard canChangeContext, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -127,7 +145,7 @@ private enum KelvinAppearance: String, CaseIterable {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let config = ModelConfig(provider: provider, model: modelID)
         let needsConversation = page == .home || state.conversation == nil
-        guard text.utf8.count <= 24_000 else { state.status = "Message exceeds the current provider input limit."; return }
+        guard !exceedsBudget else { state.status = "The message and recent history exceed the provider input limit."; return }
         operation = true; state.status = ""; chatOutcome = .idle; composerFocused = false
         Task {
             if needsConversation { state.conversation = nil; await state.newChat() }
@@ -170,7 +188,7 @@ private enum KelvinAppearance: String, CaseIterable {
         .task {
             guard !started else { return }
             await state.start(); state.conversation = nil; started = true
-            if !introductionSeen { showIntro = true }
+            if !introductionSeen { introStep = 0; showIntro = true }
         }
         .onChange(of: state.busy) { old, new in
             if old && !new {
@@ -183,6 +201,12 @@ private enum KelvinAppearance: String, CaseIterable {
         }
         .sheet(isPresented: $showIntro, onDismiss: { introductionSeen = true }) { introduction }
         .sheet(isPresented: $editor, onDismiss: clearMemoryDraft) { memoryEditor }
+        .sheet(isPresented: $showVoiceInfo) { voiceAvailability }
+        .sheet(isPresented: $showWorkspacePicker, onDismiss: { if pendingWorkspace != nil { confirmDraftDiscard = true } }) { workspacePicker }
+        .confirmationDialog("Switch workspace and discard the unsent message?", isPresented: $confirmDraftDiscard, titleVisibility: .visible) {
+            Button("Switch workspace", role: .destructive) { if let id = pendingWorkspace { changeWorkspace(id) }; pendingWorkspace = nil }
+            Button("Keep draft", role: .cancel) { pendingWorkspace = nil }
+        } message: { Text("Saved conversations remain in their original workspace.") }
         .confirmationDialog("Export memory and conversations?", isPresented: $confirmExport, titleVisibility: .visible) {
             Button("Export unencrypted JSON") { exportArchive() }
         } message: { Text("The archive is not encrypted and excludes Vault credentials. Save it privately.") }
@@ -204,7 +228,13 @@ private enum KelvinAppearance: String, CaseIterable {
             if !regular { KelvinIconButton(symbol: "line.3.horizontal.decrease", label: "Open navigation") { composerFocused = false; withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { drawer = true } } }
             else { KelvinPresence(animated: false).frame(width: 34) }
             Spacer(minLength: 0)
-            if page == .home || page == .chat { KelvinWordmark() }
+            if page == .home { KelvinWordmark() }
+            else if page == .chat {
+                VStack(spacing: 2) {
+                    Text(currentChat.map(displayTitle) ?? "Conversation").font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(workspaceName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }.accessibilityAddTraits(.isHeader)
+            }
             else { Text(page.rawValue).font(.headline).lineLimit(2).accessibilityAddTraits(.isHeader) }
             Spacer(minLength: 0)
             KelvinIconButton(symbol: "square.and.pencil", label: "New conversation", action: newConversation).disabled(!canChangeContext)
@@ -239,7 +269,7 @@ private enum KelvinAppearance: String, CaseIterable {
         VStack(alignment: .leading, spacing: 0) {
             HStack { KelvinWordmark(); Spacer(); if !permanent { KelvinIconButton(symbol: "xmark", label: "Close navigation", action: closeDrawer) } }
                 .padding(.horizontal, 12).padding(.bottom, 10)
-            Button { setPage(.workspaces) } label: {
+            Button { pendingWorkspace = nil; closeDrawer(); showWorkspacePicker = true } label: {
                 HStack { Image(systemName: "square.stack"); VStack(alignment: .leading) { Text(workspaceName).font(.headline).lineLimit(2); Text("Current workspace").font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "chevron.up.chevron.down").font(.caption) }
                     .padding(12).frame(minHeight: 52).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
             }.buttonStyle(.plain).disabled(operation).padding(.horizontal, 10)
@@ -258,7 +288,6 @@ private enum KelvinAppearance: String, CaseIterable {
                     navRow(.activity)
                     groupLabel("YOUR CONTROL")
                     ForEach([KelvinPage.memory, .vault, .connections, .workspaces]) { navRow($0) }
-                    Text("Discover, Browser, Infrastructure and Voice require additional engine capabilities.").font(.caption2).foregroundStyle(.secondary).padding(12)
                 }.padding(.top, 10)
             }.scrollDismissesKeyboard(.interactively)
             Divider(); navRow(.personal).padding(.top, 5)
@@ -278,12 +307,12 @@ private enum KelvinAppearance: String, CaseIterable {
             GeometryReader { geo in
             ScrollView {
                 VStack(spacing: 14) {
-                    KelvinPresence(expression: expression).frame(maxWidth: 205)
+                    KelvinPresence(expression: expression).frame(maxWidth: composerFocused ? 92 : 205)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: composerFocused)
                     Text(greeting).font(.system(.largeTitle, design: .default, weight: .medium)).tracking(-0.9).multilineTextAlignment(.center)
                     Text("What shall we do today?").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     if state.workspace == nil { Text("Local workspace unavailable. Review the status above.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-                    else if !validModel { Button("Connect a model") { setPage(.connections) }.disabled(operation).font(.subheadline.weight(.medium)).padding(.top, 12) }
-                    else { Text("\(workspaceName) · \(providerTitle(provider))").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 8) }
+                    
                 }.padding(24).frame(maxWidth: .infinity).frame(minHeight: geo.size.height)
             }.scrollDismissesKeyboard(.interactively)
             }
@@ -295,27 +324,76 @@ private enum KelvinAppearance: String, CaseIterable {
         return hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening."
     }
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
+            if exceedsBudget {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Message and history exceed the input limit", systemImage: "exclamationmark.circle").font(.caption.weight(.medium))
+                    Text("Shorten the message or start a new conversation. Saved history is unchanged.").font(.caption2).foregroundStyle(.secondary)
+                }.padding(.horizontal, 8).padding(.top, 5).accessibilityElement(children: .combine)
+            } else if !validModel && ready {
+                Button { setPage(.connections) } label: {
+                    Label("Choose a model to send messages", systemImage: "link").font(.caption.weight(.medium))
+                }.buttonStyle(.plain).padding(.horizontal, 8).frame(minHeight: 44)
+            }
             TextField("Message Kelvin…", text: $prompt, axis: .vertical)
-                .font(.body).lineLimit(1...5).focused($composerFocused).padding(.horizontal, 8).padding(.top, 9)
+                .font(.body).lineLimit(1...5).focused($composerFocused).padding(.horizontal, 8).padding(.top, 7)
                 .disabled(!ready || state.busy)
-            HStack(spacing: 5) {
+            if dynamicTypeSize.isAccessibilitySize { contextButton.padding(.horizontal, 6) }
+            HStack(spacing: 4) {
                 KelvinIconButton(symbol: "plus", label: "Attachments availability") { info("Photo and file attachments are not supported by the current text-only model interface.") }
-                Button { setPage(.workspaces) } label: { Label(workspaceName, systemImage: "chevron.down").font(.caption).foregroundStyle(.secondary).lineLimit(1) }.buttonStyle(.plain).disabled(!canChangeContext)
+                if !dynamicTypeSize.isAccessibilitySize { contextButton }
                 Spacer(minLength: 0)
-                KelvinIconButton(symbol: "waveform", label: "Voice availability") { info("Live voice is not connected to the current engine. You can use the system keyboard’s dictation when available.") }
-                if state.busy { KelvinIconButton(symbol: "stop.fill", label: "Stop request", prominent: true) { state.stop() }.disabled(state.status == "Cancellation requested") }
-                else { KelvinIconButton(symbol: "arrow.up", label: "Send to selected provider", prominent: true, action: send).disabled(!canSend).opacity(canSend ? 1 : 0.4) }
+                if state.busy {
+                    KelvinIconButton(symbol: "stop.fill", label: "Stop request", prominent: true) { state.stop() }.disabled(state.status == "Cancellation requested")
+                } else if inputBytes > 0 {
+                    KelvinIconButton(symbol: "waveform", label: "Voice options") { composerFocused = false; showVoiceInfo = true }
+                    KelvinIconButton(symbol: "arrow.up", label: "Send to selected provider", prominent: true, action: send).disabled(!canSend).opacity(canSend ? 1 : 0.4)
+                } else {
+                    KelvinIconButton(symbol: "waveform", label: "Voice options", prominent: true) { composerFocused = false; showVoiceInfo = true }
+                }
             }
         }.padding(9).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius))
             .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+    private var contextButton: some View {
+        Button { pendingWorkspace = nil; composerFocused = false; showWorkspacePicker = true } label: {
+            HStack(spacing: 4) { Text(workspaceName).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }
+                .font(.caption).foregroundStyle(.secondary).frame(minHeight: 44)
+        }.buttonStyle(.plain).disabled(!canChangeContext).accessibilityLabel("Switch workspace, current: \(workspaceName)")
+    }
+    private var workspacePicker: some View {
+        NavigationStack {
+            List {
+                Section("Independent workspaces") {
+                    ForEach(state.workspaces) { w in
+                        Button { requestWorkspace(w.id) } label: {
+                            HStack { Image(systemName: "square.stack"); Text(w.name); Spacer(); if w.id == state.workspace { Image(systemName: "checkmark") } }
+                        }.buttonStyle(.plain).disabled(!canChangeContext || w.id == state.workspace)
+                    }
+                }
+                Section { Button("Manage workspaces") { showWorkspacePicker = false; setPage(.workspaces) } }
+            }.navigationTitle("Switch workspace").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showWorkspacePicker = false } } }
+        }.presentationDetents([.medium, .large]).preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
+    }
+    private var voiceAvailability: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .center, spacing: 18) {
+                    KelvinPresence(expression: .idle).frame(maxWidth: 170)
+                    Text("Voice with Kelvin").font(.title.weight(.semibold)).multilineTextAlignment(.center)
+                    Text("Live voice is not connected in this build. Kelvin is not listening, and the microphone is not active.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text("You can use the system keyboard’s dictation if it is available, then review the text before sending it.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    KelvinPrimaryButton(title: "Continue with text") { showVoiceInfo = false }
+                }.padding(24).frame(maxWidth: 440).frame(maxWidth: .infinity)
+            }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showVoiceInfo = false } } }
+        }.preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
     }
     private var conversationView: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 22) {
-                        Text(workspaceName).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                         if currentChat?.messages.isEmpty == true && !state.busy {
                             VStack(spacing: 12) { KelvinPresence().frame(width: 125); Text("New conversation").font(.title2.weight(.medium)); Text("Start with a message.").font(.subheadline).foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 35)
                         }
@@ -357,7 +435,7 @@ private enum KelvinAppearance: String, CaseIterable {
         List {
             Section("Independent contexts") {
                 ForEach(state.workspaces) { w in
-                    Button { changeWorkspace(w.id) } label: { HStack { Image(systemName: "square.stack"); Text(w.name); Spacer(); if state.workspace == w.id { Image(systemName: "checkmark") } } }.buttonStyle(.plain).disabled(!canChangeContext)
+                    Button { requestWorkspace(w.id) } label: { HStack { Image(systemName: "square.stack"); Text(w.name); Spacer(); if state.workspace == w.id { Image(systemName: "checkmark") } } }.buttonStyle(.plain).disabled(!canChangeContext)
                 }
             }
             Section("Create workspace") {
@@ -481,24 +559,49 @@ private enum KelvinAppearance: String, CaseIterable {
         List {
             Section { HStack(spacing: 14) { KelvinPresence(animated: false).frame(width: 64); VStack(alignment: .leading) { KelvinWordmark(); Text("Personal Intelligence").font(.caption).foregroundStyle(.secondary) } } }
             Section("Appearance") { Picker("Theme", selection: $appearance) { ForEach(KelvinAppearance.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) } }; Text("System Reduce Motion is respected automatically.").font(.footnote).foregroundStyle(.secondary) }
-            Section("Your control") { Button("Memory") { setPage(.memory) }; Button("Vault") { setPage(.vault) }; Button("Connections") { setPage(.connections) }; Button("About Kelvin") { showIntro = true } }
+            Section("Your control") { Button("Memory") { setPage(.memory) }; Button("Vault") { setPage(.vault) }; Button("Connections") { setPage(.connections) }; Button("About Kelvin") { introStep = 0; showIntro = true } }
         }.listStyle(.insetGrouped)
     }
     private var introduction: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    KelvinPresence().frame(width: 145).frame(maxWidth: .infinity)
-                    KelvinWordmark().frame(maxWidth: .infinity)
-                    Text("Your intelligence. Your control.").font(.largeTitle.weight(.medium)).tracking(-0.8)
-                    Text("Choose a model and use Kelvin in a local workspace. The current build supports text conversations and personal memory.").foregroundStyle(.secondary)
-                    introRow("Intelligence freedom", "Choose OpenAI, Anthropic or Gemini and enter an exact model ID.", "link")
-                    introRow("Memory sovereignty", "Review, edit, delete and export your local memory.", "books.vertical")
-                    introRow("Privacy", "Credentials are stored locally in Keychain and used for provider authentication. Sent messages and permitted relevant memories go to the chosen provider.", "lock.shield")
-                    introRow("Infrastructure", "This build runs on your iPhone or iPad and calls the selected provider directly. Remote nodes are not connected.", "iphone")
-                    KelvinPrimaryButton(title: "Choose a model") { introductionSeen = true; showIntro = false; setPage(.connections) }
-                    Button("Continue without setup") { introductionSeen = true; showIntro = false }.frame(maxWidth: .infinity, minHeight: 44)
-                }.padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        KelvinWordmark().frame(maxWidth: .infinity)
+                        KelvinPresence(expression: introStep == 0 ? .idle : introStep == 3 ? .confirmation : .idle).frame(maxWidth: 160).frame(maxWidth: .infinity)
+                        switch introStep {
+                        case 0:
+                            Text("Nice to meet you.").font(.largeTitle.weight(.medium)).tracking(-0.8)
+                            Text("I’m Kelvin, your personal intelligence. Start with a conversation and build your own personal context over time.").foregroundStyle(.secondary)
+                        case 1:
+                            Text("Your intelligence. Your choice.").font(.largeTitle.weight(.medium)).tracking(-0.8)
+                            introRow("Choose your model", "OpenAI, Anthropic or Gemini. Connect the provider you want to use.", "link")
+                            introRow("Use this device", "This version runs the app on iPhone or iPad and sends requests to the selected provider. Remote computing nodes are not connected.", "iphone")
+                        case 2:
+                            Text("Your memory belongs to you.").font(.largeTitle.weight(.medium)).tracking(-0.8)
+                            introRow("Memory sovereignty", "Review, edit, delete and export your local memory.", "books.vertical")
+                            introRow("Privacy and credentials", "Provider keys are stored in Keychain and used for authentication. Sent messages and relevant memories you explicitly allow are shared with the selected provider. Do not include secrets in messages.", "lock.shield")
+                        default:
+                            Text("Let’s get started.").font(.largeTitle.weight(.medium)).tracking(-0.8)
+                            introRow("Connect a model", "Choose a provider, enter its exact model ID and save a credential in Vault.", "link")
+                            introRow("Start at your own pace", "Skip setup now and return to Connections whenever you are ready. No microphone or other permissions are requested here.", "hand.raised")
+                        }
+                    }.padding(24).frame(maxWidth: 540).frame(maxWidth: .infinity)
+                }
+                VStack(spacing: 12) {
+                    HStack(spacing: 6) {
+                        ForEach(0..<4) { step in Capsule().fill(step == introStep ? Color.primary : Color.secondary.opacity(0.25)).frame(width: step == introStep ? 22 : 7, height: 5) }
+                    }.accessibilityLabel("Step \(introStep + 1) of 4")
+                    KelvinPrimaryButton(title: introStep == 3 ? "Choose a model" : "Continue") {
+                        if introStep == 3 { introductionSeen = true; showIntro = false; setPage(.connections) }
+                        else { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) { introStep += 1 } }
+                    }
+                    HStack {
+                        if introStep > 0 { Button("Back") { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) { introStep -= 1 } }.frame(minHeight: 44) }
+                        Spacer()
+                        Button("Skip for now") { introductionSeen = true; showIntro = false }.frame(minHeight: 44)
+                    }.font(.subheadline)
+                }.padding(.horizontal, 24).padding(.bottom, 12).frame(maxWidth: 540)
             }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { introductionSeen = true; showIntro = false } } }
         }.preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
     }

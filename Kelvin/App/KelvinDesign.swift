@@ -96,6 +96,24 @@ enum FormaExpression: String, CaseIterable {
     }
 }
 
+// Success uses a brief curved eye expression; the approved idle geometry is unchanged.
+private struct FormaEye: Shape {
+    var smile: CGFloat
+    var animatableData: CGFloat { get { smile } set { smile = newValue } }
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width, h = rect.height
+        guard w > 0, h > 0 else { return Path() }
+        if smile < 0.01 { return Capsule().path(in: rect) }
+        let curve = min(1, max(0, smile))
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + h * (0.5 + 0.35 * curve)))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + h * (0.5 + 0.35 * curve)), control: CGPoint(x: rect.midX, y: rect.minY - h * 0.55 * curve))
+        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.minY + h * (0.5 + 0.35 * curve)), control: CGPoint(x: rect.midX, y: rect.minY + h * (0.05 + 0.4 * (1 - curve))))
+        path.closeSubpath()
+        return path
+    }
+}
+
 struct KelvinPresence: View {
     var expression: FormaExpression = .idle
     var animated = true
@@ -121,10 +139,10 @@ struct KelvinPresence: View {
                 ZStack {
                     FormaSilhouette().fill(Color.primary)
                     Group {
-                        Capsule().frame(width: eye.0 * 1.33 * unit, height: max(2, eye.1 * 1.33 * blink) * unit)
+                        FormaEye(smile: expression == .success ? 1 : 0).frame(width: eye.0 * 1.33 * unit, height: max(2, eye.1 * 1.33 * blink) * unit)
                             .rotationEffect(.degrees(expression == .concerned ? -17 : 0))
                             .offset(x: (-35.5 + lookX) * unit, y: (-5 + lookY) * unit)
-                        Capsule().frame(width: eye.2 * 1.33 * unit, height: max(2, eye.3 * 1.33 * blink) * unit)
+                        FormaEye(smile: expression == .success ? 1 : 0).frame(width: eye.2 * 1.33 * unit, height: max(2, eye.3 * 1.33 * blink) * unit)
                             .rotationEffect(.degrees(expression == .concerned ? 17 : 0))
                             .offset(x: (35.5 + lookX) * unit, y: (-5 + lookY) * unit)
                     }.foregroundStyle(Color(uiColor: .systemBackground))
@@ -167,13 +185,28 @@ struct KelvinVoiceSurface: View {
     let toggleMute: () -> Void
     let end: () -> Void
     let returnToText: () -> Void
+    var interrupt: (() -> Void)? = nil
+    @State private var showTranscript = false
+    init(expression: FormaExpression, status: String, audioLevel: CGFloat, muted: Bool, transcript: String?, toggleMute: @escaping () -> Void, end: @escaping () -> Void, returnToText: @escaping () -> Void, interrupt: (() -> Void)? = nil) {
+        self.expression = expression; self.status = status; self.audioLevel = audioLevel; self.muted = muted; self.transcript = transcript
+        self.toggleMute = toggleMute; self.end = end; self.returnToText = returnToText; self.interrupt = interrupt
+    }
     var body: some View {
         ScrollView {
             VStack(spacing: 24) {
                 KelvinWordmark()
                 KelvinPresence(expression: expression, audioLevel: audioLevel).frame(maxWidth: 265)
                 Text(status).font(.title2.weight(.medium)).multilineTextAlignment(.center)
-                if let transcript { Text(transcript).font(.body).foregroundStyle(.secondary).textSelection(.enabled) }
+                if muted { Label("Microphone off", systemImage: "mic.slash").font(.footnote).foregroundStyle(.secondary) }
+                if let transcript, showTranscript {
+                    Text(transcript).font(.body).foregroundStyle(.secondary).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                        .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 16))
+                }
+                if transcript != nil {
+                    Button { showTranscript.toggle() } label: { Label(showTranscript ? "Hide transcript" : "Show transcript", systemImage: "captions.bubble").font(.subheadline) }.frame(minHeight: 44)
+                }
+                if let interrupt, expression == .speaking { Button("Interrupt response", action: interrupt).frame(minHeight: 44) }
                 HStack(spacing: 24) {
                     KelvinIconButton(symbol: muted ? "mic.slash" : "mic", label: muted ? "Unmute microphone" : "Mute microphone", action: toggleMute)
                     KelvinIconButton(symbol: "xmark", label: "End voice session", prominent: true, action: end)
