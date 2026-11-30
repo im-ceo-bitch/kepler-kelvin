@@ -16,18 +16,18 @@ public enum GatewayContract {
         guard data.count <= 65_536, let frame = try JSONSerialization.jsonObject(with:data) as? [String:Any], frame["type"] as? String == "event", frame["event"] as? String == "connect.challenge", let body = frame["payload"] as? [String:Any], let nonce = body["nonce"] as? String, let number = body["ts"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), let stamp = body["ts"] as? Int64, stamp >= 0, !nonce.isEmpty, nonce.count <= 256, !nonce.contains("|") else { throw KelvinError.invalidResponse }
         return GatewayChallenge(nonce:nonce,timestamp:stamp)
     }
-    public static func signingBytes(deviceID: String, token: String, challenge: GatewayChallenge) throws -> Data {
-        guard !deviceID.isEmpty, !token.isEmpty, token.count <= 8192, !token.contains("|"), !deviceID.contains("|") else { throw KelvinError.invalidInput }
-        return Data(["v3",deviceID,"cli","operator","operator",readScope,String(challenge.timestamp),token,challenge.nonce,"ios",""].joined(separator:"|").utf8)
+    public static func signingBytes(deviceID: String, token: String, challenge: GatewayChallenge, scope: String = readScope) throws -> Data {
+        guard [readScope, RemoteWire.scope].contains(scope), !deviceID.isEmpty, !token.isEmpty, token.count <= 8192, !token.contains("|"), !deviceID.contains("|") else { throw KelvinError.invalidInput }
+        return Data(["v3",deviceID,"cli","operator","operator",scope,String(challenge.timestamp),token,challenge.nonce,"ios",""].joined(separator:"|").utf8)
     }
     public static func sessionKey(workspace: UUID, conversation: UUID) -> String { "kelvin-\(workspace.uuidString.lowercased())-\(conversation.uuidString.lowercased())" }
     public static func pairingRequest(_ data:Data,requestID:String) -> String? {
         guard data.count <= 65_536, let frame = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any], frame["type"] as? String == "res", frame["id"] as? String == requestID, frame["ok"] as? Bool == false, let error = frame["error"] as? [String:Any], let details = error["details"] as? [String:Any], details["code"] as? String == "PAIRING_REQUIRED", let id = details["requestId"] as? String, id.range(of:"^[A-Za-z0-9_-]{1,128}$",options:.regularExpression) != nil else { return nil }; return id
     }
-    public static func verifyHello(_ data: Data, requestID: String) throws -> String {
+    public static func verifyHello(_ data: Data, requestID: String, scope: String = readScope) throws -> String {
         guard data.count <= 4_000_000, let frame = try JSONSerialization.jsonObject(with:data) as? [String:Any], frame["type"] as? String == "res", frame["id"] as? String == requestID, frame["ok"] as? Bool == true,
               let p = frame["payload"] as? [String:Any], p["type"] as? String == "hello-ok", p["protocol"] as? Int == protocolVersion,
-              let auth = p["auth"] as? [String:Any], auth["role"] as? String == "operator", let scopes = auth["scopes"] as? [String], Set(scopes) == [readScope],
+              let auth = p["auth"] as? [String:Any], auth["role"] as? String == "operator", let scopes = auth["scopes"] as? [String], [readScope,RemoteWire.scope].contains(scope), Set(scopes) == [scope],
               let server = p["server"] as? [String:Any], let version = server["version"] as? String, !version.isEmpty, version.count <= 128 else { throw KelvinError.denied }
         return version
     }

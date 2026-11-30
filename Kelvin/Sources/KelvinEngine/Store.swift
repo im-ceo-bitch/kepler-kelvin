@@ -4,17 +4,45 @@ import NaturalLanguage
 #endif
 public protocol DataCipher: Sendable { func seal(_ data: Data) throws -> Data; func open(_ data: Data) throws -> Data }
 public actor MemoryStore {
-    private struct State: Codable, Sendable { var version = 1; var workspaces: [Workspace] = []; var records: [MemoryRecord] = []; var conversations: [Conversation] = []; var links: [MemoryLink]? = nil; var requests: [ConversationRequest]? = nil }
-    private var state: State; private let file: URL; private let cipher: any DataCipher
+    private typealias State = MemoryState
+    private var state: State
+    private let database: EncryptedMemoryDatabase
     public init(file: URL, cipher: any DataCipher) throws {
-        self.file = file; self.cipher = cipher
-        if FileManager.default.fileExists(atPath: file.path) { state = try JSONDecoder().decode(State.self, from: cipher.open(Data(contentsOf: file))); guard state.version == 1 else { throw KelvinError.unsupportedVersion } } else { state = State() }
+        let (database, state) = try EncryptedMemoryDatabase.open(file:file,cipher:cipher)
+        self.database = database; self.state = state
     }
     private func commit(_ next: State) throws {
-        let bytes = try cipher.seal(JSONEncoder().encode(next)); try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try bytes.write(to: file, options: .atomic); state = next
+        try database.write(from:state,to:next); state = next
     }
     private func check(_ id: UUID) throws { guard state.workspaces.contains(where: {$0.id == id}) else { throw KelvinError.wrongWorkspace } }
+    public func localTasks(workspace: UUID) throws -> [LocalTask] { try check(workspace); return (state.localTasks ?? []).filter { $0.workspaceID == workspace } }
+    public func createLocalTask(_ task: LocalTask, workspace: UUID) throws {
+        try check(workspace); guard task.workspaceID == workspace, task.phase == .awaitingApproval, !(state.localTasks ?? []).contains(where: {$0.id == task.id}) else { throw KelvinError.denied }
+        var n = state; n.localTasks = (n.localTasks ?? []) + [task]; try commit(n)
+    }
+    public func updateLocalTask(previous: LocalTask, next: LocalTask) throws {
+        try check(previous.workspaceID); guard let i = state.localTasks?.firstIndex(of:previous), next.id == previous.id, next.workspaceID == previous.workspaceID, next.skill == previous.skill, next.createdAt == previous.createdAt else { throw KelvinError.denied }
+        var n = state; n.localTasks?[i] = next; try commit(n)
+    }
+    public func removeLocalTask(_ id:UUID, workspace:UUID) throws {
+        try check(workspace); guard let task = state.localTasks?.first(where:{$0.id == id && $0.workspaceID == workspace}), [.succeeded,.failed,.cancelled,.interrupted,.paused].contains(task.phase) else { throw KelvinError.denied }
+        var n = state; n.localTasks?.removeAll{$0.id == id && $0.workspaceID == workspace}; try commit(n)
+    }
+    public func recoverLocalTasks() throws { var n = state; for i in (n.localTasks ?? []).indices { n.localTasks?[i].recover() }; if n != state { try commit(n) } }
+    public func remoteRuns(workspace: UUID) throws -> [RemoteRun] { try check(workspace); return (state.remoteRuns ?? []).filter { $0.workspaceID == workspace } }
+    public func createRemoteRun(_ run: RemoteRun, workspace: UUID) throws {
+        try check(workspace); guard run.workspaceID == workspace, run.phase == .prepared, !(state.remoteRuns ?? []).contains(where: {$0.id == run.id}) else { throw KelvinError.denied }
+        var n = state; n.remoteRuns = (n.remoteRuns ?? []) + [run]; try commit(n)
+    }
+    /// Compare-and-swap prevents a stale socket callback from overwriting a concurrent stop.
+    public func updateRemoteRun(previous: RemoteRun, next: RemoteRun) throws {
+        try check(previous.workspaceID)
+        guard let i = state.remoteRuns?.firstIndex(of:previous), previous.id == next.id, previous.workspaceID == next.workspaceID, previous.origin == next.origin, previous.prompt == next.prompt, previous.createdAt == next.createdAt else { throw KelvinError.denied }
+        var n = state; n.remoteRuns?[i] = next; try commit(n)
+    }
+    public func recoverRemoteRuns() throws {
+        var n = state; for i in (n.remoteRuns ?? []).indices { n.remoteRuns?[i].connectionLost(); n.remoteRuns?[i].failBeforeSubmission() }; if n != state { try commit(n) }
+    }
     public func workspaces() -> [Workspace] { state.workspaces }
     public func createWorkspace(_ name: String) throws -> Workspace { guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 120 else { throw KelvinError.invalidInput }; let w = Workspace(name: name); var n = state; n.workspaces.append(w); try commit(n); return w }
     public func records(_ workspace: UUID) throws -> [MemoryRecord] { try check(workspace); return state.records.filter{$0.workspaceID == workspace} }
@@ -24,6 +52,28 @@ public actor MemoryStore {
     public func delete(_ id: UUID, workspace: UUID) throws { try check(workspace); var n = state; n.records.removeAll{$0.id == id && $0.workspaceID == workspace}; n.links?.removeAll { $0.workspaceID == workspace && ($0.from == id || $0.to == id) }; guard n.records.count != state.records.count else { throw KelvinError.missingRecord }; try commit(n) }
     public func conversations(_ workspace: UUID) throws -> [Conversation] { try check(workspace); return state.conversations.filter{$0.workspaceID == workspace} }
     public func createConversation(workspace: UUID, title: String) throws -> Conversation { try check(workspace); guard !title.isEmpty, title.count <= 200 else { throw KelvinError.invalidInput }; let c = Conversation(workspaceID: workspace, title: title); var n = state; n.conversations.append(c); try commit(n); return c }
+    public func updateConversation(_ id: UUID, workspace: UUID, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) throws {
+        try check(workspace)
+        guard let i = state.conversations.firstIndex(where: { $0.id == id && $0.workspaceID == workspace }) else { throw KelvinError.missingRecord }
+        var n = state
+        if let title { let clean = title.trimmingCharacters(in: .whitespacesAndNewlines); guard !clean.isEmpty, clean.count <= 200 else { throw KelvinError.invalidInput }; n.conversations[i].title = clean }
+        if let pinned { n.conversations[i].pinned = pinned }
+        if let archived { n.conversations[i].archived = archived }
+        try commit(n)
+    }
+    public func deleteConversation(_ id: UUID, workspace: UUID) throws {
+        try check(workspace)
+        guard state.conversations.contains(where: { $0.id == id && $0.workspaceID == workspace }) else { throw KelvinError.missingRecord }
+        guard !(state.requests ?? []).contains(where: { $0.conversationID == id && $0.workspaceID == workspace && $0.phase == .running }) else { throw KelvinError.busy }
+        var n = state; n.conversations.removeAll { $0.id == id && $0.workspaceID == workspace }; n.requests?.removeAll { $0.conversationID == id && $0.workspaceID == workspace }; try commit(n)
+    }
+    public func branchConversation(_ id: UUID, through messageID: UUID, workspace: UUID) throws -> Conversation {
+        try check(workspace)
+        guard let source = state.conversations.first(where: { $0.id == id && $0.workspaceID == workspace }), let end = source.messages.firstIndex(where: { $0.id == messageID }) else { throw KelvinError.missingRecord }
+        var c = Conversation(workspaceID: workspace, title: String((source.title + " · Branch").prefix(200)))
+        c.messages = source.messages[...end].map { Message(role: $0.role, text: $0.text) }
+        var n = state; n.conversations.append(c); try commit(n); return c
+    }
     public func append(_ message: Message, conversation: UUID, workspace: UUID) throws { try check(workspace); guard let i = state.conversations.firstIndex(where: {$0.id == conversation && $0.workspaceID == workspace}) else { throw KelvinError.missingRecord }; guard !state.conversations[i].messages.contains(where: {$0.id == message.id}), !message.text.isEmpty, message.text.utf8.count <= 200_000 else { throw KelvinError.invalidInput }; var n = state; n.conversations[i].messages.append(message); try commit(n) }
     public func snapshot(_ workspace: UUID) throws -> WorkspaceSnapshot { try check(workspace); return WorkspaceSnapshot(conversations:try conversations(workspace),records:try records(workspace),links:try links(workspace),requests:(state.requests ?? []).filter { $0.workspaceID == workspace }) }
     public func recoverInterruptedRequests() throws {
@@ -44,10 +94,12 @@ public actor MemoryStore {
         guard let i = state.requests?.firstIndex(where: { $0.conversationID == conversation && $0.workspaceID == workspace }), let r = state.requests?[i], [.interrupted,.failed,.cancelled].contains(r.phase), state.conversations.first(where: { $0.id == conversation && $0.workspaceID == workspace })?.messages.last?.id == r.messageID else { throw KelvinError.invalidInput }
         var n = state; n.requests?[i].phase = .running; n.requests?[i].attemptID = UUID(); n.requests?[i].updatedAt = Date(); try commit(n); return n.requests![i]
     }
-    public func finishRequest(_ request:ConversationRequest, response:Message) throws {
+    public func finishRequest(_ request:ConversationRequest, response:Message, proposedTask:LocalTask? = nil) throws {
         try check(request.workspaceID)
         guard let i = state.requests?.firstIndex(where: { $0.id == request.id && $0.attemptID == request.attemptID && $0.workspaceID == request.workspaceID && $0.conversationID == request.conversationID && $0.phase == .running }), let c = state.conversations.firstIndex(where: { $0.id == request.conversationID && $0.workspaceID == request.workspaceID }), state.conversations[c].messages.last?.id == request.messageID, response.role == .assistant, !response.text.isEmpty, response.text.utf8.count <= 200_000 else { throw KelvinError.invalidInput }
-        var n = state; n.conversations[c].messages.append(response); n.requests?[i].phase = .completed; n.requests?[i].updatedAt = Date(); try commit(n)
+        var n = state; n.conversations[c].messages.append(response); n.requests?[i].phase = .completed; n.requests?[i].updatedAt = Date()
+        if let task = proposedTask { guard task.id == request.id, task.workspaceID == request.workspaceID, task.phase == .awaitingApproval, !(n.localTasks ?? []).contains(where: {$0.id == task.id}) else { throw KelvinError.denied }; n.localTasks = (n.localTasks ?? []) + [task] }
+        try commit(n)
     }
     public func failRequest(_ request:ConversationRequest, cancelled:Bool) throws {
         try check(request.workspaceID); guard let i = state.requests?.firstIndex(where: { $0.id == request.id && $0.attemptID == request.attemptID && $0.workspaceID == request.workspaceID && $0.conversationID == request.conversationID && $0.phase == .running }) else { throw KelvinError.invalidInput }

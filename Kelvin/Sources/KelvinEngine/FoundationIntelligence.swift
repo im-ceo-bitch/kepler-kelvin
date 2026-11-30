@@ -88,11 +88,11 @@ public struct PortableMemory: Codable, Sendable {
 
 /// Explicit commands are deterministic. They never make network requests.
 public enum LocalIntelligence {
-    public static func isLocalCommand(_ text: String) -> Bool { let s = text.trimmingCharacters(in:.whitespacesAndNewlines); return s == "/help" || s == "/memory" || s.hasPrefix("/memory ") }
+    public static func isLocalCommand(_ text: String) -> Bool { let s = text.trimmingCharacters(in:.whitespacesAndNewlines); return s == "/help" || s == "/memory" || s.hasPrefix("/memory ") || s.hasPrefix("/github ") || s == "/github" }
     public static func execute(_ text: String, workspace: UUID, records: [MemoryRecord]) throws -> String {
         let s = text.trimmingCharacters(in:.whitespacesAndNewlines)
         guard isLocalCommand(s) else { throw KelvinError.invalidInput }
-        if s == "/help" || s == "/memory" { return "Offline commands:\n/memory <search term> — search the current workspace's confirmed memory.\n/help — show local commands." }
+        if s == "/help" || s == "/memory" { return "Offline commands:\n/memory <search term> — search the current workspace's confirmed memory.\n/github owner/repo full-commit-sha — prepare a read-only workflow check in Activity.\n/help — show local commands." }
         let term = String(s.dropFirst(8)).trimmingCharacters(in:.whitespacesAndNewlines)
         guard !term.isEmpty, term.utf8.count <= 1000 else { throw KelvinError.invalidInput }
         let matches = records.filter { $0.workspaceID == workspace && $0.confirmed && $0.text.localizedCaseInsensitiveContains(term) }.sorted { $0.updatedAt > $1.updatedAt }

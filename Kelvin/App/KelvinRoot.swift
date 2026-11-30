@@ -1,12 +1,17 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import PDFKit
 
 private enum KelvinPage: String, CaseIterable, Identifiable {
+    case discover = "Discover", infrastructure = "Infrastructure", browser = "Browser"
     case home = "Home", conversations = "Conversations", chat = "Conversation", activity = "Activity", workspaces = "Workspaces", connections = "Connections", memory = "Memory", vault = "Vault", personal = "Personal"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .home: return "house"
+        case .discover: return "compass.drawing"
+        case .browser: return "globe"
+        case .infrastructure: return "desktopcomputer"
         case .conversations, .chat: return "bubble.left.and.bubble.right"
         case .activity: return "waveform.path"
         case .workspaces: return "square.stack"
@@ -37,6 +42,17 @@ private enum KelvinAppearance: String, CaseIterable {
     @State private var showIntro = false
     @State private var introStep = 0
     @State private var showVoiceInfo = false
+    @State private var renamingChat: Conversation?
+    @State private var renameText = ""
+    @State private var showRename = false
+    @State private var deletingChat: Conversation?
+    @State private var showChatDelete = false
+    @State private var showArchived = false
+    @State private var importingText = false
+    @State private var pendingText: String?
+    @State private var importWorkspace: UUID?
+    @State private var importConversation: UUID?
+    @State private var confirmText = false
     @State private var showWorkspacePicker = false
     @State private var confirmDraftDiscard = false
     @State private var pendingWorkspace: UUID?
@@ -59,6 +75,9 @@ private enum KelvinAppearance: String, CaseIterable {
     @State private var linkRelation = ""
     @State private var gatewayOrigin = ""
     @State private var gatewayToken = ""
+    @State private var remotePrompt = ""
+    @State private var dedicatedGateway = false
+    @State private var confirmRemoteRun = false
     @State private var cloudOrigin = ""
     @State private var cloudToken = ""
     @State private var confirmAccountDelete = false
@@ -78,8 +97,6 @@ private enum KelvinAppearance: String, CaseIterable {
     @State private var importing = false
     @State private var confirmExport = false
     @State private var confirmRemoveKey = false
-    @State private var featureInfo: String?
-    @State private var showFeatureInfo = false
     @State private var chatOutcome: FormaExpression = .idle
     @FocusState private var composerFocused: Bool
 
@@ -101,8 +118,8 @@ private enum KelvinAppearance: String, CaseIterable {
     private var expression: FormaExpression { state.busy ? .thinking : chatOutcome }
     private var visibleChats: [Conversation] {
         state.conversations.reversed().filter { c in
-            search.isEmpty || displayTitle(c).localizedCaseInsensitiveContains(search) || c.messages.contains { $0.text.localizedCaseInsensitiveContains(search) }
-        }
+            (c.archived == true) == showArchived && (search.isEmpty || displayTitle(c).localizedCaseInsensitiveContains(search) || c.messages.contains { $0.text.localizedCaseInsensitiveContains(search) })
+        }.sorted { ($0.pinned == true ? 1 : 0) > ($1.pinned == true ? 1 : 0) }
     }
     private func displayTitle(_ chat: Conversation) -> String {
         if chat.title != "Conversation" { return chat.title }
@@ -110,8 +127,9 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private func setPage(_ target: KelvinPage) {
         composerFocused = false
-        if page == .vault && target != .vault { key = "" }; if page == .connections && target != .connections { gatewayToken = ""; cloudToken = "" }
+        if page == .vault && target != .vault { key = "" }; if page == .connections && target != .connections { gatewayToken = ""; remotePrompt = ""; dedicatedGateway = false; cloudToken = "" }
         if target == .vault && page != .vault { vaultProvider = provider == .onDevice ? .gemini : provider }
+        if target == .conversations && page != .conversations { showArchived = false }
         if target == .home && page != .home { prompt = ""; chatOutcome = .idle; state.conversation = nil }
         page = target
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { drawer = false }
@@ -138,7 +156,7 @@ private enum KelvinAppearance: String, CaseIterable {
         let config = state.workspace.flatMap { id in configs[id] ?? UserDefaults.standard.data(forKey:"kelvin.config.\(id.uuidString)").flatMap { try? JSONDecoder().decode(ModelConfig.self,from:$0) } }
         provider = config?.provider ?? .gemini; model = config?.model ?? ""; endpoint = config?.endpoint ?? ""
         routing = state.workspace.flatMap { UserDefaults.standard.data(forKey: "kelvin.routing.\($0.uuidString)") }.flatMap { try? JSONDecoder().decode(RoutingPolicy.self, from: $0) } ?? RoutingPolicy()
-        vaultProvider = provider == .onDevice ? .gemini : provider; key = ""; prompt = ""; search = ""; memorySearch = ""; discoveryAnswer = ""; linkFrom = nil; linkTo = nil; linkRelation = ""; gatewayOrigin = ""; gatewayToken = ""; cloudOrigin = ""; cloudToken = ""; backupCode = ""; chatOutcome = .idle
+        vaultProvider = provider == .onDevice ? .gemini : provider; key = ""; prompt = ""; search = ""; memorySearch = ""; discoveryAnswer = ""; linkFrom = nil; linkTo = nil; linkRelation = ""; gatewayOrigin = ""; gatewayToken = ""; remotePrompt = ""; dedicatedGateway = false; cloudOrigin = ""; cloudToken = ""; backupCode = ""; chatOutcome = .idle
     }
     private func changeWorkspace(_ id: UUID) {
         guard canChangeContext else { return }
@@ -163,6 +181,19 @@ private enum KelvinAppearance: String, CaseIterable {
             operation = false
         }
     }
+    private func readDocument(_ url:URL) throws -> String {
+        if url.pathExtension.lowercased() == "pdf" {
+            guard let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, size > 0, size <= 20_000_000, let doc = PDFDocument(url:url), !doc.isLocked, (1...100).contains(doc.pageCount) else { throw KelvinError.invalidInput }
+            var text = ""
+            for i in 0..<doc.pageCount {
+                if let page = doc.page(at:i)?.string, !page.isEmpty { text += "\n[Page \(i+1)]\n" + page }
+                guard text.utf8.count <= 16_000 else { throw KelvinError.budgetExceeded }
+            }
+            guard !text.isEmpty else { throw KelvinError.invalidInput }; return text
+        }
+        let handle = try FileHandle(forReadingFrom:url); defer {try? handle.close()}
+        let bytes = try handle.read(upToCount:16_001) ?? Data(); guard bytes.count <= 16_000, let text = String(data:bytes,encoding:.utf8), !text.isEmpty else { throw KelvinError.invalidInput }; return text
+    }
     private func send() {
         guard canSend else { return }
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -178,7 +209,6 @@ private enum KelvinAppearance: String, CaseIterable {
             operation = false
         }
     }
-    private func info(_ message: String) { featureInfo = message; showFeatureInfo = true }
 
     var body: some View {
         GeometryReader { geo in
@@ -224,7 +254,10 @@ private enum KelvinAppearance: String, CaseIterable {
         }
         .sheet(isPresented: $showIntro, onDismiss: { introductionSeen = true }) { introduction }
         .sheet(isPresented: $editor, onDismiss: clearMemoryDraft) { memoryEditor }
-        .sheet(isPresented: $showVoiceInfo) { voiceAvailability }
+        .sheet(isPresented: $showVoiceInfo) { KelvinVoiceView(state: state, config: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil), routing: routing).onDisappear { if state.conversation != nil { setPage(.chat) } } }
+        .alert("Rename conversation", isPresented: $showRename) { TextField("Title", text: $renameText); Button("Save") { if let c = renamingChat { let title = renameText; Task { await state.updateChat(c, title: title) } } }; Button("Cancel", role: .cancel) {} }
+        .confirmationDialog("Delete conversation permanently?", isPresented: $showChatDelete) { Button("Delete", role: .destructive) { if let c = deletingChat { Task { await state.deleteChat(c); if state.conversation == nil { setPage(.conversations) } } } } }
+        .confirmationDialog("Insert document text into this draft?", isPresented: $confirmText) { Button("Insert for review") { if let text = pendingText, state.workspace == importWorkspace, state.conversation == importConversation { prompt += text }; pendingText = nil }; Button("Cancel", role: .cancel) { pendingText = nil } } message: { Text("Text will be visible in the draft. It is not sent until you submit the message.") }
         .sheet(isPresented: $showWorkspacePicker, onDismiss: { if pendingWorkspace != nil { confirmDraftDiscard = true } }) { workspacePicker }
         .confirmationDialog("Switch workspace and discard the unsent message?", isPresented: $confirmDraftDiscard, titleVisibility: .visible) {
             Button("Switch workspace", role: .destructive) { if let id = pendingWorkspace { changeWorkspace(id) }; pendingWorkspace = nil }
@@ -248,12 +281,12 @@ private enum KelvinAppearance: String, CaseIterable {
         .confirmationDialog("Delete the identified iCloud backup?", isPresented:$confirmCloudDelete) {
             Button("Delete backup",role:.destructive) { let code = backupCode; operation = true; Task { await state.deleteBackup(code); operation = false } }
         }
-        .alert("Not available in this build", isPresented: $showFeatureInfo) { Button("OK", role: .cancel) {} } message: { Text(featureInfo ?? "") }
         .fileExporter(isPresented: $exporting, document: doc, contentType: .kelvinMemory, defaultFilename: "memory.kelvin") { result in
             doc = ArchiveDocument(data: Data()); if case .failure(let error) = result { state.status = error.localizedDescription }
         }
-         .fileImporter(isPresented: $importing, allowedContentTypes: importingLocalModel ? [.data] : [.kelvinMemory, .json, .data]) { result in
-            if importingLocalModel { importingLocalModel = false; do { let url = try result.get(), checksum = localSHA256; localSHA256 = ""; operation = true; Task { await state.installLocalModel(url,sha256:checksum); operation = false } } catch { state.status = error.localizedDescription } }
+         .fileImporter(isPresented: $importing, allowedContentTypes: importingText ? [.plainText, .commaSeparatedText, .json, .pdf] : importingLocalModel ? [.data] : [.kelvinMemory, .json, .data]) { result in
+            if importingText { importingText = false; do { let url = try result.get(); let accessed = url.startAccessingSecurityScopedResource(); defer { if accessed { url.stopAccessingSecurityScopedResource() } }; let text = try readDocument(url); pendingText = "\n\n--- Imported document: \(url.lastPathComponent) ---\n\(text)"; confirmText = true } catch { state.status = "Unable to import document: \(error.localizedDescription)" } }
+            else if importingLocalModel { importingLocalModel = false; do { let url = try result.get(), checksum = localSHA256; localSHA256 = ""; operation = true; Task { await state.installLocalModel(url,sha256:checksum); operation = false } } catch { state.status = error.localizedDescription } }
             else { importArchive(result) }
         }
         .confirmationDialog("Remove downloaded model weights?",isPresented:$confirmLocalRemove) { Button("Remove model",role:.destructive) { operation = true; Task { await state.removeLocalModel(); operation = false } } }
@@ -290,6 +323,9 @@ private enum KelvinAppearance: String, CaseIterable {
     @ViewBuilder private var pageBody: some View {
         switch page {
         case .home: home
+        case .discover: discoverView
+        case .browser: KelvinBrowserPage().id(state.workspace)
+        case .infrastructure: infrastructureView
         case .chat: conversationView
         case .conversations: conversationsView
         case .activity: activityView
@@ -315,15 +351,17 @@ private enum KelvinAppearance: String, CaseIterable {
                     Button(action: newConversation) { navLabel("New conversation", icon: "square.and.pencil") }.buttonStyle(.plain).disabled(!canChangeContext)
                     TextField("Search conversations", text: $search).textFieldStyle(.roundedBorder).padding(.horizontal, 10).padding(.vertical, 5)
                     groupLabel("RECENT")
-                    ForEach(Array(visibleChats.prefix(7))) { c in
+                    ForEach(Array(visibleChats.filter { $0.archived != true }.prefix(7))) { c in
                         Button { openConversation(c) } label: { navLabel(displayTitle(c), icon: "bubble.left") }.buttonStyle(.plain).disabled(!canChangeContext && !(state.busy && c.id == state.conversation))
                     }
                     if visibleChats.isEmpty { Text("No conversations").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12) }
                     navRow(.conversations)
                     groupLabel("INTELLIGENCE")
                     navRow(.activity)
+                    navRow(.discover)
+                    navRow(.browser)
                     groupLabel("YOUR CONTROL")
-                    ForEach([KelvinPage.memory, .vault, .connections, .workspaces]) { navRow($0) }
+                    ForEach([KelvinPage.memory, .vault, .connections, .infrastructure, .workspaces]) { navRow($0) }
                 }.padding(.top, 10)
             }.scrollDismissesKeyboard(.interactively)
             Divider(); navRow(.personal).padding(.top, 5)
@@ -376,7 +414,7 @@ private enum KelvinAppearance: String, CaseIterable {
                 .disabled(!ready || state.busy)
             if dynamicTypeSize.isAccessibilitySize { contextButton.padding(.horizontal, 6) }
             HStack(spacing: 4) {
-                KelvinIconButton(symbol: "plus", label: "Attachments availability") { info("Photo and file attachments are not supported by the current text-only model interface.") }
+                KelvinIconButton(symbol: "plus", label: "Import text or PDF document") { importWorkspace = state.workspace; importConversation = state.conversation; importingText = true; importing = true }.disabled(!ready || state.busy)
                 if !dynamicTypeSize.isAccessibilitySize { contextButton }
                 Spacer(minLength: 0)
                 if state.busy {
@@ -412,19 +450,6 @@ private enum KelvinAppearance: String, CaseIterable {
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showWorkspacePicker = false } } }
         }.presentationDetents([.medium, .large]).preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
     }
-    private var voiceAvailability: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .center, spacing: 18) {
-                    KelvinPresence(expression: .idle).frame(maxWidth: 170)
-                    Text("Voice with Kelvin").font(.title.weight(.semibold)).multilineTextAlignment(.center)
-                    Text("Live voice is not connected in this build. Kelvin is not listening, and the microphone is not active.").foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Text("You can use the system keyboard’s dictation if it is available, then review the text before sending it.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    KelvinPrimaryButton(title: "Continue with text") { showVoiceInfo = false }
-                }.padding(24).frame(maxWidth: 440).frame(maxWidth: .infinity)
-            }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showVoiceInfo = false } } }
-        }.preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
-    }
     private var conversationView: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
@@ -434,7 +459,9 @@ private enum KelvinAppearance: String, CaseIterable {
                             VStack(spacing: 12) { KelvinPresence().frame(width: 125); Text("New conversation").font(.title2.weight(.medium)); Text("Start with a message.").font(.subheadline).foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 35)
                         }
                         ForEach(currentChat?.messages ?? []) { message in
-                            KelvinMessageView(message: message).id(message.id)
+                            KelvinMessageView(message: message).id(message.id).contextMenu {
+                                Button("Branch from here", systemImage: "arrow.triangle.branch") { if let c = currentChat { Task { await state.branchChat(c, through: message); setPage(.chat) } } }
+                            }
                         }
                         if state.busy {
                             if !state.currentStream.isEmpty { Text(state.currentStream).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
@@ -460,16 +487,42 @@ private enum KelvinAppearance: String, CaseIterable {
         List {
             Section {
                 TextField("Search conversations", text: $search)
+                Toggle("Archived", isOn: $showArchived)
                 Button(action: newConversation) { Label("New conversation", systemImage: "square.and.pencil") }.disabled(!canChangeContext)
             }
             Section("History · \(workspaceName)") {
                 ForEach(visibleChats) { c in
                     Button { openConversation(c) } label: {
                         VStack(alignment: .leading, spacing: 5) { Text(displayTitle(c)).font(.body).lineLimit(2); Text("\(c.messages.count) messages").font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain).disabled(!canChangeContext && !(state.busy && c.id == state.conversation))
+                    }.buttonStyle(.plain).disabled(!canChangeContext && !(state.busy && c.id == state.conversation)).contextMenu { chatActions(c) }
                 }
                 if visibleChats.isEmpty { Text("No matching conversations").foregroundStyle(.secondary) }
             }
+        }.listStyle(.insetGrouped)
+    }
+    @ViewBuilder private func chatActions(_ c: Conversation) -> some View {
+        Button("Rename", systemImage: "pencil") { renamingChat = c; renameText = displayTitle(c); showRename = true }
+        Button(c.pinned == true ? "Unpin" : "Pin", systemImage: "pin") { Task { await state.updateChat(c, pinned: c.pinned != true) } }
+        Button(c.archived == true ? "Unarchive" : "Archive", systemImage: "archivebox") { Task { await state.updateChat(c, archived: c.archived != true) } }
+        Button("Delete", systemImage: "trash", role: .destructive) { deletingChat = c; showChatDelete = true }.disabled(state.runningIDs.contains(c.id))
+    }
+    private var discoverView: some View {
+        List {
+            Section("Personal discovery") {
+                if let q = state.discoveryQuestion {
+                    Text(q.text)
+                    TextField("Your answer", text: $discoveryAnswer, axis: .vertical)
+                    Button("Save answer") { let text = discoveryAnswer; Task { await state.answerDiscovery(text); discoveryAnswer = "" } }.disabled(discoveryAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Skip") { state.skipDiscovery(); discoveryAnswer = "" }
+                } else { Text("No further questions in the current discovery sequence.") }
+            }
+            Section("Personal context") { Button("Review memory") { setPage(.memory) } }
+        }.listStyle(.insetGrouped)
+    }
+    private var infrastructureView: some View {
+        List {
+            Section("My iPhone") { LabeledContent("Local model", value: state.localModelInstalled ? "Imported" : "Not installed"); Button("Configure local intelligence") { setPage(.connections) } }
+            Section("My computer / VPS") { Button("Configure OpenClaw or local endpoint") { setPage(.connections) }; Text("Remote task execution requires a supported, authorized Gateway connection.").font(.footnote).foregroundStyle(.secondary) }
         }.listStyle(.insetGrouped)
     }
     private var workspacesView: some View {
@@ -488,11 +541,29 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private var activityView: some View {
         List {
-            Section("Current request · \(state.activeCount) active") {
-                HStack { KelvinPresence(expression: expression).frame(width: 48); VStack(alignment: .leading) { Text(state.busy ? "Model request" : "No active request").font(.headline); Text(state.busy ? state.status : chatOutcome == .error ? "Last request failed" : chatOutcome == .success ? "Last request completed" : "Idle").font(.caption).foregroundStyle(.secondary) }; Spacer() }
-                if state.busy { Button("Stop request", role: .destructive) { state.stop() }.disabled(state.status == "Cancellation requested") }
+            Section("Model requests · \(state.activeCount) active across workspaces") {
+                ForEach(state.conversations.filter { state.runningIDs.contains($0.id) }) { c in
+                    VStack(alignment: .leading) { Button(displayTitle(c)) { openConversation(c) }; Text(state.requestStatus[c.id] ?? "Running").font(.caption); Button("Stop request", role: .destructive) { state.stop(c.id) } }
+                }
+                if !state.conversations.contains(where: { state.runningIDs.contains($0.id) }) { Text("No active requests in this workspace") }
             }
-            Section { Text("This build manages independent text-model requests (up to three concurrent conversations). Agent jobs, scheduling, automations and remote node telemetry are not connected.").font(.footnote).foregroundStyle(.secondary) }
+            Section("Saved request state") {
+                ForEach(state.checkpoints.filter { !state.runningIDs.contains($0.conversationID) }, id: \.id) { request in
+                    if let c = state.conversations.first(where: { $0.id == request.conversationID }) { Button { openConversation(c) } label: { VStack(alignment: .leading) { Text(displayTitle(c)); Text(request.phase.rawValue).font(.caption).foregroundStyle(.secondary) } } }
+                }
+            }
+            LocalTaskSections(state:state).id(state.workspace)
+            Section("OpenClaw tasks") {
+                ForEach(state.remoteRuns) { run in
+                    VStack(alignment:.leading,spacing:8) {
+                        Text(run.prompt).lineLimit(3); Text(run.phase.rawValue).font(.caption).foregroundStyle(.secondary)
+                        if let reply = run.reply { Text(reply).textSelection(.enabled) }
+                        if run.phase == .uncertain { Text("Delivery or termination is not confirmed. Check the remote host before starting again.").font(.caption).foregroundStyle(.secondary) }
+                        if [.running,.uncertain].contains(run.phase), run.runID != nil { Button("Request stop",role:.destructive) { Task { await state.stopRemote(run) } } }
+                    }
+                }
+                Button("New OpenClaw task") { setPage(.connections) }
+            }
         }.listStyle(.insetGrouped)
     }
     private func providerTitle(_ value: Provider) -> String {
@@ -542,6 +613,17 @@ private enum KelvinAppearance: String, CaseIterable {
                 Button("Verify Gateway connection") { let origin = gatewayOrigin, token = gatewayToken; gatewayToken = ""; operation = true; Task { await state.probeGateway(origin:origin,token:token); operation = false } }.disabled(!canChangeContext || (try? GatewayContract.endpoint(gatewayOrigin)) == nil || gatewayToken.isEmpty)
                 Text("Requires a trusted WSS endpoint and approved device pairing. This test does not grant agent execution or change the Gateway.").font(.footnote).foregroundStyle(.secondary)
             }
+            Section("OpenClaw · dedicated agent") {
+                Text("Use a dedicated Gateway with sandbox required and workspace-scoped credentials. Never use the existing unrestricted personal agent. Only this prompt will be sent; remote tools follow the host policy.").font(.footnote).foregroundStyle(.secondary)
+                Toggle("I configured an isolated, restricted Gateway",isOn:$dedicatedGateway)
+                TextField("Task for OpenClaw",text:$remotePrompt,axis:.vertical).lineLimit(2...5)
+                Button("Review and run") { confirmRemoteRun = true }.disabled(!canChangeContext || !dedicatedGateway || gatewayToken.isEmpty || remotePrompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (try? GatewayContract.endpoint(gatewayOrigin)) == nil)
+                    .confirmationDialog("Send this task to the configured Gateway?",isPresented:$confirmRemoteRun,titleVisibility:.visible) {
+                        Button("Authorize and send") { guard dedicatedGateway, canChangeContext else { return }; let origin = gatewayOrigin, token = gatewayToken, prompt = remotePrompt; gatewayToken = ""; remotePrompt = ""; operation = true; Task { await state.startRemote(origin:origin,token:token,prompt:prompt); operation = false } }
+                        Button("Cancel",role:.cancel) {}
+                    } message: { Text("The session credential will be stored on this device for Stop. Remote tools can have side effects under the host's permissions. No automatic resend on connection loss.") }
+                Button("Remove local agent credential",role:.destructive) { let origin = gatewayOrigin; Task { await state.revokeAgentCredential(origin:origin) } }.disabled((try? GatewayContract.endpoint(gatewayOrigin)) == nil)
+            }
             Section("Data sharing") {
                 Text("When you send a message, the selected provider receives recent conversation messages and relevant memories you explicitly allowed to be shared. Provider API credentials are used for authentication. Do not include secrets in messages or memory.").font(.footnote).foregroundStyle(.secondary)
                 Text("Valid model selection is saved per workspace when leaving Connections. Connection health is not verified until a real request succeeds. Use /memory followed by a search term, or /help, without any model.").font(.footnote).foregroundStyle(.secondary)
@@ -560,7 +642,8 @@ private enum KelvinAppearance: String, CaseIterable {
                 Button("Save key on device") { let secret = key, selected = vaultProvider, origin = endpoint; key = ""; operation = true; Task { await state.saveKey(secret, provider: selected, endpoint: selected == .local ? origin : nil); operation = false } }.disabled(!ready || !canChangeContext || state.activeCount > 0 || key.isEmpty || (vaultProvider == .local && !endpoint.hasPrefix("https://")))
                 Button("Remove key", role: .destructive) { confirmRemoveKey = true }.disabled(!ready || !canChangeContext || state.activeCount > 0)
             }
-            Section { Text("Existing keys are never revealed here. Credential changes require device authentication. API keys stay in Keychain; general password management is not yet available.").font(.footnote).foregroundStyle(.secondary) }
+            if let workspace = state.workspace { VaultItemSections(state:state,workspace:workspace).id(workspace) }
+            Section { Text("Provider keys are never revealed here. Credential changes require device authentication. Personal secrets stay in Keychain and are excluded from memory exports.").font(.footnote).foregroundStyle(.secondary) }
         }.listStyle(.insetGrouped)
     }
     private var memoryView: some View {

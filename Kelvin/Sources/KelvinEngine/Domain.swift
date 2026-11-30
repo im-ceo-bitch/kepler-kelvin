@@ -26,7 +26,7 @@ public struct Message: Codable, Identifiable, Sendable, Equatable {
     public init(role: Role, text: String) { id = UUID(); self.role = role; self.text = text; date = Date() }
 }
 public struct Conversation: Codable, Identifiable, Sendable, Equatable {
-    public let id: UUID; public let workspaceID: UUID; public let title: String; public var messages: [Message]
+    public let id: UUID; public let workspaceID: UUID; public var title: String; public var messages: [Message]; public var pinned: Bool? = nil; public var archived: Bool? = nil
     public init(workspaceID: UUID, title: String) { id = UUID(); self.workspaceID = workspaceID; self.title = title; messages = [] }
 }
 public enum PresenceState: String, Codable, Sendable { case idle, listening, understanding, thinking, speaking, working, searching, waitingForConfirmation, success, error, offline }

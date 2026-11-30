@@ -25,6 +25,7 @@ public final class AppleVault: CredentialBroker, @unchecked Sendable {
             guard let account = row[kSecAttrAccount as String] as? String else { throw KelvinError.denied }
             guard account.hasPrefix("provider/") || account.hasPrefix("service/") else { return nil }
             guard let data = row[kSecValueData as String] as? Data, let text = String(data: data, encoding: .utf8) else { throw KelvinError.denied }
+            if account.hasPrefix("service/vault-item/") { return try JSONDecoder().decode(VaultItem.self,from:data).secret }
             return text
         }
     }
@@ -35,10 +36,43 @@ public final class AppleVault: CredentialBroker, @unchecked Sendable {
     }
     public func credential(_ ref: CredentialRef) async throws -> String { try readCredential(ref) }
     private func readCredential(_ ref: CredentialRef) throws -> String {lock.lock(); defer{lock.unlock()}; guard let s = String(data:try read(account(ref)),encoding:.utf8) else {throw KelvinError.denied}; return s}
+    private func itemAccount(_ id:UUID,workspace:UUID) -> String { "service/vault-item/\(workspace)/\(id)" }
+    private func decodeItem(_ id:UUID,workspace:UUID) throws -> VaultItem {
+        let item = try JSONDecoder().decode(VaultItem.self,from:read(itemAccount(id,workspace:workspace)))
+        guard item.workspaceID == workspace, item.id == id else { throw KelvinError.denied }; return item
+    }
+    public func listItems(workspace:UUID) throws -> [VaultItemSummary] {
+        lock.lock(); defer { lock.unlock() }
+        let q: [String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrSynchronizable as String:false,kSecMatchLimit as String:kSecMatchLimitAll,kSecReturnAttributes as String:true]
+        var result: CFTypeRef?; let code = SecItemCopyMatching(q as CFDictionary,&result)
+        if code == errSecItemNotFound { return [] }; guard code == errSecSuccess, let rows = result as? [[String:Any]] else { throw KelvinError.denied }
+        let prefix = "service/vault-item/\(workspace)/"
+        return try rows.compactMap { row -> VaultItemSummary? in
+            guard let name = row[kSecAttrAccount as String] as? String, name.hasPrefix(prefix) else { return nil }
+            guard let id = UUID(uuidString:String(name.dropFirst(prefix.count))) else { throw KelvinError.denied }; return try decodeItem(id,workspace:workspace).summary
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+    public func addItem(_ item:VaultItem) throws {
+        lock.lock(); defer { lock.unlock() }
+        try save(JSONEncoder().encode(item),account:itemAccount(item.id,workspace:item.workspaceID))
+    }
+    public func revealItem(_ id:UUID,workspace:UUID) throws -> String {
+        lock.lock(); defer { lock.unlock() }; var item = try decodeItem(id,workspace:workspace); item.lastRevealedAt = Date(); try save(JSONEncoder().encode(item),account:itemAccount(id,workspace:workspace)); return item.secret
+    }
+    public func removeItem(_ id:UUID,workspace:UUID) throws {
+        lock.lock(); defer { lock.unlock() }; let status = SecItemDelete(query(itemAccount(id,workspace:workspace)) as CFDictionary); guard status == errSecSuccess || status == errSecItemNotFound else { throw KelvinError.denied }
+    }
+    public func setGitHubToken(_ token:String,workspace:UUID) throws { guard !token.isEmpty, token.utf8.count <= 8192, !token.contains("\n"), !token.contains("\r") else { throw KelvinError.invalidInput }; lock.lock(); defer { lock.unlock() }; try save(Data(token.utf8),account:"service/github/\(workspace)") }
+    public func githubToken(workspace:UUID) throws -> String { lock.lock(); defer { lock.unlock() }; guard let token = String(data:try read("service/github/\(workspace)"),encoding:.utf8) else { throw KelvinError.denied }; return token }
+    public func removeGitHubToken(workspace:UUID) throws { lock.lock(); defer { lock.unlock() }; let code = SecItemDelete(query("service/github/\(workspace)") as CFDictionary); guard code == errSecSuccess || code == errSecItemNotFound else { throw KelvinError.denied } }
     private func cloudAccountName(workspace:UUID, origin:String) throws -> String { _ = try AccountClient.origin(origin); return "service/cloudflare/\(workspace)/" + SHA256.hash(data:Data(origin.utf8)).map{String(format:"%02x",$0)}.joined() }
     public func setCloudSession(_ token:String,workspace:UUID,origin:String) throws { guard token.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else { throw KelvinError.invalidInput }; let name = try cloudAccountName(workspace:workspace,origin:origin); lock.lock(); defer { lock.unlock() }; try save(Data(token.utf8),account:name) }
     public func cloudSession(workspace:UUID,origin:String) throws -> String { let name = try cloudAccountName(workspace:workspace,origin:origin); lock.lock(); defer { lock.unlock() }; guard let s = String(data:try read(name),encoding:.utf8) else { throw KelvinError.denied }; return s }
     public func removeCloudSession(workspace:UUID,origin:String) throws { let name = try cloudAccountName(workspace:workspace,origin:origin); lock.lock(); defer { lock.unlock() }; let code = SecItemDelete(query(name) as CFDictionary); guard code == errSecSuccess || code == errSecItemNotFound else { throw KelvinError.denied } }
+    private func agentAccount(workspace:UUID,origin:String) throws -> String { let url = try GatewayContract.endpoint(origin); return "service/openclaw/\(workspace)/" + SHA256.hash(data:Data(url.absoluteString.utf8)).map{String(format:"%02x",$0)}.joined() }
+    public func setAgentToken(_ token:String,workspace:UUID,origin:String) throws { guard !token.isEmpty, token.utf8.count <= 8192, !token.contains("|"), !token.contains("\n"), !token.contains("\r") else { throw KelvinError.invalidInput }; let name = try agentAccount(workspace:workspace,origin:origin); lock.lock(); defer{lock.unlock()}; try save(Data(token.utf8),account:name) }
+    public func agentToken(workspace:UUID,origin:String) throws -> String { let name = try agentAccount(workspace:workspace,origin:origin); lock.lock(); defer{lock.unlock()}; guard let value = String(data:try read(name),encoding:.utf8) else { throw KelvinError.denied }; return value }
+    public func removeAgentToken(workspace:UUID,origin:String) throws { let name = try agentAccount(workspace:workspace,origin:origin); lock.lock(); defer{lock.unlock()}; let code = SecItemDelete(query(name) as CFDictionary); guard code == errSecSuccess || code == errSecItemNotFound else { throw KelvinError.denied } }
     public func gatewayIdentity(workspace: UUID, origin: String) throws -> Data {
         _ = try GatewayContract.endpoint(origin); lock.lock(); defer { lock.unlock() }
         let name = "identity/gateway/\(workspace)/" + SHA256.hash(data:Data(origin.utf8)).map{String(format:"%02x",$0)}.joined()
