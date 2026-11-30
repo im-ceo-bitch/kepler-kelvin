@@ -108,6 +108,7 @@ jobs:
           if 'CloudKit' not in e.get('com.apple.developer.icloud-services', []):
               sys.exit('CloudKit entitlement missing')
           PY
+          python3 ci/verify-orientations.py Kelvin/Info.plist
           if grep -R -n --include='*.swift' --include='*.plist' --include='*.entitlements' --include='*.pbxproj' 'com\.kepler\.kelvin' Kelvin Kelvin.xcodeproj; then
             echo 'Old identifiers remain; review migration before deployment.'; exit 1
           fi
@@ -244,6 +245,7 @@ jobs:
           with (root/'KelvinExportOptions.plist').open('wb') as f: plistlib.dump(options,f)
           PY
           app="$(cat "$RUNNER_TEMP/kelvin-app-path.txt")"
+          python3 ci/verify-orientations.py "$app/Info.plist"
           codesign --verify --deep --strict --verbose=2 "$app"
           security cms -D -i "$app/embedded.mobileprovision" > "$RUNNER_TEMP/kelvin-embedded.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/kelvin-embedded.plist")" = "$PROFILE_UUID"
