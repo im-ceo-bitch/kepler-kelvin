@@ -117,7 +117,7 @@ struct KelvinPresence: View {
                 let phase = t.truncatingRemainder(dividingBy: 6.4)
                 let blink: CGFloat = moving && expression != .sleep && expression != .offline && phase > 6.0 && phase < 6.22 ? max(0.08, CGFloat(abs(phase - 6.11) / 0.11)) : 1
                 let breath = moving && expression != .offline ? CGFloat(sin(t * (expression == .sleep ? 0.7 : 1.5))) * 0.018 : 0
-                let voice = moving && (expression == .listening || expression == .speaking) ? min(1, max(0, audioLevel)) * 0.045 : 0
+                let voice = moving ? min(1, max(0, audioLevel)) * 0.045 : 0
                 let lookX: CGFloat = expression == .thinking ? 9 : expression == .searching && moving ? CGFloat(sin(t * 1.5)) * 10 : 0
                 let lookY: CGFloat = expression == .thinking ? -9 : expression == .sleep ? 9 : 0
                 let tilt = moving && expression == .thinking ? sin(t * 1.2) * 3 : expression == .curious ? -5 : expression == .confused ? 5 : 0
@@ -237,6 +237,13 @@ struct KelvinRow: View {
 }
 
 @MainActor struct KelvinPersonalityView: View {
+    @ObservedObject var state: AppState
+    @Environment(\.scenePhase) private var phase
+    @State private var voiceKey = ""
+    @State private var voiceOptions: [ExpressiveVoice] = []
+    @State private var selectedVoice = ""
+    @State private var voiceBusy = false
+    @State private var voiceNotice = ""
     @Environment(\.dismiss) private var dismiss
     @AppStorage("kelvin.voice.humor") private var humor = 0.55
     @AppStorage("kelvin.voice.warmth") private var warmth = 0.75
@@ -253,7 +260,18 @@ struct KelvinRow: View {
             KelvinPrimaryButton(title: "Listen to Kelvin") { preview.language = language; preview.speak(language == "ru-RU" ? "Привет! Я рядом. Чем займёмся сегодня?" : language == "tr-TR" ? "Merhaba! Bugün ne yapalım?" : language == "uz-UZ" ? "Salom! Bugun nima qilamiz?" : "Hello! I’m here. What shall we do today?") }
             Button("Restore defaults") { humor = 0.55; warmth = 0.75; energy = 0.45 }.kelvinGlass()
             Text("Native voices depend on the languages installed on your device. Expressiveness is limited by the system voice.").font(.footnote).foregroundStyle(.secondary)
-        }.padding(24) }.navigationTitle("Personality").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } } }.onDisappear { preview.close() }
+            Divider()
+            Text("Expressive voice").font(.title2.weight(.semibold))
+            Text("Connect your ElevenLabs account and choose a voice you have permission to use. Private conversations always stay on native speech.").font(.subheadline).foregroundStyle(.secondary)
+            if state.expressiveVoiceID != nil { Label("Voice access saved in Vault", systemImage: "checkmark.shield").font(.caption).foregroundStyle(KelvinDesign.signal) }
+            Link("Open ElevenLabs account", destination: URL(string: "https://elevenlabs.io/app")!).font(.subheadline)
+            SecureField("Voice service access", text: $voiceKey).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).onChange(of: voiceKey) { _, _ in voiceOptions = []; selectedVoice = "" }
+            Button("Find my voices") { let key = voiceKey; voiceBusy = true; Task { defer { voiceBusy = false }; do { voiceOptions = try await state.loadExpressiveVoices(key: key); selectedVoice = voiceOptions.first?.id ?? ""; voiceNotice = voiceOptions.isEmpty ? "No voices found." : "Choose your Kelvin voice." } catch { voiceNotice = "Could not verify access." } } }.kelvinGlass().disabled(voiceBusy)
+            if !voiceOptions.isEmpty { Picker("Voice", selection: $selectedVoice) { ForEach(voiceOptions) { voice in Text(voice.name).tag(voice.id) } }; KelvinPrimaryButton(title: "Save protected voice access") { let key = voiceKey, id = selectedVoice; voiceBusy = true; Task { defer { voiceBusy = false }; do { try await state.saveExpressiveVoice(key: key, id: id); voiceKey = ""; voiceOptions = []; voiceNotice = "Saved locally. Enable expressive voice in a connected conversation." } catch { voiceNotice = "Access was not saved." } } }.disabled(voiceBusy || selectedVoice.isEmpty) }
+            if state.expressiveVoiceID != nil { Button("Disconnect expressive voice", role: .destructive) { Task { do { try await state.removeExpressiveVoice(); voiceNotice = "Disconnected." } catch { voiceNotice = "Unable to remove access." } } }.kelvinGlass().disabled(voiceBusy) }
+            if voiceBusy { ProgressView() }
+            if !voiceNotice.isEmpty { Text(voiceNotice).font(.footnote).foregroundStyle(.secondary) }
+        }.padding(24) }.navigationTitle("Personality").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } } }.onDisappear { preview.close(); voiceKey = "" }.onChange(of: phase) { _, next in if next == .background { voiceKey = ""; preview.close() } }
     }
     private func control(_ title: String, value: Binding<Double>, left: String, right: String) -> some View {
         VStack(alignment: .leading, spacing: 8) { Text(title).font(.headline); Slider(value: value, in: 0...1); HStack { Text(left); Spacer(); Text(right) }.font(.caption).foregroundStyle(.secondary) }

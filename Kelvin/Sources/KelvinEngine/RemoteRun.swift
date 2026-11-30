@@ -52,6 +52,11 @@ public struct RemoteEvent: Sendable, Equatable {
     public let text: String?
 }
 public enum RemoteWire {
+    public static func preview(_ event: RemoteEvent, run: RemoteRun, protectedValues: [String]) throws -> String? {
+        guard run.phase == .running, event.state == .delta, event.sessionKey == run.sessionKey, event.runID == run.runID, let text = event.text else { return nil }
+        var filter = SecretStreamFilter(protectedValues: protectedValues)
+        return try filter.accept(text)
+    }
     public static let scope = "operator.sessions.write"
     public static func frame(_ method: String, id: String, params: [String: Any]) throws -> Data {
         guard ["chat.send","chat.abort"].contains(method), RemoteRun.validID(id) else { throw KelvinError.denied }
@@ -131,7 +136,7 @@ private final class AgentSocket: @unchecked Sendable {
 public struct RemoteAgentClient: Sendable {
     public init() {}
     /// `onChange` is a durability barrier. A submission is never sent before its ID is committed.
-    public func run(_ initial: RemoteRun, token: String, identity: Data, store: MemoryStore, protectedValues: [String], onChange: @escaping @Sendable () async -> Void) async throws {
+    public func run(_ initial: RemoteRun, token: String, identity: Data, store: MemoryStore, protectedValues: [String], onChange: @escaping @Sendable () async -> Void, onPreview: @escaping @Sendable (String) async -> Void = { _ in }) async throws {
         let channel = try AgentSocket(origin:initial.origin)
         defer { channel.close() }
         let deadline = Task { try? await Task.sleep(for:.seconds(180)); if !Task.isCancelled { channel.close() } }; defer { deadline.cancel() }
@@ -151,7 +156,8 @@ public struct RemoteAgentClient: Sendable {
                         var next = current; try next.acknowledge(id); try await store.updateRemoteRun(previous:current,next:next); current = next; await onChange()
                         if let terminal = early.first(where:{$0.sessionKey == current.sessionKey && $0.runID == id && $0.state != .delta}) { try await settle(terminal, run:current, store:store, secrets:protectedValues + [token]); await onChange(); return }; early.removeAll(); continue
                     }
-                    guard let event = try RemoteWire.event(data), event.sessionKey == current.sessionKey, event.state != .delta else { continue }
+                    guard let event = try RemoteWire.event(data), event.sessionKey == current.sessionKey else { continue }
+                    if event.state == .delta { if let safe = try RemoteWire.preview(event, run: current, protectedValues: protectedValues + [token]) { await onPreview(safe) }; continue }
                     if current.phase == .submitting { if early.count < 8 { early.append(event) }; continue }
                     guard event.runID == current.runID else { continue }
                     try await settle(event,run:current,store:store,secrets:protectedValues + [token]); await onChange(); return

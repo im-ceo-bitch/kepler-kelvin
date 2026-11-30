@@ -26,6 +26,8 @@ struct ArchiveDocument: FileDocument {
     @Published private(set) var runningIDs: Set<UUID> = []
     @Published private(set) var links: [MemoryLink] = []
     @Published private(set) var remoteRuns: [RemoteRun] = []
+    @Published private(set) var remotePreviews: [UUID: String] = [:]
+    var remoteActiveCount: Int { remoteRuns.filter { [.prepared,.submitting,.running,.stopping].contains($0.phase) }.count }
     @Published private(set) var localTasks: [LocalTask] = []
     @Published private(set) var skillLedger: LearningLedger?
     @Published private(set) var evolutionReport: EvolutionReport?
@@ -35,6 +37,79 @@ struct ArchiveDocument: FileDocument {
     private var localJobs: [UUID:Task<Void,Never>] = [:]
     private var localQueue: [LocalTask] = []
     private var remoteJobs: [UUID:Task<Void,Never>] = [:]
+    @Published private(set) var telegramPairURL: URL?
+    @Published private(set) var telegramRunning = false
+    @Published private(set) var telegramStatus = ""
+    private var telegramGeneration = UUID()
+    private var telegramJob: Task<Void,Never>?
+    private var telegramChallenge: String?
+    private var telegramDeadline: Date?
+    private func telegramOwnerKey(_ w: UUID) -> String { "kelvin.telegram.owner." + w.uuidString }
+    private func telegramOffsetKey(_ w: UUID) -> String { "kelvin.telegram.offset." + w.uuidString }
+    var telegramPaired: Bool { guard let w = workspace, (try? vault.telegramToken(workspace:w)) != nil else { return false }; return UserDefaults.standard.string(forKey:telegramOwnerKey(w)).flatMap(Int64.init) != nil }
+    @Published private(set) var officialTelegramURL: URL?
+    @Published private(set) var officialTelegramStatus = ""
+    func officialTelegram(_ operation: String) async {
+        guard let w = workspace else { return }
+        let origin = "https://api.kelvin.ac"
+        do {
+            try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+            let token = try vault.cloudSession(workspace:w,origin:origin); let client = AccountClient()
+            if operation == "pair" { let link = try await client.pairTelegram(origin:origin,token:token); guard workspace == w else { return }; officialTelegramURL = link.url; officialTelegramStatus = "Open the link and tap Start within five minutes. Then check the connection." }
+            else { let linked = try await client.telegramLinked(origin:origin,token:token,unlink:operation == "unlink"); guard workspace == w else { return }; if linked || operation == "unlink" { officialTelegramURL = nil }; officialTelegramStatus = linked ? "Account linked. Message execution needs the official runtime." : "Not linked." }
+        } catch { if workspace == w { officialTelegramStatus = "Official connection unavailable. A provisioned Kelvin account and deployed bot are required." } }
+    }
+    func connectPersonalTelegram(_ token: String) async {
+        guard let w = workspace, TelegramBotClient.validToken(token), !telegramRunning else { return }
+        do {
+            try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+            let bot = try await TelegramBotClient().verify(token:token); guard workspace == w else { throw KelvinError.wrongWorkspace }
+            // A random, expiring owner challenge; previously queued messages cannot predict it.
+            let challenge = UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased() + UUID().uuidString.replacingOccurrences(of:"-",with:"").prefix(16).lowercased()
+            try vault.setTelegramToken(token,workspace:w); UserDefaults.standard.removeObject(forKey:telegramOwnerKey(w)); UserDefaults.standard.removeObject(forKey:telegramOffsetKey(w))
+            telegramChallenge = challenge; telegramDeadline = Date().addingTimeInterval(300); telegramPairURL = URL(string:"https://t.me/\(bot.username)?start=\(challenge)")
+            telegramStatus = "Open your bot, tap Start, then return here and confirm pairing. The link expires in five minutes."
+        } catch { telegramStatus = "Could not connect this bot. Check its access, and use a bot without a webhook." }
+    }
+    func pauseTelegram() { telegramGeneration = UUID(); telegramJob?.cancel(); telegramJob = nil; telegramRunning = false }
+    func disconnectPersonalTelegram() async {
+        guard let w = workspace else { return }; pauseTelegram()
+        do { try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeTelegramToken(workspace:w); UserDefaults.standard.removeObject(forKey:telegramOwnerKey(w)); UserDefaults.standard.removeObject(forKey:telegramOffsetKey(w)); telegramPairURL = nil; telegramChallenge = nil; telegramDeadline = nil; telegramStatus = "Disconnected on this device. Revoke the bot token in BotFather if necessary." } catch { telegramStatus = "Disconnect not authorized." }
+    }
+    func startTelegram() {
+        guard let w = workspace, telegramJob == nil, let token = try? vault.telegramToken(workspace:w), telegramPaired || (telegramDeadline.map{$0 > Date()} == true && telegramChallenge != nil) else { telegramStatus = "Pair a bot first."; return }
+        let generation = UUID(); telegramGeneration = generation; telegramRunning = true; telegramStatus = "Listening while Kelvin is open."
+        telegramJob = Task { [weak self] in
+            guard let self else { return }
+            defer { if telegramGeneration == generation { telegramRunning = false; telegramJob = nil } }
+            let client = TelegramBotClient(); var offset = UserDefaults.standard.string(forKey:telegramOffsetKey(w)).flatMap(Int64.init)
+            do {
+                _ = try await client.verify(token:token)
+                while !Task.isCancelled, telegramGeneration == generation, workspace == w {
+                    if !telegramPaired && telegramDeadline.map({$0 > Date()}) != true { telegramStatus = "Pairing expired. Connect again."; return }
+                    let updates = try await client.updates(token:token,offset:offset)
+                    for update in updates {
+                        try Task.checkCancellation(); guard telegramGeneration == generation, workspace == w else { return }
+                        offset = update.id + 1; UserDefaults.standard.set(String(update.id + 1),forKey:telegramOffsetKey(w))
+                        guard let owner = update.owner, let text = update.text else { continue }
+                        if !telegramPaired, let challenge = telegramChallenge, telegramDeadline.map({$0 > Date()}) == true, TelegramBotClient.pairedOwner(update,challenge:challenge) == owner {
+                            UserDefaults.standard.set(String(owner),forKey:telegramOwnerKey(w)); telegramChallenge = nil; telegramDeadline = nil; telegramPairURL = nil; telegramStatus = "Paired. Private messages are answered while Kelvin is open."; try await client.send(token:token,owner:owner,text:"Kelvin is connected. I can reply while the app is open. Do not send passwords or private documents here."); continue
+                        }
+                        guard telegramPaired, UserDefaults.standard.string(forKey:telegramOwnerKey(w)) == String(owner), !text.hasPrefix("/"), !text.isEmpty else { continue }
+                        let secrets = try await vault.protectedValues()
+                        if VaultIntent.detect(text) != nil || (try? TrustEngine.rejectSecrets([text],protectedValues:secrets)) == nil { try await client.send(token:token,owner:owner,text:"Open Kelvin on your device for protected operations."); continue }
+                        let messages = [Message(role:.user,text:String(text.prefix(2000)))]; var response: String?
+                        if KelvinBasicModel.appleAvailable { response = try? await KelvinBasicModel.appleReply(messages:messages,memory:[]) }
+                        if response == nil, localModelInstalled, activeCount == 0 { response = try? await native.generate(messages:messages,memory:[],voice:false,onDelta:nil) }
+                        try Task.checkCancellation(); guard telegramGeneration == generation, workspace == w else { return }
+                        let answer = String((response ?? "Open Kelvin to continue this conversation. Private conversational intelligence is not currently available.").prefix(2000))
+                        try TrustEngine.rejectSecrets([answer],protectedValues:try await vault.protectedValues()); try await client.send(token:token,owner:owner,text:answer)
+                    }
+                    try await Task.sleep(for:.milliseconds(300))
+                }
+            } catch { if telegramGeneration == generation && !Task.isCancelled { telegramStatus = "Bot connection interrupted. Resume explicitly. No message was automatically resent." } }
+        }
+    }
     @Published private(set) var checkpoints: [ConversationRequest] = []
     @Published private(set) var discoveryQuestion: DiscoveryQuestion?
     var busy: Bool { conversation.map { runningIDs.contains($0) } ?? false }
@@ -46,6 +121,31 @@ struct ArchiveDocument: FileDocument {
     private let native = NativeInference()
     private lazy var router = ModelRouter(client: ModelClient(broker: vault, native:native))
     @Published private(set) var localModelInstalled = false
+    @Published private(set) var basicDownloadProgress: Double? = nil
+    @Published private(set) var basicDownloadStatus = ""
+    private var basicDownload: Task<Void, Never>?
+    var hasConversationalBasic: Bool { localModelInstalled || KelvinBasicModel.appleAvailable }
+    func cancelBasicDownload() { basicDownload?.cancel() }
+    func downloadBasic() {
+        guard basicDownload == nil, !localModelInstalled, activeCount == 0 else { return }
+        guard LocalModelLimits.maximumBytes(physicalMemory: ProcessInfo.processInfo.physicalMemory) >= UInt64(KelvinBasicModel.maximumDownloadBytes) else { basicDownloadStatus = "This device does not have enough memory for the downloadable model."; return }
+        basicDownloadProgress = 0; basicDownloadStatus = "Downloading private intelligence…"
+        basicDownload = Task { [weak self] in
+            guard let self else { return }
+            defer { basicDownload = nil; basicDownloadProgress = nil }
+            do {
+                let delegate = BasicDownloadDelegate { [weak self] value in Task { @MainActor in if self?.basicDownload != nil { self?.basicDownloadProgress = value } } }
+                let configuration = URLSessionConfiguration.ephemeral; configuration.httpShouldSetCookies = false; configuration.urlCache = nil; configuration.timeoutIntervalForResource = 3600
+                let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil); defer { session.invalidateAndCancel() }
+                let (file, response) = try await session.download(from: KelvinBasicModel.url)
+                defer { try? FileManager.default.removeItem(at: file) }
+                try Task.checkCancellation(); guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw KelvinError.invalidResponse }
+                basicDownloadStatus = "Verifying downloaded model…"
+                try await native.install(file: file, expectedSHA256: KelvinBasicModel.sha256)
+                localModelInstalled = await native.installed(); basicDownloadStatus = "Private conversational intelligence ready."
+            } catch { basicDownloadStatus = Task.isCancelled ? "Download cancelled." : "Download or verification failed. Try again on Wi-Fi." }
+        }
+    }
     private var runs: [UUID: Task<Void, Never>] = [:]
     func start() async {
         guard store == nil else { return }
@@ -67,7 +167,7 @@ struct ArchiveDocument: FileDocument {
             if let first = workspaces.first { await select(first.id) }
         } catch { status = "Unable to open local memory: \(error.localizedDescription)" }
     }
-    func select(_ id: UUID) async { guard let store else {return}; cancelSemanticLearning(); workspace = id; conversation = nil; conversations = []; memories = []; links = []; checkpoints = []; remoteRuns = []; localTasks = []; skillLedger = nil; evolutionReport = nil; evolutionRefreshID = UUID(); discoveryQuestion = nil; do { let snapshot = try await store.snapshot(id); guard workspace == id else {return}; apply(snapshot); conversation = snapshot.conversations.first?.id; await refreshRemote(id); await refreshLocal(id) } catch {status = error.localizedDescription} }
+    func select(_ id: UUID) async { guard let store else {return}; cancelSemanticLearning(); pauseTelegram(); telegramPairURL = nil; telegramChallenge = nil; telegramDeadline = nil; telegramStatus = ""; officialTelegramURL = nil; officialTelegramStatus = ""; workspace = id; conversation = nil; conversations = []; memories = []; links = []; checkpoints = []; remoteRuns = []; remotePreviews = [:]; localTasks = []; skillLedger = nil; evolutionReport = nil; evolutionRefreshID = UUID(); discoveryQuestion = nil; do { let snapshot = try await store.snapshot(id); guard workspace == id else {return}; apply(snapshot); conversation = snapshot.conversations.first?.id; await refreshRemote(id); await refreshLocal(id) } catch {status = error.localizedDescription} }
     func addWorkspace(_ name: String) async { guard let store else {return}; do {let w = try await store.createWorkspace(name); workspaces = await store.workspaces(); await select(w.id)} catch {status = error.localizedDescription} }
     func newChat() async { guard let store, let w = workspace else {return}; do {let c = try await store.createConversation(workspace: w, title: "Conversation"); let cs = try await store.conversations(w); if workspace == w {conversations = cs; conversation = c.id}} catch {status = error.localizedDescription} }
     func updateChat(_ c: Conversation, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) async {
@@ -106,13 +206,14 @@ struct ArchiveDocument: FileDocument {
         guard let w = workspace else { throw KelvinError.wrongWorkspace }
         let secret: String
         if enteredKey.isEmpty { secret = try await vault.credential(CredentialRef(workspace:w,provider:provider)) } else { secret = enteredKey }
-        return try await ProviderCatalog().models(provider:provider,key:secret)
+        let result = try await ProviderCatalog().models(provider:provider,key:secret); guard workspace == w else { throw KelvinError.wrongWorkspace }; return result
     }
     private func report(_ text: String, chat: UUID) { requestStatus[chat] = text; if conversation == chat { status = text } }
-    @discardableResult func send(_ text: String, config: ModelConfig, policy: RoutingPolicy = RoutingPolicy(), basic: Bool = false) -> Bool { launch(text: text, config:config,policy:policy,retry:false,basic:basic) }
+    @discardableResult func send(_ text: String, config: ModelConfig, policy: RoutingPolicy = RoutingPolicy(), basic: Bool = false, voice: Bool = false) -> Bool { launch(text: text, config:config,policy:policy,retry:false,basic:basic,voice:voice) }
     func retry(config:ModelConfig, policy:RoutingPolicy, basic:Bool = false) { guard canRetry, let c = conversation, let text = conversations.first(where:{$0.id == c})?.messages.last?.text else { return }; _ = launch(text:text,config:config,policy:policy,retry:true,basic:basic) }
-    private func launch(text:String, config:ModelConfig, policy:RoutingPolicy, retry:Bool, basic:Bool) -> Bool {
+    private func launch(text:String, config:ModelConfig, policy:RoutingPolicy, retry:Bool, basic:Bool, voice:Bool = false) -> Bool {
         guard let store, let w = workspace, let c = conversation, !runningIDs.contains(c), runningIDs.count < 3, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard VaultIntent.detect(text) == nil else { status = "Use the protected Vault for this request."; return false }
         let offline = basic || conversations.first(where: { $0.id == c })?.localOnly == true || LocalIntelligence.isLocalCommand(text); let candidates = (try? policy.candidates(primary: config)) ?? []; guard offline || !candidates.isEmpty else { status = "No authorized model"; return false }
         cancelSemanticLearning()
         let learningEnabled = UserDefaults.standard.bool(forKey: "kelvin.understanding.learningEnabled")
@@ -181,9 +282,26 @@ struct ArchiveDocument: FileDocument {
                     proposedTask = try await store.routedTask(phrase:taughtRequest.phrase,input:taughtRequest.input,workspace:w,id:request.id)
                     response = "Recognized your taught intent locally. Review and approve the selected skill in Activity."
                 }
-                else if offline { response = LocalIntelligence.isLocalCommand(text) ? try LocalIntelligence.execute(text, workspace:w, records:snapshot.records) : LocalIntelligence.basicReply(text, workspace:w, records:snapshot.records, history:history, language:UserDefaults.standard.string(forKey:"kelvin.voice.language"), humor:UserDefaults.standard.object(forKey:"kelvin.voice.humor") as? Double ?? 0.55) }
+                else if offline {
+                    if LocalIntelligence.isLocalCommand(text) { response = try LocalIntelligence.execute(text, workspace:w, records:snapshot.records) }
+                    else {
+                        let fallback = LocalIntelligence.basicReply(text, workspace:w, records:snapshot.records, history:history, language:UserDefaults.standard.string(forKey:"kelvin.voice.language"), humor:UserDefaults.standard.object(forKey:"kelvin.voice.humor") as? Double ?? 0.55)
+                        let turns = (try? ContextEngine.history(history, byteBudget: 3500)) ?? [Message(role:.user,text:String(text.prefix(1000)))]
+                        let localMemory = Array(snapshot.records.filter { $0.confirmed && $0.workspaceID == w && $0.text.utf8.count <= 500 }.sorted { $0.updatedAt > $1.updatedAt }.prefix(8))
+                        try TrustEngine.rejectSecrets(turns.map(\.text) + localMemory.map(\.text), protectedValues: protectedValues)
+                        var answer: String?
+                        if KelvinBasicModel.appleAvailable { answer = try? await KelvinBasicModel.appleReply(messages: turns, memory: localMemory, voice: voice) }
+                        try Task.checkCancellation()
+                        if answer == nil && localModelInstalled { answer = try? await native.generate(messages: turns, memory: localMemory, voice: voice, onDelta: nil) }
+                        try Task.checkCancellation()
+                        let candidate = answer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if candidate.isEmpty { response = fallback }
+                        else { try TrustEngine.rejectSecrets([candidate], protectedValues: try await vault.protectedValues()); response = candidate }
+                    }
+                }
+                else if voice { response = try await router.respond(conversation:c,workspace:w,models:candidates,messages:try ContextEngine.history(history),context:snapshot.records,voice:true) }
                 else { response = try await router.respond(conversation:c,workspace:w,models:candidates,messages:try ContextEngine.history(history),context:snapshot.records,onDelta:{ [weak self] delta in await self?.acceptDelta(delta,chat:c) }) }
-                try Task.checkCancellation(); guard let request else { throw KelvinError.invalidInput }; try await store.finishRequest(request,response:.init(role:.assistant,text:response),proposedTask:proposedTask,applyIntentEdit:intentEdit,protectedValues:protectedValues); if proposedTask != nil || intentEdit { await refreshLocal(w) }; report("Completed",chat:c); await refresh(w)
+                try Task.checkCancellation(); guard let request else { throw KelvinError.invalidInput }; let parsed = voice ? KelvinTone.extract(response) : (text: response, tone: nil as KelvinTone?); guard !parsed.text.isEmpty else { throw KelvinError.invalidResponse }; try await store.finishRequest(request,response:.init(role:.assistant,text:parsed.text,voiceTone:parsed.tone),proposedTask:proposedTask,applyIntentEdit:intentEdit,protectedValues:protectedValues); if proposedTask != nil || intentEdit { await refreshLocal(w) }; report("Completed",chat:c); await refresh(w)
                 if learningEnabled, proposedTask == nil, !intentEdit, taughtRequest == nil, !LocalIntelligence.isLocalCommand(text) { scheduleSemanticLearning(request) }
             } catch {
                 let cancelled = Task.isCancelled || error is CancellationError
@@ -264,6 +382,31 @@ struct ArchiveDocument: FileDocument {
     }
     func hasSavedAccess(_ provider: Provider, workspace w: UUID) -> Bool {
         guard workspace == w else { return false }; return vault.hasCredential(CredentialRef(workspace: w, provider: provider))
+    }
+    var expressiveVoiceID: String? {
+        guard let w = workspace, let id = UserDefaults.standard.string(forKey: "kelvin.voice.expressive." + w.uuidString), ExpressiveVoiceClient.validID(id), (try? vault.voiceToken(workspace: w)) != nil else { return nil }; return id
+    }
+    func loadExpressiveVoices(key: String) async throws -> [ExpressiveVoice] {
+        guard let w = workspace else { throw KelvinError.wrongWorkspace }
+        let access = key.isEmpty ? try vault.voiceToken(workspace: w) : key
+        let rows = try await ExpressiveVoiceClient().voices(key: access); guard workspace == w else { throw KelvinError.wrongWorkspace }; return rows
+    }
+    func saveExpressiveVoice(key: String, id: String) async throws {
+        guard let w = workspace, ExpressiveVoiceClient.validID(id) else { throw KelvinError.invalidInput }
+        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+        let access = key.isEmpty ? try vault.voiceToken(workspace: w) : key
+        let rows = try await ExpressiveVoiceClient().voices(key: access); guard rows.contains(where: { $0.id == id }), workspace == w else { throw KelvinError.denied }
+        try vault.setVoiceToken(access, workspace: w); UserDefaults.standard.set(id, forKey: "kelvin.voice.expressive." + w.uuidString); objectWillChange.send()
+    }
+    func removeExpressiveVoice() async throws {
+        guard let w = workspace else { throw KelvinError.wrongWorkspace }; try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+        try vault.removeVoiceToken(workspace: w); UserDefaults.standard.removeObject(forKey: "kelvin.voice.expressive." + w.uuidString); objectWillChange.send()
+    }
+    func expressiveAudio(for message: Message, conversation c: UUID, authorized: Bool) async throws -> Data {
+        guard authorized, let w = workspace, let row = conversations.first(where: { $0.id == c && $0.workspaceID == w }), row.localOnly != true, message.role == .assistant, row.messages.contains(message), let id = expressiveVoiceID else { throw KelvinError.denied }
+        let key = try vault.voiceToken(workspace: w), protected = try await vault.protectedValues()
+        guard workspace == w else { throw KelvinError.wrongWorkspace }
+        return try await ExpressiveVoiceClient().speech(text: message.text, tone: message.voiceTone, voiceID: id, key: key, protectedValues: protected, authorized: authorized)
     }
     func saveGitHub(_ token: String) async {
         guard let w = workspace else { return }
@@ -401,19 +544,23 @@ struct ArchiveDocument: FileDocument {
     private func refreshRemote(_ w: UUID) async {
         guard let store else { return }; do { let rows = try await store.remoteRuns(workspace:w); if workspace == w { remoteRuns = rows.sorted{$0.createdAt > $1.createdAt} } } catch { if workspace == w { status = "Unable to load remote journal" } }
     }
-    func startRemote(origin:String, token:String, prompt:String) async {
+    var savedRemoteOrigin: String { guard let w = workspace else { return "" }; return UserDefaults.standard.string(forKey:"kelvin.remote.origin." + w.uuidString) ?? "" }
+    func hasRemoteAccess(origin: String) -> Bool { guard let w = workspace else { return false }; return (try? vault.agentToken(workspace:w,origin:origin)) != nil }
+    func startRemote(origin:String, token enteredToken:String, prompt:String) async {
         guard let store, let w = workspace, remoteJobs.count < 3 else { return }
         do {
             let run = try RemoteRun(workspace:w,origin:origin,prompt:prompt)
             try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
-            let protected = try await vault.protectedValues(); try TrustEngine.rejectSecrets([prompt],protectedValues:protected + [token])
+            let token = enteredToken.isEmpty ? try vault.agentToken(workspace:w,origin:run.origin) : enteredToken
+            let protected = try await vault.protectedValues(); guard VaultIntent.detect(prompt) == nil else { throw KelvinError.denied }; try TrustEngine.rejectSecrets([prompt],protectedValues:protected + [token])
             let identity = try vault.gatewayIdentity(workspace:w,origin:run.origin)
             // Explicit launch authorizes storage of this dedicated session credential for later Stop.
             try vault.setAgentToken(token,workspace:w,origin:run.origin)
+            UserDefaults.standard.set(run.origin,forKey:"kelvin.remote.origin." + w.uuidString)
             try await store.createRemoteRun(run,workspace:w); await refreshRemote(w)
             remoteJobs[run.id] = Task { [weak self] in
-                guard let self else { return }; defer { remoteJobs[run.id] = nil }
-                do { try await RemoteAgentClient().run(run,token:token,identity:identity,store:store,protectedValues:protected,onChange:{ [weak self] in await self?.refreshRemote(w) }); if workspace == w { status = "OpenClaw terminal event received; verify external effects separately." } }
+                guard let self else { return }; defer { remoteJobs[run.id] = nil; remotePreviews[run.id] = nil }
+                do { try await RemoteAgentClient().run(run,token:token,identity:identity,store:store,protectedValues:protected,onChange:{ [weak self] in await self?.refreshRemote(w) }, onPreview:{ [weak self] preview in await self?.publishRemotePreview(preview, run:run) }); if workspace == w { status = "OpenClaw terminal event received; verify external effects separately." } }
                 catch {
                     // A pre-submission failure is known not to have delivered the prompt.
                     if let rows = try? await store.remoteRuns(workspace:w), let current = rows.first(where:{$0.id == run.id}), current.phase == .prepared { var next = current; next.failBeforeSubmission(); do { try await store.updateRemoteRun(previous:current,next:next) } catch { if workspace == w { status = "Remote journal update failed" } } }
@@ -428,6 +575,7 @@ struct ArchiveDocument: FileDocument {
         do { try await store.reviewRemoteOutcome(run,workspace:run.workspaceID,value:outcome); await refreshRemote(run.workspaceID); await refreshLocal(run.workspaceID) }
         catch { if workspace == run.workspaceID { status = "Review not saved; refresh the remote journal." } }
     }
+    private func publishRemotePreview(_ preview: String, run: RemoteRun) { if workspace == run.workspaceID, remoteRuns.contains(where: { $0.id == run.id && $0.phase == .running }) { remotePreviews[run.id] = preview } }
     func stopRemote(_ run:RemoteRun) async {
         guard let store, workspace == run.workspaceID else { return }
         do { let token = try vault.agentToken(workspace:run.workspaceID,origin:run.origin); let identity = try vault.gatewayIdentity(workspace:run.workspaceID,origin:run.origin); try await RemoteAgentClient().stop(run,token:token,identity:identity,store:store,onChange:{ [weak self] in await self?.refreshRemote(run.workspaceID) }); if workspace == run.workspaceID { status = "Stop targeted; awaiting authoritative terminal event." } } catch { if workspace == run.workspaceID { status = "Stop not confirmed. Check the remote host." } }
@@ -442,4 +590,18 @@ struct ArchiveDocument: FileDocument {
     func deleteBackup(_ code:String) async { guard let id = UUID(uuidString:code) else { status = "Invalid backup ID"; return }; do { try await CloudMemoryBackup().delete(id); status = "iCloud backup deleted" } catch { status = error.localizedDescription } }
     func exportMemory() async -> Data? {guard let store, let w = workspace else {return nil}; do {let data = try await store.export(workspace:w); try TrustEngine.rejectSecrets(PortableMemory.texts(try PortableMemory.decode(data)), protectedValues:try await vault.protectedValues()); return data} catch {status = error.localizedDescription; return nil}}
     func importMemory(_ data: Data) async {guard let store else {return}; do {try TrustEngine.rejectSecrets(PortableMemory.texts(try PortableMemory.decode(data)),protectedValues:try await vault.protectedValues()); let w = try await store.importArchive(data); workspaces = await store.workspaces(); await select(w.id)} catch {status = error.localizedDescription}}
+}
+
+private final class BasicDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    let progress: @Sendable (Double) -> Void
+    init(progress: @escaping @Sendable (Double) -> Void) { self.progress = progress }
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if totalBytesWritten > KelvinBasicModel.maximumDownloadBytes || totalBytesExpectedToWrite > KelvinBasicModel.maximumDownloadBytes { downloadTask.cancel(); return }
+        progress(min(1, Double(totalBytesWritten) / Double(max(1, totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : KelvinBasicModel.maximumDownloadBytes))))
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard request.url?.scheme == "https", request.url?.user == nil, request.url?.password == nil else { completionHandler(nil); return }
+        completionHandler(request)
+    }
 }

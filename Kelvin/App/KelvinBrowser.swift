@@ -67,3 +67,46 @@ struct KelvinBrowserPage: View {
         }.onDisappear { browser.web?.stopLoading() }
     }
 }
+
+import AuthenticationServices
+import CryptoKit
+import UIKit
+
+/// External browser, PKCE and per-flow callback. No passwords or cookies are exposed to Kelvin.
+@MainActor final class KelvinAccountAuthorization: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+    private static func base64url(_ data: Data) -> String { data.base64EncodedString().replacingOccurrences(of:"+",with:"-").replacingOccurrences(of:"/",with:"_").replacingOccurrences(of:"=",with:"") }
+    private static func random() -> String { base64url(Data((0..<32).map { _ in UInt8.random(in:0...255) })) }
+    static var googleClientID: String? {
+        guard let id = Bundle.main.object(forInfoDictionaryKey:"KelvinGoogleOAuthClientID") as? String, id.range(of:"^[A-Za-z0-9-]+\\.apps\\.googleusercontent\\.com$",options:.regularExpression) != nil else { return nil }
+        return id
+    }
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow) ?? ASPresentationAnchor() }
+    private func browser(_ url: URL, scheme: String) async throws -> URL {
+        guard session == nil else { throw KelvinError.busy }
+        defer { session = nil }
+        return try await withCheckedThrowingContinuation { continuation in
+            let auth = ASWebAuthenticationSession(url:url,callbackURLScheme:scheme) { callback,error in
+                if let callback { continuation.resume(returning:callback) } else { continuation.resume(throwing:error ?? KelvinError.denied) }
+            }
+            auth.presentationContextProvider = self; auth.prefersEphemeralWebBrowserSession = true; session = auth
+            if !auth.start() { continuation.resume(throwing:KelvinError.denied) }
+        }
+    }
+    func openRouter() async throws -> String {
+        let verifier = Self.random(), nonce = Self.random(), scheme = "com.kelvin.ac.connect"
+        let callback = "\(scheme)://openrouter/\(nonce)"
+        var url = URLComponents(string:"https://openrouter.ai/auth")!; url.queryItems = [.init(name:"callback_url",value:callback),.init(name:"code_challenge",value:Self.base64url(Data(SHA256.hash(data:Data(verifier.utf8))))),.init(name:"code_challenge_method",value:"S256")]
+        let result = try await browser(url.url!,scheme:scheme)
+        guard result.scheme == scheme, result.host == "openrouter", result.path == "/" + nonce, let values = URLComponents(url:result,resolvingAgainstBaseURL:false)?.queryItems, values.filter({$0.name == "code"}).count == 1, let code = values.first(where:{$0.name == "code"})?.value else { throw KelvinError.denied }
+        return try await ProviderAuthorization().exchangeOpenRouter(code:code,verifier:verifier)
+    }
+    func google() async throws -> String {
+        guard let id = Self.googleClientID else { throw KelvinError.denied }
+        let scheme = id.split(separator:".").reversed().joined(separator:"."), redirect = scheme + ":/oauth2redirect/google", verifier = Self.random(), nonce = Self.random()
+        var url = URLComponents(string:"https://accounts.google.com/o/oauth2/v2/auth")!; url.queryItems = ["client_id":id,"redirect_uri":redirect,"response_type":"code","scope":"https://www.googleapis.com/auth/cloud-platform","state":nonce,"code_challenge":Self.base64url(Data(SHA256.hash(data:Data(verifier.utf8)))),"code_challenge_method":"S256","access_type":"online","prompt":"consent"].map{.init(name:$0.key,value:$0.value)}
+        let result = try await browser(url.url!,scheme:scheme)
+        guard result.scheme == scheme, result.host == nil, result.path == "/oauth2redirect/google", let values = URLComponents(url:result,resolvingAgainstBaseURL:false)?.queryItems, values.filter({$0.name == "state"}).count == 1, values.first(where:{$0.name == "state"})?.value == nonce, values.filter({$0.name == "code"}).count == 1, let code = values.first(where:{$0.name == "code"})?.value else { throw KelvinError.denied }
+        return try await ProviderAuthorization().exchangeGoogle(code:code,verifier:verifier,clientID:id,redirect:redirect)
+    }
+}

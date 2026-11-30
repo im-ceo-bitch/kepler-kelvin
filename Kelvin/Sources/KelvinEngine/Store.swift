@@ -239,7 +239,7 @@ public actor MemoryStore {
         guard let source = state.conversations.first(where: { $0.id == id && $0.workspaceID == workspace }), let end = source.messages.firstIndex(where: { $0.id == messageID }) else { throw KelvinError.missingRecord }
         var c = Conversation(workspaceID: workspace, title: String((source.title + " · Branch").prefix(200)))
         c.localOnly = source.localOnly
-        c.messages = source.messages[...end].map { Message(role: $0.role, text: $0.text) }
+        c.messages = source.messages[...end].map { Message(role: $0.role, text: $0.text, voiceTone: $0.voiceTone) }
         var n = state; n.conversations.append(c); try commit(n); return c
     }
     public func append(_ message: Message, conversation: UUID, workspace: UUID) throws { try check(workspace); guard let i = state.conversations.firstIndex(where: {$0.id == conversation && $0.workspaceID == workspace}) else { throw KelvinError.missingRecord }; guard !state.conversations[i].messages.contains(where: {$0.id == message.id}), !message.text.isEmpty, message.text.utf8.count <= 200_000 else { throw KelvinError.invalidInput }; var n = state; n.conversations[i].messages.append(message); try commit(n) }

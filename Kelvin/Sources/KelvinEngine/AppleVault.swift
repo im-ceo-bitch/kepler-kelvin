@@ -62,6 +62,21 @@ public final class AppleVault: CredentialBroker, @unchecked Sendable {
     public func removeItem(_ id:UUID,workspace:UUID) throws {
         lock.lock(); defer { lock.unlock() }; let status = SecItemDelete(query(itemAccount(id,workspace:workspace)) as CFDictionary); guard status == errSecSuccess || status == errSecItemNotFound else { throw KelvinError.denied }
     }
+    private func telegramAccount(_ w: UUID) -> String { "service/telegram/" + w.uuidString }
+    public func setTelegramToken(_ token: String, workspace: UUID) throws { guard TelegramBotClient.validToken(token) else { throw KelvinError.invalidInput }; lock.lock(); defer { lock.unlock() }; try save(Data(token.utf8),account:telegramAccount(workspace)) }
+    public func telegramToken(workspace: UUID) throws -> String { lock.lock(); defer { lock.unlock() }; guard let token = String(data:try read(telegramAccount(workspace)),encoding:.utf8), TelegramBotClient.validToken(token) else { throw KelvinError.denied }; return token }
+    public func removeTelegramToken(workspace: UUID) throws { lock.lock(); defer { lock.unlock() }; let status = SecItemDelete(query(telegramAccount(workspace)) as CFDictionary); guard status == errSecSuccess || status == errSecItemNotFound else { throw KelvinError.denied } }
+    private func voiceAccount(_ workspace: UUID) -> String { "service/expressive-voice/" + workspace.uuidString }
+    public func setVoiceToken(_ token: String, workspace: UUID) throws {
+        guard !token.isEmpty, token.utf8.count <= 8192, !token.contains("\n"), !token.contains("\r") else { throw KelvinError.invalidInput }
+        lock.lock(); defer { lock.unlock() }; try save(Data(token.utf8), account: voiceAccount(workspace))
+    }
+    public func voiceToken(workspace: UUID) throws -> String {
+        lock.lock(); defer { lock.unlock() }; guard let result = String(data: try read(voiceAccount(workspace)), encoding: .utf8) else { throw KelvinError.denied }; return result
+    }
+    public func removeVoiceToken(workspace: UUID) throws {
+        lock.lock(); defer { lock.unlock() }; let status = SecItemDelete(query(voiceAccount(workspace)) as CFDictionary); guard status == errSecSuccess || status == errSecItemNotFound else { throw KelvinError.denied }
+    }
     public func setGitHubToken(_ token:String,workspace:UUID) throws { guard !token.isEmpty, token.utf8.count <= 8192, !token.contains("\n"), !token.contains("\r") else { throw KelvinError.invalidInput }; lock.lock(); defer { lock.unlock() }; try save(Data(token.utf8),account:"service/github/\(workspace)") }
     public func githubToken(workspace:UUID) throws -> String { lock.lock(); defer { lock.unlock() }; guard let token = String(data:try read("service/github/\(workspace)"),encoding:.utf8) else { throw KelvinError.denied }; return token }
     public func removeGitHubToken(workspace:UUID) throws { lock.lock(); defer { lock.unlock() }; let code = SecItemDelete(query("service/github/\(workspace)") as CFDictionary); guard code == errSecSuccess || code == errSecItemNotFound else { throw KelvinError.denied } }

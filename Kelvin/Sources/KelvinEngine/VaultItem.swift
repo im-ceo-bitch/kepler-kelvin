@@ -47,3 +47,21 @@ public struct VaultDocumentSummary: Sendable, Equatable, Identifiable {
     public let byteCount: Int
     public let createdAt: Date
 }
+
+/// Explicit private commands are routed before a chat message can be persisted or sent.
+public enum VaultIntent: String, Identifiable, Sendable {
+    case savePassword, saveAccess, saveNote, saveDocument, browse
+    public var id: String { rawValue }
+    public static func detect(_ text: String) -> Self? {
+        let s = text.lowercased()
+        let vault = ["vault", "сейф", "хранилищ"].contains { s.contains($0) }
+        let save = ["save", "store", "сохрани", "запиши", "положи", "добавь"].contains { s.contains($0) }
+        let find = ["find", "open", "show", "retrieve", "найди", "открой", "покажи", "достань"].contains { s.contains($0) }
+        let secret = ["password", "пароль", "пароли", "api key", "api-ключ", "ключ доступа", "токен"].contains { s.contains($0) }
+        guard (vault || secret), save || find else { return nil }
+        if find { return .browse }
+        if ["document", "pdf", "документ", "файл"].contains(where: { s.contains($0) }) { return .saveDocument }
+        if ["api key", "api-ключ", "ключ", "token", "токен"].contains(where: { s.contains($0) }) { return .saveAccess }
+        return secret ? .savePassword : .saveNote
+    }
+}

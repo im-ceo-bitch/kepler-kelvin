@@ -6,6 +6,7 @@ import UIKit
 @MainActor struct VaultItemSections: View {
     @ObservedObject var state: AppState
     let workspace: UUID
+    var request: VaultIntent? = nil
     @Environment(\.scenePhase) private var scenePhase
     @State private var items: [VaultItemSummary] = []
     @State private var title = ""
@@ -37,7 +38,7 @@ import UIKit
                     Image(systemName: "lock.shield").font(.system(size: 46, weight: .light))
                     Text("Your Vault is locked").font(.title2.weight(.semibold))
                     Text("Only you can unlock your private items.").foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    KelvinPrimaryButton(title: "Unlock Vault") { Task { do { try await AppleVault.authorizeManagement(); guard scenePhase == .active, state.workspace == workspace else { return }; unlocked = true; await reload() } catch { notice = "Authentication was not completed." } } }
+                    KelvinPrimaryButton(title: "Unlock Vault") { Task { do { try await AppleVault.authorizeManagement(); guard scenePhase == .active, state.workspace == workspace else { return }; unlocked = true; await reload(); if unlocked { applyRequest() } } catch { notice = "Authentication was not completed." } } }
                 }.frame(maxWidth: .infinity).padding(.vertical, 32).kelvinCard()
             } else {
                 VStack(alignment: .leading, spacing: 16) {
@@ -59,6 +60,11 @@ import UIKit
                 TextField("Search Vault", text: $search).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
                 let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }
                 if visible.isEmpty && !documentFilter && documents.isEmpty { Text("No protected items here yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12) }
+                if !documentFilter && (filter == nil || filter == .apiKey) {
+                    ForEach(Provider.directCatalog.filter { state.hasSavedAccess($0, workspace: workspace) && (search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search)) }, id: \.self) { provider in
+                        HStack { Image(systemName: "key.fill"); VStack(alignment: .leading) { Text(provider.displayName).font(.headline); Text("Saved connection · use through service").font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "lock") }.kelvinCard()
+                    }
+                }
                 ForEach(visible) { item in
                     VStack(alignment:.leading,spacing:12) {
                         HStack { Image(systemName: symbol(item.kind)).font(.title3).frame(width: 34); VStack(alignment:.leading,spacing:4) { Text(item.title).font(.headline); Text(label(item.kind)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Menu { Button("Delete", role:.destructive) { deleting = item } } label: { Image(systemName:"ellipsis.circle") }.disabled(busy) }
@@ -113,6 +119,15 @@ import UIKit
             Button("Cancel",role:.cancel) { deleting = nil }
         }
     }
+    private func applyRequest() {
+        switch request {
+        case .savePassword: kind = .password; filter = .password; adding = true
+        case .saveAccess: kind = .apiKey; filter = .apiKey; adding = true
+        case .saveNote: kind = .secureNote; filter = .secureNote; adding = true
+        case .saveDocument: documentFilter = true; filter = nil
+        case .browse, nil: break
+        }
+    }
     private func reload() async { do { items = try await state.listVaultItems(workspace:workspace); documents = try state.listVaultDocuments(workspace: workspace); if !unlocked { items = []; documents = [] } } catch { notice = "Vault unavailable" } }
     private func lockVault() { unlocked = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
     private func hide() { generation = UUID(); timer?.cancel(); timer = nil; revealed = nil; revealID = nil }
@@ -137,4 +152,17 @@ private struct KelvinVaultPDF: UIViewRepresentable {
     func makeUIView(context: Context) -> PDFView { let view = PDFView(); view.autoScales = true; view.document = PDFDocument(data: data); return view }
     func updateUIView(_ view: PDFView, context: Context) { if view.document == nil { view.document = PDFDocument(data: data) } }
     static func dismantleUIView(_ uiView: PDFView, coordinator: ()) { uiView.document = nil }
+}
+
+@MainActor struct VaultIntentSheet: View {
+    @ObservedObject var state: AppState
+    let workspace: UUID
+    let intent: VaultIntent
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 16) {
+            Text("This request stays on your device. Enter protected information here, never in a chat.").font(.subheadline).foregroundStyle(.secondary)
+            VaultItemSections(state: state, workspace: workspace, request: intent)
+        }.padding(20) }.navigationTitle("Private Vault").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } } }.privacySensitive()
+    }
 }

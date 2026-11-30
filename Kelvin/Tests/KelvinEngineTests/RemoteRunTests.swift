@@ -52,3 +52,13 @@ final class RemoteRunTests:XCTestCase {
     }
     func testRejectsInvalidOriginAndSlashCommands() throws { XCTAssertThrowsError(try RemoteRun(workspace:UUID(),origin:"ws://gateway.example",prompt:"hi")); XCTAssertThrowsError(try RemoteRun(workspace:UUID(),origin:"wss://gateway.example",prompt:" /config set")); XCTAssertThrowsError(try RemoteRun(workspace:UUID(),origin:"wss://gateway.example",prompt:"")) }
 }
+extension RemoteRunTests {
+    func testPreviewIsBoundToRunAndWithholdsSecretSuffix() throws {
+        var run = try RemoteRun(workspace:UUID(),origin:"wss://gateway.example",prompt:"check"); try run.markSubmitting(); try run.acknowledge("run1")
+        let event = RemoteEvent(sessionKey:run.sessionKey,runID:"run1",state:.delta,text:"Working SEC")
+        XCTAssertEqual(try RemoteWire.preview(event,run:run,protectedValues:["SECRET"]),"Working ")
+        XCTAssertNil(try RemoteWire.preview(.init(sessionKey:"other",runID:"run1",state:.delta,text:"other"),run:run,protectedValues:[]))
+        XCTAssertNil(try RemoteWire.preview(.init(sessionKey:run.sessionKey,runID:"other",state:.delta,text:"other"),run:run,protectedValues:[]))
+        XCTAssertThrowsError(try RemoteWire.preview(.init(sessionKey:run.sessionKey,runID:"run1",state:.delta,text:"SECRET"),run:run,protectedValues:["SECRET"]))
+    }
+}

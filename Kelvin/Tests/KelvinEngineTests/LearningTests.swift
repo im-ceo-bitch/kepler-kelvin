@@ -346,7 +346,7 @@ extension LearningTests {
         try await s.changeLearnedRevision(revision.id,workspace:w.id,activate:true)
         let c = try await s.createConversation(workspace:w.id,title:"training")
         let binding = try await s.beginRequest(.init(role:.user,text:"/bind clean\nОчисти текст"),conversation:c.id,workspace:w.id)
-        try await s.finishRequest(binding,response:.init(role:.assistant,text:"saved"),applyIntentEdit:true)
+        try await s.finishRequest(binding,response:.init(role:.assistant,text:"saved",voiceTone:.confident),applyIntentEdit:true)
         let routed = try await s.routedTask(phrase:"  ОЧИСТИ  ТЕКСТ ",input:" THIRD ",workspace:w.id)
         XCTAssertEqual(routed.phase,.awaitingApproval)
         let done = try await run(s,routed); XCTAssertEqual(done.result,"third")
@@ -380,9 +380,14 @@ extension LearningTests {
         for revision in ledger.revisions { try await s.changeLearnedRevision(revision.id,workspace:w.id,activate:true) }
         func bind(_ name:String,_ phrase:String) async throws {
             let request = try await s.beginRequest(.init(role:.user,text:"/bind \(name)\n\(phrase)"),conversation:c.id,workspace:w.id)
-            do { try await s.finishRequest(request,response:.init(role:.assistant,text:"saved"),applyIntentEdit:true) } catch { try await s.failRequest(request,cancelled:false); throw error }
+            do { try await s.finishRequest(request,response:.init(role:.assistant,text:"saved",voiceTone:.confident),applyIntentEdit:true) } catch { try await s.failRequest(request,cancelled:false); throw error }
         }
         try await bind("one","Clean data"); try await bind("one","clean data")
+        let voiceHistory = try await s.conversations(w.id)
+        XCTAssertEqual(voiceHistory.first?.messages.last?.voiceTone,.confident)
+        let voiceMessage = try XCTUnwrap(voiceHistory.first?.messages.last)
+        let voiceBranch = try await s.branchConversation(c.id,through:voiceMessage.id,workspace:w.id)
+        XCTAssertEqual(voiceBranch.messages.last?.voiceTone,.confident)
         do { try await bind("two","clean data"); XCTFail("conflicting binding") } catch {}
         let current = try await s.learningLedger(workspace:w.id); XCTAssertEqual(current.learnedIntents.count,1); XCTAssertEqual(current.learnedIntents.first?.revisionID,ledger.revisions[0].id)
         let cancelled = try await s.beginRequest(.init(role:.user,text:"/unbind\nclean data"),conversation:c.id,workspace:w.id)
@@ -441,7 +446,7 @@ extension LearningTests {
         try await s.changeLearnedRevision(revision.id,workspace:w.id,activate:true)
         let c = try await s.createConversation(workspace:w.id,title:"training")
         let req = try await s.beginRequest(.init(role:.user,text:"/bind clean\nclean it"),conversation:c.id,workspace:w.id)
-        try await s.finishRequest(req,response:.init(role:.assistant,text:"saved"),applyIntentEdit:true)
+        try await s.finishRequest(req,response:.init(role:.assistant,text:"saved",voiceTone:.confident),applyIntentEdit:true)
         let learned = try await s.learnedTask(name:"clean",input:" C ",workspace:w.id)
         let done = try await run(s,learned)
         let pending = try await s.routedTask(phrase:"clean it",input:" D ",workspace:w.id); try await s.createLocalTask(pending,workspace:w.id)

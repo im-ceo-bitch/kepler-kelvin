@@ -32,12 +32,12 @@ public struct ProviderStreamDecoder: Sendable {
     public private(set) var text = ""
     public init(provider: Provider) { self.provider = provider }
     public mutating func consume(_ event: String) throws -> String? {
-        if event == "[DONE]" { guard provider == .openAI || provider == .local, finished else { throw KelvinError.invalidResponse }; return nil }
+        if event == "[DONE]" { guard provider.usesOpenAIResponse, finished else { throw KelvinError.invalidResponse }; return nil }
         guard let obj = try JSONSerialization.jsonObject(with: Data(event.utf8)) as? [String: Any], obj["error"] == nil else { throw KelvinError.invalidResponse }
         var delta: String?
         switch provider {
         case .onDevice: throw KelvinError.invalidInput
-        case .openAI, .local:
+        case .openAI, .local, .xAI, .deepSeek, .mistral, .openRouter:
             if let choice = (obj["choices"] as? [[String: Any]])?.first {
                 delta = (choice["delta"] as? [String: Any])?["content"] as? String
                 if let reason = choice["finish_reason"] as? String { guard reason == "stop" else { throw KelvinError.invalidResponse }; finished = true }

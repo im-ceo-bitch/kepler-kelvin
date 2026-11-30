@@ -11,7 +11,7 @@ function setup(allow = true) {
     ASSETS: {fetch: async r => { assets.push(r.url); return new Response('<html>site</html>', {headers: {'Content-Type': 'text/html'}}); }}};
   const call = (path, method = 'GET', key, host = 'api.kelvin.ac') => worker.fetch(new Request('https://' + host + path, {method, headers: key ? {Authorization: 'Bearer ' + key} : {}}), env);
   const create = async () => { const r = await call('/v1/admin/accounts', 'POST', admin); assert.equal(r.status, 201); return r.json(); };
-  return {db, call, create, assets};
+  return {db, call, create, assets, env};
 }
 test('health', async () => { const r = await setup().call('/health'); assert.equal(r.status, 200); const j = await r.json(); assert.equal(j.service, 'kelvin-backend'); assert.ok(j.version >= 2); assert.equal(r.headers.get('Cache-Control'), 'no-store'); });
 test('unauthorized provisioning and account', async () => { const {call} = setup(); assert.equal((await call('/v1/admin/accounts', 'POST', 'b'.repeat(64))).status, 401); assert.equal((await call('/v1/account')).status, 401); });
@@ -31,4 +31,28 @@ test('control-plane migration is additive and cascades on account deletion', asy
   await call('/v1/account', 'DELETE', a.sessionToken);
   assert.equal(db.prepare('SELECT count(*) AS n FROM devices').get().n, 0);
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 0);
+});
+test('official Telegram pairing is scoped, one-use, metadata-only', async () => {
+  const {db,call,create,env} = setup(), a = await create(), b = await create();
+  assert.equal((await call('/v1/telegram/pair','POST',a.sessionToken)).status,503);
+  env.TELEGRAM_BOT_TOKEN = '123456:' + 'a'.repeat(35); env.TELEGRAM_BOT_USERNAME = 'kelvin_test_bot'; env.TELEGRAM_WEBHOOK_SECRET = 'b'.repeat(64);
+  const send = []; const original = globalThis.fetch; globalThis.fetch = async (url,options) => { assert.equal(new URL(url).hostname,'api.telegram.org'); send.push(JSON.parse(options.body)); return Response.json({ok:true}); };
+  const webhook = (id,text,secret=env.TELEGRAM_WEBHOOK_SECRET,type='private') => worker.fetch(new Request('https://api.kelvin.ac/v1/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify({message:{chat:{id,type},from:{id,is_bot:false},text}})}),env);
+  try {
+    assert.equal((await call('/v1/telegram/pair','POST')).status,401);
+    const res = await call('/v1/telegram/pair','POST',a.sessionToken); assert.equal(res.status,201);
+    const code = new URL((await res.json()).url).searchParams.get('start'); assert.equal(code.length,64);
+    assert.notEqual(db.prepare('SELECT code_hash FROM telegram_pair_codes').get().code_hash,code);
+    assert.equal((await webhook(101,'/start '+code,'c'.repeat(64))).status,401);
+    await webhook(101,'/start '+code,env.TELEGRAM_WEBHOOK_SECRET,'group'); assert.equal(db.prepare('SELECT count(*) n FROM telegram_links').get().n,0);
+    await webhook(101,'/start '+code); assert.equal((await (await call('/v1/telegram/link','GET',a.sessionToken)).json()).linked,true);
+    assert.equal((await (await call('/v1/telegram/link','GET',b.sessionToken)).json()).linked,false);
+    await webhook(102,'/start '+code); assert.equal(db.prepare('SELECT count(*) n FROM telegram_links').get().n,1);
+    assert.equal(db.prepare('SELECT chat_id FROM telegram_links').get().chat_id,'101');
+    assert.equal(db.prepare('SELECT count(*) n FROM telegram_pair_codes').get().n,0);
+    await webhook(101,'sensitive message never stored'); assert.equal(JSON.stringify(db.prepare('SELECT * FROM telegram_links').all()).includes('sensitive'),false);
+    assert.equal((await call('/v1/telegram/pair','POST',a.sessionToken)).status,409);
+    await call('/v1/telegram/link','DELETE',a.sessionToken); assert.equal(db.prepare('SELECT count(*) n FROM telegram_links').get().n,0);
+    assert.ok(send.length >= 2);
+  } finally { globalThis.fetch = original; }
 });

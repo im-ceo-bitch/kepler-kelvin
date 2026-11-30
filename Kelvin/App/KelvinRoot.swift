@@ -66,9 +66,20 @@ private enum KelvinAppearance: String, CaseIterable {
     @State private var taskTools = false
     @State private var showCredentialManager = false
     @State private var showTelegram = false
+    @State private var telegramToken = ""
+    @State private var telegramBusy = false
+    @State private var vaultIntent: VaultIntent?
+    @State private var remoteDetail: RemoteRun?
+    @State private var showRemoteComposer = false
+    @State private var confirmRemoteComposer = false
     @State private var showPersonality = false
     @State private var showAbout = false
     @State private var setupManual = false
+    @State private var googleProject = ""
+    @State private var googleServiceAccount = ""
+    @State private var showGoogleSetup = false
+    @State private var confirmGoogleCreate = false
+    @State private var confirmRouterConnect = false
     @State private var showVoiceInfo = false
     @State private var renamingChat: Conversation?
     @State private var renameText = ""
@@ -133,7 +144,7 @@ private enum KelvinAppearance: String, CaseIterable {
     private var ready: Bool { started && state.workspace != nil && !operation }
     private var modelID: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var validModel: Bool {
-        (provider == .onDevice ? state.localModelInstalled && modelID == "kelvin-local" : modelID.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", options: .regularExpression) != nil) && (provider != .gemini || !modelID.contains(":")) && (provider != .local || endpoint.hasPrefix("https://"))
+        (provider == .onDevice ? state.localModelInstalled && modelID == "kelvin-local" : provider.validModelID(modelID)) && (provider != .gemini || !modelID.contains(":")) && (provider != .local || endpoint.hasPrefix("https://"))
     }
     private var inputBytes: Int { LearningCommand.recognizes(prompt) ? prompt.utf8.count : prompt.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count }
     private var historyBytes: Int {
@@ -142,7 +153,7 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private var exceedsBudget: Bool { inputBytes > 24_000 }
     private var effectiveBasic: Bool { basicMode || currentChat?.localOnly == true }
-    private var canSend: Bool { ready && !state.busy && state.activeCount < 3 && (effectiveBasic || LocalIntelligence.isLocalCommand(prompt) || (routing.mode == .manual ? validModel : (try? routing.candidates(primary: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))) != nil)) && inputBytes > 0 && !exceedsBudget }
+    private var canSend: Bool { ready && !state.busy && state.activeCount < 3 && (effectiveBasic || VaultIntent.detect(prompt) != nil || LocalIntelligence.isLocalCommand(prompt) || (routing.mode == .manual ? validModel : (try? routing.candidates(primary: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))) != nil)) && inputBytes > 0 && !exceedsBudget }
     private var expression: FormaExpression { state.busy ? .thinking : chatOutcome }
     private var visibleChats: [Conversation] {
         state.conversations.reversed().filter { c in
@@ -231,6 +242,7 @@ private enum KelvinAppearance: String, CaseIterable {
     private func send() {
         guard canSend else { return }
         let text = LearningCommand.recognizes(prompt) ? prompt : prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let intent = VaultIntent.detect(text) { prompt = ""; homeDraft = ""; if let id = state.conversation { chatDrafts[id] = nil }; composerFocused = false; vaultIntent = intent; return }
         let config = ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil)
         let needsConversation = page == .home || state.conversation == nil
         let useBasic = effectiveBasic
@@ -278,7 +290,7 @@ private enum KelvinAppearance: String, CaseIterable {
                     VStack(spacing: 0) {
                         if !started { ProgressView("Opening Kelvin…").frame(maxHeight: .infinity) }
                         else if selectedTab == tab {
-                            if state.activeCount > 0 && page != .chat && page != .activity { activeRequestBar }
+                            if state.activeCount + state.remoteActiveCount > 0 && page != .activity { activeRequestBar }
                             if !state.status.isEmpty && !state.busy && page != .chat && state.status != "Completed" { statusBar }
                             pageBody.frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else { Color.clear }
@@ -350,14 +362,17 @@ private enum KelvinAppearance: String, CaseIterable {
     private var sheetView: some View {
         lifecycleView
         .sheet(isPresented: Binding(get: { setupProvider != nil }, set: { if !$0 { clearSetup() } })) { providerSetup.interactiveDismissDisabled(setupBusy) }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { key = ""; setupKey = ""; setupModels = []; setupModel = "" } }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { key = ""; setupKey = ""; setupModels = []; setupModel = ""; telegramToken = ""; state.pauseTelegram() } }
          .sheet(isPresented: $showAbout) { NavigationStack { VStack(spacing: 20) { KelvinPresence().frame(width: 130); KelvinWordmark(); Text("Private Personal Intelligence").foregroundStyle(.secondary); Text("Your intelligence. Your accounts. Your control.").multilineTextAlignment(.center) }.padding(32).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showAbout = false } } } } }
-        .sheet(isPresented: $showPersonality) { KelvinPersonalityView() }
+        .sheet(isPresented: $showPersonality) { KelvinPersonalityView(state: state) }
         .sheet(isPresented: $taskTools) { NavigationStack { List { LocalTaskSections(state: state).id(state.workspace) }.navigationTitle("Task tools").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { taskTools = false } } } } }
         .sheet(isPresented: $showCredentialManager) { NavigationStack { credentialManager.navigationTitle("Saved access").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showCredentialManager = false } } } } }
         .sheet(isPresented: $showTelegram) { telegramSheet }
+        .sheet(item: $vaultIntent) { intent in if let w = state.workspace { VaultIntentSheet(state: state, workspace: w, intent: intent) } }
+        .sheet(item: $remoteDetail) { run in remoteMonitor(run) }
+        .sheet(isPresented:$showRemoteComposer,onDismiss:{ gatewayToken = ""; remotePrompt = ""; dedicatedGateway = false }) { remoteComposer }
         .sheet(isPresented: $editor, onDismiss: clearMemoryDraft) { memoryEditor }
-        .fullScreenCover(isPresented: $showVoiceInfo, onDismiss: { if firstVoice { introductionSeen = true }; firstVoice = false; if state.conversation != nil { setPage(.chat) } else { setPage(.home) } }) { KelvinVoiceView(state: state, config: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil), routing: routing, basic: firstVoice || effectiveBasic, firstMeeting: firstVoice) }
+        .fullScreenCover(isPresented: $showVoiceInfo, onDismiss: { if firstVoice { introductionSeen = true }; firstVoice = false; setPage(.home) }) { KelvinVoiceView(state: state, config: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil), routing: routing, basic: firstVoice || effectiveBasic, firstMeeting: firstVoice) }
     }
 
     private var conversationDialogs: some View {
@@ -437,7 +452,7 @@ private enum KelvinAppearance: String, CaseIterable {
 
 
     private var activeRequestBar: some View {
-        Button { setPage(.activity) } label: { HStack { ProgressView(); Text("Kelvin is working · \(state.activeCount)").font(.footnote.weight(.medium)); Spacer(); Image(systemName: "chevron.right").font(.caption) } }.buttonStyle(.plain)
+        Button { setPage(.activity) } label: { HStack { ProgressView(); Text("Kelvin is working · \(state.activeCount + state.remoteActiveCount)").font(.footnote.weight(.medium)); Spacer(); Image(systemName: "chevron.right").font(.caption) } }.buttonStyle(.plain)
             .padding(.horizontal, 20).padding(.vertical, 8).background(KelvinDesign.surface)
     }
     private var statusBar: some View {
@@ -666,15 +681,16 @@ private enum KelvinAppearance: String, CaseIterable {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 KelvinPageTitle(title: "Your work", subtitle: "Everything Kelvin is doing for you.")
+                KelvinPrimaryButton(title:"Give Kelvin a task on my computer") { gatewayOrigin = state.savedRemoteOrigin; gatewayToken = ""; remotePrompt = ""; dedicatedGateway = false; showRemoteComposer = true }
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack { Image(systemName: "waveform.path").foregroundStyle(KelvinDesign.signal); Text("In progress").font(.headline); Spacer(); Text("\(state.activeCount)").font(.title2.weight(.semibold)) }
+                    HStack { Image(systemName: "waveform.path").foregroundStyle(KelvinDesign.signal); Text("In progress").font(.headline); Spacer(); Text("\(state.activeCount + state.remoteActiveCount)").font(.title2.weight(.semibold)) }
                     ForEach(state.conversations.filter { state.runningIDs.contains($0.id) }) { c in
                         HStack { Button { openConversation(c) } label: { VStack(alignment: .leading) { Text(displayTitle(c)).font(.subheadline.weight(.medium)); Text("Working").font(.caption).foregroundStyle(.secondary) } }.buttonStyle(.plain); Spacer(); KelvinIconButton(symbol: "stop.fill", label: "Stop") { state.stop(c.id) } }
                     }
-                    ForEach(state.remoteRuns.filter { [.running,.uncertain].contains($0.phase) }) { run in
-                        VStack(alignment: .leading, spacing: 8) { Text(run.prompt).lineLimit(3); Text(run.phase == .uncertain ? "Host confirmation needed" : "Working on your device").font(.caption).foregroundStyle(.secondary); if run.runID != nil { Button("Request stop") { Task { await state.stopRemote(run) } }.kelvinGlass() } }
+                    ForEach(state.remoteRuns.filter { [.prepared,.submitting,.running,.stopping,.uncertain].contains($0.phase) }) { run in
+                        KelvinRow(title: run.prompt, subtitle: run.phase == .uncertain ? "Host confirmation needed" : run.phase.rawValue.capitalized, symbol: "desktopcomputer") { remoteDetail = run }
                     }
-                    if state.activeCount == 0 && !state.remoteRuns.contains(where: { [.running,.uncertain].contains($0.phase) }) { Text("Nothing running right now.").font(.subheadline).foregroundStyle(.secondary) }
+                    if state.activeCount == 0 && !state.remoteRuns.contains(where: { [.prepared,.submitting,.running,.stopping,.uncertain].contains($0.phase) }) { Text("Nothing running right now.").font(.subheadline).foregroundStyle(.secondary) }
                 }.kelvinCard()
                 KelvinRow(title: "Needs your attention", subtitle: "\(state.localTasks.filter { $0.phase == .awaitingApproval }.count) awaiting approval", symbol: "hand.raised") { taskTools = true }
                 KelvinRow(title: "Task tools", subtitle: "Prepare and manage local work", symbol: "checklist") { taskTools = true }
@@ -684,7 +700,7 @@ private enum KelvinAppearance: String, CaseIterable {
                     if let c = state.conversations.first(where: { $0.id == request.conversationID }) { KelvinRow(title: displayTitle(c), subtitle: request.phase.rawValue.capitalized, symbol: request.phase == .completed ? "checkmark.circle" : "clock") { openConversation(c) } }
                 }
                 ForEach(state.localTasks) { task in KelvinRow(title: task.skill.title, subtitle: task.phase.rawValue, symbol: "doc.text") { taskTools = true } }
-                ForEach(state.remoteRuns.filter { ![.running,.uncertain].contains($0.phase) }) { run in
+                ForEach(state.remoteRuns.filter { ![.prepared,.submitting,.running,.stopping,.uncertain].contains($0.phase) }) { run in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(run.prompt).font(.headline)
                         Text(run.phase.rawValue).font(.caption).foregroundStyle(.secondary)
@@ -708,11 +724,43 @@ private enum KelvinAppearance: String, CaseIterable {
         }
     }
 
+    private var remoteComposer: some View {
+        NavigationStack { ScrollView { VStack(alignment:.leading, spacing:18) {
+            KelvinPresence().frame(width:100).frame(maxWidth:.infinity)
+            KelvinPageTitle(title:"Work on my computer", subtitle:"Tell Kelvin what you need done.")
+            TextField("Your task…",text:$remotePrompt,axis:.vertical).lineLimit(3...7).padding(14).background(KelvinDesign.surface,in:RoundedRectangle(cornerRadius:18))
+            if !state.hasRemoteAccess(origin:gatewayOrigin) {
+                Text("Connect your isolated computer runtime first.").font(.subheadline).foregroundStyle(.secondary)
+                TextField("Secure computer address (wss://…)",text:$gatewayOrigin).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                SecureField("Computer access",text:$gatewayToken).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+            } else { Label("Saved computer connection",systemImage:"lock.shield").font(.subheadline); Button("Use a different computer") { gatewayOrigin = ""; gatewayToken = ""; dedicatedGateway = false }.kelvinGlass() }
+            Toggle("I authorize this task on my isolated computer",isOn:$dedicatedGateway)
+            Text("Only this task is shared. The computer must enforce its own sandbox and approval policy. Vault contents are not attached.").font(.footnote).foregroundStyle(.secondary)
+            KelvinPrimaryButton(title:"Review and run") { confirmRemoteComposer = true }.disabled(!dedicatedGateway || remotePrompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (try? GatewayContract.endpoint(gatewayOrigin)) == nil || (gatewayToken.isEmpty && !state.hasRemoteAccess(origin:gatewayOrigin)))
+        }.padding(24) }.navigationTitle("New task").toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { showRemoteComposer = false } } } }
+        .confirmationDialog("Send this task to your computer?",isPresented:$confirmRemoteComposer,titleVisibility:.visible) {
+            Button("Authorize and send") { let origin = gatewayOrigin, token = gatewayToken, task = remotePrompt; gatewayToken = ""; remotePrompt = ""; showRemoteComposer = false; Task { await state.startRemote(origin:origin,token:token,prompt:task) } }; Button("Cancel",role:.cancel) {}
+        } message: { Text("External actions may have consequences. Kelvin reports the actual host state and does not automatically resend after connection loss.") }
+    }
+    private func remoteMonitor(_ original: RemoteRun) -> some View {
+        NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 18) {
+            if let run = state.remoteRuns.first(where: { $0.id == original.id }) {
+                KelvinPresence(expression: run.phase == .running ? .thinking : .idle).frame(width: 90).frame(maxWidth: .infinity)
+                KelvinPageTitle(title: "Your computer", subtitle: run.phase.rawValue.capitalized)
+                Text(run.prompt).font(.headline)
+                if let reply = run.reply ?? state.remotePreviews[run.id] { Text(reply).textSelection(.enabled).kelvinCard() }
+                else { Text("Waiting for a verified update from the host.").foregroundStyle(.secondary) }
+                if [.running,.uncertain].contains(run.phase), run.runID != nil { Button("Request stop", role: .destructive) { Task { await state.stopRemote(run) } }.kelvinGlass() }
+                remoteOutcomeReview(run)
+                Text("This is the host’s text activity, not a browser video. A reply is not proof that an external action succeeded.").font(.footnote).foregroundStyle(.secondary)
+            } else { Text("Task unavailable in this workspace.") }
+        }.padding(24) }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { remoteDetail = nil } } } }
+    }
     private func providerTitle(_ value: Provider) -> String {
-        switch value { case .openAI: return "ChatGPT"; case .anthropic: return "Claude"; case .gemini: return "Gemini"; case .local: return "Personal computer (llama.cpp)"; case .onDevice: return "On-device (llama.cpp)" }
+        value.displayName
     }
     private func persistRouting() { if let w = state.workspace, let data = try? JSONEncoder().encode(routing) { UserDefaults.standard.set(data, forKey: "kelvin.routing.\(w.uuidString)") } }
-    private func clearSetup() { setupProvider = nil; setupKey = ""; setupModels = []; setupModel = ""; setupNotice = ""; setupManual = false }
+    private func clearSetup() { setupProvider = nil; setupKey = ""; setupModels = []; setupModel = ""; setupNotice = ""; setupManual = false; showGoogleSetup = false; googleProject = ""; googleServiceAccount = "" }
     private func chooseBasic() { basicMode = true; if let w = state.workspace { UserDefaults.standard.set(true, forKey: "kelvin.basic.\(w.uuidString)") }; newConversation() }
     private func chooseExternal() { basicMode = false; if let w = state.workspace { UserDefaults.standard.set(false, forKey: "kelvin.basic.\(w.uuidString)") }; rememberConfig(); newConversation() }
     private var servicesView: some View {
@@ -721,8 +769,17 @@ private enum KelvinAppearance: String, CaseIterable {
             else { ScrollView { VStack(alignment: .leading, spacing: 18) {
                 KelvinPageTitle(title: "Connections", subtitle: "Make Kelvin yours.")
                 Button(action: chooseBasic) { HStack { KelvinPresence(animated: false).frame(width: 52); VStack(alignment: .leading) { Text("Kelvin Basic").font(.headline); Text("Local · no account needed").font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: basicMode ? "checkmark.circle.fill" : "chevron.right") }.padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)) }.buttonStyle(.plain)
+                if !state.hasConversationalBasic {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Private intelligence").font(.headline)
+                        Text("Download a small conversational model. Your conversations stay on this device. About 639 MB; Wi-Fi recommended.").font(.subheadline).foregroundStyle(.secondary)
+                        if let progress = state.basicDownloadProgress { ProgressView(value: progress); Button("Cancel download") { state.cancelBasicDownload() }.kelvinGlass() }
+                        else { KelvinPrimaryButton(title: "Download private intelligence") { state.downloadBasic() }.disabled(state.activeCount > 0) }
+                        if !state.basicDownloadStatus.isEmpty { Text(state.basicDownloadStatus).font(.caption).foregroundStyle(.secondary) }
+                    }.kelvinCard()
+                }
                 Text("Models").font(.title3.weight(.semibold))
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) { ForEach([Provider.openAI, .anthropic, .gemini], id: \.self) { p in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) { ForEach(Provider.directCatalog, id: \.self) { p in
                     Button { clearSetup(); setupProvider = p } label: { VStack(alignment: .leading, spacing: 10) { Image(systemName: p == .openAI ? "circle.hexagongrid" : p == .anthropic ? "asterisk" : "sparkles").font(.title); Text(providerTitle(p)).font(.headline); Label(state.workspace.map { state.hasSavedAccess(p, workspace: $0) } == true ? "Access saved" : "Connect", systemImage: state.workspace.map { state.hasSavedAccess(p, workspace: $0) } == true ? "checkmark.circle" : "plus").font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)) }.buttonStyle(.plain).disabled(!ready)
                 } }
                 Text("Apps & devices").font(.title3.weight(.semibold))
@@ -730,7 +787,7 @@ private enum KelvinAppearance: String, CaseIterable {
                 KelvinRow(title: "My devices", subtitle: "Personal computer and runtime", symbol: "desktopcomputer") { setPage(.infrastructure) }
                 Button { showAdvanced = true } label: { navLabel("Advanced connections & routing", icon: "slider.horizontal.3") }.buttonStyle(.plain)
                 KelvinRow(title: "Telegram", subtitle: "Talk to Kelvin in your messenger", symbol: "paperplane.fill") { showTelegram = true }
-                Text("More providers become available when supported by your runtime.").font(.footnote).foregroundStyle(.secondary)
+                Text("These connections use official provider endpoints. OpenRouter routes requests through third parties; choose it only if you agree. Runtime-only providers depend on your connected computer.").font(.footnote).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: 620).frame(maxWidth: .infinity) } }
         }
     }
@@ -740,9 +797,24 @@ private enum KelvinAppearance: String, CaseIterable {
             if let p = setupProvider {
                 Text("Connect \(providerTitle(p))").font(.title2.weight(.medium))
                 Text("I can guide you through connecting your account. Your subscription may not include developer access.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                if !setupManual { KelvinPrimaryButton(title: "Set up access") { setupManual = true }; Text("Automatic browser setup is not available on this device yet.").font(.footnote).foregroundStyle(.secondary) }
+                if !setupManual {
+                    if p == .openRouter { KelvinPrimaryButton(title: "Sign in to OpenRouter") { confirmRouterConnect = true }.disabled(setupBusy) }
+                    if p == .gemini, KelvinAccountAuthorization.googleClientID != nil {
+                        KelvinPrimaryButton(title: "Kelvin, help me connect") { showGoogleSetup = true }.disabled(setupBusy)
+                    }
+                    Button("Connect manually") { setupManual = true }.kelvinGlass().disabled(setupBusy)
+                    if p == .openAI || p == .anthropic { Text("Use developer access for now. Linking an existing chat subscription requires a compatible, authenticated computer runtime.").font(.footnote).foregroundStyle(.secondary) }
+                }
+                if showGoogleSetup && p == .gemini {
+                    Text("Choose an existing Google Cloud project and a dedicated Gemini service account. Kelvin will create one Gemini-only authorization key. No billing or IAM changes.").font(.subheadline).foregroundStyle(.secondary)
+                    TextField("Project number", text: $googleProject).keyboardType(.numberPad).textFieldStyle(.roundedBorder).disabled(setupBusy)
+                    TextField("Gemini service account", text: $googleServiceAccount).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(setupBusy)
+                    KelvinPrimaryButton(title: "Continue with Google") { confirmGoogleCreate = true }.disabled(setupBusy || !ProviderAuthorization.validProject(googleProject) || !ProviderAuthorization.validServiceAccount(googleServiceAccount))
+                }
+                if !setupManual && setupBusy { ProgressView() }
+                if !setupManual && !setupNotice.isEmpty { Text(setupNotice).font(.footnote).foregroundStyle(.secondary) }
                 if setupManual {
-                Button { let url = p == .openAI ? "https://platform.openai.com/api-keys" : p == .anthropic ? "https://console.anthropic.com/settings/keys" : "https://aistudio.google.com/apikey"; if let target = URL(string: url) { openURL(target) } } label: { Label("Open official setup", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity) }.kelvinGlass(prominent: true).tint(Color.primary)
+                Button { if let target = p.setupURL { openURL(target) } } label: { Label("Open official setup", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity) }.kelvinGlass(prominent: true).tint(Color.primary)
                 SecureField("Access key (or use saved access)", text: $setupKey).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(setupBusy).onChange(of: setupKey) { _, _ in setupModels = []; setupModel = "" }
                 Button("Find available models") { let secret = setupKey; setupBusy = true; setupNotice = ""; setupModels = []; setupModel = ""; Task { defer { setupBusy = false }; do { setupModels = try await state.availableModels(p, enteredKey: secret); setupModel = setupModels.first ?? ""; setupNotice = setupModels.isEmpty ? "No compatible text models found." : "Choose a model below." } catch { setupNotice = "Unable to load models. Check your access or try advanced setup." } } }.kelvinGlass().disabled(setupBusy)
                 if !setupModels.isEmpty { Picker("Model", selection: $setupModel) { ForEach(setupModels, id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu) }
@@ -750,9 +822,32 @@ private enum KelvinAppearance: String, CaseIterable {
                 if !setupNotice.isEmpty { Text(setupNotice).font(.footnote).foregroundStyle(.secondary) }
                 KelvinPrimaryButton(title: "Save access & use model") { let secret = setupKey, chosen = setupModel; setupBusy = true; Task { defer { setupBusy = false }; if !secret.isEmpty { guard await state.saveKey(secret, provider:p) else { setupNotice = "Access was not saved. Try again."; return } } else { guard (try? await state.availableModels(p, enteredKey: ""))?.contains(chosen) == true else { setupNotice = "Saved access unavailable. Enter your access key again."; return } }; provider = p; model = chosen; endpoint = ""; routing.mode = .manual; persistRouting(); clearSetup(); chooseExternal() } }.disabled(setupBusy || setupModel.isEmpty)
                 }
-                Label("Access is stored in your device’s Keychain. It is not included in chat prompts. Automatic account sign-in is not available yet.", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary)
+                Label("Access is stored in your device’s Keychain. It is not included in chat prompts. Only the selected provider receives its credential.", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary)
             }
         }.padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity) }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { clearSetup() }.disabled(setupBusy) } } }
+        .confirmationDialog("Connect OpenRouter?", isPresented: $confirmRouterConnect, titleVisibility: .visible) { Button("Continue to sign in") { Task { await authorizeProvider(.openRouter) } }; Button("Cancel", role: .cancel) {} } message: { Text("OpenRouter will create a credential on your account. Inference uses your credits and may be sent to third-party model providers.") }
+        .confirmationDialog("Create Gemini access?", isPresented: $confirmGoogleCreate, titleVisibility: .visible) { Button("Authorize one restricted key") { Task { await authorizeProvider(.gemini) } }; Button("Cancel", role: .cancel) {} } message: { Text("Google requests Cloud Platform access. Kelvin only creates a Gemini-restricted authorization key in your chosen project and discards the temporary access token. Usage may be billed. No permission or billing changes are performed.") }
+
+    }
+    private func authorizeProvider(_ p: Provider) async {
+        guard let w = state.workspace, setupProvider == p, !setupBusy else { return }
+        setupBusy = true; setupNotice = ""; defer { setupBusy = false }
+        let auth = KelvinAccountAuthorization()
+        do {
+            let access: String
+            if p == .openRouter { access = try await auth.openRouter() }
+            else if p == .gemini {
+                let project = googleProject, service = googleServiceAccount
+                let token = try await auth.google()
+                guard state.workspace == w, setupProvider == p else { throw KelvinError.wrongWorkspace }
+                setupNotice = "Creating a Gemini-only authorization key…"
+                access = try await ProviderAuthorization().createGeminiAccess(projectNumber: project, serviceAccount: service, accessToken: token)
+            } else { return }
+            guard state.workspace == w, setupProvider == p else { throw KelvinError.wrongWorkspace }
+            let models = try await state.availableModels(p, enteredKey: access)
+            guard !models.isEmpty, state.workspace == w, await state.saveKey(access, provider:p) else { throw KelvinError.denied }
+            setupManual = true; showGoogleSetup = false; setupModels = models; setupModel = models.first ?? ""; setupNotice = "Access verified and saved in your local Vault. Choose a model."
+        } catch { setupNotice = "Connection not completed. If a key was created, review or revoke it in the provider console before trying again." }
     }
     private var connectionsView: some View {
         List {
@@ -839,10 +934,27 @@ private enum KelvinAppearance: String, CaseIterable {
             Image(systemName: "paperplane.fill").font(.system(size: 44)).foregroundStyle(.blue)
             Text("Kelvin in Telegram").font(.title2.weight(.semibold))
             Text("Use your assistant wherever you are.").foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 8) { Text("Official Kelvin").font(.headline); Text("Account linking is not available yet.").font(.subheadline).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading).kelvinCard()
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Official Kelvin").font(.headline)
+                Text("Link your Kelvin account using a one-time invitation.").font(.subheadline).foregroundStyle(.secondary)
+                Button("Connect official Kelvin") { telegramBusy = true; Task { await state.officialTelegram("pair"); telegramBusy = false } }.kelvinGlass(prominent:true).disabled(telegramBusy)
+                if let url = state.officialTelegramURL { Button("Open Telegram") { openURL(url) }.kelvinGlass() }
+                HStack { Button("Check connection") { telegramBusy = true; Task { await state.officialTelegram("check"); telegramBusy = false } }.kelvinGlass(); Button("Unlink",role:.destructive) { telegramBusy = true; Task { await state.officialTelegram("unlink"); telegramBusy = false } }.kelvinGlass() }.disabled(telegramBusy)
+                Text(state.officialTelegramStatus).font(.footnote).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading).kelvinCard()
             KelvinPrimaryButton(title: "Open BotFather") { if let url = URL(string: "https://t.me/BotFather") { openURL(url) } }
-            Text("You can create a personal bot there. Secure linking to Kelvin is not available in this build. Never share a bot token in chat.").font(.footnote).foregroundStyle(.secondary)
-        }.padding(24) }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showTelegram = false } } } }
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Your personal bot").font(.headline)
+                Text("Create a bot in BotFather, then enter its access here. Only your paired private chat can receive replies. No Vault or personal memory is attached.").font(.subheadline).foregroundStyle(.secondary)
+                SecureField("Bot access",text:$telegramToken).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                KelvinPrimaryButton(title: "Connect my bot") { let token = telegramToken; telegramToken = ""; telegramBusy = true; Task { await state.connectPersonalTelegram(token); telegramBusy = false } }.disabled(telegramBusy || state.telegramRunning || !TelegramBotClient.validToken(telegramToken))
+                if let url = state.telegramPairURL { Button("Open my bot and start") { openURL(url) }.kelvinGlass(prominent:true) }
+                if state.telegramPaired || state.telegramPairURL != nil { Button(state.telegramRunning ? "Pause bot" : state.telegramPaired ? "Start receiving messages" : "Confirm pairing") { if state.telegramRunning { state.pauseTelegram() } else { state.startTelegram() } }.kelvinGlass(); Button("Disconnect",role:.destructive) { Task { await state.disconnectPersonalTelegram() } }.kelvinGlass() }
+                if telegramBusy { ProgressView() }
+                Text(state.telegramStatus).font(.footnote).foregroundStyle(.secondary)
+                Text("Telegram is an external messaging service. This device replies only while Kelvin is open, not 24/7 in the background. Never share passwords or documents with the bot.").font(.footnote).foregroundStyle(.secondary)
+            }.kelvinCard().privacySensitive()
+        }.padding(24) }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { telegramToken = ""; showTelegram = false } } } }
     }
 
     private var memoryView: some View {

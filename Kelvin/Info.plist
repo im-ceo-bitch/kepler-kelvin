@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>KelvinGoogleOAuthClientID</key>
+	<string>$(KELVIN_GOOGLE_OAUTH_CLIENT_ID)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict><key>CFBundleURLName</key><string>Kelvin Connect</string><key>CFBundleURLSchemes</key><array><string>com.kelvin.ac.connect</string></array></dict>
+	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

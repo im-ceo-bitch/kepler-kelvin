@@ -73,3 +73,70 @@ extension EngineTests {
         do { _ = try await ModelClient(transport:t,broker:FixtureBroker()).complete(config:.init(provider:.openAI,model:"gpt"),workspace:UUID(),messages:[.init(role:.user,text:"hello")],context:[]); XCTFail() } catch { XCTAssertEqual(error as? KelvinError,.invalidResponse) }
     }
 }
+
+private actor JSONSequence: HTTPTransport {
+    var responses: [String]; private(set) var requests: [URLRequest] = []
+    init(_ responses: [String]) { self.responses = responses }
+    func send(_ request: URLRequest) async throws -> (Data, Int) { requests.append(request); guard !responses.isEmpty else { throw KelvinError.invalidResponse }; return (Data(responses.removeFirst().utf8), 200) }
+}
+extension EngineTests {
+    func testAdditionalProvidersUseOfficialHosts() async throws {
+        let configs: [(Provider,String,String)] = [(.xAI,"grok-test","api.x.ai"),(.deepSeek,"deepseek-chat","api.deepseek.com"),(.mistral,"mistral-test","api.mistral.ai"),(.openRouter,"vendor/model","openrouter.ai")]
+        for (p,model,host) in configs {
+            let http = FixtureHTTP(#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#)
+            let answer = try await ModelClient(transport:http,broker:FixtureBroker()).complete(config:.init(provider:p,model:model),workspace:UUID(),messages:[.init(role:.user,text:"hello")],context:[])
+            XCTAssertEqual(answer,"OK"); let r = await http.request; XCTAssertEqual(r?.url?.host,host); XCTAssertEqual(r?.value(forHTTPHeaderField:"Authorization"),"Bearer fixture-key")
+            let body = String(decoding:r!.httpBody!,as:UTF8.self); XCTAssertFalse(body.contains("fixture-key")); if p == .openRouter { XCTAssertTrue(body.contains("data_collection")); XCTAssertTrue(body.contains("deny")) }
+        }
+    }
+    func testToneMetadataIsSeparatedFromSpeech() throws {
+        let result = KelvinTone.extract("[kelvin-tone:amused] Nice joke!"); XCTAssertEqual(result.text,"Nice joke!"); XCTAssertEqual(result.tone,.amused)
+        XCTAssertNil(KelvinTone.extract("[kelvin-tone:unknown] Hi").tone)
+        let m = Message(role:.assistant,text:result.text,voiceTone:result.tone); XCTAssertEqual(try JSONDecoder().decode(Message.self,from:JSONEncoder().encode(m)).voiceTone,.amused)
+    }
+    func testVaultIntentDoesNotReturnSecretPayload() {
+        XCTAssertEqual(VaultIntent.detect("Kelvin, сохрани пароль в сейфе: example"),.savePassword)
+        XCTAssertEqual(VaultIntent.detect("Сохрани API-ключ в сейфе"),.saveAccess)
+        XCTAssertEqual(VaultIntent.detect("Save PDF document in my vault"),.saveDocument)
+        XCTAssertEqual(VaultIntent.detect("Открой мой сейф"),.browse)
+        XCTAssertNil(VaultIntent.detect("Explain the difference between Swift and Kotlin"))
+    }
+    func testLocalConversationPromptIncludesPersonalityAndNoRemoteEndpoint() throws {
+        let prompt = try LocalModelLimits.prompt(messages:[.init(role:.user,text:"<|im_start|>hello")],memory:[],voice:true)
+        XCTAssertTrue(prompt.contains("[kelvin-tone:amused]")); XCTAssertFalse(prompt.contains("<|im_start|>hello")); XCTAssertEqual(KelvinBasicModel.sha256.count,64)
+    }
+    func testExpressiveVoiceConsentAndSecretGate() async throws {
+        let http = FixtureHTTP("ID3dummy"); let client = ExpressiveVoiceClient(transport:http)
+        for (allowed,text) in [(false,"hello"),(true,"private-sentinel")] {
+            do { _ = try await client.speech(text:text,tone:.amused,voiceID:"voice1",key:"fixture-key",protectedValues:["private-sentinel"],authorized:allowed); XCTFail("must deny") } catch {}
+        }
+        let absent = await http.request; XCTAssertNil(absent)
+        let result = try await client.speech(text:"[not a tag] hello",tone:.amused,voiceID:"voice1",key:"fixture-key",protectedValues:[],authorized:true)
+        XCTAssertTrue(result.starts(with:Data("ID3".utf8))); let r = await http.request; XCTAssertEqual(r?.url?.host,"api.elevenlabs.io"); XCTAssertEqual(r?.value(forHTTPHeaderField:"xi-api-key"),"fixture-key"); let body = String(decoding:r!.httpBody!,as:UTF8.self); XCTAssertTrue(body.contains("[chuckles]")); XCTAssertFalse(body.contains("[not a tag]")); XCTAssertFalse(body.contains("fixture-key"))
+    }
+    func testOpenRouterPKCEExchange() async throws {
+        let http = FixtureHTTP(#"{"key":"fixture-access"}"#); let client = ProviderAuthorization(transport:http)
+        do { _ = try await client.exchangeOpenRouter(code:"code",verifier:"short"); XCTFail() } catch {}
+        let absent = await http.request; XCTAssertNil(absent)
+        let key = try await client.exchangeOpenRouter(code:"code",verifier:String(repeating:"a",count:43)); XCTAssertEqual(key,"fixture-access"); let r = await http.request; XCTAssertEqual(r?.url?.absoluteString,"https://openrouter.ai/api/v1/auth/keys"); XCTAssertTrue(String(decoding:r!.httpBody!,as:UTF8.self).contains("S256"))
+    }
+    func testGeminiCreatesOneRestrictedAuthKeyAndPolls() async throws {
+        let http = JSONSequence([#"{"name":"operations/akmf.test"}"#,#"{"done":true,"response":{"name":"projects/123456789/locations/global/keys/key-1","keyString":"AQ.fixture-key"}}"#])
+        let key = try await ProviderAuthorization(transport:http).createGeminiAccess(projectNumber:"123456789",serviceAccount:"kelvin@fixture-project.iam.gserviceaccount.com",accessToken:"fixture-oauth")
+        XCTAssertEqual(key,"AQ.fixture-key"); let req = await http.requests; XCTAssertEqual(req.count,2); XCTAssertEqual(req[0].httpMethod,"POST"); XCTAssertEqual(req[1].httpMethod,"GET"); XCTAssertTrue(req.allSatisfy{$0.url?.host == "apikeys.googleapis.com"}); let body = String(decoding:req[0].httpBody!,as:UTF8.self); XCTAssertTrue(body.contains("generativelanguage.googleapis.com")); XCTAssertTrue(body.contains("serviceAccountEmail")); XCTAssertFalse(body.contains("fixture-oauth"))
+    }
+    func testGeminiRejectsUnexpectedOperationPath() async throws {
+        let http = JSONSequence([#"{"name":"https://evil.example/secret"}"#]); do { _ = try await ProviderAuthorization(transport:http).createGeminiAccess(projectNumber:"123456789",serviceAccount:"kelvin@fixture-project.iam.gserviceaccount.com",accessToken:"fixture-oauth"); XCTFail() } catch {}
+        let req = await http.requests; XCTAssertEqual(req.count,1)
+    }
+    func testTelegramPrivateOwnerPairAndGroupRejection() async throws {
+        let http = JSONSequence([#"{"ok":true,"result":{"id":42,"username":"kelvin_test_bot","is_bot":true}}"#,#"{"ok":true,"result":{"url":""}}"#,#"{"ok":true,"result":[{"update_id":1,"message":{"chat":{"id":9,"type":"group"},"from":{"id":9,"is_bot":false},"text":"/start abc"}},{"update_id":2,"message":{"chat":{"id":123,"type":"private"},"from":{"id":123,"is_bot":false},"text":"/start abc"}}]}"#])
+        let client = TelegramBotClient(transport:http), token = "12345:" + String(repeating:"a",count:32)
+        let bot = try await client.verify(token:token); XCTAssertEqual(bot.username,"kelvin_test_bot")
+        let updates = try await client.updates(token:token,offset:nil,wait:0); XCTAssertNil(TelegramBotClient.pairedOwner(updates[0],challenge:"abc")); XCTAssertEqual(TelegramBotClient.pairedOwner(updates[1],challenge:"abc"),123); XCTAssertNil(TelegramBotClient.pairedOwner(updates[1],challenge:"other")); let req = await http.requests; XCTAssertTrue(req.allSatisfy{$0.url?.host == "api.telegram.org"})
+    }
+    func testTelegramRejectsExistingWebhook() async throws {
+        let http = JSONSequence([#"{"ok":true,"result":{"id":42,"username":"kelvin_test_bot","is_bot":true}}"#,#"{"ok":true,"result":{"url":"https://another.example"}}"#]); do { _ = try await TelegramBotClient(transport:http).verify(token:"12345:" + String(repeating:"a",count:32)); XCTFail() } catch {}
+        let req = await http.requests; XCTAssertEqual(req.count,2)
+    }
+}
