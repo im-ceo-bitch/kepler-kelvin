@@ -211,10 +211,29 @@ struct ArchiveDocument: FileDocument {
     private func report(_ text: String, chat: UUID) { requestStatus[chat] = text; if conversation == chat { status = text } }
     @discardableResult func send(_ text: String, config: ModelConfig, policy: RoutingPolicy = RoutingPolicy(), basic: Bool = false, voice: Bool = false) -> Bool { launch(text: text, config:config,policy:policy,retry:false,basic:basic,voice:voice) }
     func retry(config:ModelConfig, policy:RoutingPolicy, basic:Bool = false) { guard canRetry, let c = conversation, let text = conversations.first(where:{$0.id == c})?.messages.last?.text else { return }; _ = launch(text:text,config:config,policy:policy,retry:true,basic:basic) }
+    static func isMacCommand(_ text:String) -> Bool { text.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().hasPrefix("/mac ") }
+    private static func macURL(_ raw:String) throws -> URL {
+        guard var c=URLComponents(string:raw),c.scheme=="https",let host=c.host,host.hasSuffix(".ts.net"),c.user==nil,c.password==nil,c.query==nil,c.fragment==nil,c.path.isEmpty || c.path=="/",c.port==nil || c.port==443 else { throw KelvinError.invalidInput }
+        c.path="/v1/kelvin/command"; guard let url=c.url else { throw KelvinError.invalidInput };return url
+    }
+    func pairMac(origin:String,token:String) async {
+        guard let w=workspace else{return};do { _=try Self.macURL(origin);try await AppleVault.authorizeManagement();guard workspace==w else{throw KelvinError.wrongWorkspace};try vault.setMacPair(token,workspace:w);UserDefaults.standard.set(origin,forKey:"kelvin.mac.origin.\(w.uuidString)");status="Mac pairing saved; send /mac /runtime to verify connection." } catch {status=error.localizedDescription}
+    }
+    func unpairMac() async { guard let w=workspace else{return};do{try await AppleVault.authorizeManagement();guard workspace==w else{throw KelvinError.wrongWorkspace};try vault.removeMacPair(workspace:w);UserDefaults.standard.removeObject(forKey:"kelvin.mac.origin.\(w.uuidString)");status="Mac pairing removed locally; revoke it on the Mac too."}catch{status=error.localizedDescription} }
+    private func macCommand(_ text:String,workspace w:UUID,requestID:UUID) async throws -> String {
+        guard let origin=UserDefaults.standard.string(forKey:"kelvin.mac.origin.\(w.uuidString)") else {throw KelvinError.noCredential}
+        let url=try Self.macURL(origin), token=try vault.macPair(workspace:w)
+        let command=String(text.trimmingCharacters(in:.whitespacesAndNewlines).dropFirst(5));guard !command.isEmpty,command.utf8.count<=4000 else{throw KelvinError.invalidInput}
+        var req=URLRequest(url:url);req.httpMethod="POST";req.setValue("application/json",forHTTPHeaderField:"Content-Type");req.setValue("Bearer "+token,forHTTPHeaderField:"Authorization");req.httpBody=try JSONSerialization.data(withJSONObject:["workspace":w.uuidString.lowercased(),"id":requestID.uuidString.lowercased(),"text":command])
+        let (data,code)=try await URLTransport().send(req);guard code==200 else{throw KelvinError.http(code)}
+        guard data.count<=100_000,let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],obj["route"] as? String=="local" else{throw KelvinError.invalidResponse}
+        if let id=obj["job_id"] as? Int {return "Mac Runtime accepted job \(id). Check /mac /job \(id) for verified completion."}
+        let out=try JSONSerialization.data(withJSONObject:obj,options:[.prettyPrinted,.sortedKeys]);return String(decoding:out,as:UTF8.self)
+    }
     private func launch(text:String, config:ModelConfig, policy:RoutingPolicy, retry:Bool, basic:Bool, voice:Bool = false) -> Bool {
         guard let store, let w = workspace, let c = conversation, !runningIDs.contains(c), runningIDs.count < 3, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard VaultIntent.detect(text) == nil else { status = "Use the protected Vault for this request."; return false }
-        let offline = basic || conversations.first(where: { $0.id == c })?.localOnly == true || LocalIntelligence.isLocalCommand(text); let candidates = (try? policy.candidates(primary: config)) ?? []; guard offline || !candidates.isEmpty else { status = "No authorized model"; return false }
+        let mac = Self.isMacCommand(text); let offline = mac || basic || conversations.first(where: { $0.id == c })?.localOnly == true || LocalIntelligence.isLocalCommand(text); let candidates = (try? policy.candidates(primary: config)) ?? []; guard offline || !candidates.isEmpty else { status = "No authorized model"; return false }
         cancelSemanticLearning()
         let learningEnabled = UserDefaults.standard.bool(forKey: "kelvin.understanding.learningEnabled")
         runningIDs.insert(c); report("Thinking", chat:c); streamingText[c] = ""
@@ -229,19 +248,20 @@ struct ArchiveDocument: FileDocument {
                 var taughtRequest: (phrase:String,input:String)?
                 if offline {
                     try await store.markConversationLocal(c, workspace:w)
-                    if !LocalIntelligence.isLocalCommand(text) {
+                    if !mac && !LocalIntelligence.isLocalCommand(text) {
                         taughtRequest = try await store.learningLedger(workspace:w).matchTaughtRequest(text)
                     }
                 }
                 if retry { request = try await store.resumeRequest(conversation:c,workspace:w) }
-                else { request = try await store.beginRequest(Message(role:.user,text:text),conversation:c,workspace:w,learningEnabled:learningEnabled && !LocalIntelligence.isLocalCommand(text) && taughtRequest == nil,protectedValues:protectedValues) }
+                else { request = try await store.beginRequest(Message(role:.user,text:text),conversation:c,workspace:w,learningEnabled:learningEnabled && !mac && !LocalIntelligence.isLocalCommand(text) && taughtRequest == nil,protectedValues:protectedValues) }
                 await refresh(w)
                 let snapshot = try await store.snapshot(w)
                 let history = snapshot.conversations.first{$0.id == c}?.messages ?? []
                 let response: String
                 var proposedTask: LocalTask?
                 var intentEdit = false
-                if LearningCommand.recognizes(text) {
+                if mac { guard let request else {throw KelvinError.invalidInput}; response = try await macCommand(text,workspace:w,requestID:request.id) }
+                else if LearningCommand.recognizes(text) {
                     guard let request else { throw KelvinError.invalidInput }
                     switch try LearningCommand.parse(text) {
                     case .catalog: response = "Local operation catalog:\n" + LearningOperation.allCases.map(\.rawValue).joined(separator:", ") + "\nUse Activity to compose and learn a workflow."
@@ -301,8 +321,8 @@ struct ArchiveDocument: FileDocument {
                 }
                 else if voice { response = try await router.respond(conversation:c,workspace:w,models:candidates,messages:try ContextEngine.history(history),context:snapshot.records,voice:true) }
                 else { response = try await router.respond(conversation:c,workspace:w,models:candidates,messages:try ContextEngine.history(history),context:snapshot.records,onDelta:{ [weak self] delta in await self?.acceptDelta(delta,chat:c) }) }
-                try Task.checkCancellation(); guard let request else { throw KelvinError.invalidInput }; let parsed = voice ? KelvinTone.extract(response) : (text: response, tone: nil as KelvinTone?); guard !parsed.text.isEmpty else { throw KelvinError.invalidResponse }; try await store.finishRequest(request,response:.init(role:.assistant,text:parsed.text,voiceTone:parsed.tone),proposedTask:proposedTask,applyIntentEdit:intentEdit,protectedValues:protectedValues); if proposedTask != nil || intentEdit { await refreshLocal(w) }; report("Completed",chat:c); await refresh(w)
-                if learningEnabled, proposedTask == nil, !intentEdit, taughtRequest == nil, !LocalIntelligence.isLocalCommand(text) { scheduleSemanticLearning(request) }
+                try Task.checkCancellation(); guard let request else { throw KelvinError.invalidInput }; let parsed = voice && !mac ? KelvinTone.extract(response) : (text: response, tone: nil as KelvinTone?); guard !parsed.text.isEmpty else { throw KelvinError.invalidResponse }; try await store.finishRequest(request,response:.init(role:.assistant,text:parsed.text,voiceTone:parsed.tone),proposedTask:proposedTask,applyIntentEdit:intentEdit,protectedValues:protectedValues); if proposedTask != nil || intentEdit { await refreshLocal(w) }; report("Completed",chat:c); await refresh(w)
+                if learningEnabled, !mac, proposedTask == nil, !intentEdit, taughtRequest == nil, !LocalIntelligence.isLocalCommand(text) { scheduleSemanticLearning(request) }
             } catch {
                 let cancelled = Task.isCancelled || error is CancellationError
                 if let request { do { try await store.failRequest(request,cancelled:cancelled) } catch { report("Could not persist request outcome; reopen Kelvin to recover.",chat:c); return } }

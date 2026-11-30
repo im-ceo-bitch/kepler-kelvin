@@ -111,6 +111,8 @@ private enum KelvinAppearance: String, CaseIterable {
     @State private var linkFrom: UUID?
     @State private var linkTo: UUID?
     @State private var linkRelation = ""
+    @State private var macOrigin = ""
+    @State private var macToken = ""
     @State private var gatewayOrigin = ""
     @State private var gatewayToken = ""
     @State private var remotePrompt = ""
@@ -153,7 +155,7 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private var exceedsBudget: Bool { inputBytes > 24_000 }
     private var effectiveBasic: Bool { basicMode || currentChat?.localOnly == true }
-    private var canSend: Bool { ready && !state.busy && state.activeCount < 3 && (effectiveBasic || VaultIntent.detect(prompt) != nil || LocalIntelligence.isLocalCommand(prompt) || (routing.mode == .manual ? validModel : (try? routing.candidates(primary: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))) != nil)) && inputBytes > 0 && !exceedsBudget }
+    private var canSend: Bool { ready && !state.busy && state.activeCount < 3 && (effectiveBasic || AppState.isMacCommand(prompt) || VaultIntent.detect(prompt) != nil || LocalIntelligence.isLocalCommand(prompt) || (routing.mode == .manual ? validModel : (try? routing.candidates(primary: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))) != nil)) && inputBytes > 0 && !exceedsBudget }
     private var expression: FormaExpression { state.busy ? .thinking : chatOutcome }
     private var visibleChats: [Conversation] {
         state.conversations.reversed().filter { c in
@@ -201,7 +203,7 @@ private enum KelvinAppearance: String, CaseIterable {
         basicMode = config == nil || (state.workspace.map { UserDefaults.standard.bool(forKey: "kelvin.basic.\($0.uuidString)") } ?? true); chatDrafts = [:]; homeDraft = ""
         provider = config?.provider ?? .gemini; model = config?.model ?? ""; endpoint = config?.endpoint ?? ""
         routing = state.workspace.flatMap { UserDefaults.standard.data(forKey: "kelvin.routing.\($0.uuidString)") }.flatMap { try? JSONDecoder().decode(RoutingPolicy.self, from: $0) } ?? RoutingPolicy()
-        vaultProvider = provider == .onDevice ? .gemini : provider; key = ""; prompt = ""; search = ""; memorySearch = ""; linkFrom = nil; linkTo = nil; linkRelation = ""; gatewayOrigin = ""; gatewayToken = ""; remotePrompt = ""; dedicatedGateway = false; cloudOrigin = ""; cloudToken = ""; backupCode = ""; chatOutcome = .idle
+        vaultProvider = provider == .onDevice ? .gemini : provider; key = ""; prompt = ""; search = ""; memorySearch = ""; linkFrom = nil; linkTo = nil; linkRelation = ""; macOrigin = ""; macToken = ""; gatewayOrigin = ""; gatewayToken = ""; remotePrompt = ""; dedicatedGateway = false; cloudOrigin = ""; cloudToken = ""; backupCode = ""; chatOutcome = .idle
     }
     private func changeWorkspace(_ id: UUID) {
         guard canChangeContext else { return }
@@ -572,7 +574,7 @@ private enum KelvinAppearance: String, CaseIterable {
                     KelvinIconButton(symbol: "stop.fill", label: "Stop request", prominent: true) { state.stop() }.disabled(state.status == "Cancellation requested")
                 } else if inputBytes > 0 {
                     KelvinIconButton(symbol: "waveform", label: "Voice options") { composerFocused = false; showVoiceInfo = true }
-                    KelvinIconButton(symbol: "arrow.up", label: (effectiveBasic || LearningCommand.recognizes(prompt)) ? "Send locally" : "Send to selected provider", prominent: true, action: send).disabled(!canSend).opacity(canSend ? 1 : 0.4)
+                    KelvinIconButton(symbol: "arrow.up", label: (effectiveBasic || AppState.isMacCommand(prompt) || LearningCommand.recognizes(prompt)) ? "Send locally" : "Send to selected provider", prominent: true, action: send).disabled(!canSend).opacity(canSend ? 1 : 0.4)
                 } else {
                     KelvinIconButton(symbol: "waveform", label: "Voice options", prominent: true) { composerFocused = false; showVoiceInfo = true }
                 }
@@ -886,6 +888,14 @@ private enum KelvinAppearance: String, CaseIterable {
                 Button("Revoke cloud session") { let origin = cloudOrigin; operation = true; Task { await state.disconnectCloud(origin:origin,delete:false); operation = false } }.disabled(!canChangeContext || (try? AccountClient.origin(cloudOrigin)) == nil)
                 Button("Delete cloud account",role:.destructive) { confirmAccountDelete = true }.disabled(!canChangeContext || (try? AccountClient.origin(cloudOrigin)) == nil)
                 Text("A provisioned token is required. No memory is uploaded to this backend.").font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("Kelvin Mac Runtime") {
+                if let w=state.workspace { Text("Workspace: "+w.uuidString.lowercased()).font(.footnote).textSelection(.enabled) }
+                TextField("https://your-mac.tailnet.ts.net",text:$macOrigin).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("Mac pairing token",text:$macToken)
+                Button("Save Mac pairing") { let origin=macOrigin,token=macToken;macToken="";operation=true;Task {await state.pairMac(origin:origin,token:token);operation=false} }.disabled(!canChangeContext || macOrigin.isEmpty || macToken.isEmpty)
+                Button("Remove Mac pairing",role:.destructive) {operation=true;Task {await state.unpairMac();operation=false}}.disabled(!canChangeContext)
+                Text("Private Tailscale HTTPS only. Send /mac /runtime, /mac /status or /mac /job 1 in chat. No AI model is involved. Only locally approved skills are available.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("OpenClaw · read-only connection test") {
                 TextField("wss://your-gateway", text:$gatewayOrigin).textInputAutocapitalization(.never).autocorrectionDisabled()
