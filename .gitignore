@@ -1,13 +1,6 @@
 .DS_Store
-__MACOSX/
-._*
+.build/
 DerivedData/
-build/
 xcuserdata/
 *.xcuserstate
 .env
-.env.*
-*.p12
-*.mobileprovision
-*.pem
-*.key
