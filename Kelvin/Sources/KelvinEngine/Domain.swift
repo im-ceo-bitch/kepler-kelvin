@@ -15,6 +15,10 @@ public enum MemoryCategory: String, Codable, CaseIterable, Sendable {
 public struct MemoryRevision: Codable, Sendable, Equatable { public let text: String; public let date: Date }
 public struct MemoryRecord: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID; public let workspaceID: UUID; public let category: MemoryCategory; public let source: String; public let createdAt: Date
+    public var learningKey: String? = nil
+    public var learningEvent: UUID? = nil
+    public var learningBaseID: UUID? = nil
+    public var learningBaseUpdatedAt: Date? = nil
     public var text: String; public var updatedAt: Date; public var confirmed: Bool; public var confidence: Double; public var shareWithModels: Bool; public var revisions: [MemoryRevision]
     public init(workspaceID: UUID, category: MemoryCategory, text: String, source: String = "user", confirmed: Bool = true, confidence: Double = 1, shareWithModels: Bool = false) {
         id = UUID(); self.workspaceID = workspaceID; self.category = category; self.text = text; self.source = source; self.confirmed = confirmed; self.confidence = confidence; self.shareWithModels = shareWithModels; createdAt = Date(); updatedAt = createdAt; revisions = []

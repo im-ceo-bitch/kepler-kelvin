@@ -35,6 +35,7 @@ private enum KelvinAppearance: String, CaseIterable {
 
 @MainActor struct RootView: View {
     @StateObject private var state = AppState()
+    @AppStorage("kelvin.understanding.learningEnabled") private var learningEnabled = false
     @AppStorage("kelvin.ui.appearance") private var appearance = KelvinAppearance.system.rawValue
     @AppStorage("kelvin.ui.introductionSeen") private var introductionSeen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -231,7 +232,9 @@ private enum KelvinAppearance: String, CaseIterable {
         }
     }
 
-    var body: some View {
+    var body: some View { fileDialogs }
+
+    private var rootLayout: some View {
         GeometryReader { geo in
             let regular = horizontalSizeClass == .regular && geo.size.width >= 700
             ZStack(alignment: .leading) {
@@ -259,6 +262,10 @@ private enum KelvinAppearance: String, CaseIterable {
                 }
             }.background(KelvinDesign.background)
         }
+    }
+
+    private var lifecycleView: some View {
+        rootLayout
         .preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
         .task {
             guard !started else { return }
@@ -275,11 +282,19 @@ private enum KelvinAppearance: String, CaseIterable {
         .task(id: chatOutcome) {
             if chatOutcome == .success { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled && chatOutcome == .success { chatOutcome = .idle } }
         }
+    }
+
+    private var sheetView: some View {
+        lifecycleView
         .sheet(isPresented: Binding(get: { setupProvider != nil }, set: { if !$0 { clearSetup() } })) { providerSetup.interactiveDismissDisabled(setupBusy) }
         .onChange(of: scenePhase) { _, phase in if phase == .background { key = ""; setupKey = ""; setupModels = []; setupModel = "" } }
         .sheet(isPresented: $showIntro, onDismiss: { introductionSeen = true }) { introduction }
         .sheet(isPresented: $editor, onDismiss: clearMemoryDraft) { memoryEditor }
         .sheet(isPresented: $showVoiceInfo) { KelvinVoiceView(state: state, config: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil), routing: routing, basic: effectiveBasic).onDisappear { if state.conversation != nil { setPage(.chat) } } }
+    }
+
+    private var conversationDialogs: some View {
+        sheetView
         .alert("Rename conversation", isPresented: $showRename) { TextField("Title", text: $renameText); Button("Save") { if let c = renamingChat { let title = renameText; Task { await state.updateChat(c, title: title) } } }; Button("Cancel", role: .cancel) {} }
         .confirmationDialog("Delete conversation permanently?", isPresented: $showChatDelete) { Button("Delete", role: .destructive) { if let c = deletingChat { Task { await state.deleteChat(c); if state.conversation == nil { setPage(.conversations) } } } } }
         .confirmationDialog("Insert document text into this draft?", isPresented: $confirmText) { Button("Insert for review") { if let text = pendingText, state.workspace == importWorkspace, state.conversation == importConversation { prompt += text }; pendingText = nil }; Button("Cancel", role: .cancel) { pendingText = nil } } message: { Text("Text will be visible in the draft. It is not sent until you submit the message.") }
@@ -288,6 +303,10 @@ private enum KelvinAppearance: String, CaseIterable {
             Button("Switch workspace", role: .destructive) { if let id = pendingWorkspace { changeWorkspace(id) }; pendingWorkspace = nil }
             Button("Keep draft", role: .cancel) { pendingWorkspace = nil }
         } message: { Text("Saved conversations remain in their original workspace.") }
+    }
+
+    private var privacyDialogs: some View {
+        conversationDialogs
         .confirmationDialog("Export memory and conversations?", isPresented: $confirmExport, titleVisibility: .visible) {
             Button("Export unencrypted .kelvin") { exportArchive() }
         } message: { Text("The archive is not encrypted and excludes Vault credentials. Save it privately.") }
@@ -297,6 +316,10 @@ private enum KelvinAppearance: String, CaseIterable {
         .confirmationDialog("Remove this provider credential?", isPresented: $confirmRemoveKey, titleVisibility: .visible) {
             Button("Remove key", role: .destructive) { let selected = vaultProvider, origin = endpoint; operation = true; key = ""; Task { await state.removeKey(selected, endpoint: selected == .local ? origin : nil); operation = false } }
         }
+    }
+
+    private var cloudDialogs: some View {
+        privacyDialogs
         .confirmationDialog("Permanently delete this cloud account?",isPresented:$confirmAccountDelete) {
             Button("Delete account and revoke its sessions",role:.destructive) { let origin = cloudOrigin; operation = true; Task { await state.disconnectCloud(origin:origin,delete:true); operation = false } }
         } message: { Text("This does not delete the local memory or iCloud backups.") }
@@ -306,15 +329,43 @@ private enum KelvinAppearance: String, CaseIterable {
         .confirmationDialog("Delete the identified iCloud backup?", isPresented:$confirmCloudDelete) {
             Button("Delete backup",role:.destructive) { let code = backupCode; operation = true; Task { await state.deleteBackup(code); operation = false } }
         }
+    }
+
+    private var fileDialogs: some View {
+        cloudDialogs
         .fileExporter(isPresented: $exporting, document: doc, contentType: .kelvinMemory, defaultFilename: "memory.kelvin") { result in
             doc = ArchiveDocument(data: Data()); if case .failure(let error) = result { state.status = error.localizedDescription }
         }
-         .fileImporter(isPresented: $importing, allowedContentTypes: importingText ? [.plainText, .commaSeparatedText, .json, .pdf] : importingLocalModel ? [.data] : [.kelvinMemory, .json, .data]) { result in
-            if importingText { importingText = false; do { let url = try result.get(); let accessed = url.startAccessingSecurityScopedResource(); defer { if accessed { url.stopAccessingSecurityScopedResource() } }; let text = try readDocument(url); pendingText = "\n\n--- Imported document: \(url.lastPathComponent) ---\n\(text)"; confirmText = true } catch { state.status = "Unable to import document: \(error.localizedDescription)" } }
-            else if importingLocalModel { importingLocalModel = false; do { let url = try result.get(), checksum = localSHA256; localSHA256 = ""; operation = true; Task { await state.installLocalModel(url,sha256:checksum); operation = false } } catch { state.status = error.localizedDescription } }
-            else { importArchive(result) }
-        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: importerContentTypes, onCompletion: handleImportedFile)
         .confirmationDialog("Remove downloaded model weights?",isPresented:$confirmLocalRemove) { Button("Remove model",role:.destructive) { operation = true; Task { await state.removeLocalModel(); operation = false } } }
+    }
+
+    private var importerContentTypes: [UTType] {
+        if importingText { return [.plainText, .commaSeparatedText, .json, .pdf] }
+        if importingLocalModel { return [.data] }
+        return [.kelvinMemory, .json, .data]
+    }
+
+    private func handleImportedFile(_ result: Result<URL, Error>) {
+        if importingText {
+            importingText = false
+            do {
+                let url = try result.get()
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                let text = try readDocument(url)
+                pendingText = "\n\n--- Imported document: \(url.lastPathComponent) ---\n\(text)"
+                confirmText = true
+            } catch { state.status = "Unable to import document: \(error.localizedDescription)" }
+        } else if importingLocalModel {
+            importingLocalModel = false
+            do {
+                let url = try result.get()
+                let checksum = localSHA256
+                localSHA256 = ""; operation = true
+                Task { await state.installLocalModel(url, sha256: checksum); operation = false }
+            } catch { state.status = error.localizedDescription }
+        } else { importArchive(result) }
     }
 
     private func header(regular: Bool) -> some View {
@@ -563,6 +614,7 @@ private enum KelvinAppearance: String, CaseIterable {
                     Button("Skip") { state.skipDiscovery(); discoveryAnswer = "" }
                 } else { Text("No further questions in the current discovery sequence.") }
             }
+            learningSettings
             Section("Personal context") { Button("Review memory") { setPage(.memory) } }
         }.listStyle(.insetGrouped)
     }
@@ -735,50 +787,16 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private var memoryView: some View {
         List {
+            learningSettings
             Section {
                 TextField("Search memory", text: $memorySearch)
                 Button { clearMemoryDraft(); editor = true } label: { Label("Add memory", systemImage: "plus") }.disabled(!ready || !canChangeContext)
             }
-            ForEach(MemoryCategory.allCases, id: \.self) { category in
-                let records = state.memories.filter { $0.category == category && (memorySearch.isEmpty || $0.text.localizedCaseInsensitiveContains(memorySearch)) }
-                if !records.isEmpty {
-                    Section(category.rawValue.capitalized) {
-                        ForEach(records) { record in
-                            Button { editing = record; memoryDraft = record.text; share = record.shareWithModels; editor = true } label: {
-                                VStack(alignment: .leading, spacing: 7) { Text(record.text).lineLimit(4); Label(record.shareWithModels ? "Provider sharing allowed" : "Local only", systemImage: record.shareWithModels ? "arrow.up.right" : "lock").font(.caption).foregroundStyle(.secondary) }
-                            }.buttonStyle(.plain).disabled(!canChangeContext)
-                                .swipeActions(allowsFullSwipe: false) { Button(role: .destructive) { deleting = record; confirmDelete = true } label: { Label("Delete", systemImage: "trash") }.disabled(!canChangeContext) }
-                                .contextMenu { Button("Delete memory", role: .destructive) { deleting = record; confirmDelete = true }.disabled(!canChangeContext) }
-                        }
-                    }
-                }
-            }
-            if let question = state.discoveryQuestion {
-                Section("Discovery · local") {
-                    Text(question.text)
-                    TextField("Your answer", text: $discoveryAnswer, axis: .vertical)
-                    Button("Remember answer") { let answer = discoveryAnswer; discoveryAnswer = ""; operation = true; Task { await state.answerDiscovery(answer); operation = false } }.disabled(!canChangeContext || discoveryAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Skip") { discoveryAnswer = ""; state.skipDiscovery() }.disabled(!canChangeContext)
-                    Text("Answers stay local unless you later enable model sharing.").font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            if state.memories.count > 1 {
-                Section("Context graph") {
-                    Picker("From", selection: $linkFrom) { Text("Select memory").tag(nil as UUID?); ForEach(state.memories) { r in Text(String(r.text.prefix(60))).tag(Optional(r.id)) } }
-                    Picker("To", selection: $linkTo) { Text("Select memory").tag(nil as UUID?); ForEach(state.memories) { r in Text(String(r.text.prefix(60))).tag(Optional(r.id)) } }
-                    TextField("Relationship", text: $linkRelation)
-                    Button("Link memories") { guard let from = linkFrom, let to = linkTo else { return }; let relation = linkRelation; operation = true; Task { await state.addLink(from:from,to:to,relation:relation); linkRelation = ""; operation = false } }.disabled(!canChangeContext || linkFrom == nil || linkTo == nil || linkFrom == linkTo || linkRelation.isEmpty)
-                    ForEach(state.links) { link in VStack(alignment:.leading) { Text(link.relation); Text("\(state.memories.first{$0.id == link.from}?.text.prefix(30) ?? "") → \(state.memories.first{$0.id == link.to}?.text.prefix(30) ?? "")").font(.caption); Button("Unlink",role:.destructive) { operation = true; Task { await state.removeLink(link.id); operation = false } }.disabled(!canChangeContext) } }
-                }
-            }
+            memoryRecordSections
+            memoryDiscoverySection
+            memoryGraphSection
             if state.memories.isEmpty { Section { Text("No memories yet.").foregroundStyle(.secondary) } }
-            Section("Optional iCloud backup") {
-                Button("Back up current workspace") { confirmCloudBackup = true }.disabled(!ready || !canChangeContext || state.busy)
-                TextField("Backup ID",text:$backupCode).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("Restore as separate workspace") { let code = backupCode; operation = true; Task { await state.restoreBackup(code); restoreConfig(); operation = false } }.disabled(!canChangeContext || UUID(uuidString:backupCode) == nil)
-                Button("Delete cloud backup", role:.destructive) { confirmCloudDelete = true }.disabled(!canChangeContext || UUID(uuidString:backupCode) == nil)
-                Text("Uses your private iCloud database only on request. Keep the backup ID. No Vault entries are included. Existing local workspaces are never overwritten.").font(.footnote).foregroundStyle(.secondary)
-            }
+            memoryBackupSection
             Section("Data ownership") {
                 Button("Export memory and conversations") { confirmExport = true }.disabled(!ready || !canChangeContext)
                 Button("Import archive") { importingLocalModel = false; importing = true }.disabled(!canChangeContext)
@@ -786,17 +804,87 @@ private enum KelvinAppearance: String, CaseIterable {
             }
         }.listStyle(.insetGrouped)
     }
+    @ViewBuilder private var memoryRecordSections: some View {
+        ForEach(MemoryCategory.allCases, id: \.self) { category in
+            let records = state.memories.filter { $0.category == category && (memorySearch.isEmpty || $0.text.localizedCaseInsensitiveContains(memorySearch)) }
+            if !records.isEmpty {
+                Section(category.rawValue.capitalized) {
+                    ForEach(records) { record in
+                        Button { editing = record; memoryDraft = record.text; share = record.shareWithModels; editor = true } label: {
+                            memoryRecordLabel(record)
+                        }.buttonStyle(.plain).disabled(!canChangeContext)
+                            .swipeActions(allowsFullSwipe: false) { Button(role: .destructive) { deleting = record; confirmDelete = true } label: { Label("Delete", systemImage: "trash") }.disabled(!canChangeContext) }
+                            .contextMenu { Button("Delete memory", role: .destructive) { deleting = record; confirmDelete = true }.disabled(!canChangeContext) }
+                    }
+                }
+            }
+        }
+    }
+    @ViewBuilder private var memoryDiscoverySection: some View {
+        if let question = state.discoveryQuestion {
+            Section("Discovery · local") {
+                Text(question.text)
+                TextField("Your answer", text: $discoveryAnswer, axis: .vertical)
+                Button("Remember answer") { let answer = discoveryAnswer; discoveryAnswer = ""; operation = true; Task { await state.answerDiscovery(answer); operation = false } }.disabled(!canChangeContext || discoveryAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Skip") { discoveryAnswer = ""; state.skipDiscovery() }.disabled(!canChangeContext)
+                Text("Answers stay local unless you later enable model sharing.").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+    @ViewBuilder private var memoryGraphSection: some View {
+        if state.memories.count > 1 {
+            Section("Context graph") {
+                Picker("From", selection: $linkFrom) { Text("Select memory").tag(nil as UUID?); ForEach(state.memories) { r in Text(String(r.text.prefix(60))).tag(Optional(r.id)) } }
+                Picker("To", selection: $linkTo) { Text("Select memory").tag(nil as UUID?); ForEach(state.memories) { r in Text(String(r.text.prefix(60))).tag(Optional(r.id)) } }
+                TextField("Relationship", text: $linkRelation)
+                Button("Link memories") { guard let from = linkFrom, let to = linkTo else { return }; let relation = linkRelation; operation = true; Task { await state.addLink(from:from,to:to,relation:relation); linkRelation = ""; operation = false } }.disabled(!canChangeContext || linkFrom == nil || linkTo == nil || linkFrom == linkTo || linkRelation.isEmpty)
+                ForEach(state.links) { link in VStack(alignment:.leading) { Text(link.relation); Text("\(state.memories.first{$0.id == link.from}?.text.prefix(30) ?? "") → \(state.memories.first{$0.id == link.to}?.text.prefix(30) ?? "")").font(.caption); Button("Unlink",role:.destructive) { operation = true; Task { await state.removeLink(link.id); operation = false } }.disabled(!canChangeContext) } }
+            }
+        }
+    }
+    @ViewBuilder private var memoryBackupSection: some View {
+        Section("Optional iCloud backup") {
+            Button("Back up current workspace") { confirmCloudBackup = true }.disabled(!ready || !canChangeContext || state.busy)
+            TextField("Backup ID",text:$backupCode).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Restore as separate workspace") { let code = backupCode; operation = true; Task { await state.restoreBackup(code); restoreConfig(); operation = false } }.disabled(!canChangeContext || UUID(uuidString:backupCode) == nil)
+            Button("Delete cloud backup", role:.destructive) { confirmCloudDelete = true }.disabled(!canChangeContext || UUID(uuidString:backupCode) == nil)
+            Text("Uses your private iCloud database only on request. Keep the backup ID. No Vault entries are included. Existing local workspaces are never overwritten.").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+    private var learningSettings: some View {
+        Section("Continuous learning") {
+            Toggle("Learn from my messages", isOn: $learningEnabled)
+                .disabled(!canChangeContext || !ready)
+            Text("Kelvin extracts supported personal facts on this device. Review candidates before they affect responses. Sharing with models is a separate permission.")
+                .font(.footnote).foregroundStyle(.secondary)
+            LabeledContent("Awaiting review", value: String(state.memories.filter { !$0.confirmed }.count))
+            LabeledContent("Confirmed memories", value: String(state.memories.filter { $0.confirmed }.count))
+        }
+    }
+    private func memoryRecordLabel(_ record: MemoryRecord) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(record.text).lineLimit(4)
+            if !record.confirmed {
+                Label("Candidate · review to confirm", systemImage: "checkmark.bubble").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Label(record.shareWithModels ? "Provider sharing allowed" : "Local only", systemImage: record.shareWithModels ? "arrow.up.right" : "lock").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
     private var memoryEditor: some View {
         NavigationStack {
             Form {
                 Section("Memory") { TextField("What should Kelvin remember?", text: $memoryDraft, axis: .vertical).lineLimit(4...12) }
                 Section("Privacy") { Toggle("Allow relevant memory to be sent to models", isOn: $share); Text(share ? "The selected provider may receive this memory when relevant." : "This memory stays local unless you explicitly allow sharing.").font(.footnote).foregroundStyle(.secondary) }
                 if let record = editing {
-                    Section("Details") { LabeledContent("Category", value: record.category.rawValue); LabeledContent("Source", value: record.source); LabeledContent("Confirmed", value: record.confirmed ? "Yes" : "No"); Text(record.updatedAt, style: .date) }
+                    if !record.confirmed, let previousID = record.learningBaseID, let previous = state.memories.first(where: { $0.id == previousID }) {
+                        Section("Review correction") { Text("Current confirmed value").font(.caption).foregroundStyle(.secondary); Text(previous.text); Text("Confirming replaces the current value and preserves its revision history.").font(.footnote).foregroundStyle(.secondary) }
+                    }
+                    Section("Details") { LabeledContent("Category", value: record.category.rawValue); LabeledContent("Source", value: record.learningKey == nil ? record.source : "Learned from your message"); LabeledContent("Confirmed", value: record.confirmed ? "Yes" : "No"); Text(record.updatedAt, style: .date) }
                     if !record.revisions.isEmpty { Section("Revision history") { ForEach(Array(record.revisions.enumerated()), id: \.offset) { entry in VStack(alignment: .leading) { Text(entry.element.text); Text(entry.element.date, style: .date).font(.caption).foregroundStyle(.secondary) } } } }
                 } else { Section("Category") { Picker("Memory category", selection: $memoryCategory) { ForEach(MemoryCategory.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } } } }
             }.navigationTitle(editing == nil ? "Add memory" : "Edit memory").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editor = false } }; ToolbarItem(placement: .confirmationAction) { Button("Save", action: saveMemory).disabled(!ready || !canChangeContext || memoryDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editor = false } }; ToolbarItem(placement: .confirmationAction) { Button(editing?.confirmed == false ? "Confirm" : "Save", action: saveMemory).disabled(!ready || !canChangeContext || memoryDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } }
         }.preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
     }
     private func clearMemoryDraft() { editing = nil; memoryDraft = ""; memoryCategory = .preferences; share = false }

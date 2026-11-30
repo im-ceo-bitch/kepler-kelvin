@@ -78,7 +78,7 @@ struct ArchiveDocument: FileDocument {
         do { let branch = try await store.branchConversation(c.id, through: message.id, workspace: w); await refresh(w); if workspace == w { conversation = branch.id } } catch { status = error.localizedDescription }
     }
     func addMemory(_ text: String, category: MemoryCategory = .preferences, share: Bool) async { guard let store, let w = workspace else {return}; do {try TrustEngine.rejectSecrets([text], protectedValues:try await vault.protectedValues()); try await store.add(MemoryRecord(workspaceID: w, category: category, text: text, shareWithModels: share), workspace: w); await refresh(w)} catch {status = error.localizedDescription} }
-    func editMemory(_ record: MemoryRecord, text: String, share: Bool) async {guard let store, let w = workspace else {return}; do {try TrustEngine.rejectSecrets([text], protectedValues:try await vault.protectedValues()); try await store.edit(record.id, workspace: w, text: text, confirmed: true, share: share); await refresh(w)} catch {status = error.localizedDescription}}
+    func editMemory(_ record: MemoryRecord, text: String, share: Bool) async {guard let store, let w = workspace else {return}; do {try TrustEngine.rejectSecrets([text], protectedValues:try await vault.protectedValues()); try await store.edit(record.id, workspace: w, text: text, confirmed: true, share: share, expectedUpdatedAt: record.updatedAt); await refresh(w)} catch {status = error.localizedDescription}}
     func deleteMemory(_ id: UUID) async {guard let store, let w = workspace else {return}; do {try await store.delete(id, workspace: w); await refresh(w)} catch {status = error.localizedDescription}}
     private func refresh(_ w: UUID) async {guard let store else {return}; do {let snapshot = try await store.snapshot(w); if workspace == w { apply(snapshot) }} catch {status = error.localizedDescription}}
     private func apply(_ snapshot:WorkspaceSnapshot) {
@@ -109,17 +109,19 @@ struct ArchiveDocument: FileDocument {
     private func launch(text:String, config:ModelConfig, policy:RoutingPolicy, retry:Bool, basic:Bool) -> Bool {
         guard let store, let w = workspace, let c = conversation, !runningIDs.contains(c), runningIDs.count < 3, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         let offline = basic || conversations.first(where: { $0.id == c })?.localOnly == true || LocalIntelligence.isLocalCommand(text); let candidates = (try? policy.candidates(primary: config)) ?? []; guard offline || !candidates.isEmpty else { status = "No authorized model"; return false }
+        let learningEnabled = UserDefaults.standard.bool(forKey: "kelvin.understanding.learningEnabled")
         runningIDs.insert(c); report("Thinking", chat:c); streamingText[c] = ""
         runs[c] = Task { [weak self] in
             guard let self else { return }
             defer { runningIDs.remove(c); runs[c] = nil; streamingText[c] = nil }
             var request: ConversationRequest?
             do {
-                try TrustEngine.rejectSecrets([text], protectedValues: try await vault.protectedValues())
+                let protectedValues = try await vault.protectedValues()
+                try TrustEngine.rejectSecrets([text], protectedValues: protectedValues)
                 try Task.checkCancellation()
                 if offline { try await store.markConversationLocal(c, workspace:w) }
                 if retry { request = try await store.resumeRequest(conversation:c,workspace:w) }
-                else { request = try await store.beginRequest(Message(role:.user,text:text),conversation:c,workspace:w) }
+                else { request = try await store.beginRequest(Message(role:.user,text:text),conversation:c,workspace:w,learningEnabled:learningEnabled,protectedValues:protectedValues) }
                 await refresh(w)
                 let snapshot = try await store.snapshot(w)
                 let history = snapshot.conversations.first{$0.id == c}?.messages ?? []

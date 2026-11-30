@@ -70,7 +70,7 @@ public struct PortableMemory: Codable, Sendable {
     }
     public static func texts(_ archive: MemoryArchive) -> [String] {
         var result = [archive.workspace.name]
-        for record in archive.records { result += [record.text,record.source]; result += record.revisions.map(\.text) }
+        for record in archive.records { result += [record.text,record.source]; if let key = record.learningKey { result.append(key) }; result += record.revisions.map(\.text) }
         for conversation in archive.conversations { result.append(conversation.title); result += conversation.messages.map(\.text) }
         result += (archive.links ?? []).map(\.relation)
         return result

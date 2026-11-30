@@ -48,7 +48,35 @@ public actor MemoryStore {
     public func records(_ workspace: UUID) throws -> [MemoryRecord] { try check(workspace); return state.records.filter{$0.workspaceID == workspace} }
     public func add(_ record: MemoryRecord, workspace: UUID) throws { try check(workspace); guard record.workspaceID == workspace else { throw KelvinError.wrongWorkspace }; try Self.validate(record); guard !state.records.contains(where: {$0.id == record.id}) else { throw KelvinError.invalidInput }; var n = state; n.records.append(record); try commit(n) }
     private static func validate(_ r: MemoryRecord) throws { guard !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, r.text.utf8.count <= 100_000, r.source.utf8.count <= 1000, r.revisions.allSatisfy({ $0.text.utf8.count <= 100_000 }), r.updatedAt >= r.createdAt, (0...1).contains(r.confidence) else { throw KelvinError.invalidInput } }
-    public func edit(_ id: UUID, workspace: UUID, text: String, confirmed: Bool, share: Bool) throws { try check(workspace); guard let i = state.records.firstIndex(where: {$0.id == id && $0.workspaceID == workspace}) else { throw KelvinError.missingRecord }; var n = state; n.records[i].revisions.append(.init(text: n.records[i].text, date: n.records[i].updatedAt)); n.records[i].text = text; n.records[i].updatedAt = Date(); n.records[i].confirmed = confirmed; n.records[i].shareWithModels = share; try Self.validate(n.records[i]); try commit(n) }
+    public func edit(_ id: UUID, workspace: UUID, text: String, confirmed: Bool, share: Bool, expectedUpdatedAt: Date? = nil) throws {
+        try check(workspace)
+        guard let i = state.records.firstIndex(where: {$0.id == id && $0.workspaceID == workspace}) else { throw KelvinError.missingRecord }
+        let original = state.records[i]
+        if let expectedUpdatedAt, original.updatedAt != expectedUpdatedAt { throw KelvinError.denied }
+        var n = state
+        if !original.confirmed, confirmed, let key = original.learningKey {
+            let previous = n.records.filter { $0.workspaceID == workspace && $0.confirmed && $0.learningKey == key }
+            guard previous.count <= 1, previous.first?.id == original.learningBaseID,
+                  previous.first?.updatedAt == original.learningBaseUpdatedAt else { throw KelvinError.denied }
+            if let old = previous.first, let j = n.records.firstIndex(where: {$0.id == old.id}) {
+                n.records[j].revisions.append(.init(text: old.text, date: old.updatedAt))
+                n.records[j].text = text; n.records[j].updatedAt = Date()
+                n.records[j].learningEvent = original.learningEvent
+                n.records[j].shareWithModels = share
+                try Self.validate(n.records[j])
+                n.records.removeAll {$0.id == id}
+                n.links?.removeAll {$0.workspaceID == workspace && ($0.from == id || $0.to == id)}
+            } else {
+                n.records[i].text = text; n.records[i].updatedAt = Date(); n.records[i].confirmed = true; n.records[i].shareWithModels = share
+                try Self.validate(n.records[i])
+            }
+        } else {
+            n.records[i].revisions.append(.init(text: original.text, date: original.updatedAt))
+            n.records[i].text = text; n.records[i].updatedAt = Date(); n.records[i].confirmed = confirmed; n.records[i].shareWithModels = confirmed && share
+            try Self.validate(n.records[i])
+        }
+        try commit(n)
+    }
     public func delete(_ id: UUID, workspace: UUID) throws { try check(workspace); var n = state; n.records.removeAll{$0.id == id && $0.workspaceID == workspace}; n.links?.removeAll { $0.workspaceID == workspace && ($0.from == id || $0.to == id) }; guard n.records.count != state.records.count else { throw KelvinError.missingRecord }; try commit(n) }
     public func conversations(_ workspace: UUID) throws -> [Conversation] { try check(workspace); return state.conversations.filter{$0.workspaceID == workspace} }
     public func createConversation(workspace: UUID, title: String) throws -> Conversation { try check(workspace); guard !title.isEmpty, title.count <= 200 else { throw KelvinError.invalidInput }; let c = Conversation(workspaceID: workspace, title: title); var n = state; n.conversations.append(c); try commit(n); return c }
@@ -88,10 +116,13 @@ public actor MemoryStore {
         for i in (n.requests ?? []).indices where n.requests?[i].phase == .running { n.requests?[i].phase = .interrupted; n.requests?[i].updatedAt = Date(); changed = true }
         if changed { try commit(n) }
     }
-    public func beginRequest(_ message:Message, conversation:UUID, workspace:UUID) throws -> ConversationRequest {
+    public func beginRequest(_ message:Message, conversation:UUID, workspace:UUID, learningEnabled: Bool = false, protectedValues: [String] = []) throws -> ConversationRequest {
         try check(workspace); guard let index = state.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace }), message.role == .user, !message.text.isEmpty, message.text.utf8.count <= 24_000 else { throw KelvinError.invalidInput }
         guard !(state.requests ?? []).contains(where: { $0.workspaceID == workspace && $0.conversationID == conversation && $0.phase == .running }), !state.conversations[index].messages.contains(where: { $0.id == message.id }) else { throw KelvinError.busy }
         var n = state; n.conversations[index].messages.append(message)
+        if learningEnabled {
+            n.records = UnderstandingIntegration.learn(message, workspace: workspace, records: n.records, protectedValues: protectedValues)
+        }
         let r = ConversationRequest(workspaceID:workspace,conversationID:conversation,messageID:message.id)
         n.requests = (n.requests ?? []).filter { $0.conversationID != conversation || $0.workspaceID != workspace } + [r]
         try commit(n); return r
@@ -134,7 +165,11 @@ public enum ContextEngine {
     }
     public static func select(query: String, workspace: UUID, records: [MemoryRecord], byteBudget: Int = 4000, semantic: SemanticScorer? = nil) -> [MemoryRecord] {
         let words = Set(query.lowercased().split(whereSeparator: {!$0.isLetter && !$0.isNumber}).map(String.init)); guard !words.isEmpty else {return []}
-        let eligible = records.filter { $0.workspaceID == workspace && $0.confirmed && $0.shareWithModels && $0.text.utf8.count + 16 <= byteBudget }
+        let pending = records.filter { $0.workspaceID == workspace && !$0.confirmed }
+        let unresolved = Set(records.filter { record in
+            record.workspaceID == workspace && record.confirmed && pending.contains { $0.learningBaseID == record.id && $0.learningBaseUpdatedAt == record.updatedAt }
+        }.map(\.id))
+        let eligible = records.filter { $0.workspaceID == workspace && $0.confirmed && $0.shareWithModels && !unresolved.contains($0.id) && UnderstandingIntegration.modelText($0).utf8.count + 16 <= byteBudget }
         var ranked: [(MemoryRecord, Double)] = []
         // Semantic candidates are bounded to keep older iPhones responsive; lexical search still covers every eligible record.
         let semanticIDs = Set(eligible.sorted { $0.updatedAt > $1.updatedAt }.prefix(64).map(\.id))
@@ -144,14 +179,14 @@ public enum ContextEngine {
             let lexical = Double(words.intersection(tokens).count)
             let related = semanticIDs.contains(r.id) ? scorer(String(query.prefix(512)), r.text) : nil
             let similarity = related.flatMap { $0.isFinite && (0...1).contains($0) && $0 >= 0.55 ? $0 : nil } ?? 0
-            let score = lexical + similarity
+            let score = lexical + similarity + UnderstandingIntegration.personalizationWeight(r)
             if score > 0 { ranked.append((r, score)) }
         }
         ranked.sort { lhs, rhs in
             if lhs.1 == rhs.1 { return lhs.0.updatedAt > rhs.0.updatedAt }
             return lhs.1 > rhs.1
         }
-        var result: [MemoryRecord] = []; var remaining = max(0, byteBudget); for (r, _) in ranked where r.text.utf8.count + 16 <= remaining { result.append(r); remaining -= r.text.utf8.count + 16 }; return result
+        var result: [MemoryRecord] = []; var remaining = max(0, byteBudget); for (r, _) in ranked where UnderstandingIntegration.modelText(r).utf8.count + 16 <= remaining { result.append(r); remaining -= UnderstandingIntegration.modelText(r).utf8.count + 16 }; return result
     }
 }
 

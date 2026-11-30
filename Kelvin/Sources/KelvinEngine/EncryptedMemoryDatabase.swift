@@ -39,6 +39,7 @@ final class EncryptedMemoryDatabase {
     }
     private let cipher: any DataCipher
     private var db: OpaquePointer?
+    private var observedDataVersion: Int64?
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let magic = Data("SQLite format 3\u{0}".utf8)
 
@@ -84,6 +85,7 @@ final class EncryptedMemoryDatabase {
             }
             let version = try prepare("PRAGMA user_version"); defer { sqlite3_finalize(version) }
             guard sqlite3_step(version) == SQLITE_ROW, sqlite3_column_int(version, 0) == 1 else { throw KelvinError.unsupportedVersion }
+            observedDataVersion = try dataVersion()
         } catch { if let db { sqlite3_close(db) }; db = nil; throw error }
     }
     deinit { if let db { sqlite3_close(db) } }
@@ -118,10 +120,16 @@ final class EncryptedMemoryDatabase {
         for (i,t) in (state.localTasks ?? []).enumerated() { try add("localTask",t.workspaceID,t.id,i,.localTask(t)) }
         return result
     }
+    private func dataVersion() throws -> Int64 {
+        let statement = try prepare("PRAGMA data_version"); defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw KelvinError.invalidResponse }
+        return sqlite3_column_int64(statement, 0)
+    }
     func write(from old: MemoryState, to new: MemoryState) throws {
         let before = try Self.rows(old), after = try Self.rows(new)
         try execute("BEGIN IMMEDIATE")
         do {
+            guard try dataVersion() == observedDataVersion else { throw KelvinError.busy }
             let remove = try prepare("DELETE FROM encrypted_rows WHERE kind=? AND workspace=? AND parent=? AND id=?"); defer { sqlite3_finalize(remove) }
             let put = try prepare("INSERT INTO encrypted_rows(kind,workspace,parent,id,position,payload) VALUES(?,?,?,?,?,?) ON CONFLICT(kind,workspace,parent,id) DO UPDATE SET position=excluded.position,payload=excluded.payload"); defer { sqlite3_finalize(put) }
             for key in before.keys where after[key] == nil {
@@ -139,6 +147,7 @@ final class EncryptedMemoryDatabase {
         } catch { try? execute("ROLLBACK"); throw error }
     }
     func read() throws -> MemoryState {
+        let before = try dataVersion()
         let statement = try prepare("SELECT kind,workspace,parent,id,position,payload FROM encrypted_rows ORDER BY kind,position,id"); defer { sqlite3_finalize(statement) }
         var state = MemoryState(), messages: [Identity: [Message]] = [:], actual: [Identity: Row] = [:]
         let decoder = JSONDecoder()
@@ -166,6 +175,8 @@ final class EncryptedMemoryDatabase {
         }
         let validWorkspaces = Set(state.workspaces.map(\.id))
         guard messages.isEmpty, state.records.allSatisfy({validWorkspaces.contains($0.workspaceID)}), state.conversations.allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.links ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.requests ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.remoteRuns ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.localTasks ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), try Self.rows(state) == actual else { throw KelvinError.denied }
+        guard try dataVersion() == before else { throw KelvinError.busy }
+        observedDataVersion = before
         return state
     }
 }
