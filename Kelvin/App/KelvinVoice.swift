@@ -49,7 +49,7 @@ import Combine
                     else if result?.isFinal == true { self.stop() }
                 }
             }
-        } catch { stop(); error = "Unable to start the microphone." }
+        } catch { stop(); self.error = "Unable to start the microphone." }
     }
     func stop() {
         sessionID = UUID(); engine.stop(); if hasTap { engine.inputNode.removeTap(onBus:0); hasTap = false }
@@ -60,7 +60,7 @@ import Combine
         close(); guard !text.isEmpty else { return }; error = nil
         guard let voice = AVSpeechSynthesisVoice(language:language) else { error = "No speech voice is available for the selected language."; return }
         do { try AVAudioSession.sharedInstance().setCategory(.playback,mode:.spokenAudio); try AVAudioSession.sharedInstance().setActive(true) }
-        catch { error = "Unable to configure playback."; return }
+        catch { self.error = "Unable to configure playback."; return }
         let utterance = AVSpeechUtterance(string:text); utterance.voice = voice; utteranceID = ObjectIdentifier(utterance); speaking = true; speaker.speak(utterance)
     }
     func close() {
