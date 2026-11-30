@@ -56,6 +56,9 @@ private enum KelvinAppearance: String, CaseIterable {
     @Environment(\.scenePhase) private var scenePhase
     @State private var drawer = false
     @State private var started = false
+    @State private var launchRevealing = true
+    @State private var launchCollapsed = false
+    @State private var launchStarted = Date()
     @State private var operation = false
     @State private var showIntro = false
     @State private var introStep = 0
@@ -151,9 +154,13 @@ private enum KelvinAppearance: String, CaseIterable {
         if target == .conversations && page != .conversations { showArchived = false }
         if target == .home && page != .home && state.conversation == nil { chatOutcome = .idle }
         page = target
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { drawer = false }
+        setDrawer(false)
     }
-    private func closeDrawer() { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { drawer = false } }
+    private func closeDrawer() { setDrawer(false) }
+    private func setDrawer(_ open: Bool) {
+        if open { composerFocused = false }
+        drawer = open
+    }
     private func newConversation() {
         guard canChangeContext else { return }
         saveDraft(); state.conversation = nil; homeDraft = ""; prompt = ""; chatOutcome = .idle; state.status = ""
@@ -237,41 +244,76 @@ private enum KelvinAppearance: String, CaseIterable {
     private var rootLayout: some View {
         GeometryReader { geo in
             let regular = horizontalSizeClass == .regular && geo.size.width >= 700
-            ZStack(alignment: .leading) {
-                HStack(spacing: 0) {
-                    if regular { sidebar(permanent: true).frame(width: 285); Divider() }
-                    VStack(spacing: 0) {
-                        header(regular: regular)
-                        if state.activeCount > 0 && page != .chat { activeRequestBar }
-                        if !state.status.isEmpty && !state.busy && page != .chat { statusBar }
-                        if !started { Spacer(); ProgressView("Opening Kelvin…"); Spacer() }
-                        else { pageBody.frame(maxWidth: .infinity, maxHeight: .infinity)
-                            if !composerFocused { tabBar }
-                        }
+            Group {
+                if regular {
+                    HStack(spacing: 0) {
+                        sidebar(permanent: true).frame(width: 285)
+                        Divider()
+                        mainSurface(regular: true)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(KelvinDesign.background)
+                } else {
+                    KelvinDrawerShell(isOpen: drawer, onRequest: setDrawer,
+                        sidebar: sidebar(permanent: false), content: mainSurface(regular: false),
+                        gestureEnabled: started && !launchRevealing && !operation && page != .browser)
                 }
-                .accessibilityHidden(drawer && !regular)
-                .disabled(drawer && !regular)
-                if drawer && !regular {
-                    Color.black.opacity(0.38).ignoresSafeArea().onTapGesture { closeDrawer() }.accessibilityHidden(true)
-                    sidebar(permanent: false).frame(width: min(320, geo.size.width * 0.86))
-                        .background(KelvinDesign.background).shadow(color: .black.opacity(0.12), radius: 18, x: 8)
-                        .transition(.move(edge: .leading))
-                }
-            }.background(KelvinDesign.background)
+            }
+            .background(KelvinDesign.background)
+            .onChange(of: regular) { _, isRegular in if isRegular { setDrawer(false) } }
         }
     }
 
-    private var lifecycleView: some View {
+    private func mainSurface(regular: Bool) -> some View {
+        VStack(spacing: 0) {
+            header(regular: regular)
+            if state.activeCount > 0 && page != .chat { activeRequestBar }
+            if !state.status.isEmpty && !state.busy && page != .chat { statusBar }
+            if !started { Spacer(); ProgressView("Opening Kelvin…"); Spacer() }
+            else {
+                pageBody.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !composerFocused { tabBar }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(KelvinDesign.background)
+    }
+
+    private var launchLayout: some View {
         rootLayout
+            .allowsHitTesting(!launchRevealing)
+            .accessibilityHidden(launchRevealing)
+            .overlay {
+                if launchRevealing {
+                    KelvinLaunchMark(collapsed: launchCollapsed)
+                        .transition(.opacity)
+                        .zIndex(1)
+                }
+            }
+    }
+
+    private func finishLaunch() async {
+        guard started, launchRevealing else { return }
+        let remaining = max(0, 0.82 - Date().timeIntervalSince(launchStarted))
+        if !reduceMotion { try? await Task.sleep(for: .seconds(remaining)) }
+        guard !Task.isCancelled else { return }
+        if !reduceMotion {
+            withAnimation(.easeInOut(duration: 0.42)) { launchCollapsed = true }
+            try? await Task.sleep(for: .milliseconds(420))
+        }
+        guard !Task.isCancelled else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { launchRevealing = false }
+        if !reduceMotion { try? await Task.sleep(for: .milliseconds(220)) }
+        guard !Task.isCancelled else { return }
+        if !introductionSeen { introStep = 0; showIntro = true }
+    }
+
+    private var lifecycleView: some View {
+        launchLayout
         .preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
         .task {
             guard !started else { return }
             await state.start(); restoreConfig(); state.conversation = nil; started = true
-            if !introductionSeen { introStep = 0; showIntro = true }
         }
+        .task(id: started) { await finishLaunch() }
         .onChange(of: state.busy) { old, new in
             if old && !new {
                 chatOutcome = state.status == "Completed" ? .success : state.status.localizedCaseInsensitiveContains("cancel") ? .idle : .error
@@ -370,10 +412,10 @@ private enum KelvinAppearance: String, CaseIterable {
 
     private func header(regular: Bool) -> some View {
         HStack(spacing: 10) {
-            if !regular { KelvinIconButton(symbol: "line.3.horizontal.decrease", label: "Open navigation") { composerFocused = false; withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { drawer = true } } }
+            if !regular { KelvinIconButton(symbol: "line.3.horizontal.decrease", label: "Open navigation") { setDrawer(true) } }
             else { KelvinPresence(animated: false).frame(width: 34) }
             Spacer(minLength: 0)
-            if page == .home { KelvinWordmark() }
+            if page == .home { KelvinWordmark(width: 88) }
             else if page == .chat {
                 VStack(spacing: 2) {
                     Text(currentChat.map(displayTitle) ?? "Conversation").font(.subheadline.weight(.semibold)).lineLimit(1)

@@ -1,0 +1,60 @@
+"""Portable shell-logic tests with simulated Apple tools. Not an Xcode/device test."""
+import os, pathlib, shutil, subprocess, tempfile, unittest
+ROOT=pathlib.Path(__file__).resolve().parents[3]
+SCRIPT=ROOT/'Kelvin/Build/ensure-llama-framework.sh'
+class Packaging(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root=pathlib.Path(self.temp.name); self.tools=self.root/'tools'; self.tools.mkdir()
+        self.products=self.root/'products'; self.products.mkdir()
+        self.target=self.root/'target'; self.target.mkdir()
+        self.app=self.target/'Kelvin.app'; self.app.mkdir(); (self.app/'Kelvin').write_text('app')
+        self.source=self.products/'llama.framework'; self.source.mkdir(); (self.source/'llama').write_text('runtime'); (self.source/'Info.plist').write_text('plist')
+        self.dest=self.app/'Frameworks'/'llama.framework'
+        self.env=dict(os.environ, BUILT_PRODUCTS_DIR=str(self.products), TARGET_BUILD_DIR=str(self.target), EXECUTABLE_PATH='Kelvin.app/Kelvin', FRAMEWORKS_FOLDER_PATH='Kelvin.app/Frameworks', PLATFORM_NAME='iphoneos', CODE_SIGNING_ALLOWED='YES', EXPANDED_CODE_SIGN_IDENTITY='test-signing-identity', TEST_LOG=str(self.root/'tool.log'))
+        mock='''#!/bin/bash
+set -eu
+case "$1:$2" in
+  otool:-L) if [[ "${NO_LINK:-0}" == 0 ]]; then printf '  @rpath/llama.framework/llama (compatibility version 1.0.0)\\n'; fi ;;
+  otool:-l) if [[ "${NO_RPATH:-0}" == 0 ]]; then printf 'Load command 1\\n          cmd LC_RPATH\\n      cmdsize 48\\n         path @executable_path/Frameworks (offset 12)\\n'; else printf '          cmd LC_RPATH\\n         path /usr/lib/swift (offset 12)\\n'; fi ;;
+  otool:-D) if [[ "${WRONG_ID:-0}" == 0 ]]; then printf '@rpath/llama.framework/llama\\n'; else printf '/tmp/wrong.dylib\\n'; fi ;;
+  lipo:-archs) printf 'arm64\\n' ;;
+  lipo:-verify_arch) [[ "${WRONG_ARCH:-0}" == 0 ]] ;;
+  *) exit 90;;
+esac
+'''
+        self.tool('xcrun',mock)
+        self.tool('ditto','#!/bin/bash\nset -eu\necho copy >> "$TEST_LOG"\ncp -R "$1" "$2"\n')
+        self.tool('codesign','#!/bin/bash\nset -eu\necho "$*" >> "$TEST_LOG"\n[[ "${SIGN_FAIL:-0}" == 0 ]]\n')
+        s=SCRIPT.read_text()
+        for name in ('xcrun','ditto','codesign'): s=s.replace('/usr/bin/'+name,str(self.tools/name))
+        self.script=self.root/'phase.sh'; self.script.write_text(s)
+    def tool(self,name,body):
+        path=self.tools/name; path.write_text(body); path.chmod(0o755)
+    def run_phase(self,*args,**env):
+        return subprocess.run(['bash',str(self.script),*args],env=self.env|env,text=True,capture_output=True)
+    def success(self,result): self.assertEqual(result.returncode,0,result.stderr)
+    def failure(self,result,reason): self.assertNotEqual(result.returncode,0); self.assertIn(reason,result.stderr)
+    def test_copies_missing_and_signs(self):
+        self.success(self.run_phase()); self.assertTrue((self.dest/'llama').is_file()); self.assertIn('--force --sign test-signing-identity', (self.root/'tool.log').read_text())
+    def test_existing_no_duplicate_copy(self):
+        self.dest.parent.mkdir(); shutil.copytree(self.source,self.dest); self.success(self.run_phase()); self.assertNotIn('copy', (self.root/'tool.log').read_text())
+    def test_missing_rpath(self):
+        self.failure(self.run_phase(NO_RPATH='1'),'Missing LC_RPATH'); self.assertFalse(self.dest.exists())
+    def test_missing_source(self):
+        (self.source/'llama').unlink(); self.failure(self.run_phase(),'SPM did not produce')
+    def test_wrong_arch(self): self.failure(self.run_phase(WRONG_ARCH='1'),'missing architecture')
+    def test_wrong_install_name(self): self.failure(self.run_phase(WRONG_ID='1'),'Unexpected llama install name')
+    def test_missing_link(self): self.failure(self.run_phase(NO_LINK='1'),'Expected linked llama runtime')
+    def test_no_identity(self): self.failure(self.run_phase(EXPANDED_CODE_SIGN_IDENTITY=''),'No resolved signing identity')
+    def test_simulator_ad_hoc(self):
+        self.success(self.run_phase(PLATFORM_NAME='iphonesimulator',EXPANDED_CODE_SIGN_IDENTITY='')); self.assertIn('--sign - ', (self.root/'tool.log').read_text())
+    def test_unsigned_simulator(self):
+        self.success(self.run_phase(PLATFORM_NAME='iphonesimulator',CODE_SIGNING_ALLOWED='NO',EXPANDED_CODE_SIGN_IDENTITY='')); self.assertEqual((self.root/'tool.log').read_text(),'copy\n')
+    def test_archive_rejects_missing_framework(self): self.failure(self.run_phase('--verify-app',str(self.app)),'Embedded llama.framework is incomplete')
+    def test_archive_verifies(self):
+        self.success(self.run_phase()); self.success(self.run_phase('--verify-app',str(self.app))); self.assertIn('--verify --deep --strict', (self.root/'tool.log').read_text())
+    def test_sign_failure(self): self.assertNotEqual(self.run_phase(SIGN_FAIL='1').returncode,0)
+    def test_incomplete_existing(self):
+        self.dest.mkdir(parents=True); self.failure(self.run_phase(),'Embedded llama.framework is incomplete')
+if __name__=='__main__': unittest.main(verbosity=2)

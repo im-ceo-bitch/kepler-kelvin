@@ -14,10 +14,9 @@ enum KelvinDesign {
 }
 
 struct KelvinWordmark: View {
+    var width: CGFloat = 108
     var body: some View {
-        Text("kelvin.")
-            .font(.system(.title2, design: .default, weight: .semibold))
-            .tracking(-1.5)
+        Image("KelvinWordmark").resizable().scaledToFit().frame(width: width)
             .accessibilityLabel("Kelvin")
     }
 }
