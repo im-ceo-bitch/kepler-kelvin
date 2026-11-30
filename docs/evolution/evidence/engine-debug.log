@@ -1,0 +1,233 @@
+Building for debugging...
+[0/3] Write sources
+[1/3] Write swift-version--1BA0962812E73E12.txt
+[3/5] Emitting module KelvinEngineTests
+[4/5] Compiling KelvinEngineTests LearningTests.swift
+[5/11] /tmp/kelvin3/kepler-kelvin-main/Kelvin/.build/x86_64-unknown-linux-gnu/debug/KelvinEnginePackageDiscoveredTests.derived/all-discovered-tests.swift
+[6/12] Write sources
+[8/15] Compiling KelvinEnginePackageDiscoveredTests all-discovered-tests.swift
+[9/15] Compiling KelvinEnginePackageDiscoveredTests KelvinEngineTests.swift
+[10/15] Emitting module KelvinEnginePackageDiscoveredTests
+[11/13] Write Objects.LinkFileList
+[12/13] Linking KelvinEnginePackageTests.xctest
+Build complete! (3.82s)
+Test Suite 'All tests' started at 2026-11-30 17:52:12.082
+Test Suite 'debug.xctest' started at 2026-11-30 17:52:12.083
+Test Suite 'BrowserAddressTests' started at 2026-11-30 17:52:12.083
+Test Case 'BrowserAddressTests.testHTTPSOnlyAndNoEmbeddedCredentials' started at 2026-11-30 17:52:12.083
+Test Case 'BrowserAddressTests.testHTTPSOnlyAndNoEmbeddedCredentials' passed (0.001 seconds)
+Test Suite 'BrowserAddressTests' passed at 2026-11-30 17:52:12.084
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'ConversationManagementTests' started at 2026-11-30 17:52:12.084
+Test Case 'ConversationManagementTests.testActiveConversationCannotBeDeleted' started at 2026-11-30 17:52:12.084
+Test Case 'ConversationManagementTests.testActiveConversationCannotBeDeleted' passed (0.131 seconds)
+Test Case 'ConversationManagementTests.testBranchCopiesOnlyPrefixWithDistinctIDs' started at 2026-11-30 17:52:12.216
+Test Case 'ConversationManagementTests.testBranchCopiesOnlyPrefixWithDistinctIDs' passed (0.009 seconds)
+Test Case 'ConversationManagementTests.testCrossWorkspaceEditsAndBranchDenied' started at 2026-11-30 17:52:12.224
+Test Case 'ConversationManagementTests.testCrossWorkspaceEditsAndBranchDenied' passed (0.007 seconds)
+Test Case 'ConversationManagementTests.testLegacyMetadataDefaults' started at 2026-11-30 17:52:12.231
+Test Case 'ConversationManagementTests.testLegacyMetadataDefaults' passed (0.001 seconds)
+Test Case 'ConversationManagementTests.testRenamePinArchivePersistAndExport' started at 2026-11-30 17:52:12.232
+Test Case 'ConversationManagementTests.testRenamePinArchivePersistAndExport' passed (0.009 seconds)
+Test Suite 'ConversationManagementTests' passed at 2026-11-30 17:52:12.241
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.156 (0.156) seconds
+Test Suite 'EncryptedMemoryDatabaseTests' started at 2026-11-30 17:52:12.241
+Test Case 'EncryptedMemoryDatabaseTests.testAppendingMessageSealsOnlyNewRow' started at 2026-11-30 17:52:12.241
+Test Case 'EncryptedMemoryDatabaseTests.testAppendingMessageSealsOnlyNewRow' passed (0.078 seconds)
+Test Case 'EncryptedMemoryDatabaseTests.testFailedMigrationKeepsOriginalBytes' started at 2026-11-30 17:52:12.318
+Test Case 'EncryptedMemoryDatabaseTests.testFailedMigrationKeepsOriginalBytes' passed (0.007 seconds)
+Test Case 'EncryptedMemoryDatabaseTests.testLegacyMigrationPreservesRecordsAndMessages' started at 2026-11-30 17:52:12.325
+Test Case 'EncryptedMemoryDatabaseTests.testLegacyMigrationPreservesRecordsAndMessages' passed (0.006 seconds)
+Test Case 'EncryptedMemoryDatabaseTests.testRequestWriteRollsBackOnEncryptionFailure' started at 2026-11-30 17:52:12.332
+Test Case 'EncryptedMemoryDatabaseTests.testRequestWriteRollsBackOnEncryptionFailure' passed (0.006 seconds)
+Test Case 'EncryptedMemoryDatabaseTests.testTamperedRoutingMetadataRejected' started at 2026-11-30 17:52:12.338
+Test Case 'EncryptedMemoryDatabaseTests.testTamperedRoutingMetadataRejected' passed (0.006 seconds)
+Test Suite 'EncryptedMemoryDatabaseTests' passed at 2026-11-30 17:52:12.344
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.104 (0.104) seconds
+Test Suite 'EngineTests' started at 2026-11-30 17:52:12.344
+Test Case 'EngineTests.testAdaptiveAndPrivatePolicy' started at 2026-11-30 17:52:12.344
+Test Case 'EngineTests.testAdaptiveAndPrivatePolicy' passed (0.0 seconds)
+Test Case 'EngineTests.testArchiveImportAndConsentReset' started at 2026-11-30 17:52:12.345
+Test Case 'EngineTests.testArchiveImportAndConsentReset' passed (0.011 seconds)
+Test Case 'EngineTests.testCancellationBeforeNetwork' started at 2026-11-30 17:52:12.356
+Test Case 'EngineTests.testCancellationBeforeNetwork' passed (0.0 seconds)
+Test Case 'EngineTests.testContext' started at 2026-11-30 17:52:12.356
+Test Case 'EngineTests.testContext' passed (0.0 seconds)
+Test Case 'EngineTests.testDuplicateMessagesRejected' started at 2026-11-30 17:52:12.357
+Test Case 'EngineTests.testDuplicateMessagesRejected' passed (0.006 seconds)
+Test Case 'EngineTests.testHTTPFailure' started at 2026-11-30 17:52:12.363
+Test Case 'EngineTests.testHTTPFailure' passed (0.003 seconds)
+Test Case 'EngineTests.testHistoryBudget' started at 2026-11-30 17:52:12.366
+Test Case 'EngineTests.testHistoryBudget' passed (0.0 seconds)
+Test Case 'EngineTests.testInsecureLocalEndpointDenied' started at 2026-11-30 17:52:12.366
+Test Case 'EngineTests.testInsecureLocalEndpointDenied' passed (0.0 seconds)
+Test Case 'EngineTests.testKnownCredentialBlockedInContext' started at 2026-11-30 17:52:12.366
+Test Case 'EngineTests.testKnownCredentialBlockedInContext' passed (0.0 seconds)
+Test Case 'EngineTests.testLocalHTTPSContract' started at 2026-11-30 17:52:12.366
+Test Case 'EngineTests.testLocalHTTPSContract' passed (0.0 seconds)
+Test Case 'EngineTests.testPersistenceRevision' started at 2026-11-30 17:52:12.367
+Test Case 'EngineTests.testPersistenceRevision' passed (0.008 seconds)
+Test Case 'EngineTests.testQuotaFailoverAndCooldown' started at 2026-11-30 17:52:12.375
+Test Case 'EngineTests.testQuotaFailoverAndCooldown' passed (0.001 seconds)
+Test Case 'EngineTests.testThreeProviderContracts' started at 2026-11-30 17:52:12.376
+Test Case 'EngineTests.testThreeProviderContracts' passed (0.001 seconds)
+Test Case 'EngineTests.testTruncatedAnswerRejected' started at 2026-11-30 17:52:12.377
+Test Case 'EngineTests.testTruncatedAnswerRejected' passed (0.001 seconds)
+Test Case 'EngineTests.testWorkspaceIsolation' started at 2026-11-30 17:52:12.377
+Test Case 'EngineTests.testWorkspaceIsolation' passed (0.006 seconds)
+Test Case 'EngineTests.testWrongConversation' started at 2026-11-30 17:52:12.383
+Test Case 'EngineTests.testWrongConversation' passed (0.006 seconds)
+Test Suite 'EngineTests' passed at 2026-11-30 17:52:12.389
+	 Executed 16 tests, with 0 failures (0 unexpected) in 0.045 (0.045) seconds
+Test Suite 'ExperienceTests' started at 2026-11-30 17:52:12.389
+Test Case 'ExperienceTests.testBasicReplyDoesNotRevealMemoryOrClaimAction' started at 2026-11-30 17:52:12.389
+Test Case 'ExperienceTests.testBasicReplyDoesNotRevealMemoryOrClaimAction' passed (0.0 seconds)
+Test Case 'ExperienceTests.testCatalogUsesHeaderAndFiltersUnsupported' started at 2026-11-30 17:52:12.390
+Test Case 'ExperienceTests.testCatalogUsesHeaderAndFiltersUnsupported' passed (0.0 seconds)
+Test Case 'ExperienceTests.testConversationLifecycleAndPrivateFlag' started at 2026-11-30 17:52:12.390
+Test Case 'ExperienceTests.testConversationLifecycleAndPrivateFlag' passed (0.016 seconds)
+Test Case 'ExperienceTests.testLegacyConversationDecodes' started at 2026-11-30 17:52:12.406
+Test Case 'ExperienceTests.testLegacyConversationDecodes' passed (0.0 seconds)
+Test Suite 'ExperienceTests' passed at 2026-11-30 17:52:12.406
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+Test Suite 'FoundationTests' started at 2026-11-30 17:52:12.406
+Test Case 'FoundationTests.testAllKnownCredentialsBlocked' started at 2026-11-30 17:52:12.406
+Test Case 'FoundationTests.testAllKnownCredentialsBlocked' passed (0.0 seconds)
+Test Case 'FoundationTests.testCloudAccountClient' started at 2026-11-30 17:52:12.406
+Test Case 'FoundationTests.testCloudAccountClient' passed (0.0 seconds)
+Test Case 'FoundationTests.testDiscoveryAdaptsAndDoesNotShare' started at 2026-11-30 17:52:12.407
+Test Case 'FoundationTests.testDiscoveryAdaptsAndDoesNotShare' passed (0.0 seconds)
+Test Case 'FoundationTests.testDiscoverySkip' started at 2026-11-30 17:52:12.407
+Test Case 'FoundationTests.testDiscoverySkip' passed (0.1 seconds)
+Test Case 'FoundationTests.testDurableRequestRecoveryAndNoDuplicate' started at 2026-11-30 17:52:12.507
+Test Case 'FoundationTests.testDurableRequestRecoveryAndNoDuplicate' passed (0.011 seconds)
+Test Case 'FoundationTests.testGatewayScopesAndCorrelation' started at 2026-11-30 17:52:12.519
+Test Case 'FoundationTests.testGatewayScopesAndCorrelation' passed (0.0 seconds)
+Test Case 'FoundationTests.testGatewaySignedContract' started at 2026-11-30 17:52:12.519
+Test Case 'FoundationTests.testGatewaySignedContract' passed (0.0 seconds)
+Test Case 'FoundationTests.testGraphRoundTripAndDeletion' started at 2026-11-30 17:52:12.519
+Test Case 'FoundationTests.testGraphRoundTripAndDeletion' passed (0.017 seconds)
+Test Case 'FoundationTests.testIncompleteStreamRejected' started at 2026-11-30 17:52:12.536
+Test Case 'FoundationTests.testIncompleteStreamRejected' passed (0.0 seconds)
+Test Case 'FoundationTests.testIndependentRequestsAndCancellation' started at 2026-11-30 17:52:12.536
+Test Case 'FoundationTests.testIndependentRequestsAndCancellation' passed (0.015 seconds)
+Test Case 'FoundationTests.testLegacyArchiveMigration' started at 2026-11-30 17:52:12.551
+Test Case 'FoundationTests.testLegacyArchiveMigration' passed (0.004 seconds)
+Test Case 'FoundationTests.testNativeBudgetAndEscaping' started at 2026-11-30 17:52:12.555
+Test Case 'FoundationTests.testNativeBudgetAndEscaping' passed (0.002 seconds)
+Test Case 'FoundationTests.testNativeOutputGuard' started at 2026-11-30 17:52:12.556
+Test Case 'FoundationTests.testNativeOutputGuard' passed (0.0 seconds)
+Test Case 'FoundationTests.testNativeRouteNoHTTP' started at 2026-11-30 17:52:12.556
+Test Case 'FoundationTests.testNativeRouteNoHTTP' passed (0.001 seconds)
+Test Case 'FoundationTests.testNoFailoverAfterPartial' started at 2026-11-30 17:52:12.557
+Test Case 'FoundationTests.testNoFailoverAfterPartial' passed (0.001 seconds)
+Test Case 'FoundationTests.testOfflineNeverReturnsOtherWorkspace' started at 2026-11-30 17:52:12.558
+Test Case 'FoundationTests.testOfflineNeverReturnsOtherWorkspace' passed (0.0 seconds)
+Test Case 'FoundationTests.testSSEParsing' started at 2026-11-30 17:52:12.558
+Test Case 'FoundationTests.testSSEParsing' passed (0.0 seconds)
+Test Case 'FoundationTests.testSecretStreamFlushesBenignPrefix' started at 2026-11-30 17:52:12.558
+Test Case 'FoundationTests.testSecretStreamFlushesBenignPrefix' passed (0.0 seconds)
+Test Case 'FoundationTests.testSecretStreamSplitAcrossEvents' started at 2026-11-30 17:52:12.558
+Test Case 'FoundationTests.testSecretStreamSplitAcrossEvents' passed (0.001 seconds)
+Test Case 'FoundationTests.testSemanticRetrievalIsolationAndBudget' started at 2026-11-30 17:52:12.559
+Test Case 'FoundationTests.testSemanticRetrievalIsolationAndBudget' passed (0.0 seconds)
+Test Case 'FoundationTests.testStreamClientPublishes' started at 2026-11-30 17:52:12.559
+Test Case 'FoundationTests.testStreamClientPublishes' passed (0.0 seconds)
+Test Case 'FoundationTests.testStreamContracts' started at 2026-11-30 17:52:12.560
+Test Case 'FoundationTests.testStreamContracts' passed (0.0 seconds)
+Test Suite 'FoundationTests' passed at 2026-11-30 17:52:12.560
+	 Executed 22 tests, with 0 failures (0 unexpected) in 0.154 (0.154) seconds
+Test Suite 'LearningTests' started at 2026-11-30 17:52:12.560
+Test Case 'LearningTests.test300IndependentExpectedOutputs' started at 2026-11-30 17:52:12.560
+Test Case 'LearningTests.test300IndependentExpectedOutputs' passed (0.009 seconds)
+Test Case 'LearningTests.test30WorkflowPresetsOn300IndependentInputs' started at 2026-11-30 17:52:12.569
+Test Case 'LearningTests.test30WorkflowPresetsOn300IndependentInputs' passed (0.014 seconds)
+Test Case 'LearningTests.testAcquisitionReuseVersioningPersistenceAndIsolation' started at 2026-11-30 17:52:12.583
+Test Case 'LearningTests.testAcquisitionReuseVersioningPersistenceAndIsolation' passed (0.061 seconds)
+Test Case 'LearningTests.testAtomicExperienceAndTaskCommitFailure' started at 2026-11-30 17:52:12.644
+Test Case 'LearningTests.testAtomicExperienceAndTaskCommitFailure' passed (0.01 seconds)
+Test Case 'LearningTests.testCancellation' started at 2026-11-30 17:52:12.654
+Test Case 'LearningTests.testCancellation' passed (0.0 seconds)
+Test Case 'LearningTests.testCompositionsOnNewData' started at 2026-11-30 17:52:12.655
+Test Case 'LearningTests.testCompositionsOnNewData' passed (0.001 seconds)
+Test Case 'LearningTests.testConversationProposalIsDurableAndLocal' started at 2026-11-30 17:52:12.655
+Test Case 'LearningTests.testConversationProposalIsDurableAndLocal' passed (0.009 seconds)
+Test Case 'LearningTests.testEvolutionConservativeSimplificationAndUnicode' started at 2026-11-30 17:52:12.664
+Test Case 'LearningTests.testEvolutionConservativeSimplificationAndUnicode' passed (0.003 seconds)
+Test Case 'LearningTests.testEvolutionDoesNotUseFailedOrForeignOrDuplicateSamples' started at 2026-11-30 17:52:12.667
+Test Case 'LearningTests.testEvolutionDoesNotUseFailedOrForeignOrDuplicateSamples' passed (0.001 seconds)
+Test Case 'LearningTests.testEvolutionInfersUniqueShorterPlanWithWithheldReplay' started at 2026-11-30 17:52:12.668
+Test Case 'LearningTests.testEvolutionInfersUniqueShorterPlanWithWithheldReplay' passed (0.032 seconds)
+Test Case 'LearningTests.testEvolutionProposesOnlyAfterVerifiedRunsAndActivation' started at 2026-11-30 17:52:12.700
+Test Case 'LearningTests.testEvolutionProposesOnlyAfterVerifiedRunsAndActivation' passed (0.045 seconds)
+Test Case 'LearningTests.testInferenceFromExamplesAndHeldOutData' started at 2026-11-30 17:52:12.745
+Test Case 'LearningTests.testInferenceFromExamplesAndHeldOutData' passed (0.036 seconds)
+Test Case 'LearningTests.testNativeExecutionIsExperienceNotAcquiredSkill' started at 2026-11-30 17:52:12.782
+Test Case 'LearningTests.testNativeExecutionIsExperienceNotAcquiredSkill' passed (0.011 seconds)
+Test Case 'LearningTests.testNoAcquisitionFromFailureOrFabricatedSuccess' started at 2026-11-30 17:52:12.793
+Test Case 'LearningTests.testNoAcquisitionFromFailureOrFabricatedSuccess' passed (0.016 seconds)
+Test Case 'LearningTests.testPortablePlanAndCommands' started at 2026-11-30 17:52:12.808
+Test Case 'LearningTests.testPortablePlanAndCommands' passed (0.001 seconds)
+Test Case 'LearningTests.testRevocationBlocksRunningReplayAndTracksCancellation' started at 2026-11-30 17:52:12.809
+Test Case 'LearningTests.testRevocationBlocksRunningReplayAndTracksCancellation' passed (0.024 seconds)
+Test Case 'LearningTests.testUntrustedAndBoundedPlans' started at 2026-11-30 17:52:12.833
+Test Case 'LearningTests.testUntrustedAndBoundedPlans' passed (0.003 seconds)
+Test Suite 'LearningTests' passed at 2026-11-30 17:52:12.836
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.276 (0.276) seconds
+Test Suite 'LocalTaskTests' started at 2026-11-30 17:52:12.836
+Test Case 'LocalTaskTests.testApprovalAndBoundedRetry' started at 2026-11-30 17:52:12.836
+Test Case 'LocalTaskTests.testApprovalAndBoundedRetry' passed (0.0 seconds)
+Test Case 'LocalTaskTests.testAtomicProposalAndRecovery' started at 2026-11-30 17:52:12.836
+Test Case 'LocalTaskTests.testAtomicProposalAndRecovery' passed (0.115 seconds)
+Test Case 'LocalTaskTests.testCSVExactDifferences' started at 2026-11-30 17:52:12.951
+Test Case 'LocalTaskTests.testCSVExactDifferences' passed (0.001 seconds)
+Test Case 'LocalTaskTests.testCommandValidation' started at 2026-11-30 17:52:12.952
+Test Case 'LocalTaskTests.testCommandValidation' passed (0.1 seconds)
+Test Case 'LocalTaskTests.testGitHubReportIsNotBuildConfirmation' started at 2026-11-30 17:52:13.053
+Test Case 'LocalTaskTests.testGitHubReportIsNotBuildConfirmation' passed (0.001 seconds)
+Test Case 'LocalTaskTests.testVaultSummaryExcludesSecret' started at 2026-11-30 17:52:13.053
+Test Case 'LocalTaskTests.testVaultSummaryExcludesSecret' passed (0.001 seconds)
+Test Suite 'LocalTaskTests' passed at 2026-11-30 17:52:13.054
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.218 (0.218) seconds
+Test Suite 'RemoteRunTests' started at 2026-11-30 17:52:13.054
+Test Case 'RemoteRunTests.testEncryptedJournalRecoveryAndCAS' started at 2026-11-30 17:52:13.054
+Test Case 'RemoteRunTests.testEncryptedJournalRecoveryAndCAS' passed (0.012 seconds)
+Test Case 'RemoteRunTests.testParsingIgnoresToolDataAndUnknownEvents' started at 2026-11-30 17:52:13.066
+Test Case 'RemoteRunTests.testParsingIgnoresToolDataAndUnknownEvents' passed (0.0 seconds)
+Test Case 'RemoteRunTests.testRejectForeignRunAndSessionAndStaleTerminal' started at 2026-11-30 17:52:13.066
+Test Case 'RemoteRunTests.testRejectForeignRunAndSessionAndStaleTerminal' passed (0.0 seconds)
+Test Case 'RemoteRunTests.testRejectsInvalidOriginAndSlashCommands' started at 2026-11-30 17:52:13.066
+Test Case 'RemoteRunTests.testRejectsInvalidOriginAndSlashCommands' passed (0.0 seconds)
+Test Case 'RemoteRunTests.testScopesRejectBroadGrants' started at 2026-11-30 17:52:13.067
+Test Case 'RemoteRunTests.testScopesRejectBroadGrants' passed (0.0 seconds)
+Test Case 'RemoteRunTests.testStopTargetsAcknowledgedIDAndNeverClaimsSuccessFromAck' started at 2026-11-30 17:52:13.067
+Test Case 'RemoteRunTests.testStopTargetsAcknowledgedIDAndNeverClaimsSuccessFromAck' passed (0.0 seconds)
+Test Case 'RemoteRunTests.testSubmissionUsesDurableIDAndOnlyPrompt' started at 2026-11-30 17:52:13.067
+Test Case 'RemoteRunTests.testSubmissionUsesDurableIDAndOnlyPrompt' passed (0.0 seconds)
+Test Suite 'RemoteRunTests' passed at 2026-11-30 17:52:13.068
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+Test Suite 'UnderstandingIntegrationTests' started at 2026-11-30 17:52:13.068
+Test Case 'UnderstandingIntegrationTests.testCommittedConversationReviewAndProviderSwitch' started at 2026-11-30 17:52:13.068
+Test Case 'UnderstandingIntegrationTests.testCommittedConversationReviewAndProviderSwitch' passed (0.014 seconds)
+Test Case 'UnderstandingIntegrationTests.testCorrectionPreservesPreviousRevisionAndRevokesSharing' started at 2026-11-30 17:52:13.082
+Test Case 'UnderstandingIntegrationTests.testCorrectionPreservesPreviousRevisionAndRevokesSharing' passed (0.015 seconds)
+Test Case 'UnderstandingIntegrationTests.testDisabledRetryAndDeduplication' started at 2026-11-30 17:52:13.097
+Test Case 'UnderstandingIntegrationTests.testDisabledRetryAndDeduplication' passed (0.022 seconds)
+Test Case 'UnderstandingIntegrationTests.testOldCandidateCannotOverwriteNewerReview' started at 2026-11-30 17:52:13.119
+Test Case 'UnderstandingIntegrationTests.testOldCandidateCannotOverwriteNewerReview' passed (0.014 seconds)
+Test Case 'UnderstandingIntegrationTests.testPortableArchiveResetsSharingAndPreservesProvenance' started at 2026-11-30 17:52:13.132
+Test Case 'UnderstandingIntegrationTests.testPortableArchiveResetsSharingAndPreservesProvenance' passed (0.013 seconds)
+Test Case 'UnderstandingIntegrationTests.testStaleDatabaseWriterCannotOverwriteMemory' started at 2026-11-30 17:52:13.146
+Test Case 'UnderstandingIntegrationTests.testStaleDatabaseWriterCannotOverwriteMemory' passed (0.005 seconds)
+Test Case 'UnderstandingIntegrationTests.testWorkspaceAndUntrustedSources' started at 2026-11-30 17:52:13.151
+Test Case 'UnderstandingIntegrationTests.testWorkspaceAndUntrustedSources' passed (0.03 seconds)
+Test Suite 'UnderstandingIntegrationTests' passed at 2026-11-30 17:52:13.181
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.113 (0.113) seconds
+Test Suite 'debug.xctest' passed at 2026-11-30 17:52:13.181
+	 Executed 90 tests, with 0 failures (0 unexpected) in 1.096 (1.096) seconds
+Test Suite 'All tests' passed at 2026-11-30 17:52:13.181
+	 Executed 90 tests, with 0 failures (0 unexpected) in 1.096 (1.096) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

@@ -110,11 +110,11 @@ public enum LocalIntelligence {
         if turns == 1 { return say("А какими приложениями ты пользуешься для этого?", "Which apps do you usually use for that?") }
         return say("Спасибо, что рассказал. Я могу предложить инструменты в Сервисах и сохранить подтверждённые предпочтения в памяти. Можешь сразу дать поручение.", "Thanks for telling me. I can suggest tools in Services and keep confirmed preferences in Memory. You can also ask me for something directly.")
     }
-    public static func isLocalCommand(_ text: String) -> Bool { let s = text.trimmingCharacters(in:.whitespacesAndNewlines); return s == "/help" || s == "/memory" || s.hasPrefix("/memory ") || s.hasPrefix("/github ") || s == "/github" }
+    public static func isLocalCommand(_ text: String) -> Bool { let s = text.trimmingCharacters(in:.whitespacesAndNewlines); return LearningCommand.recognizes(s) || s == "/help" || s == "/memory" || s.hasPrefix("/memory ") || s.hasPrefix("/github ") || s == "/github" }
     public static func execute(_ text: String, workspace: UUID, records: [MemoryRecord]) throws -> String {
         let s = text.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard isLocalCommand(s) else { throw KelvinError.invalidInput }
-        if s == "/help" || s == "/memory" { return "Offline commands:\n/memory <search term> — search the current workspace's confirmed memory.\n/github owner/repo full-commit-sha — prepare a read-only workflow check in Activity.\n/help — show local commands." }
+        guard isLocalCommand(s), !LearningCommand.recognizes(s) else { throw KelvinError.invalidInput }
+        if s == "/help" || s == "/memory" { return "Offline commands:\n/memory <search term> — search the current workspace's confirmed memory.\n/github owner/repo full-commit-sha — prepare a read-only workflow check in Activity.\n/skills — list acquired skills.\n/evolution — review local improvement suggestions.\n/intents — list explicitly taught intents.\n/bind name\\n<phrase> — bind to the current reviewed skill revision.\n/unbind\\n<phrase> — remove an intent.\n/route\\n<phrase>\\n<input> — prepare a matching local skill for approval.\n/skill-catalog — list local operations.\n/learn name operation|operation\\n<input> — prepare a training run.\n/skill name\\n<input> — prepare a learned skill.\n/help — show local commands." }
         let term = String(s.dropFirst(8)).trimmingCharacters(in:.whitespacesAndNewlines)
         guard !term.isEmpty, term.utf8.count <= 1000 else { throw KelvinError.invalidInput }
         let matches = records.filter { $0.workspaceID == workspace && $0.confirmed && $0.text.localizedCaseInsensitiveContains(term) }.sorted { $0.updatedAt > $1.updatedAt }

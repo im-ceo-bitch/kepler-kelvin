@@ -1,0 +1,127 @@
+Building for debugging...
+[0/13] Write sources
+[2/13] Write swift-version--1BA0962812E73E12.txt
+[4/18] Emitting module KelvinUnderstanding
+[5/22] Compiling KelvinUnderstanding AppleCloudTransport.swift
+[6/22] Compiling KelvinUnderstanding ContextGraph.swift
+[7/22] Compiling KelvinUnderstanding ConversationBridge.swift
+[8/22] Compiling KelvinUnderstanding Discovery.swift
+[9/22] Compiling KelvinUnderstanding GroundedLearning.swift
+[10/22] Compiling KelvinUnderstanding Memory.swift
+[11/22] Compiling KelvinUnderstanding Session.swift
+[12/22] Compiling KelvinUnderstanding SnapshotSync.swift
+[13/23] Wrapping AST for KelvinUnderstanding for debugging
+[15/27] Emitting module KelvinUnderstandingTests
+[16/29] Compiling KelvinUnderstandingTests SyncTests.swift
+[17/29] Compiling KelvinUnderstandingTests UnderstandingTests.swift
+[18/29] Compiling KelvinUnderstandingTests ContinuousTests.swift
+[19/29] Compiling KelvinUnderstandingTests GroundedBridgeTests.swift
+[20/29] Compiling KelvinUnderstandingTests PersonalizationMatrixTests.swift
+[21/30] /tmp/kelvin3/kepler-kelvin-main/Kelvin/Understanding/.build/x86_64-unknown-linux-gnu/debug/KelvinUnderstandingPackageDiscoveredTests.derived/all-discovered-tests.swift
+[22/30] Write sources
+[23/30] Wrapping AST for KelvinUnderstandingTests for debugging
+[25/32] Emitting module KelvinUnderstandingPackageDiscoveredTests
+[26/32] Compiling KelvinUnderstandingPackageDiscoveredTests KelvinUnderstandingTests.swift
+[27/33] Compiling KelvinUnderstandingPackageDiscoveredTests all-discovered-tests.swift
+[28/34] /tmp/kelvin3/kepler-kelvin-main/Kelvin/Understanding/.build/x86_64-unknown-linux-gnu/debug/KelvinUnderstandingPackageTests.derived/runner.swift
+[29/34] Write sources
+[30/34] Wrapping AST for KelvinUnderstandingPackageDiscoveredTests for debugging
+[32/36] Emitting module KelvinUnderstandingPackageTests
+[33/36] Compiling KelvinUnderstandingPackageTests runner.swift
+[34/37] Wrapping AST for KelvinUnderstandingPackageTests for debugging
+[35/37] Write Objects.LinkFileList
+[36/37] Linking KelvinUnderstandingPackageTests.xctest
+Build complete! (11.43s)
+Test Suite 'All tests' started at 2026-11-30 17:49:39.276
+Test Suite 'debug.xctest' started at 2026-11-30 17:49:39.277
+Test Suite 'ContinuousTests' started at 2026-11-30 17:49:39.277
+Test Case 'ContinuousTests.testBackupDropsPendingAndSharing' started at 2026-11-30 17:49:39.277
+Test Case 'ContinuousTests.testBackupDropsPendingAndSharing' passed (0.013 seconds)
+Test Case 'ContinuousTests.testExpiredPurgedAndLegacyReview' started at 2026-11-30 17:49:39.291
+Test Case 'ContinuousTests.testExpiredPurgedAndLegacyReview' passed (0.006 seconds)
+Test Case 'ContinuousTests.testForgetRemovesRelatedPendingAndRevisions' started at 2026-11-30 17:49:39.297
+Test Case 'ContinuousTests.testForgetRemovesRelatedPendingAndRevisions' passed (0.005 seconds)
+Test Case 'ContinuousTests.testLearningOptInNoiseAndSecretExclusion' started at 2026-11-30 17:49:39.302
+Test Case 'ContinuousTests.testLearningOptInNoiseAndSecretExclusion' passed (0.001 seconds)
+Test Case 'ContinuousTests.testLegacyMigrationConsentIdempotencyAndScope' started at 2026-11-30 17:49:39.303
+Test Case 'ContinuousTests.testLegacyMigrationConsentIdempotencyAndScope' passed (0.002 seconds)
+Test Case 'ContinuousTests.testPersistentCandidateReviewAndFeedback' started at 2026-11-30 17:49:39.306
+Test Case 'ContinuousTests.testPersistentCandidateReviewAndFeedback' passed (0.006 seconds)
+Test Case 'ContinuousTests.testRejectDoesNotTeachAndReplayDoesNotRestore' started at 2026-11-30 17:49:39.311
+Test Case 'ContinuousTests.testRejectDoesNotTeachAndReplayDoesNotRestore' passed (0.003 seconds)
+Test Case 'ContinuousTests.testScopedConversationPipelineAndProviderNeutralContext' started at 2026-11-30 17:49:39.314
+Test Case 'ContinuousTests.testScopedConversationPipelineAndProviderNeutralContext' passed (0.005 seconds)
+Test Case 'ContinuousTests.testStaleCorrectionCannotOverwriteNewerDecision' started at 2026-11-30 17:49:39.320
+Test Case 'ContinuousTests.testStaleCorrectionCannotOverwriteNewerDecision' passed (0.004 seconds)
+Test Suite 'ContinuousTests' passed at 2026-11-30 17:49:39.324
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.046 (0.046) seconds
+Test Suite 'GroundedBridgeTests' started at 2026-11-30 17:49:39.324
+Test Case 'GroundedBridgeTests.testAccountBackupRejectsForeignAccountAndCorruptPayload' started at 2026-11-30 17:49:39.324
+Test Case 'GroundedBridgeTests.testAccountBackupRejectsForeignAccountAndCorruptPayload' passed (0.002 seconds)
+Test Case 'GroundedBridgeTests.testAccountBackupRestoreAllScopesAndPreservesOriginal' started at 2026-11-30 17:49:39.325
+Test Case 'GroundedBridgeTests.testAccountBackupRestoreAllScopesAndPreservesOriginal' passed (0.013 seconds)
+Test Case 'GroundedBridgeTests.testAllCategoriesFromDirectAssertions' started at 2026-11-30 17:49:39.338
+Test Case 'GroundedBridgeTests.testAllCategoriesFromDirectAssertions' passed (0.003 seconds)
+Test Case 'GroundedBridgeTests.testBridgeExportRestoreDoesNotCarrySharingGrant' started at 2026-11-30 17:49:39.342
+Test Case 'GroundedBridgeTests.testBridgeExportRestoreDoesNotCarrySharingGrant' passed (0.006 seconds)
+Test Case 'GroundedBridgeTests.testConflictingAssertionsDoNotChooseArbitraryPreference' started at 2026-11-30 17:49:39.347
+Test Case 'GroundedBridgeTests.testConflictingAssertionsDoNotChooseArbitraryPreference' passed (0.004 seconds)
+Test Case 'GroundedBridgeTests.testDiscoveryBridgeAndRestart' started at 2026-11-30 17:49:39.351
+Test Case 'GroundedBridgeTests.testDiscoveryBridgeAndRestart' passed (0.003 seconds)
+Test Case 'GroundedBridgeTests.testEndToEndBridgeConsentRolesAndScope' started at 2026-11-30 17:49:39.354
+Test Case 'GroundedBridgeTests.testEndToEndBridgeConsentRolesAndScope' passed (0.005 seconds)
+Test Case 'GroundedBridgeTests.testMultilingualDirectAssertionsAndNegativeCases' started at 2026-11-30 17:49:39.360
+Test Case 'GroundedBridgeTests.testMultilingualDirectAssertionsAndNegativeCases' passed (0.004 seconds)
+Test Case 'GroundedBridgeTests.testMultipleFactsPersistAndReviewIndependently' started at 2026-11-30 17:49:39.364
+Test Case 'GroundedBridgeTests.testMultipleFactsPersistAndReviewIndependently' passed (0.109 seconds)
+Test Case 'GroundedBridgeTests.testStaleWriterCannotLoseCommittedChanges' started at 2026-11-30 17:49:39.473
+Test Case 'GroundedBridgeTests.testStaleWriterCannotLoseCommittedChanges' passed (0.004 seconds)
+Test Suite 'GroundedBridgeTests' passed at 2026-11-30 17:49:39.477
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.153 (0.153) seconds
+Test Suite 'PersonalizationMatrixTests' started at 2026-11-30 17:49:39.477
+Test Case 'PersonalizationMatrixTests.testTwoHundredObserveApproveRetrieveCases' started at 2026-11-30 17:49:39.477
+Test Case 'PersonalizationMatrixTests.testTwoHundredObserveApproveRetrieveCases' passed (0.681 seconds)
+Test Suite 'PersonalizationMatrixTests' passed at 2026-11-30 17:49:40.158
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.681 (0.681) seconds
+Test Suite 'SyncTests' started at 2026-11-30 17:49:40.158
+Test Case 'SyncTests.testOptInVersionGuardAndLocalChanges' started at 2026-11-30 17:49:40.158
+Test Case 'SyncTests.testOptInVersionGuardAndLocalChanges' passed (0.008 seconds)
+Test Suite 'SyncTests' passed at 2026-11-30 17:49:40.166
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'UnderstandingTests' started at 2026-11-30 17:49:40.166
+Test Case 'UnderstandingTests.testAllMemoryCategories' started at 2026-11-30 17:49:40.166
+Test Case 'UnderstandingTests.testAllMemoryCategories' passed (0.02 seconds)
+Test Case 'UnderstandingTests.testConcurrentMutationsSingleActor' started at 2026-11-30 17:49:40.186
+Test Case 'UnderstandingTests.testConcurrentMutationsSingleActor' passed (0.12 seconds)
+Test Case 'UnderstandingTests.testConfirmationRevisionAndSharingReset' started at 2026-11-30 17:49:40.306
+Test Case 'UnderstandingTests.testConfirmationRevisionAndSharingReset' passed (0.006 seconds)
+Test Case 'UnderstandingTests.testConsentBudgetExpiryAndDeletion' started at 2026-11-30 17:49:40.312
+Test Case 'UnderstandingTests.testConsentBudgetExpiryAndDeletion' passed (0.007 seconds)
+Test Case 'UnderstandingTests.testCorruptImportDoesNotEraseData' started at 2026-11-30 17:49:40.319
+Test Case 'UnderstandingTests.testCorruptImportDoesNotEraseData' passed (0.002 seconds)
+Test Case 'UnderstandingTests.testDeduplication' started at 2026-11-30 17:49:40.321
+Test Case 'UnderstandingTests.testDeduplication' passed (0.002 seconds)
+Test Case 'UnderstandingTests.testDiscoverySkipsKnownAndUsesLanguage' started at 2026-11-30 17:49:40.323
+Test Case 'UnderstandingTests.testDiscoverySkipsKnownAndUsesLanguage' passed (0.002 seconds)
+Test Case 'UnderstandingTests.testExplicitLearningFixtures' started at 2026-11-30 17:49:40.324
+Test Case 'UnderstandingTests.testExplicitLearningFixtures' passed (0.02 seconds)
+Test Case 'UnderstandingTests.testGraphAndPersonalizationIsolatedAndCurrent' started at 2026-11-30 17:49:40.344
+Test Case 'UnderstandingTests.testGraphAndPersonalizationIsolatedAndCurrent' passed (0.111 seconds)
+Test Case 'UnderstandingTests.testInferencesCannotOverrideOrBeConfirmed' started at 2026-11-30 17:49:40.455
+Test Case 'UnderstandingTests.testInferencesCannotOverrideOrBeConfirmed' passed (0.003 seconds)
+Test Case 'UnderstandingTests.testKnownSecretPatternsRejected' started at 2026-11-30 17:49:40.458
+Test Case 'UnderstandingTests.testKnownSecretPatternsRejected' passed (0.002 seconds)
+Test Case 'UnderstandingTests.testPersistenceRestoreAndScope' started at 2026-11-30 17:49:40.460
+Test Case 'UnderstandingTests.testPersistenceRestoreAndScope' passed (0.008 seconds)
+Test Case 'UnderstandingTests.testUzbekAndUntrustedImport' started at 2026-11-30 17:49:40.468
+Test Case 'UnderstandingTests.testUzbekAndUntrustedImport' passed (0.002 seconds)
+Test Suite 'UnderstandingTests' passed at 2026-11-30 17:49:40.470
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.304 (0.304) seconds
+Test Suite 'debug.xctest' passed at 2026-11-30 17:49:40.470
+	 Executed 34 tests, with 0 failures (0 unexpected) in 1.192 (1.192) seconds
+Test Suite 'All tests' passed at 2026-11-30 17:49:40.470
+	 Executed 34 tests, with 0 failures (0 unexpected) in 1.192 (1.192) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

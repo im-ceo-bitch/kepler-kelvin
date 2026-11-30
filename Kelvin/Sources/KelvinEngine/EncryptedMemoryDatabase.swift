@@ -20,6 +20,7 @@ struct MemoryState: Codable, Sendable, Equatable {
     var requests: [ConversationRequest]? = nil
     var remoteRuns: [RemoteRun]? = nil
     var localTasks: [LocalTask]? = nil
+    var learningLedgers: [LearningLedger]? = nil
 }
 
 /// SQLite contains only encrypted payloads and opaque routing metadata. An envelope
@@ -27,7 +28,7 @@ struct MemoryState: Codable, Sendable, Equatable {
 /// Only changed rows are encoded/sealed on a commit. The actor is the sole writer.
 final class EncryptedMemoryDatabase {
     private enum Payload: Codable, Equatable {
-        case workspace(Workspace), record(MemoryRecord), conversation(Conversation), message(Message), link(MemoryLink), request(ConversationRequest), remoteRun(RemoteRun), localTask(LocalTask)
+        case workspace(Workspace), record(MemoryRecord), conversation(Conversation), message(Message), link(MemoryLink), request(ConversationRequest), remoteRun(RemoteRun), localTask(LocalTask), learningLedger(LearningLedger)
     }
     private struct Identity: Codable, Hashable {
         let kind: String, workspace: String, parent: String, id: String
@@ -118,6 +119,7 @@ final class EncryptedMemoryDatabase {
         for (i,r) in (state.requests ?? []).enumerated() { try add("request",r.workspaceID,r.id,i,.request(r)) }
         for (i,r) in (state.remoteRuns ?? []).enumerated() { try add("remoteRun",r.workspaceID,r.id,i,.remoteRun(r)) }
         for (i,t) in (state.localTasks ?? []).enumerated() { try add("localTask",t.workspaceID,t.id,i,.localTask(t)) }
+        for (i,ledger) in (state.learningLedgers ?? []).enumerated() { try ledger.validate(); try add("learningLedger",ledger.workspaceID,ledger.workspaceID,i,.learningLedger(ledger)) }
         return result
     }
     private func dataVersion() throws -> Int64 {
@@ -167,6 +169,7 @@ final class EncryptedMemoryDatabase {
             case .request(let r): state.requests = (state.requests ?? []) + [r]
             case .remoteRun(let r): state.remoteRuns = (state.remoteRuns ?? []) + [r]
             case .localTask(let t): state.localTasks = (state.localTasks ?? []) + [t]
+            case .learningLedger(let l): state.learningLedgers = (state.learningLedgers ?? []) + [l]
             }
         }
         for i in state.conversations.indices {
@@ -174,7 +177,7 @@ final class EncryptedMemoryDatabase {
             state.conversations[i].messages = messages.removeValue(forKey:key) ?? []
         }
         let validWorkspaces = Set(state.workspaces.map(\.id))
-        guard messages.isEmpty, state.records.allSatisfy({validWorkspaces.contains($0.workspaceID)}), state.conversations.allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.links ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.requests ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.remoteRuns ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.localTasks ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), try Self.rows(state) == actual else { throw KelvinError.denied }
+        guard messages.isEmpty, state.records.allSatisfy({validWorkspaces.contains($0.workspaceID)}), state.conversations.allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.links ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.requests ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.remoteRuns ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.localTasks ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.learningLedgers ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), try Self.rows(state) == actual else { throw KelvinError.denied }
         guard try dataVersion() == before else { throw KelvinError.busy }
         observedDataVersion = before
         return state

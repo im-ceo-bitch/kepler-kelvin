@@ -108,3 +108,62 @@ final class UnderstandingIntegrationTests: XCTestCase {
         XCTAssertEqual(records.map(\.text),["new"])
     }
 }
+
+private actor SemanticFixture: OnDeviceInference {
+    var calls = 0
+    var prompt = ""
+    var memoryCount = 0
+    let output: String
+    init(_ output:String) { self.output = output }
+    func respond(messages:[Message],memory:[MemoryRecord],onDelta:(@Sendable (String) async -> Void)?) async throws -> String {
+        calls += 1; prompt = messages.map(\.text).joined(); memoryCount = memory.count
+        return output
+    }
+}
+extension UnderstandingIntegrationTests {
+    func testSemanticCandidatesGroundedInDirectUserSentences() async throws {
+        let (store, path) = try fixture(), w = try await store.createWorkspace("One"), other = try await store.createWorkspace("Two"), c = try await store.createConversation(workspace:w.id,title:"Chat")
+        let request = try await turn(store,w.id,c.id,"Я руковожу небольшой студией. Наши релизы проходят по четвергам. Как лучше организовать задачи?",enabled:false)
+        let message = try await store.completedSemanticSource(request)
+        let choices = SemanticLearning.sentences(message,protectedValues:[])
+        XCTAssertEqual(choices.map(\.text),["Я руковожу небольшой студией.","Наши релизы проходят по четвергам."])
+        let native = SemanticFixture(#"[{"index":0,"category":"identity"},{"index":1,"category":"behavior"}]"#)
+        let output = try await SemanticLearning.classify(message,native:native,protectedValues:[])
+        let answer = try XCTUnwrap(output)
+        let applied = try await store.applySemanticLearning(answer,request:request,protectedValues:[]); XCTAssertTrue(applied)
+        let records = try await store.records(w.id)
+        XCTAssertEqual(Set(records.map(\.text)),Set(choices.map(\.text))); XCTAssertTrue(records.allSatisfy{ !$0.confirmed && !$0.shareWithModels && $0.learningEvent == request.messageID })
+        XCTAssertTrue(ContextEngine.select(query:"студия",workspace:w.id,records:records).isEmpty)
+        let isolated = try await store.records(other.id); XCTAssertTrue(isolated.isEmpty)
+        let duplicates = try await store.applySemanticLearning(answer,request:request,protectedValues:[]); XCTAssertFalse(duplicates)
+        let prompt = await native.prompt, memories = await native.memoryCount; XCTAssertTrue(prompt.contains("Я руковожу")); XCTAssertFalse(prompt.contains("My name is not a user assertion")); XCTAssertEqual(memories,0)
+        let reopened = try MemoryStore(file:path,cipher:LearningCipher()); let saved = try await reopened.records(w.id); XCTAssertEqual(saved,records)
+    }
+    func testSemanticRejectsFabricationAndSensitiveInputs() async throws {
+        let w = UUID(), m = Message(role:.user,text:"I lead a small engineering team.")
+        for raw in [#"[{"index":1,"category":"identity"}]"#,#"[{"index":0,"category":"identity","text":"invented"}]"#,#"[{"index":0,"category":"identity","shareWithModels":true}]"#,#"[{"index":0,"category":"identity"},{"index":0,"category":"goal"}]"#,#"[{"index":0,"category":"shell"}]"#] {
+            XCTAssertThrowsError(try SemanticLearning.apply(raw,to:m,workspace:w,records:[],protectedValues:[]),raw)
+        }
+        for text in ["I use password: ABCDEFGH.","I use sk-abcdefghijklmn1234.","I need this for this answer.","If I work at a bank.","I said \"I work at a bank.\"","> I work at a bank.","I use https://example.com.","/bind name\nI work at a bank.","I manage PROJECT-SECRET."] {
+            let message = Message(role:.user,text:text)
+            let result = SemanticLearning.sentences(message,protectedValues:["PROJECT-SECRET"])
+            XCTAssertTrue(result.isEmpty,text)
+        }
+        let mock = SemanticFixture("[]")
+        let value = try await SemanticLearning.classify(.init(role:.assistant,text:"I work at a bank."),native:mock,protectedValues:[]); XCTAssertNil(value)
+        let calls = await mock.calls; XCTAssertEqual(calls,0)
+    }
+    func testSemanticRejectsStaleOrIncompleteRequestAndCannotOverwriteConfirmedFact() async throws {
+        let (store, _) = try fixture(), w = try await store.createWorkspace("One"), c = try await store.createConversation(workspace:w.id,title:"Chat")
+        let old = MemoryRecord(workspaceID:w.id,category:.identity,text:"I worked at a bank.")
+        try await store.add(old,workspace:w.id)
+        let pending = try await store.beginRequest(.init(role:.user,text:"I lead an engineering team."),conversation:c.id,workspace:w.id)
+        let json = #"[{"index":0,"category":"identity"}]"#
+        do { _ = try await store.applySemanticLearning(json,request:pending,protectedValues:[]); XCTFail("unfinished") } catch {}
+        try await store.finishRequest(pending,response:.init(role:.assistant,text:"OK"))
+        _ = try await store.applySemanticLearning(json,request:pending,protectedValues:[])
+        let records = try await store.records(w.id); XCTAssertEqual(records.count,2); XCTAssertTrue(records.contains(old))
+        _ = try await turn(store,w.id,c.id,"My project is different.",enabled:false)
+        do { _ = try await store.applySemanticLearning(json,request:pending,protectedValues:[]); XCTFail("stale") } catch {}
+    }
+}

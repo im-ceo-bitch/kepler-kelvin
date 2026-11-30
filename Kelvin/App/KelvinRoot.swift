@@ -36,6 +36,7 @@ private enum KelvinAppearance: String, CaseIterable {
 @MainActor struct RootView: View {
     @StateObject private var state = AppState()
     @AppStorage("kelvin.understanding.learningEnabled") private var learningEnabled = false
+    @AppStorage("kelvin.understanding.semanticEnabled") private var semanticEnabled = false
     @AppStorage("kelvin.ui.appearance") private var appearance = KelvinAppearance.system.rawValue
     @AppStorage("kelvin.ui.voiceIntroductionSeen.v1") private var introductionSeen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -134,7 +135,7 @@ private enum KelvinAppearance: String, CaseIterable {
     private var validModel: Bool {
         (provider == .onDevice ? state.localModelInstalled && modelID == "kelvin-local" : modelID.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", options: .regularExpression) != nil) && (provider != .gemini || !modelID.contains(":")) && (provider != .local || endpoint.hasPrefix("https://"))
     }
-    private var inputBytes: Int { prompt.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count }
+    private var inputBytes: Int { LearningCommand.recognizes(prompt) ? prompt.utf8.count : prompt.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count }
     private var historyBytes: Int {
         guard page == .chat, state.conversation != nil else { return 0 }
         return (currentChat?.messages.suffix(11) ?? []).reduce(0) { $0 + $1.text.utf8.count }
@@ -229,7 +230,7 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private func send() {
         guard canSend else { return }
-        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = LearningCommand.recognizes(prompt) ? prompt : prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let config = ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil)
         let needsConversation = page == .home || state.conversation == nil
         let useBasic = effectiveBasic
@@ -556,7 +557,7 @@ private enum KelvinAppearance: String, CaseIterable {
                     KelvinIconButton(symbol: "stop.fill", label: "Stop request", prominent: true) { state.stop() }.disabled(state.status == "Cancellation requested")
                 } else if inputBytes > 0 {
                     KelvinIconButton(symbol: "waveform", label: "Voice options") { composerFocused = false; showVoiceInfo = true }
-                    KelvinIconButton(symbol: "arrow.up", label: effectiveBasic ? "Send locally" : "Send to selected provider", prominent: true, action: send).disabled(!canSend).opacity(canSend ? 1 : 0.4)
+                    KelvinIconButton(symbol: "arrow.up", label: (effectiveBasic || LearningCommand.recognizes(prompt)) ? "Send locally" : "Send to selected provider", prominent: true, action: send).disabled(!canSend).opacity(canSend ? 1 : 0.4)
                 } else {
                     KelvinIconButton(symbol: "waveform", label: "Voice options", prominent: true) { composerFocused = false; showVoiceInfo = true }
                 }
@@ -683,8 +684,27 @@ private enum KelvinAppearance: String, CaseIterable {
                     if let c = state.conversations.first(where: { $0.id == request.conversationID }) { KelvinRow(title: displayTitle(c), subtitle: request.phase.rawValue.capitalized, symbol: request.phase == .completed ? "checkmark.circle" : "clock") { openConversation(c) } }
                 }
                 ForEach(state.localTasks) { task in KelvinRow(title: task.skill.title, subtitle: task.phase.rawValue, symbol: "doc.text") { taskTools = true } }
-                ForEach(state.remoteRuns.filter { ![.running,.uncertain].contains($0.phase) }) { run in VStack(alignment: .leading, spacing: 8) { Text(run.prompt).font(.headline); Text(run.phase.rawValue).font(.caption).foregroundStyle(.secondary); if let reply = run.reply { Text(reply).font(.subheadline).textSelection(.enabled) } }.kelvinCard() }
+                ForEach(state.remoteRuns.filter { ![.running,.uncertain].contains($0.phase) }) { run in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(run.prompt).font(.headline)
+                        Text(run.phase.rawValue).font(.caption).foregroundStyle(.secondary)
+                        if let reply = run.reply { Text(reply).font(.subheadline).textSelection(.enabled) }
+                        remoteOutcomeReview(run)
+                    }.kelvinCard()
+                }
             }.padding(20).frame(maxWidth: 650).frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder private func remoteOutcomeReview(_ run: RemoteRun) -> some View {
+        if run.phase == .replyReceived {
+            Text("Reply received — external outcome requires separate verification.").font(.caption).foregroundStyle(.secondary)
+            if let review = run.outcomeReview { Text("Your assessment: \(review.rawValue)").font(.caption) }
+            Menu("Review actual outcome") {
+                Button("I checked: achieved") { Task { await state.reviewRemote(run,outcome:.achieved) } }
+                Button("I checked: not achieved") { Task { await state.reviewRemote(run,outcome:.notAchieved) } }
+                if run.outcomeReview != nil { Button("Clear assessment") { Task { await state.reviewRemote(run,outcome:nil) } } }
+            }
         }
     }
 
@@ -883,6 +903,11 @@ private enum KelvinAppearance: String, CaseIterable {
         Section("Continuous learning") {
             Toggle("Learn from my messages", isOn: $learningEnabled)
                 .disabled(!canChangeContext || !ready)
+                .onChange(of:learningEnabled) { _, enabled in if !enabled { state.cancelSemanticLearning() } }
+            Toggle("Semantic learning on this device",isOn:$semanticEnabled)
+                .disabled(!canChangeContext || !ready || !learningEnabled || !state.localModelInstalled)
+                .onChange(of:semanticEnabled) { _, enabled in if !enabled { state.cancelSemanticLearning() } }
+            Text("Optional. Requires your installed local model; no cloud fallback. It only classifies literal user statements for review, and skips when the device is busy.").font(.footnote).foregroundStyle(.secondary)
             Text("Kelvin extracts supported personal facts on this device. Review candidates before they affect responses. Sharing with models is a separate permission.")
                 .font(.footnote).foregroundStyle(.secondary)
             LabeledContent("Awaiting review", value: String(state.memories.filter { !$0.confirmed }.count))
@@ -954,6 +979,7 @@ private enum KelvinAppearance: String, CaseIterable {
             VStack(alignment: .leading, spacing: 16) {
                 Label("Privacy", systemImage: "shield.lefthalf.filled").font(.headline)
                 Toggle("Learn from my messages", isOn: $learningEnabled)
+                    .onChange(of:learningEnabled) { _, enabled in if !enabled { state.cancelSemanticLearning() } }
                 Text("Review memories before sharing them with a connected model. Vault data stays on this device.").font(.footnote).foregroundStyle(.secondary)
             }.kelvinCard()
             HStack { Label("Appearance", systemImage: "circle.lefthalf.filled"); Spacer(); Picker("Theme", selection: $appearance) { ForEach(KelvinAppearance.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) } }.labelsHidden() }.kelvinCard()

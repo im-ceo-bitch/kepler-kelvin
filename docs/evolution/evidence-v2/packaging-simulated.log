@@ -1,0 +1,28 @@
+test_arch_exact_match (__main__.Packaging.test_arch_exact_match) ... ok
+test_archive_rejects_missing_framework (__main__.Packaging.test_archive_rejects_missing_framework) ... ok
+test_archive_verifies (__main__.Packaging.test_archive_verifies) ... ok
+test_archs_read_failure_app (__main__.Packaging.test_archs_read_failure_app) ... ok
+test_archs_read_failure_framework (__main__.Packaging.test_archs_read_failure_framework) ... ok
+test_copies_missing_and_signs (__main__.Packaging.test_copies_missing_and_signs) ... ok
+test_empty_app_archs (__main__.Packaging.test_empty_app_archs) ... ok
+test_empty_framework_archs (__main__.Packaging.test_empty_framework_archs) ... ok
+test_existing_no_duplicate_copy (__main__.Packaging.test_existing_no_duplicate_copy) ... ok
+test_incomplete_existing (__main__.Packaging.test_incomplete_existing) ... ok
+test_missing_link (__main__.Packaging.test_missing_link) ... ok
+test_missing_rpath (__main__.Packaging.test_missing_rpath) ... ok
+test_missing_source (__main__.Packaging.test_missing_source) ... ok
+test_missing_srcroot_fails_closed (__main__.Packaging.test_missing_srcroot_fails_closed) ... ok
+test_multi_arch_missing (__main__.Packaging.test_multi_arch_missing) ... ok
+test_multi_arch_success (__main__.Packaging.test_multi_arch_success) ... ok
+test_no_identity (__main__.Packaging.test_no_identity) ... ok
+test_sign_failure (__main__.Packaging.test_sign_failure) ... ok
+test_simulator_ad_hoc (__main__.Packaging.test_simulator_ad_hoc) ... ok
+test_unsigned_simulator (__main__.Packaging.test_unsigned_simulator) ... ok
+test_whitespace_archs (__main__.Packaging.test_whitespace_archs) ... ok
+test_wrong_arch (__main__.Packaging.test_wrong_arch) ... ok
+test_wrong_install_name (__main__.Packaging.test_wrong_install_name) ... ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 0.607s
+
+OK

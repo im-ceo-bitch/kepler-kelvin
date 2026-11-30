@@ -15,29 +15,162 @@ public actor MemoryStore {
         try database.write(from:state,to:next); state = next
     }
     private func check(_ id: UUID) throws { guard state.workspaces.contains(where: {$0.id == id}) else { throw KelvinError.wrongWorkspace } }
+    public func learningLedger(workspace:UUID) throws -> LearningLedger {
+        try check(workspace); return (state.learningLedgers ?? []).first{$0.workspaceID == workspace} ?? LearningLedger(workspaceID:workspace)
+    }
+    public func evolutionReport(workspace:UUID) async throws -> EvolutionReport {
+        let ledger = try learningLedger(workspace:workspace)
+        let tasks = try localTasks(workspace:workspace)
+        let remote = try remoteRuns(workspace:workspace)
+        let worker = Task.detached(priority:.utility) { EvolutionEngine.report(ledger:ledger,tasks:tasks,remoteRuns:remote) }
+        return await withTaskCancellationHandler(operation:{ await worker.value },onCancel:{worker.cancel()})
+    }
+    private func putLearningLedger(_ ledger:LearningLedger, in next: inout State) throws {
+        try ledger.validate(); var rows = next.learningLedgers ?? []
+        if let index = rows.firstIndex(where:{$0.workspaceID == ledger.workspaceID}) { rows[index] = ledger } else { rows.append(ledger) }
+        next.learningLedgers = rows
+    }
+    private func permitsSkill(_ skill:LocalSkill, workspace:UUID) throws -> Bool {
+        let ledger = try learningLedger(workspace:workspace)
+        guard ledger.permits(skill) else { return false }
+        if case .learning(_,_,let id?) = skill, let revision = ledger.revisions.first(where:{$0.id == id}) {
+            return !EvolutionEngine.routeBlocked(revision:revision,tasks:try localTasks(workspace:workspace),workspace:workspace)
+        }
+        return true
+    }
+    public func learnedTask(name:String,input:String,workspace:UUID,id:UUID = UUID()) throws -> LocalTask {
+        let ledger = try learningLedger(workspace:workspace)
+        guard let active = ledger.revisions.first(where:{$0.plan.name == name && $0.status == .active}) else { throw KelvinError.missingRecord }
+        guard !EvolutionEngine.routeBlocked(revision:active,tasks:try localTasks(workspace:workspace),workspace:workspace) else { throw KelvinError.denied }
+        return try LocalTask(workspace:workspace,skill:.learning(plan:active.plan,input:input,revision:active.id),id:id)
+    }
+    public func routedTask(phrase:String,input:String,workspace:UUID,id:UUID = UUID()) throws -> LocalTask {
+        let revision = try learningLedger(workspace:workspace).routeIntent(phrase)
+        guard !EvolutionEngine.routeBlocked(revision:revision,tasks:try localTasks(workspace:workspace),workspace:workspace) else { throw KelvinError.denied }
+        return try LocalTask(workspace:workspace,skill:.learning(plan:revision.plan,input:input,revision:revision.id),id:id)
+    }
+    public func changeLearnedRevision(_ id:UUID,workspace:UUID,activate:Bool) throws {
+        var ledger = try learningLedger(workspace:workspace)
+        if activate {
+            guard let revision = ledger.revisions.first(where:{$0.id == id}) else { throw KelvinError.missingRecord }
+            let tasks = try localTasks(workspace:workspace)
+            if revision.status == .candidate {
+                guard revision.evidence.allSatisfy({ evidence in tasks.contains(where:{$0.id == evidence && $0.phase == .succeeded && $0.resultReview != .incorrect}) }) else { throw KelvinError.denied }
+            }
+            guard !EvolutionEngine.routeBlocked(revision:revision,tasks:tasks,workspace:workspace) else { throw KelvinError.denied }
+            try ledger.activate(id)
+        } else { try ledger.revoke(id) }
+        var n = state
+        // Invalidate stale tasks atomically. A running worker cannot commit after this CAS.
+        for i in (n.localTasks ?? []).indices {
+            guard let task = n.localTasks?[i], task.workspaceID == workspace, !ledger.permits(task.skill), [.awaitingApproval,.queued,.running,.paused,.interrupted,.failed].contains(task.phase) else { continue }
+            try n.localTasks?[i].cancel()
+            if let cancelled = n.localTasks?[i] { ledger.recordAttempt(previous:task,next:cancelled) }
+        }
+        try putLearningLedger(ledger,in:&n)
+        try commit(n)
+    }
     public func localTasks(workspace: UUID) throws -> [LocalTask] { try check(workspace); return (state.localTasks ?? []).filter { $0.workspaceID == workspace } }
+    private func validateLearningTaskCapacity(_ task:LocalTask) throws {
+        guard case .learning = task.skill else { return }
+        let count = (state.localTasks ?? []).filter { item in
+            guard item.workspaceID == task.workspaceID, case .learning = item.skill else { return false }; return true
+        }.count
+        guard count < 500 else { throw KelvinError.budgetExceeded }
+    }
     public func createLocalTask(_ task: LocalTask, workspace: UUID) throws {
-        try check(workspace); guard task.workspaceID == workspace, task.phase == .awaitingApproval, !(state.localTasks ?? []).contains(where: {$0.id == task.id}) else { throw KelvinError.denied }
+        try check(workspace); guard task.workspaceID == workspace, task.phase == .awaitingApproval, task.attempt == 0, task.result == nil, task.githubObservation == nil, task.resultReview == nil, task.reviewedAt == nil, try permitsSkill(task.skill,workspace:workspace), !(state.localTasks ?? []).contains(where: {$0.id == task.id}) else { throw KelvinError.denied }
+        try validateLearningTaskCapacity(task)
         var n = state; n.localTasks = (n.localTasks ?? []) + [task]; try commit(n)
     }
     public func updateLocalTask(previous: LocalTask, next: LocalTask) throws {
         try check(previous.workspaceID); guard let i = state.localTasks?.firstIndex(of:previous), next.id == previous.id, next.workspaceID == previous.workspaceID, next.skill == previous.skill, next.createdAt == previous.createdAt else { throw KelvinError.denied }
-        var n = state; n.localTasks?[i] = next; try commit(n)
+        guard previous.resultReview == next.resultReview, previous.reviewedAt == next.reviewedAt else { throw KelvinError.denied }
+        if case .githubStatus = next.skill, next.phase == .succeeded {
+            guard previous.phase == .running, previous.attempt == next.attempt, let evidence = next.githubObservation,
+                  next.result == evidence.summary else { throw KelvinError.denied }
+            try evidence.validate(for:next.skill)
+        } else { guard previous.githubObservation == next.githubObservation else { throw KelvinError.denied } }
+        var n = state
+        var ledger = try learningLedger(workspace:next.workspaceID)
+        if case .learning = next.skill {
+            let legal: Bool
+            switch (previous.phase,next.phase) {
+            case (.awaitingApproval,.queued),(.paused,.queued),(.interrupted,.queued),(.failed,.queued),(.queued,.paused),(.running,.paused),(.running,.succeeded),(.running,.failed),(.awaitingApproval,.cancelled),(.queued,.cancelled),(.running,.cancelled),(.paused,.cancelled),(.interrupted,.cancelled),(.failed,.cancelled): legal = previous.attempt == next.attempt
+            case (.queued,.running): legal = previous.attempt < 3 && next.attempt == previous.attempt + 1
+            default: legal = false
+            }
+            guard legal else { throw KelvinError.denied }
+            if [.queued,.running,.succeeded,.failed].contains(next.phase) { guard try permitsSkill(next.skill,workspace:next.workspaceID) else { throw KelvinError.denied } }
+            if next.phase == .succeeded || next.phase == .failed {
+                guard previous.phase == .running, previous.attempt == next.attempt else { throw KelvinError.denied }
+                try ledger.observe(next,journal:state.localTasks ?? [])
+            }
+        }
+        ledger.recordAttempt(previous:previous,next:next)
+        if ledger != (try learningLedger(workspace:next.workspaceID)) { try putLearningLedger(ledger,in:&n) }
+        n.localTasks?[i] = next; try commit(n)
+    }
+    public func reviewLocalResult(_ previous:LocalTask, workspace:UUID, value:LocalTask.ResultReview?) throws {
+        try check(workspace)
+        guard previous.workspaceID == workspace, let i = state.localTasks?.firstIndex(of:previous) else { throw KelvinError.denied }
+        var next = previous; try next.reviewResult(value)
+        var n = state; n.localTasks?[i] = next
+        if value == .incorrect {
+            var ledger = try learningLedger(workspace:workspace)
+            let workspaceTasks = (n.localTasks ?? []).filter{$0.workspaceID == workspace}
+            let blocked = Set(ledger.revisions.filter{EvolutionEngine.routeBlocked(revision:$0,tasks:workspaceTasks,workspace:workspace)}.map(\.id))
+            for index in (n.localTasks ?? []).indices {
+                guard let pending = n.localTasks?[index], pending.workspaceID == workspace,
+                    case .learning(_,_,let revision?) = pending.skill, blocked.contains(revision),
+                    [.awaitingApproval,.queued,.running,.paused,.interrupted,.failed].contains(pending.phase) else { continue }
+                try n.localTasks?[index].cancel()
+                if let cancelled = n.localTasks?[index] { ledger.recordAttempt(previous:pending,next:cancelled) }
+            }
+            try putLearningLedger(ledger,in:&n)
+        }
+        try commit(n)
     }
     public func removeLocalTask(_ id:UUID, workspace:UUID) throws {
         try check(workspace); guard let task = state.localTasks?.first(where:{$0.id == id && $0.workspaceID == workspace}), [.succeeded,.failed,.cancelled,.interrupted,.paused].contains(task.phase) else { throw KelvinError.denied }
-        var n = state; n.localTasks?.removeAll{$0.id == id && $0.workspaceID == workspace}; try commit(n)
+        var n = state; n.localTasks?.removeAll{$0.id == id && $0.workspaceID == workspace}
+        // Deletion is allowed for privacy, but must not silently re-enable a known rejected route.
+        if task.resultReview == .incorrect, case .learning(let plan,_,let revisionID) = task.skill {
+            var ledger = try learningLedger(workspace:workspace)
+            let affected = Set(ledger.revisions.filter{$0.id == revisionID || (revisionID == nil && $0.plan == plan)}.map(\.id))
+            ledger.intents = ledger.learnedIntents.filter{!affected.contains($0.revisionID)}
+            try putLearningLedger(ledger,in:&n)
+        }
+        try commit(n)
     }
-    public func recoverLocalTasks() throws { var n = state; for i in (n.localTasks ?? []).indices { n.localTasks?[i].recover() }; if n != state { try commit(n) } }
+    public func recoverLocalTasks() throws {
+        var n = state
+        for i in (n.localTasks ?? []).indices {
+            guard let previous = n.localTasks?[i] else { continue }
+            n.localTasks?[i].recover()
+            if let next = n.localTasks?[i], previous.phase == .running, next.phase == .interrupted {
+                var ledger = (n.learningLedgers ?? []).first{$0.workspaceID == next.workspaceID} ?? LearningLedger(workspaceID:next.workspaceID)
+                ledger.recordAttempt(previous:previous,next:next); try putLearningLedger(ledger,in:&n)
+            }
+        }
+        if n != state { try commit(n) }
+    }
     public func remoteRuns(workspace: UUID) throws -> [RemoteRun] { try check(workspace); return (state.remoteRuns ?? []).filter { $0.workspaceID == workspace } }
     public func createRemoteRun(_ run: RemoteRun, workspace: UUID) throws {
-        try check(workspace); guard run.workspaceID == workspace, run.phase == .prepared, !(state.remoteRuns ?? []).contains(where: {$0.id == run.id}) else { throw KelvinError.denied }
+        try check(workspace); guard run.workspaceID == workspace, run.phase == .prepared, run.outcomeReview == nil, run.reviewedAt == nil, !(state.remoteRuns ?? []).contains(where: {$0.id == run.id}) else { throw KelvinError.denied }
         var n = state; n.remoteRuns = (n.remoteRuns ?? []) + [run]; try commit(n)
     }
     /// Compare-and-swap prevents a stale socket callback from overwriting a concurrent stop.
     public func updateRemoteRun(previous: RemoteRun, next: RemoteRun) throws {
         try check(previous.workspaceID)
         guard let i = state.remoteRuns?.firstIndex(of:previous), previous.id == next.id, previous.workspaceID == next.workspaceID, previous.origin == next.origin, previous.prompt == next.prompt, previous.createdAt == next.createdAt else { throw KelvinError.denied }
+        guard previous.outcomeReview == next.outcomeReview, previous.reviewedAt == next.reviewedAt else { throw KelvinError.denied }
+        var n = state; n.remoteRuns?[i] = next; try commit(n)
+    }
+    public func reviewRemoteOutcome(_ previous:RemoteRun, workspace:UUID, value:RemoteRun.OutcomeReview?) throws {
+        try check(workspace)
+        guard previous.workspaceID == workspace, let i = state.remoteRuns?.firstIndex(of:previous) else { throw KelvinError.denied }
+        var next = previous; try next.reviewOutcome(value)
         var n = state; n.remoteRuns?[i] = next; try commit(n)
     }
     public func recoverRemoteRuns() throws {
@@ -132,12 +265,41 @@ public actor MemoryStore {
         guard let i = state.requests?.firstIndex(where: { $0.conversationID == conversation && $0.workspaceID == workspace }), let r = state.requests?[i], [.interrupted,.failed,.cancelled].contains(r.phase), state.conversations.first(where: { $0.id == conversation && $0.workspaceID == workspace })?.messages.last?.id == r.messageID else { throw KelvinError.invalidInput }
         var n = state; n.requests?[i].phase = .running; n.requests?[i].attemptID = UUID(); n.requests?[i].updatedAt = Date(); try commit(n); return n.requests![i]
     }
-    public func finishRequest(_ request:ConversationRequest, response:Message, proposedTask:LocalTask? = nil) throws {
+    public func finishRequest(_ request:ConversationRequest, response:Message, proposedTask:LocalTask? = nil, applyIntentEdit:Bool = false, protectedValues:[String] = []) throws {
         try check(request.workspaceID)
         guard let i = state.requests?.firstIndex(where: { $0.id == request.id && $0.attemptID == request.attemptID && $0.workspaceID == request.workspaceID && $0.conversationID == request.conversationID && $0.phase == .running }), let c = state.conversations.firstIndex(where: { $0.id == request.conversationID && $0.workspaceID == request.workspaceID }), state.conversations[c].messages.last?.id == request.messageID, response.role == .assistant, !response.text.isEmpty, response.text.utf8.count <= 200_000 else { throw KelvinError.invalidInput }
         var n = state; n.conversations[c].messages.append(response); n.requests?[i].phase = .completed; n.requests?[i].updatedAt = Date()
-        if let task = proposedTask { guard task.id == request.id, task.workspaceID == request.workspaceID, task.phase == .awaitingApproval, !(n.localTasks ?? []).contains(where: {$0.id == task.id}) else { throw KelvinError.denied }; n.localTasks = (n.localTasks ?? []) + [task] }
+        if applyIntentEdit {
+            guard proposedTask == nil, let message = state.conversations[c].messages.last, message.role == .user else { throw KelvinError.denied }
+            try TrustEngine.rejectSecrets([message.text],protectedValues:protectedValues)
+            var ledger = try learningLedger(workspace:request.workspaceID)
+            switch try LearningCommand.parse(message.text) {
+            case .bind(let name,let phrase):
+                guard let revision = ledger.revisions.first(where:{$0.plan.name == name && $0.status == .active}) else { throw KelvinError.missingRecord }
+                try TrustEngine.rejectSecrets([name,phrase],protectedValues:protectedValues)
+                try ledger.bindIntent(phrase,revision:revision.id)
+            case .unbind(let phrase): try ledger.unbindIntent(phrase)
+            default: throw KelvinError.denied
+            }
+            try putLearningLedger(ledger,in:&n)
+        }
+        if let task = proposedTask { guard task.id == request.id, task.workspaceID == request.workspaceID, task.phase == .awaitingApproval, task.attempt == 0, task.result == nil, task.githubObservation == nil, task.resultReview == nil, task.reviewedAt == nil, try permitsSkill(task.skill,workspace:request.workspaceID), !(n.localTasks ?? []).contains(where: {$0.id == task.id}) else { throw KelvinError.denied }; try validateLearningTaskCapacity(task); n.localTasks = (n.localTasks ?? []) + [task] }
         try commit(n)
+    }
+    /// Bind semantic work to a real, still-current completed conversation request. No external text can enter memory.
+    public func completedSemanticSource(_ request:ConversationRequest) throws -> Message {
+        try check(request.workspaceID)
+        guard (state.requests ?? []).contains(where:{$0.id == request.id && $0.attemptID == request.attemptID && $0.workspaceID == request.workspaceID && $0.conversationID == request.conversationID && $0.messageID == request.messageID && $0.phase == .completed}),
+              let conversation = state.conversations.first(where:{$0.id == request.conversationID && $0.workspaceID == request.workspaceID}),
+              let message = conversation.messages.first(where:{$0.id == request.messageID && $0.role == .user}) else { throw KelvinError.denied }
+        return message
+    }
+    public func applySemanticLearning(_ output:String, request:ConversationRequest, protectedValues:[String]) throws -> Bool {
+        try Task.checkCancellation()
+        let message = try completedSemanticSource(request)
+        let next = try SemanticLearning.apply(output,to:message,workspace:request.workspaceID,records:state.records,protectedValues:protectedValues)
+        guard next != state.records else { return false }
+        var n = state; n.records = next; try commit(n); return true
     }
     public func failRequest(_ request:ConversationRequest, cancelled:Bool) throws {
         try check(request.workspaceID); guard let i = state.requests?.firstIndex(where: { $0.id == request.id && $0.attemptID == request.attemptID && $0.workspaceID == request.workspaceID && $0.conversationID == request.conversationID && $0.phase == .running }) else { throw KelvinError.invalidInput }

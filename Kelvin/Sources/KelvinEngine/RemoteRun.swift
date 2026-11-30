@@ -11,6 +11,14 @@ public struct RemoteRun: Codable, Sendable, Equatable, Identifiable {
     public private(set) var phase: Phase = .prepared
     public private(set) var runID: String?
     public private(set) var reply: String?
+    public enum OutcomeReview: String, Codable, Sendable { case achieved, notAchieved }
+    // A user attestation, NOT evidence that an external side effect occurred.
+    public private(set) var outcomeReview: OutcomeReview? = nil
+    public private(set) var reviewedAt: Date? = nil
+    mutating func reviewOutcome(_ value:OutcomeReview?) throws {
+        guard phase == .replyReceived else { throw KelvinError.denied }
+        outcomeReview = value; reviewedAt = value == nil ? nil : Date()
+    }
     public var sessionKey: String { "agent:main:kelvin-\(workspaceID.uuidString.lowercased())-\(id.uuidString.lowercased())" }
     public var submissionID: String { id.uuidString.lowercased() }
     public init(workspace: UUID, origin: String, prompt: String, id: UUID = UUID()) throws {

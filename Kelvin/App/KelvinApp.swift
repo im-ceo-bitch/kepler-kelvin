@@ -27,6 +27,11 @@ struct ArchiveDocument: FileDocument {
     @Published private(set) var links: [MemoryLink] = []
     @Published private(set) var remoteRuns: [RemoteRun] = []
     @Published private(set) var localTasks: [LocalTask] = []
+    @Published private(set) var skillLedger: LearningLedger?
+    @Published private(set) var evolutionReport: EvolutionReport?
+    private var evolutionRefreshID = UUID()
+    private var semanticJob: Task<Void,Never>?
+    private var semanticGeneration = UUID()
     private var localJobs: [UUID:Task<Void,Never>] = [:]
     private var localQueue: [LocalTask] = []
     private var remoteJobs: [UUID:Task<Void,Never>] = [:]
@@ -62,7 +67,7 @@ struct ArchiveDocument: FileDocument {
             if let first = workspaces.first { await select(first.id) }
         } catch { status = "Unable to open local memory: \(error.localizedDescription)" }
     }
-    func select(_ id: UUID) async { guard let store else {return}; workspace = id; conversation = nil; conversations = []; memories = []; links = []; checkpoints = []; remoteRuns = []; localTasks = []; discoveryQuestion = nil; do { let snapshot = try await store.snapshot(id); guard workspace == id else {return}; apply(snapshot); conversation = snapshot.conversations.first?.id; await refreshRemote(id); await refreshLocal(id) } catch {status = error.localizedDescription} }
+    func select(_ id: UUID) async { guard let store else {return}; cancelSemanticLearning(); workspace = id; conversation = nil; conversations = []; memories = []; links = []; checkpoints = []; remoteRuns = []; localTasks = []; skillLedger = nil; evolutionReport = nil; evolutionRefreshID = UUID(); discoveryQuestion = nil; do { let snapshot = try await store.snapshot(id); guard workspace == id else {return}; apply(snapshot); conversation = snapshot.conversations.first?.id; await refreshRemote(id); await refreshLocal(id) } catch {status = error.localizedDescription} }
     func addWorkspace(_ name: String) async { guard let store else {return}; do {let w = try await store.createWorkspace(name); workspaces = await store.workspaces(); await select(w.id)} catch {status = error.localizedDescription} }
     func newChat() async { guard let store, let w = workspace else {return}; do {let c = try await store.createConversation(workspace: w, title: "Conversation"); let cs = try await store.conversations(w); if workspace == w {conversations = cs; conversation = c.id}} catch {status = error.localizedDescription} }
     func updateChat(_ c: Conversation, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) async {
@@ -109,6 +114,7 @@ struct ArchiveDocument: FileDocument {
     private func launch(text:String, config:ModelConfig, policy:RoutingPolicy, retry:Bool, basic:Bool) -> Bool {
         guard let store, let w = workspace, let c = conversation, !runningIDs.contains(c), runningIDs.count < 3, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         let offline = basic || conversations.first(where: { $0.id == c })?.localOnly == true || LocalIntelligence.isLocalCommand(text); let candidates = (try? policy.candidates(primary: config)) ?? []; guard offline || !candidates.isEmpty else { status = "No authorized model"; return false }
+        cancelSemanticLearning()
         let learningEnabled = UserDefaults.standard.bool(forKey: "kelvin.understanding.learningEnabled")
         runningIDs.insert(c); report("Thinking", chat:c); streamingText[c] = ""
         runs[c] = Task { [weak self] in
@@ -119,22 +125,66 @@ struct ArchiveDocument: FileDocument {
                 let protectedValues = try await vault.protectedValues()
                 try TrustEngine.rejectSecrets([text], protectedValues: protectedValues)
                 try Task.checkCancellation()
-                if offline { try await store.markConversationLocal(c, workspace:w) }
+                var taughtRequest: (phrase:String,input:String)?
+                if offline {
+                    try await store.markConversationLocal(c, workspace:w)
+                    if !LocalIntelligence.isLocalCommand(text) {
+                        taughtRequest = try await store.learningLedger(workspace:w).matchTaughtRequest(text)
+                    }
+                }
                 if retry { request = try await store.resumeRequest(conversation:c,workspace:w) }
-                else { request = try await store.beginRequest(Message(role:.user,text:text),conversation:c,workspace:w,learningEnabled:learningEnabled,protectedValues:protectedValues) }
+                else { request = try await store.beginRequest(Message(role:.user,text:text),conversation:c,workspace:w,learningEnabled:learningEnabled && !LocalIntelligence.isLocalCommand(text) && taughtRequest == nil,protectedValues:protectedValues) }
                 await refresh(w)
                 let snapshot = try await store.snapshot(w)
                 let history = snapshot.conversations.first{$0.id == c}?.messages ?? []
                 let response: String
                 var proposedTask: LocalTask?
-                if text.trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix("/github") {
+                var intentEdit = false
+                if LearningCommand.recognizes(text) {
+                    guard let request else { throw KelvinError.invalidInput }
+                    switch try LearningCommand.parse(text) {
+                    case .catalog: response = "Local operation catalog:\n" + LearningOperation.allCases.map(\.rawValue).joined(separator:", ") + "\nUse Activity to compose and learn a workflow."
+                    case .list:
+                        let ledger = try await store.learningLedger(workspace:w)
+                        let items = ledger.revisions.filter{$0.status == .active}
+                        response = items.isEmpty ? "No activated skills in this workspace. Open Activity to learn one." : items.map{"\($0.plan.name) v\($0.version) · \($0.plan.description)"}.joined(separator:"\n")
+                    case .evolution:
+                        response = try await store.evolutionReport(workspace:w).summary
+                    case .intents:
+                        let ledger = try await store.learningLedger(workspace:w)
+                        response = ledger.learnedIntents.isEmpty ? "No taught intents. Use /bind skill-name followed by a newline and the intent phrase." : ledger.learnedIntents.map { item in
+                            let revision = ledger.revisions.first{$0.id == item.revisionID}
+                            return "\(item.phrase) → \(revision?.plan.name ?? "unavailable") · \(revision?.status.rawValue ?? "unavailable")"
+                        }.joined(separator:"\n")
+                    case .bind:
+                        intentEdit = true; response = "Intent saved locally for this exact active skill revision. Use /route, the phrase and input on separate lines. Each execution still requires approval."
+                    case .unbind:
+                        intentEdit = true; response = "Intent removed from local routing."
+                    case .route(let phrase,let input):
+                        proposedTask = try await store.routedTask(phrase:phrase,input:input,workspace:w,id:request.id)
+                        response = "Prepared the exact taught intent's active skill. Review and approve in Activity. No model or network call was made."
+                    case .teach(let plan,let input):
+                        proposedTask = try LocalTask(workspace:w,skill:.learning(plan:plan,input:input,revision:nil),id:request.id)
+                        response = "Prepared local training run for \(plan.name). Review and approve in Activity. No model or network call was made."
+                    case .reuse(let name,let input):
+                        proposedTask = try await store.learnedTask(name:name,input:input,workspace:w,id:request.id)
+                        response = "Prepared learned skill \(name). Review and approve in Activity. No model or network call was made."
+                    }
+                }
+                else if text.trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix("/github") {
                     guard let request else { throw KelvinError.invalidInput }
                     let skill = try LocalSkill.command(text); proposedTask = try LocalTask(workspace:w,skill:skill,id:request.id)
                     response = "Prepared a read-only GitHub workflow check for \(skill.title). Open Activity to approve execution. No network request has been sent."
                 }
+                else if let taughtRequest {
+                    guard let request else { throw KelvinError.invalidInput }
+                    proposedTask = try await store.routedTask(phrase:taughtRequest.phrase,input:taughtRequest.input,workspace:w,id:request.id)
+                    response = "Recognized your taught intent locally. Review and approve the selected skill in Activity."
+                }
                 else if offline { response = LocalIntelligence.isLocalCommand(text) ? try LocalIntelligence.execute(text, workspace:w, records:snapshot.records) : LocalIntelligence.basicReply(text, workspace:w, records:snapshot.records, history:history, language:UserDefaults.standard.string(forKey:"kelvin.voice.language"), humor:UserDefaults.standard.object(forKey:"kelvin.voice.humor") as? Double ?? 0.55) }
                 else { response = try await router.respond(conversation:c,workspace:w,models:candidates,messages:try ContextEngine.history(history),context:snapshot.records,onDelta:{ [weak self] delta in await self?.acceptDelta(delta,chat:c) }) }
-                try Task.checkCancellation(); guard let request else { throw KelvinError.invalidInput }; try await store.finishRequest(request,response:.init(role:.assistant,text:response),proposedTask:proposedTask); if proposedTask != nil { await refreshLocal(w) }; report("Completed",chat:c); await refresh(w)
+                try Task.checkCancellation(); guard let request else { throw KelvinError.invalidInput }; try await store.finishRequest(request,response:.init(role:.assistant,text:response),proposedTask:proposedTask,applyIntentEdit:intentEdit,protectedValues:protectedValues); if proposedTask != nil || intentEdit { await refreshLocal(w) }; report("Completed",chat:c); await refresh(w)
+                if learningEnabled, proposedTask == nil, !intentEdit, taughtRequest == nil, !LocalIntelligence.isLocalCommand(text) { scheduleSemanticLearning(request) }
             } catch {
                 let cancelled = Task.isCancelled || error is CancellationError
                 if let request { do { try await store.failRequest(request,cancelled:cancelled) } catch { report("Could not persist request outcome; reopen Kelvin to recover.",chat:c); return } }
@@ -143,20 +193,52 @@ struct ArchiveDocument: FileDocument {
         }
         return true
     }
+    func cancelSemanticLearning() {
+        semanticGeneration = UUID(); semanticJob?.cancel(); semanticJob = nil
+    }
+    private func scheduleSemanticLearning(_ request:ConversationRequest) {
+        guard let store, workspace == request.workspaceID, localModelInstalled, semanticJob == nil, runningIDs.count <= 1,
+              UserDefaults.standard.bool(forKey:"kelvin.understanding.learningEnabled"),
+              UserDefaults.standard.bool(forKey:"kelvin.understanding.semanticEnabled") else { return }
+        let generation = UUID(); semanticGeneration = generation
+        semanticJob = Task(priority:.utility) { [weak self] in
+            guard let self else { return }
+            defer { if semanticGeneration == generation { semanticJob = nil } }
+            do {
+                let message = try await store.completedSemanticSource(request)
+                let protected = try await vault.protectedValues()
+                guard let output = try await SemanticLearning.classify(message,native:native,protectedValues:protected) else { return }
+                try Task.checkCancellation()
+                let currentProtected = try await vault.protectedValues()
+                guard workspace == request.workspaceID, semanticGeneration == generation,
+                      UserDefaults.standard.bool(forKey:"kelvin.understanding.learningEnabled"),
+                      UserDefaults.standard.bool(forKey:"kelvin.understanding.semanticEnabled") else { return }
+                if try await store.applySemanticLearning(output,request:request,protectedValues:protected + currentProtected) { await refresh(request.workspaceID) }
+            } catch { /* Optional enrichment: no retry, no cloud fallback, no fabricated memory. */ }
+        }
+    }
     private func acceptDelta(_ delta: String, chat: UUID) { guard runningIDs.contains(chat), requestStatus[chat] != "Cancellation requested" else { return }; streamingText[chat,default:""] += delta; report("Responding",chat:chat) }
     func stop() { if let c = conversation { stop(c) } }
     func stop(_ c: UUID) { guard runningIDs.contains(c) else { return }; report("Cancellation requested",chat:c); runs[c]?.cancel() }
-    func installLocalModel(_ file:URL, sha256:String) async { do { try await native.install(file:file,expectedSHA256:sha256); localModelInstalled = await native.installed(); status = "Verified local model imported" } catch { status = error.localizedDescription } }
-    func removeLocalModel() async { do { try await native.remove(); localModelInstalled = false; status = "Local model removed" } catch { status = error.localizedDescription } }
+    func installLocalModel(_ file:URL, sha256:String) async { cancelSemanticLearning(); do { try await native.install(file:file,expectedSHA256:sha256); localModelInstalled = await native.installed(); status = "Verified local model imported" } catch { status = error.localizedDescription } }
+    func removeLocalModel() async { cancelSemanticLearning(); do { try await native.remove(); localModelInstalled = false; status = "Local model removed" } catch { status = error.localizedDescription } }
     func connectCloud(origin:String,token:String) async {
         guard let w = workspace else { return }; do { try await AppleVault.authorizeManagement(); let account = try await AccountClient().account(origin:origin,token:token); try vault.setCloudSession(token,workspace:w,origin:origin); status = "Connected Cloudflare account: \(account.accountId)" } catch { status = error.localizedDescription }
     }
     func checkCloud(origin:String) async { guard let w = workspace else { return }; do { let account = try await AccountClient().account(origin:origin,token:vault.cloudSession(workspace:w,origin:origin)); status = "Verified account: \(account.accountId)" } catch { status = error.localizedDescription } }
     func disconnectCloud(origin:String,delete:Bool) async { guard let w = workspace else { return }; do { try await AppleVault.authorizeManagement(); let token = try vault.cloudSession(workspace:w,origin:origin); if delete { try await AccountClient().delete(origin:origin,token:token) } else { try await AccountClient().revoke(origin:origin,token:token) }; try vault.removeCloudSession(workspace:w,origin:origin); status = delete ? "Cloud account deleted" : "Cloud session revoked" } catch { status = error.localizedDescription } }
     private func refreshLocal(_ w: UUID) async {
-        guard let store else { return }
-        do { let rows = try await store.localTasks(workspace:w); if workspace == w { localTasks = rows.sorted{$0.createdAt > $1.createdAt} } }
-        catch { if workspace == w { status = "Local task journal unavailable" } }
+        guard let store, workspace == w else { return }
+        let generation = UUID(); evolutionRefreshID = generation
+        do {
+            let rows = try await store.localTasks(workspace:w)
+            let ledger = try await store.learningLedger(workspace:w)
+            guard workspace == w, evolutionRefreshID == generation else { return }
+            localTasks = rows.sorted{$0.createdAt > $1.createdAt}; skillLedger = ledger
+            evolutionReport = nil
+            let report = try await store.evolutionReport(workspace:w)
+            if workspace == w && evolutionRefreshID == generation && !Task.isCancelled { evolutionReport = report }
+        } catch { if workspace == w && evolutionRefreshID == generation { status = "Local task journal unavailable" } }
     }
     func listVaultItems(workspace w:UUID) async throws -> [VaultItemSummary] { guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.listItems(workspace:w) }
     func addVaultItem(workspace w:UUID, kind:VaultItem.Kind,title:String,username:String,secret:String) async throws {
@@ -193,15 +275,48 @@ struct ArchiveDocument: FileDocument {
         do { try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeGitHubToken(workspace:w); status = "GitHub credential removed locally" }
         catch { if workspace == w { status = error.localizedDescription } }
     }
-    @discardableResult func prepareLocal(_ skill: LocalSkill) async -> Bool {
-        guard let store, let w = workspace else { return false }
+    @discardableResult func prepareLocal(_ skill: LocalSkill, workspace expected:UUID? = nil) async -> Bool {
+        guard let store, let w = workspace, expected == nil || expected == w else { return false }
         do {
             let protected = try await vault.protectedValues()
             if case .reconcile(let a,let b) = skill { try TrustEngine.rejectSecrets([a,b],protectedValues:protected) }
             if case .contacts(let name) = skill { try TrustEngine.rejectSecrets([name],protectedValues:protected) }
+            if case .learning(let plan,let input,_) = skill { try TrustEngine.rejectSecrets([plan.name,input],protectedValues:protected) }
             guard workspace == w else { throw KelvinError.wrongWorkspace }
             let task = try LocalTask(workspace:w,skill:skill); try await store.createLocalTask(task,workspace:w); await refreshLocal(w); return true
         } catch { if workspace == w { status = error.localizedDescription }; return false }
+    }
+    @discardableResult func prepareLearned(_ name:String,input:String,workspace w:UUID) async -> Bool {
+        guard let store, workspace == w else { return false }
+        do {
+            try TrustEngine.rejectSecrets([name,input],protectedValues:try await vault.protectedValues())
+            guard workspace == w else { throw KelvinError.wrongWorkspace }
+            let task = try await store.learnedTask(name:name,input:input,workspace:w)
+            try await store.createLocalTask(task,workspace:w); await refreshLocal(w); return true
+        } catch { if workspace == w { status = error.localizedDescription }; return false }
+    }
+    func changeLearned(_ revision:LearnedRevision,workspace w:UUID,activate:Bool) async {
+        guard let store, workspace == w else { return }
+        do {
+            try await store.changeLearnedRevision(revision.id,workspace:w,activate:activate)
+            let rows = try await store.localTasks(workspace:w)
+            let cancelled = Set(rows.filter{$0.phase == .cancelled}.map(\.id))
+            localQueue.removeAll{cancelled.contains($0.id)}
+            for id in cancelled { localJobs[id]?.cancel() }
+            await refreshLocal(w)
+        } catch { if workspace == w { status = error.localizedDescription } }
+    }
+    func reviewLocal(_ task:LocalTask,outcome:LocalTask.ResultReview?) async {
+        guard let store, workspace == task.workspaceID else { return }
+        do {
+            try await store.reviewLocalResult(task,workspace:task.workspaceID,value:outcome)
+            let rows = try await store.localTasks(workspace:task.workspaceID)
+            let cancelled = Set(rows.filter{$0.phase == .cancelled}.map(\.id))
+            localQueue.removeAll{cancelled.contains($0.id)}
+            for id in cancelled { localJobs[id]?.cancel() }
+            await refreshLocal(task.workspaceID)
+        }
+        catch { if workspace == task.workspaceID { status = "Result review not saved; refresh Activity." } }
     }
     func deleteLocal(_ task:LocalTask) async {
         guard let store, workspace == task.workspaceID, localJobs[task.id] == nil else { return }
@@ -260,13 +375,20 @@ struct ArchiveDocument: FileDocument {
                 let token: String?; if case .githubStatus = running.skill { token = try vault.githubToken(workspace:w) } else { token = nil }
                 let protected = try await vault.protectedValues()
                 let skill = running.skill
-                let worker = Task.detached(priority:.userInitiated) {
-                    if case .contacts(let name) = skill { return try await Self.findContacts(name) }
-                    return try await LocalSkillExecutor.execute(skill,githubToken:token)
+                let worker = Task.detached(priority:.userInitiated) { () async throws -> (String,GitHubWorkflowObservation?) in
+                    if case .contacts(let name) = skill { return (try await Self.findContacts(name),nil) }
+                    if case .githubStatus = skill {
+                        guard let token else { throw KelvinError.noCredential }
+                        let observation = try await LocalSkillExecutor.observeGitHub(skill,token:token)
+                        return (observation.summary,observation)
+                    }
+                    return (try await LocalSkillExecutor.execute(skill),nil)
                 }
-                let result = try await withTaskCancellationHandler(operation:{ try await worker.value },onCancel:{ worker.cancel() })
+                let (result,observation) = try await withTaskCancellationHandler(operation:{ try await worker.value },onCancel:{ worker.cancel() })
                 try Task.checkCancellation(); try TrustEngine.rejectSecrets([result],protectedValues:protected + (token.map{[$0]} ?? []))
-                var done = running; try done.finish(result); try await store.updateLocalTask(previous:running,next:done); await notifyLocal(queued.id)
+                var done = running
+                if let observation { try done.finishGitHub(observation) } else { try done.finish(result) }
+                try await store.updateLocalTask(previous:running,next:done); await notifyLocal(queued.id)
             } catch {
                 // A stale worker may not overwrite a durable pause or cancellation.
                 if let rows = try? await store.localTasks(workspace:w), rows.contains(running) {
@@ -297,9 +419,14 @@ struct ArchiveDocument: FileDocument {
                     if let rows = try? await store.remoteRuns(workspace:w), let current = rows.first(where:{$0.id == run.id}), current.phase == .prepared { var next = current; next.failBeforeSubmission(); do { try await store.updateRemoteRun(previous:current,next:next) } catch { if workspace == w { status = "Remote journal update failed" } } }
                     if workspace == w { status = (error as? GatewayPairingError)?.localizedDescription ?? "OpenClaw request not confirmed. Review Activity and the host before retrying." }
                 }
-                await refreshRemote(w)
+                await refreshRemote(w); await refreshLocal(w)
             }
         } catch { if workspace == w { status = error.localizedDescription } }
+    }
+    func reviewRemote(_ run:RemoteRun, outcome:RemoteRun.OutcomeReview?) async {
+        guard let store, workspace == run.workspaceID else { return }
+        do { try await store.reviewRemoteOutcome(run,workspace:run.workspaceID,value:outcome); await refreshRemote(run.workspaceID); await refreshLocal(run.workspaceID) }
+        catch { if workspace == run.workspaceID { status = "Review not saved; refresh the remote journal." } }
     }
     func stopRemote(_ run:RemoteRun) async {
         guard let store, workspace == run.workspaceID else { return }
