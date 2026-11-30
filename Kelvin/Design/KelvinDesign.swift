@@ -7,16 +7,17 @@ struct KelvinSphere: View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
             Canvas { context, size in
                 let center = CGPoint(x: size.width/2, y: size.height/2)
-                let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000)
-                let r = min(size.width, size.height) * 0.36 * (1 + (active ? 0.035 : 0.015) * sin(t * 1.5))
+                let t: Double = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000)
+                let pulse: CGFloat = (active ? 0.035 : 0.015) * CGFloat(sin(t * 1.5))
+                let r: CGFloat = min(size.width, size.height) * 0.36 * (1 + pulse)
                 for i in 0..<52 {
                     var path = Path()
-                    let phase = Double(i) * .pi / 26 + t * 0.10
+                    let phase: Double = Double(i) * .pi / 26 + t * 0.10
                     for k in 0...100 {
-                        let u = Double(k) * 2 * .pi / 100
-                        let x = r * (0.84 * cos(u) + 0.15 * cos(2*u + phase))
-                        let y = r * (0.48 * sin(u) + 0.15 * sin(2*u + phase))
-                        let a = phase + 0.35 * sin(u + t * 0.13)
+                        let u: Double = Double(k) * 2 * .pi / 100
+                        let x: CGFloat = r * CGFloat(0.84 * cos(u) + 0.15 * cos(2*u + phase))
+                        let y: CGFloat = r * CGFloat(0.48 * sin(u) + 0.15 * sin(2*u + phase))
+                        let a: CGFloat = CGFloat(phase + 0.35 * sin(u + t * 0.13))
                         let point = CGPoint(x: center.x + x*cos(a) - y*sin(a), y: center.y + x*sin(a) + y*cos(a))
                         if k == 0 { path.move(to: point) } else { path.addLine(to: point) }
                     }

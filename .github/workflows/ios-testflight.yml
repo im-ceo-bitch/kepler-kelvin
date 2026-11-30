@@ -1,0 +1,122 @@
+name: iOS build and TestFlight
+
+# Manual only. Builds, tests and archives Kelvin (com.kelvin.ac).
+# Upload to TestFlight (internal testing only) happens only when upload=true
+# and the App Store Connect API key secrets are configured.
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: "Upload to TestFlight (internal testing only)"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - "Kelvin/**"
+      - "Kelvin.xcodeproj/**"
+      - "KelvinTests/**"
+      - ".github/workflows/ios-testflight.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SCHEME: Kelvin
+  PROJECT: Kelvin.xcodeproj
+  TEAM_ID: HVT4U96286
+  BUNDLE_ID: com.kelvin.ac
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"
+          xcodebuild -version
+
+      - name: Verify identifiers
+        run: |
+          set -euo pipefail
+          settings=$(xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release -showBuildSettings)
+          echo "$settings" | grep -E " (PRODUCT_BUNDLE_IDENTIFIER|DEVELOPMENT_TEAM|CODE_SIGN_STYLE|MARKETING_VERSION|CURRENT_PROJECT_VERSION) ="
+          echo "$settings" | grep -q "PRODUCT_BUNDLE_IDENTIFIER = $BUNDLE_ID$"
+          echo "$settings" | grep -q "DEVELOPMENT_TEAM = $TEAM_ID$"
+          ! grep -rn "com\.kepler\.kelvin" Kelvin Kelvin.xcodeproj
+
+      - name: Portable core checks
+        run: |
+          swiftc Kelvin/Core/Domain.swift Kelvin/Core/Provider.swift Kelvin/Core/MemoryPackage.swift Kelvin/Core/ExecutionDomain.swift KelvinTests/CoreChecks.swift -o "$RUNNER_TEMP/kelvin-checks"
+          "$RUNNER_TEMP/kelvin-checks"
+
+      - name: Simulator build (unsigned)
+        run: |
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd-sim" CODE_SIGNING_ALLOWED=NO build
+
+      - name: Prepare App Store Connect API key
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        id: asc
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ASC_KEY_ID}" ] || [ -z "${ASC_ISSUER_ID}" ] || [ -z "${ASC_KEY_P8_BASE64}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_P8_BASE64 secrets are not configured; signed archive skipped."
+            exit 0
+          fi
+          key="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          umask 077
+          printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$key"
+          echo "path=$key" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Archive (automatic signing via API key)
+        if: ${{ steps.asc.outputs.ready == 'true' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          BUILD_NUMBER="${{ github.run_number }}"
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Kelvin.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/dd-archive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "${{ steps.asc.outputs.path }}" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            archive
+
+      - name: Export and upload to TestFlight
+        if: ${{ steps.asc.outputs.ready == 'true' && inputs.upload }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Kelvin.xcarchive" \
+            -exportOptionsPlist ci/ExportOptions-AppStore.plist \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "${{ steps.asc.outputs.path }}" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Remove API key
+        if: ${{ always() && steps.asc.outputs.path != '' }}
+        run: rm -f "${{ steps.asc.outputs.path }}"

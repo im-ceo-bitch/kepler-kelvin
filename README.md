@@ -1,6 +1,6 @@
 # kelvin. — Personal Intelligence
 
-Cumulative iOS engineering preview (Blocks 01–03), not a production release. Xcode project version 0.2.0, build 2; iOS 17 minimum; provisional Bundle ID `com.kepler.kelvin`.
+Cumulative iOS engineering preview (Blocks 01–03), not a production release. Xcode project version 0.2.0, build 2; iOS 17 minimum; Bundle ID `com.kelvin.ac` (Team HVT4U96286; `com.kepler.kelvin` is obsolete).
 
 Upload `kelvin-update-003.zip` to the repository root on `main`. The existing unpack workflow accepts the contents and removes the uploaded archive after unpacking. It does not compile the app. Use a separate macOS CI workflow or Xcode for compilation and signing.
 

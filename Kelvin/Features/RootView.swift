@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-extension UTType { static let kelvinMemory = UTType(exportedAs:"com.kepler.kelvin.memory",conformingTo:.zip) }
+extension UTType { static let kelvinMemory = UTType(exportedAs:"com.kelvin.ac.memory",conformingTo:.zip) }
 struct MemoryDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.kelvinMemory,.json] }
     var data: Data
