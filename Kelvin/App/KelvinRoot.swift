@@ -42,6 +42,8 @@ private enum KelvinAppearance: String, CaseIterable {
     @State private var pendingWorkspace: UUID?
     @State private var provider: Provider = .gemini
     @State private var model = ""
+    @State private var endpoint = ""
+    @State private var routing = RoutingPolicy()
     @State private var key = ""
     @State private var vaultProvider: Provider = .gemini
     @State private var configs: [UUID: ModelConfig] = [:]
@@ -50,6 +52,22 @@ private enum KelvinAppearance: String, CaseIterable {
     @State private var search = ""
     @State private var memorySearch = ""
     @State private var memoryDraft = ""
+    @State private var memoryCategory: MemoryCategory = .preferences
+    @State private var discoveryAnswer = ""
+    @State private var linkFrom: UUID?
+    @State private var linkTo: UUID?
+    @State private var linkRelation = ""
+    @State private var gatewayOrigin = ""
+    @State private var gatewayToken = ""
+    @State private var cloudOrigin = ""
+    @State private var cloudToken = ""
+    @State private var confirmAccountDelete = false
+    @State private var localSHA256 = ""
+    @State private var importingLocalModel = false
+    @State private var confirmLocalRemove = false
+    @State private var backupCode = ""
+    @State private var confirmCloudBackup = false
+    @State private var confirmCloudDelete = false
     @State private var share = false
     @State private var editing: MemoryRecord?
     @State private var editor = false
@@ -67,19 +85,19 @@ private enum KelvinAppearance: String, CaseIterable {
 
     private var workspaceName: String { state.workspaces.first { $0.id == state.workspace }?.name ?? "Workspace" }
     private var currentChat: Conversation? { state.conversations.first { $0.id == state.conversation } }
-    private var canChangeContext: Bool { started && !state.busy && !operation }
+    private var canChangeContext: Bool { started && !operation }
     private var ready: Bool { started && state.workspace != nil && !operation }
     private var modelID: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var validModel: Bool {
-        modelID.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", options: .regularExpression) != nil && (provider != .gemini || !modelID.contains(":"))
+        (provider == .onDevice ? state.localModelInstalled && modelID == "kelvin-local" : modelID.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", options: .regularExpression) != nil) && (provider != .gemini || !modelID.contains(":")) && (provider != .local || endpoint.hasPrefix("https://"))
     }
     private var inputBytes: Int { prompt.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count }
     private var historyBytes: Int {
         guard page == .chat, state.conversation != nil else { return 0 }
         return (currentChat?.messages.suffix(11) ?? []).reduce(0) { $0 + $1.text.utf8.count }
     }
-    private var exceedsBudget: Bool { inputBytes + historyBytes > 24_000 }
-    private var canSend: Bool { ready && !state.busy && validModel && inputBytes > 0 && !exceedsBudget }
+    private var exceedsBudget: Bool { inputBytes > 24_000 }
+    private var canSend: Bool { ready && !state.busy && state.activeCount < 3 && (LocalIntelligence.isLocalCommand(prompt) || (routing.mode == .manual ? validModel : (try? routing.candidates(primary: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))) != nil)) && inputBytes > 0 && !exceedsBudget }
     private var expression: FormaExpression { state.busy ? .thinking : chatOutcome }
     private var visibleChats: [Conversation] {
         state.conversations.reversed().filter { c in
@@ -92,9 +110,9 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private func setPage(_ target: KelvinPage) {
         composerFocused = false
-        if page == .vault && target != .vault { key = "" }
-        if target == .vault && page != .vault { vaultProvider = provider }
-        if target == .home && page != .home { prompt = ""; chatOutcome = .idle; if !state.busy { state.conversation = nil } }
+        if page == .vault && target != .vault { key = "" }; if page == .connections && target != .connections { gatewayToken = ""; cloudToken = "" }
+        if target == .vault && page != .vault { vaultProvider = provider == .onDevice ? .gemini : provider }
+        if target == .home && page != .home { prompt = ""; chatOutcome = .idle; state.conversation = nil }
         page = target
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { drawer = false }
     }
@@ -110,12 +128,17 @@ private enum KelvinAppearance: String, CaseIterable {
         state.conversation = c.id; chatOutcome = .idle; setPage(.chat)
     }
     private func rememberConfig() {
-        if let w = state.workspace { configs[w] = ModelConfig(provider: provider, model: model) }
+        if let w = state.workspace {
+            let config = ModelConfig(provider: provider, model: model, endpoint: provider == .local ? endpoint : nil)
+            configs[w] = config
+            if validModel, let data = try? JSONEncoder().encode(config) { UserDefaults.standard.set(data, forKey:"kelvin.config.\(w.uuidString)") }
+        }
     }
     private func restoreConfig() {
-        let config = state.workspace.flatMap { configs[$0] }
-        provider = config?.provider ?? .gemini; model = config?.model ?? ""
-        vaultProvider = provider; key = ""; prompt = ""; search = ""; memorySearch = ""; chatOutcome = .idle
+        let config = state.workspace.flatMap { id in configs[id] ?? UserDefaults.standard.data(forKey:"kelvin.config.\(id.uuidString)").flatMap { try? JSONDecoder().decode(ModelConfig.self,from:$0) } }
+        provider = config?.provider ?? .gemini; model = config?.model ?? ""; endpoint = config?.endpoint ?? ""
+        routing = state.workspace.flatMap { UserDefaults.standard.data(forKey: "kelvin.routing.\($0.uuidString)") }.flatMap { try? JSONDecoder().decode(RoutingPolicy.self, from: $0) } ?? RoutingPolicy()
+        vaultProvider = provider == .onDevice ? .gemini : provider; key = ""; prompt = ""; search = ""; memorySearch = ""; discoveryAnswer = ""; linkFrom = nil; linkTo = nil; linkRelation = ""; gatewayOrigin = ""; gatewayToken = ""; cloudOrigin = ""; cloudToken = ""; backupCode = ""; chatOutcome = .idle
     }
     private func changeWorkspace(_ id: UUID) {
         guard canChangeContext else { return }
@@ -143,15 +166,14 @@ private enum KelvinAppearance: String, CaseIterable {
     private func send() {
         guard canSend else { return }
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let config = ModelConfig(provider: provider, model: modelID)
+        let config = ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil)
         let needsConversation = page == .home || state.conversation == nil
         guard !exceedsBudget else { state.status = "The message and recent history exceed the provider input limit."; return }
         operation = true; state.status = ""; chatOutcome = .idle; composerFocused = false
         Task {
             if needsConversation { state.conversation = nil; await state.newChat() }
             if state.conversation != nil {
-                state.send(text, config: config)
-                if state.busy { prompt = ""; setPage(.chat) }
+                if state.send(text, config: config, policy: routing) { prompt = ""; setPage(.chat) }
             }
             operation = false
         }
@@ -187,7 +209,7 @@ private enum KelvinAppearance: String, CaseIterable {
         .preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
         .task {
             guard !started else { return }
-            await state.start(); state.conversation = nil; started = true
+            await state.start(); restoreConfig(); state.conversation = nil; started = true
             if !introductionSeen { introStep = 0; showIntro = true }
         }
         .onChange(of: state.busy) { old, new in
@@ -196,6 +218,7 @@ private enum KelvinAppearance: String, CaseIterable {
             }
         }
         .onChange(of: vaultProvider) { _, _ in key = "" }
+        .onChange(of: page) { old, _ in if old == .connections { rememberConfig() } }
         .task(id: chatOutcome) {
             if chatOutcome == .success { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled && chatOutcome == .success { chatOutcome = .idle } }
         }
@@ -208,19 +231,32 @@ private enum KelvinAppearance: String, CaseIterable {
             Button("Keep draft", role: .cancel) { pendingWorkspace = nil }
         } message: { Text("Saved conversations remain in their original workspace.") }
         .confirmationDialog("Export memory and conversations?", isPresented: $confirmExport, titleVisibility: .visible) {
-            Button("Export unencrypted JSON") { exportArchive() }
+            Button("Export unencrypted .kelvin") { exportArchive() }
         } message: { Text("The archive is not encrypted and excludes Vault credentials. Save it privately.") }
         .confirmationDialog("Delete this memory?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete memory", role: .destructive) { deleteSelectedMemory() }
         } message: { Text("This removes the record from the current local workspace.") }
         .confirmationDialog("Remove this provider credential?", isPresented: $confirmRemoveKey, titleVisibility: .visible) {
-            Button("Remove key", role: .destructive) { state.removeKey(vaultProvider); key = "" }
+            Button("Remove key", role: .destructive) { let selected = vaultProvider, origin = endpoint; operation = true; key = ""; Task { await state.removeKey(selected, endpoint: selected == .local ? origin : nil); operation = false } }
+        }
+        .confirmationDialog("Permanently delete this cloud account?",isPresented:$confirmAccountDelete) {
+            Button("Delete account and revoke its sessions",role:.destructive) { let origin = cloudOrigin; operation = true; Task { await state.disconnectCloud(origin:origin,delete:true); operation = false } }
+        } message: { Text("This does not delete the local memory or iCloud backups.") }
+        .confirmationDialog("Upload this workspace to your private iCloud?", isPresented:$confirmCloudBackup) {
+            Button("Upload memory and conversations") { operation = true; Task { await state.backupMemory(); operation = false } }
+        } message: { Text("This sends a copy of the selected workspace to iCloud. It is not continuous sync.") }
+        .confirmationDialog("Delete the identified iCloud backup?", isPresented:$confirmCloudDelete) {
+            Button("Delete backup",role:.destructive) { let code = backupCode; operation = true; Task { await state.deleteBackup(code); operation = false } }
         }
         .alert("Not available in this build", isPresented: $showFeatureInfo) { Button("OK", role: .cancel) {} } message: { Text(featureInfo ?? "") }
-        .fileExporter(isPresented: $exporting, document: doc, contentType: .json, defaultFilename: "memory.kelvin.json") { result in
+        .fileExporter(isPresented: $exporting, document: doc, contentType: .kelvinMemory, defaultFilename: "memory.kelvin") { result in
             doc = ArchiveDocument(data: Data()); if case .failure(let error) = result { state.status = error.localizedDescription }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { importArchive($0) }
+         .fileImporter(isPresented: $importing, allowedContentTypes: importingLocalModel ? [.data] : [.kelvinMemory, .json, .data]) { result in
+            if importingLocalModel { importingLocalModel = false; do { let url = try result.get(), checksum = localSHA256; localSHA256 = ""; operation = true; Task { await state.installLocalModel(url,sha256:checksum); operation = false } } catch { state.status = error.localizedDescription } }
+            else { importArchive(result) }
+        }
+        .confirmationDialog("Remove downloaded model weights?",isPresented:$confirmLocalRemove) { Button("Remove model",role:.destructive) { operation = true; Task { await state.removeLocalModel(); operation = false } } }
     }
 
     private func header(regular: Bool) -> some View {
@@ -401,9 +437,13 @@ private enum KelvinAppearance: String, CaseIterable {
                             KelvinMessageView(message: message).id(message.id)
                         }
                         if state.busy {
+                            if !state.currentStream.isEmpty { Text(state.currentStream).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                             HStack(spacing: 12) { KelvinPresence(expression: .thinking).frame(width: 38); Text(state.status).font(.subheadline).foregroundStyle(.secondary); Spacer(); ProgressView() }
                         } else if !state.status.isEmpty {
                             Text(state.status).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                        if state.canRetry {
+                            Button("Retry saved request") { state.retry(config:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil),policy:routing) }.disabled(!ready || state.activeCount >= 3 || (routing.mode == .manual ? !validModel : (try? routing.candidates(primary:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil))) == nil))
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }.frame(maxWidth: 720).padding(20).frame(maxWidth: .infinity)
@@ -411,6 +451,7 @@ private enum KelvinAppearance: String, CaseIterable {
                     .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                     .onChange(of: currentChat?.messages.count) { _, _ in withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
                     .onChange(of: state.busy) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+                    .onChange(of: state.currentStream) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
             }
             composer
         }
@@ -447,27 +488,63 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private var activityView: some View {
         List {
-            Section("Current request") {
+            Section("Current request · \(state.activeCount) active") {
                 HStack { KelvinPresence(expression: expression).frame(width: 48); VStack(alignment: .leading) { Text(state.busy ? "Model request" : "No active request").font(.headline); Text(state.busy ? state.status : chatOutcome == .error ? "Last request failed" : chatOutcome == .success ? "Last request completed" : "Idle").font(.caption).foregroundStyle(.secondary) }; Spacer() }
                 if state.busy { Button("Stop request", role: .destructive) { state.stop() }.disabled(state.status == "Cancellation requested") }
             }
-            Section { Text("This build can manage the active text-model request. Agent jobs, scheduling, automations and remote node telemetry are not connected.").font(.footnote).foregroundStyle(.secondary) }
+            Section { Text("This build manages independent text-model requests (up to three concurrent conversations). Agent jobs, scheduling, automations and remote node telemetry are not connected.").font(.footnote).foregroundStyle(.secondary) }
         }.listStyle(.insetGrouped)
     }
     private func providerTitle(_ value: Provider) -> String {
-        switch value { case .openAI: return "OpenAI"; case .anthropic: return "Anthropic"; case .gemini: return "Gemini" }
+        switch value { case .openAI: return "OpenAI"; case .anthropic: return "Anthropic"; case .gemini: return "Gemini"; case .local: return "Personal computer (llama.cpp)"; case .onDevice: return "On-device (llama.cpp)" }
     }
+    private func persistRouting() { if let w = state.workspace, let data = try? JSONEncoder().encode(routing) { UserDefaults.standard.set(data, forKey: "kelvin.routing.\(w.uuidString)") } }
     private var connectionsView: some View {
         List {
             Section("Intelligence freedom") {
-                Picker("Provider", selection: Binding(get: { provider }, set: { newValue in if newValue != provider { provider = newValue; model = "" } })) { ForEach(Provider.allCases, id: \.self) { Text(providerTitle($0)).tag($0) } }.disabled(!canChangeContext)
-                TextField("Exact provider model ID", text: $model).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(!canChangeContext)
+                Picker("Provider", selection: Binding(get: { provider }, set: { newValue in if newValue != provider { provider = newValue; model = newValue == .onDevice ? "kelvin-local" : "" } })) { ForEach(Provider.allCases, id: \.self) { Text(providerTitle($0)).tag($0) } }.disabled(!canChangeContext)
+                if provider == .local { TextField("Trusted HTTPS runtime origin", text: $endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(!canChangeContext) }
+                if provider != .onDevice { TextField("Exact provider model ID", text: $model).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(!canChangeContext) }
                 if !modelID.isEmpty && !validModel { Text("Enter a valid exact provider model ID.").font(.footnote).foregroundStyle(.secondary) }
-                Button { vaultProvider = provider; setPage(.vault) } label: { Label("Manage API key", systemImage: "lock.shield") }.disabled(!canChangeContext)
+                if provider != .onDevice { Button { vaultProvider = provider; setPage(.vault) } label: { Label("Manage API key", systemImage: "lock.shield") }.disabled(!canChangeContext) }
+            }
+            Section("On-device model · Qwen3 ChatML") {
+                LabeledContent("Imported weights",value:state.localModelInstalled ? "Present" : "Not installed")
+                TextField("Trusted GGUF SHA-256",text:$localSHA256).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Import compatible GGUF") { importingLocalModel = true; importing = true }.disabled(!canChangeContext || state.activeCount > 0 || localSHA256.range(of:"^[A-Fa-f0-9]{64}$",options:.regularExpression) == nil)
+                if state.localModelInstalled { Button("Remove local model",role:.destructive) { confirmLocalRemove = true }.disabled(!canChangeContext || state.activeCount > 0) }
+                Text("Use a trusted Qwen3 ChatML GGUF that fits this device. Weights are checked against the SHA-256 you provide. The runtime is experimental until device benchmarks pass.").font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("Intelligence routing") {
+                Picker("Mode", selection: $routing.mode) { ForEach(IntelligenceMode.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.disabled(!canChangeContext)
+                Button("Authorize selected model for automatic routing") {
+                    routing.approved.removeAll { $0.provider == provider }
+                    routing.approved.append(ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))
+                    persistRouting()
+                }.disabled(!validModel || !canChangeContext)
+                ForEach(routing.approved, id: \.provider) { config in
+                    HStack { Text(providerTitle(config.provider)); Spacer(); Button("Revoke", role: .destructive) { routing.approved.removeAll { $0.provider == config.provider }; persistRouting() }.disabled(!canChangeContext) }
+                }
+                Text("Adaptive sends recent messages and explicitly shared memory only to models authorized above. Private uses only authorized on-device or personal-computer inference. A remote endpoint must be your own trusted runtime; it is not on-device.").font(.footnote).foregroundStyle(.secondary)
+            }.onChange(of: routing.mode) { _, _ in persistRouting() }
+            Section("Cloudflare account") {
+                TextField("https://your-backend",text:$cloudOrigin).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("Provisioned session token",text:$cloudToken)
+                Button("Connect account") { let origin = cloudOrigin, token = cloudToken; cloudToken = ""; operation = true; Task { await state.connectCloud(origin:origin,token:token); operation = false } }.disabled(!canChangeContext || (try? AccountClient.origin(cloudOrigin)) == nil || cloudToken.isEmpty)
+                Button("Verify account") { let origin = cloudOrigin; operation = true; Task { await state.checkCloud(origin:origin); operation = false } }.disabled(!canChangeContext || (try? AccountClient.origin(cloudOrigin)) == nil)
+                Button("Revoke cloud session") { let origin = cloudOrigin; operation = true; Task { await state.disconnectCloud(origin:origin,delete:false); operation = false } }.disabled(!canChangeContext || (try? AccountClient.origin(cloudOrigin)) == nil)
+                Button("Delete cloud account",role:.destructive) { confirmAccountDelete = true }.disabled(!canChangeContext || (try? AccountClient.origin(cloudOrigin)) == nil)
+                Text("A provisioned token is required. No memory is uploaded to this backend.").font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("OpenClaw · read-only connection test") {
+                TextField("wss://your-gateway", text:$gatewayOrigin).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("Bootstrap token", text:$gatewayToken)
+                Button("Verify Gateway connection") { let origin = gatewayOrigin, token = gatewayToken; gatewayToken = ""; operation = true; Task { await state.probeGateway(origin:origin,token:token); operation = false } }.disabled(!canChangeContext || (try? GatewayContract.endpoint(gatewayOrigin)) == nil || gatewayToken.isEmpty)
+                Text("Requires a trusted WSS endpoint and approved device pairing. This test does not grant agent execution or change the Gateway.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("Data sharing") {
                 Text("When you send a message, the selected provider receives recent conversation messages and relevant memories you explicitly allowed to be shared. Provider API credentials are used for authentication. Do not include secrets in messages or memory.").font(.footnote).foregroundStyle(.secondary)
-                Text("Model selection is kept in memory per workspace for this app session. Connection health is not verified until a real request succeeds.").font(.footnote).foregroundStyle(.secondary)
+                Text("Valid model selection is saved per workspace when leaving Connections. Connection health is not verified until a real request succeeds. Use /memory followed by a search term, or /help, without any model.").font(.footnote).foregroundStyle(.secondary)
             }
         }.listStyle(.insetGrouped)
     }
@@ -477,12 +554,13 @@ private enum KelvinAppearance: String, CaseIterable {
                 HStack(spacing: 14) { Image(systemName: "lock.shield").font(.largeTitle); VStack(alignment: .leading, spacing: 5) { Text("Your credentials").font(.headline); Text("Stored locally using Keychain").font(.caption).foregroundStyle(.secondary) } }
             }
             Section("\(workspaceName) · \(providerTitle(vaultProvider))") {
-                Picker("Provider", selection: $vaultProvider) { ForEach(Provider.allCases, id: \.self) { Text(providerTitle($0)).tag($0) } }.disabled(!canChangeContext)
+                Picker("Provider", selection: $vaultProvider) { ForEach(Provider.allCases.filter{$0 != .onDevice}, id: \.self) { Text(providerTitle($0)).tag($0) } }.disabled(!canChangeContext)
+                if vaultProvider == .local { TextField("Trusted HTTPS runtime origin", text: $endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(!canChangeContext) }
                 SecureField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(!canChangeContext)
-                Button("Save key on device") { state.saveKey(key, provider: vaultProvider); key = "" }.disabled(!ready || !canChangeContext || key.isEmpty)
-                Button("Remove key", role: .destructive) { confirmRemoveKey = true }.disabled(!ready || !canChangeContext)
+                Button("Save key on device") { let secret = key, selected = vaultProvider, origin = endpoint; key = ""; operation = true; Task { await state.saveKey(secret, provider: selected, endpoint: selected == .local ? origin : nil); operation = false } }.disabled(!ready || !canChangeContext || state.activeCount > 0 || key.isEmpty || (vaultProvider == .local && !endpoint.hasPrefix("https://")))
+                Button("Remove key", role: .destructive) { confirmRemoveKey = true }.disabled(!ready || !canChangeContext || state.activeCount > 0)
             }
-            Section { Text("Existing keys are never revealed here. Additional password storage, biometric controls and access history are not implemented in the current engine.").font(.footnote).foregroundStyle(.secondary) }
+            Section { Text("Existing keys are never revealed here. Credential changes require device authentication. API keys stay in Keychain; general password management is not yet available.").font(.footnote).foregroundStyle(.secondary) }
         }.listStyle(.insetGrouped)
     }
     private var memoryView: some View {
@@ -505,10 +583,35 @@ private enum KelvinAppearance: String, CaseIterable {
                     }
                 }
             }
+            if let question = state.discoveryQuestion {
+                Section("Discovery · local") {
+                    Text(question.text)
+                    TextField("Your answer", text: $discoveryAnswer, axis: .vertical)
+                    Button("Remember answer") { let answer = discoveryAnswer; discoveryAnswer = ""; operation = true; Task { await state.answerDiscovery(answer); operation = false } }.disabled(!canChangeContext || discoveryAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Skip") { discoveryAnswer = ""; state.skipDiscovery() }.disabled(!canChangeContext)
+                    Text("Answers stay local unless you later enable model sharing.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if state.memories.count > 1 {
+                Section("Context graph") {
+                    Picker("From", selection: $linkFrom) { Text("Select memory").tag(nil as UUID?); ForEach(state.memories) { r in Text(String(r.text.prefix(60))).tag(Optional(r.id)) } }
+                    Picker("To", selection: $linkTo) { Text("Select memory").tag(nil as UUID?); ForEach(state.memories) { r in Text(String(r.text.prefix(60))).tag(Optional(r.id)) } }
+                    TextField("Relationship", text: $linkRelation)
+                    Button("Link memories") { guard let from = linkFrom, let to = linkTo else { return }; let relation = linkRelation; operation = true; Task { await state.addLink(from:from,to:to,relation:relation); linkRelation = ""; operation = false } }.disabled(!canChangeContext || linkFrom == nil || linkTo == nil || linkFrom == linkTo || linkRelation.isEmpty)
+                    ForEach(state.links) { link in VStack(alignment:.leading) { Text(link.relation); Text("\(state.memories.first{$0.id == link.from}?.text.prefix(30) ?? "") → \(state.memories.first{$0.id == link.to}?.text.prefix(30) ?? "")").font(.caption); Button("Unlink",role:.destructive) { operation = true; Task { await state.removeLink(link.id); operation = false } }.disabled(!canChangeContext) } }
+                }
+            }
             if state.memories.isEmpty { Section { Text("No memories yet.").foregroundStyle(.secondary) } }
+            Section("Optional iCloud backup") {
+                Button("Back up current workspace") { confirmCloudBackup = true }.disabled(!ready || !canChangeContext || state.busy)
+                TextField("Backup ID",text:$backupCode).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Restore as separate workspace") { let code = backupCode; operation = true; Task { await state.restoreBackup(code); restoreConfig(); operation = false } }.disabled(!canChangeContext || UUID(uuidString:backupCode) == nil)
+                Button("Delete cloud backup", role:.destructive) { confirmCloudDelete = true }.disabled(!canChangeContext || UUID(uuidString:backupCode) == nil)
+                Text("Uses your private iCloud database only on request. Keep the backup ID. No Vault entries are included. Existing local workspaces are never overwritten.").font(.footnote).foregroundStyle(.secondary)
+            }
             Section("Data ownership") {
                 Button("Export memory and conversations") { confirmExport = true }.disabled(!ready || !canChangeContext)
-                Button("Import archive") { importing = true }.disabled(!canChangeContext)
+                Button("Import archive") { importingLocalModel = false; importing = true }.disabled(!canChangeContext)
                 Text("Import creates a separate workspace. Imported memories default to local-only sharing.").font(.footnote).foregroundStyle(.secondary)
             }
         }.listStyle(.insetGrouped)
@@ -521,18 +624,18 @@ private enum KelvinAppearance: String, CaseIterable {
                 if let record = editing {
                     Section("Details") { LabeledContent("Category", value: record.category.rawValue); LabeledContent("Source", value: record.source); LabeledContent("Confirmed", value: record.confirmed ? "Yes" : "No"); Text(record.updatedAt, style: .date) }
                     if !record.revisions.isEmpty { Section("Revision history") { ForEach(Array(record.revisions.enumerated()), id: \.offset) { entry in VStack(alignment: .leading) { Text(entry.element.text); Text(entry.element.date, style: .date).font(.caption).foregroundStyle(.secondary) } } } }
-                } else { Section { Text("New records use the current engine’s Preferences category.").font(.footnote).foregroundStyle(.secondary) } }
+                } else { Section("Category") { Picker("Memory category", selection: $memoryCategory) { ForEach(MemoryCategory.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } } } }
             }.navigationTitle(editing == nil ? "Add memory" : "Edit memory").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editor = false } }; ToolbarItem(placement: .confirmationAction) { Button("Save", action: saveMemory).disabled(!ready || !canChangeContext || memoryDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } }
         }.preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
     }
-    private func clearMemoryDraft() { editing = nil; memoryDraft = ""; share = false }
+    private func clearMemoryDraft() { editing = nil; memoryDraft = ""; memoryCategory = .preferences; share = false }
     private func saveMemory() {
         guard canChangeContext, ready else { return }
-        let text = memoryDraft, allowed = share, record = editing
+        let text = memoryDraft, allowed = share, record = editing, category = memoryCategory
         guard record == nil || record?.workspaceID == state.workspace else { return }
         operation = true; state.status = ""; editor = false
-        Task { if let record { await state.editMemory(record, text: text, share: allowed) } else { await state.addMemory(text, share: allowed) }; operation = false }
+        Task { if let record { await state.editMemory(record, text: text, share: allowed) } else { await state.addMemory(text, category: category, share: allowed) }; operation = false }
     }
     private func deleteSelectedMemory() {
         guard canChangeContext, let record = deleting, record.workspaceID == state.workspace else { return }

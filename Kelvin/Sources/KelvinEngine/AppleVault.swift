@@ -2,6 +2,7 @@
 import Foundation
 import Security
 import CryptoKit
+import LocalAuthentication
 public final class AppleVault: CredentialBroker, @unchecked Sendable {
     private let service = "com.kelvin.ac.vault.v1"
     private let lock = NSLock()
@@ -9,11 +10,40 @@ public final class AppleVault: CredentialBroker, @unchecked Sendable {
     private func query(_ account: String) -> [String: Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:account,kSecAttrSynchronizable as String:false] }
     private func read(_ account: String) throws -> Data { var q = query(account); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne; var out: CFTypeRef?; let status = SecItemCopyMatching(q as CFDictionary,&out); if status == errSecItemNotFound {throw KelvinError.noCredential}; guard status == errSecSuccess, let data = out as? Data else {throw KelvinError.denied}; return data }
     private func save(_ bytes: Data, account: String) throws { let q = query(account); let status = SecItemUpdate(q as CFDictionary,[kSecValueData as String:bytes] as CFDictionary); if status == errSecItemNotFound {var add = q; add[kSecValueData as String] = bytes; add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly; guard SecItemAdd(add as CFDictionary,nil) == errSecSuccess else {throw KelvinError.denied}} else if status != errSecSuccess {throw KelvinError.denied} }
-    private func account(_ ref: CredentialRef) -> String { "provider/\(ref.workspace.uuidString)/\(ref.provider.rawValue)" }
+    private func account(_ ref: CredentialRef) -> String { "provider/\(ref.workspace.uuidString)/\(ref.provider.rawValue)" + (ref.endpoint.map { "/" + SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined() } ?? "") }
     public func set(_ secret: String, ref: CredentialRef) throws { guard !secret.isEmpty, secret.utf8.count <= 8192, !secret.contains("\n"), !secret.contains("\r") else {throw KelvinError.invalidInput}; lock.lock(); defer{lock.unlock()}; try save(Data(secret.utf8),account:account(ref)) }
     public func remove(_ ref: CredentialRef) throws { lock.lock(); defer{lock.unlock()}; let result = SecItemDelete(query(account(ref)) as CFDictionary); guard result == errSecSuccess || result == errSecItemNotFound else {throw KelvinError.denied} }
+    /// Enumerate only provider/service secret entries; never expose memory encryption keys.
+    public func protectedValues() async throws -> [String] { try readProtectedValues() }
+    private func readProtectedValues() throws -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        let q: [String: Any] = [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service, kSecAttrSynchronizable as String:false, kSecMatchLimit as String:kSecMatchLimitAll, kSecReturnAttributes as String:true, kSecReturnData as String:true]
+        var result: CFTypeRef?; let code = SecItemCopyMatching(q as CFDictionary, &result)
+        if code == errSecItemNotFound { return [] }
+        guard code == errSecSuccess, let rows = result as? [[String: Any]] else { throw KelvinError.denied }
+        return try rows.compactMap { row in
+            guard let account = row[kSecAttrAccount as String] as? String else { throw KelvinError.denied }
+            guard account.hasPrefix("provider/") || account.hasPrefix("service/") else { return nil }
+            guard let data = row[kSecValueData as String] as? Data, let text = String(data: data, encoding: .utf8) else { throw KelvinError.denied }
+            return text
+        }
+    }
+    public static func authorizeManagement() async throws {
+        let context = LAContext(); context.localizedCancelTitle = "Cancel"
+        var error: NSError?; guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { throw KelvinError.denied }
+        guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Authorize Kelvin Vault management") else { throw KelvinError.denied }
+    }
     public func credential(_ ref: CredentialRef) async throws -> String { try readCredential(ref) }
     private func readCredential(_ ref: CredentialRef) throws -> String {lock.lock(); defer{lock.unlock()}; guard let s = String(data:try read(account(ref)),encoding:.utf8) else {throw KelvinError.denied}; return s}
+    private func cloudAccountName(workspace:UUID, origin:String) throws -> String { _ = try AccountClient.origin(origin); return "service/cloudflare/\(workspace)/" + SHA256.hash(data:Data(origin.utf8)).map{String(format:"%02x",$0)}.joined() }
+    public func setCloudSession(_ token:String,workspace:UUID,origin:String) throws { guard token.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else { throw KelvinError.invalidInput }; let name = try cloudAccountName(workspace:workspace,origin:origin); lock.lock(); defer { lock.unlock() }; try save(Data(token.utf8),account:name) }
+    public func cloudSession(workspace:UUID,origin:String) throws -> String { let name = try cloudAccountName(workspace:workspace,origin:origin); lock.lock(); defer { lock.unlock() }; guard let s = String(data:try read(name),encoding:.utf8) else { throw KelvinError.denied }; return s }
+    public func removeCloudSession(workspace:UUID,origin:String) throws { let name = try cloudAccountName(workspace:workspace,origin:origin); lock.lock(); defer { lock.unlock() }; let code = SecItemDelete(query(name) as CFDictionary); guard code == errSecSuccess || code == errSecItemNotFound else { throw KelvinError.denied } }
+    public func gatewayIdentity(workspace: UUID, origin: String) throws -> Data {
+        _ = try GatewayContract.endpoint(origin); lock.lock(); defer { lock.unlock() }
+        let name = "identity/gateway/\(workspace)/" + SHA256.hash(data:Data(origin.utf8)).map{String(format:"%02x",$0)}.joined()
+        do { let bytes = try read(name); guard bytes.count == 32 else { throw KelvinError.denied }; return bytes } catch KelvinError.noCredential { let bytes = Curve25519.Signing.PrivateKey().rawRepresentation; try save(bytes,account:name); return bytes }
+    }
     public func memoryCipher(existingStore: Bool) throws -> AppleCipher {lock.lock(); defer{lock.unlock()}; let name = "memory-encryption-key"; do {let data = try read(name); guard data.count == 32 else {throw KelvinError.denied}; return AppleCipher(key:SymmetricKey(data:data))} catch KelvinError.noCredential {guard !existingStore else {throw KelvinError.denied}; let key = SymmetricKey(size:.bits256); try save(key.withUnsafeBytes{Data($0)},account:name); return AppleCipher(key:key)} }
 }
 public struct AppleCipher: DataCipher { private let key: SymmetricKey; fileprivate init(key: SymmetricKey){self.key=key}; public func seal(_ data: Data) throws -> Data {guard let bytes = try AES.GCM.seal(data,using:key).combined else {throw KelvinError.denied}; return bytes}; public func open(_ data: Data) throws -> Data {try AES.GCM.open(AES.GCM.SealedBox(combined:data),using:key)} }

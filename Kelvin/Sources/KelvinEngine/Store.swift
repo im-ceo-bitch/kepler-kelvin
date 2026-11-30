@@ -1,7 +1,10 @@
 import Foundation
+#if canImport(NaturalLanguage)
+import NaturalLanguage
+#endif
 public protocol DataCipher: Sendable { func seal(_ data: Data) throws -> Data; func open(_ data: Data) throws -> Data }
 public actor MemoryStore {
-    private struct State: Codable, Sendable { var version = 1; var workspaces: [Workspace] = []; var records: [MemoryRecord] = []; var conversations: [Conversation] = [] }
+    private struct State: Codable, Sendable { var version = 1; var workspaces: [Workspace] = []; var records: [MemoryRecord] = []; var conversations: [Conversation] = []; var links: [MemoryLink]? = nil; var requests: [ConversationRequest]? = nil }
     private var state: State; private let file: URL; private let cipher: any DataCipher
     public init(file: URL, cipher: any DataCipher) throws {
         self.file = file; self.cipher = cipher
@@ -16,22 +19,73 @@ public actor MemoryStore {
     public func createWorkspace(_ name: String) throws -> Workspace { guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 120 else { throw KelvinError.invalidInput }; let w = Workspace(name: name); var n = state; n.workspaces.append(w); try commit(n); return w }
     public func records(_ workspace: UUID) throws -> [MemoryRecord] { try check(workspace); return state.records.filter{$0.workspaceID == workspace} }
     public func add(_ record: MemoryRecord, workspace: UUID) throws { try check(workspace); guard record.workspaceID == workspace else { throw KelvinError.wrongWorkspace }; try Self.validate(record); guard !state.records.contains(where: {$0.id == record.id}) else { throw KelvinError.invalidInput }; var n = state; n.records.append(record); try commit(n) }
-    private static func validate(_ r: MemoryRecord) throws { guard !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, r.text.utf8.count <= 100_000, (0...1).contains(r.confidence) else { throw KelvinError.invalidInput } }
+    private static func validate(_ r: MemoryRecord) throws { guard !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, r.text.utf8.count <= 100_000, r.source.utf8.count <= 1000, r.revisions.allSatisfy({ $0.text.utf8.count <= 100_000 }), r.updatedAt >= r.createdAt, (0...1).contains(r.confidence) else { throw KelvinError.invalidInput } }
     public func edit(_ id: UUID, workspace: UUID, text: String, confirmed: Bool, share: Bool) throws { try check(workspace); guard let i = state.records.firstIndex(where: {$0.id == id && $0.workspaceID == workspace}) else { throw KelvinError.missingRecord }; var n = state; n.records[i].revisions.append(.init(text: n.records[i].text, date: n.records[i].updatedAt)); n.records[i].text = text; n.records[i].updatedAt = Date(); n.records[i].confirmed = confirmed; n.records[i].shareWithModels = share; try Self.validate(n.records[i]); try commit(n) }
-    public func delete(_ id: UUID, workspace: UUID) throws { try check(workspace); var n = state; n.records.removeAll{$0.id == id && $0.workspaceID == workspace}; guard n.records.count != state.records.count else { throw KelvinError.missingRecord }; try commit(n) }
+    public func delete(_ id: UUID, workspace: UUID) throws { try check(workspace); var n = state; n.records.removeAll{$0.id == id && $0.workspaceID == workspace}; n.links?.removeAll { $0.workspaceID == workspace && ($0.from == id || $0.to == id) }; guard n.records.count != state.records.count else { throw KelvinError.missingRecord }; try commit(n) }
     public func conversations(_ workspace: UUID) throws -> [Conversation] { try check(workspace); return state.conversations.filter{$0.workspaceID == workspace} }
     public func createConversation(workspace: UUID, title: String) throws -> Conversation { try check(workspace); guard !title.isEmpty, title.count <= 200 else { throw KelvinError.invalidInput }; let c = Conversation(workspaceID: workspace, title: title); var n = state; n.conversations.append(c); try commit(n); return c }
-    public func append(_ message: Message, conversation: UUID, workspace: UUID) throws { try check(workspace); guard let i = state.conversations.firstIndex(where: {$0.id == conversation && $0.workspaceID == workspace}) else { throw KelvinError.missingRecord }; guard !message.text.isEmpty, message.text.utf8.count <= 200_000 else { throw KelvinError.invalidInput }; var n = state; n.conversations[i].messages.append(message); try commit(n) }
-    public func export(workspace: UUID) throws -> Data { try check(workspace); let w = state.workspaces.first{$0.id == workspace}!; return try JSONEncoder().encode(MemoryArchive(version: 1, workspace: w, records: records(workspace), conversations: conversations(workspace))) }
-    public func importArchive(_ data: Data) throws -> Workspace { guard data.count <= 50_000_000 else { throw KelvinError.invalidInput }; let a = try JSONDecoder().decode(MemoryArchive.self, from: data); guard a.version == 1 else { throw KelvinError.unsupportedVersion }; guard !state.workspaces.contains(where: {$0.id == a.workspace.id}), !a.workspace.name.isEmpty, a.workspace.name.count <= 120, a.records.allSatisfy({$0.workspaceID == a.workspace.id}), a.conversations.allSatisfy({$0.workspaceID == a.workspace.id}), Set(a.records.map(\.id)).count == a.records.count, Set(a.conversations.map(\.id)).count == a.conversations.count, Set(a.records.map(\.id)).isDisjoint(with: state.records.map(\.id)), Set(a.conversations.map(\.id)).isDisjoint(with: state.conversations.map(\.id)) else { throw KelvinError.invalidInput }; for r in a.records { try Self.validate(r) }; guard a.conversations.allSatisfy({!$0.title.isEmpty && $0.title.count <= 200 && $0.messages.allSatisfy{!$0.text.isEmpty && $0.text.utf8.count <= 200_000}}) else {throw KelvinError.invalidInput}; var n = state; n.workspaces.append(a.workspace); n.records += a.records.map { var r = $0; r.shareWithModels = false; return r }; n.conversations += a.conversations; try commit(n); return a.workspace }
+    public func append(_ message: Message, conversation: UUID, workspace: UUID) throws { try check(workspace); guard let i = state.conversations.firstIndex(where: {$0.id == conversation && $0.workspaceID == workspace}) else { throw KelvinError.missingRecord }; guard !state.conversations[i].messages.contains(where: {$0.id == message.id}), !message.text.isEmpty, message.text.utf8.count <= 200_000 else { throw KelvinError.invalidInput }; var n = state; n.conversations[i].messages.append(message); try commit(n) }
+    public func snapshot(_ workspace: UUID) throws -> WorkspaceSnapshot { try check(workspace); return WorkspaceSnapshot(conversations:try conversations(workspace),records:try records(workspace),links:try links(workspace),requests:(state.requests ?? []).filter { $0.workspaceID == workspace }) }
+    public func recoverInterruptedRequests() throws {
+        var n = state, changed = false
+        for i in (n.requests ?? []).indices where n.requests?[i].phase == .running { n.requests?[i].phase = .interrupted; n.requests?[i].updatedAt = Date(); changed = true }
+        if changed { try commit(n) }
+    }
+    public func beginRequest(_ message:Message, conversation:UUID, workspace:UUID) throws -> ConversationRequest {
+        try check(workspace); guard let index = state.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace }), message.role == .user, !message.text.isEmpty, message.text.utf8.count <= 24_000 else { throw KelvinError.invalidInput }
+        guard !(state.requests ?? []).contains(where: { $0.workspaceID == workspace && $0.conversationID == conversation && $0.phase == .running }), !state.conversations[index].messages.contains(where: { $0.id == message.id }) else { throw KelvinError.busy }
+        var n = state; n.conversations[index].messages.append(message)
+        let r = ConversationRequest(workspaceID:workspace,conversationID:conversation,messageID:message.id)
+        n.requests = (n.requests ?? []).filter { $0.conversationID != conversation || $0.workspaceID != workspace } + [r]
+        try commit(n); return r
+    }
+    public func resumeRequest(conversation:UUID, workspace:UUID) throws -> ConversationRequest {
+        try check(workspace)
+        guard let i = state.requests?.firstIndex(where: { $0.conversationID == conversation && $0.workspaceID == workspace }), let r = state.requests?[i], [.interrupted,.failed,.cancelled].contains(r.phase), state.conversations.first(where: { $0.id == conversation && $0.workspaceID == workspace })?.messages.last?.id == r.messageID else { throw KelvinError.invalidInput }
+        var n = state; n.requests?[i].phase = .running; n.requests?[i].attemptID = UUID(); n.requests?[i].updatedAt = Date(); try commit(n); return n.requests![i]
+    }
+    public func finishRequest(_ request:ConversationRequest, response:Message) throws {
+        try check(request.workspaceID)
+        guard let i = state.requests?.firstIndex(where: { $0.id == request.id && $0.attemptID == request.attemptID && $0.workspaceID == request.workspaceID && $0.conversationID == request.conversationID && $0.phase == .running }), let c = state.conversations.firstIndex(where: { $0.id == request.conversationID && $0.workspaceID == request.workspaceID }), state.conversations[c].messages.last?.id == request.messageID, response.role == .assistant, !response.text.isEmpty, response.text.utf8.count <= 200_000 else { throw KelvinError.invalidInput }
+        var n = state; n.conversations[c].messages.append(response); n.requests?[i].phase = .completed; n.requests?[i].updatedAt = Date(); try commit(n)
+    }
+    public func failRequest(_ request:ConversationRequest, cancelled:Bool) throws {
+        try check(request.workspaceID); guard let i = state.requests?.firstIndex(where: { $0.id == request.id && $0.attemptID == request.attemptID && $0.workspaceID == request.workspaceID && $0.conversationID == request.conversationID && $0.phase == .running }) else { throw KelvinError.invalidInput }
+        var n = state; n.requests?[i].phase = cancelled ? .cancelled : .failed; n.requests?[i].updatedAt = Date(); try commit(n)
+    }
+    public func links(_ workspace: UUID) throws -> [MemoryLink] { try check(workspace); return (state.links ?? []).filter { $0.workspaceID == workspace } }
+    public func link(_ link: MemoryLink, workspace: UUID) throws { try check(workspace); try PersonalContextGraph.validate(link, records: state.records, workspace: workspace); guard !(state.links ?? []).contains(where: { $0.id == link.id || ($0.workspaceID == workspace && $0.from == link.from && $0.to == link.to && $0.relation == link.relation) }) else { throw KelvinError.invalidInput }; var n = state; n.links = (n.links ?? []) + [link]; try commit(n) }
+    public func unlink(_ id: UUID, workspace: UUID) throws { try check(workspace); var n = state; let old = n.links ?? []; n.links = old.filter { $0.id != id || $0.workspaceID != workspace }; guard old.count != n.links?.count else { throw KelvinError.missingRecord }; try commit(n) }
+    public func export(workspace: UUID) throws -> Data { try check(workspace); let w = state.workspaces.first{$0.id == workspace}!; return try JSONEncoder().encode(PortableMemory(archive: MemoryArchive(version: 1, workspace: w, records: records(workspace), conversations: conversations(workspace), links: links(workspace)))) }
+    public func importArchive(_ data: Data) throws -> Workspace { guard data.count <= 50_000_000 else { throw KelvinError.invalidInput }; let a = try PortableMemory.decode(data); guard a.version == 1 else { throw KelvinError.unsupportedVersion }; guard !state.workspaces.contains(where: {$0.id == a.workspace.id}), !a.workspace.name.isEmpty, a.workspace.name.count <= 120, a.records.allSatisfy({$0.workspaceID == a.workspace.id}), a.conversations.allSatisfy({$0.workspaceID == a.workspace.id}), Set(a.records.map(\.id)).count == a.records.count, Set(a.conversations.map(\.id)).count == a.conversations.count, Set(a.records.map(\.id)).isDisjoint(with: state.records.map(\.id)), Set(a.conversations.map(\.id)).isDisjoint(with: state.conversations.map(\.id)) else { throw KelvinError.invalidInput }; for r in a.records { try Self.validate(r) }; guard a.conversations.allSatisfy({!$0.title.isEmpty && $0.title.count <= 200 && Set($0.messages.map(\.id)).count == $0.messages.count && $0.messages.allSatisfy{!$0.text.isEmpty && $0.text.utf8.count <= 200_000}}) else {throw KelvinError.invalidInput}; let importedLinks = a.links ?? []; guard Set(importedLinks.map(\.id)).count == importedLinks.count, Set(importedLinks.map(\.id)).isDisjoint(with: (state.links ?? []).map(\.id)) else { throw KelvinError.invalidInput }; for link in importedLinks { try PersonalContextGraph.validate(link, records: a.records, workspace: a.workspace.id) }; var n = state; n.links = (n.links ?? []) + importedLinks; n.workspaces.append(a.workspace); n.records += a.records.map { var r = $0; r.shareWithModels = false; return r }; n.conversations += a.conversations; try commit(n); return a.workspace }
 }
 public enum ContextEngine {
-    public static func select(query: String, workspace: UUID, records: [MemoryRecord], byteBudget: Int = 4000) -> [MemoryRecord] {
+    /// Local semantic scoring is optional: absent language/model support falls back to lexical retrieval.
+    public typealias SemanticScorer = (String, String) -> Double?
+    private static func appleSemantic(_ query: String, _ text: String) -> Double? {
+        #if canImport(NaturalLanguage)
+        let recognizer = NLLanguageRecognizer(); recognizer.processString(query)
+        guard let language = recognizer.dominantLanguage, let embedding = NLEmbedding.sentenceEmbedding(for: language) else { return nil }
+        let sample = String(text.prefix(1000)); guard embedding.vector(for: query) != nil, embedding.vector(for: sample) != nil else { return nil }
+        let distance = embedding.distance(between: query, and: sample)
+        return distance.isFinite ? max(0, min(1, 1 - distance)) : nil
+        #else
+        return nil
+        #endif
+    }
+    public static func select(query: String, workspace: UUID, records: [MemoryRecord], byteBudget: Int = 4000, semantic: SemanticScorer? = nil) -> [MemoryRecord] {
         let words = Set(query.lowercased().split(whereSeparator: {!$0.isLetter && !$0.isNumber}).map(String.init)); guard !words.isEmpty else {return []}
-        var ranked: [(MemoryRecord, Int)] = []
-        for r in records where r.workspaceID == workspace && r.confirmed && r.shareWithModels {
+        let eligible = records.filter { $0.workspaceID == workspace && $0.confirmed && $0.shareWithModels && $0.text.utf8.count + 16 <= byteBudget }
+        var ranked: [(MemoryRecord, Double)] = []
+        // Semantic candidates are bounded to keep older iPhones responsive; lexical search still covers every eligible record.
+        let semanticIDs = Set(eligible.sorted { $0.updatedAt > $1.updatedAt }.prefix(64).map(\.id))
+        let scorer = semantic ?? appleSemantic
+        for r in eligible {
             let tokens = Set(r.text.lowercased().split(whereSeparator: {!$0.isLetter && !$0.isNumber}).map(String.init))
-            let score = words.intersection(tokens).count
+            let lexical = Double(words.intersection(tokens).count)
+            let related = semanticIDs.contains(r.id) ? scorer(String(query.prefix(512)), r.text) : nil
+            let similarity = related.flatMap { $0.isFinite && (0...1).contains($0) && $0 >= 0.55 ? $0 : nil } ?? 0
+            let score = lexical + similarity
             if score > 0 { ranked.append((r, score)) }
         }
         ranked.sort { lhs, rhs in
@@ -39,5 +93,22 @@ public enum ContextEngine {
             return lhs.1 > rhs.1
         }
         var result: [MemoryRecord] = []; var remaining = max(0, byteBudget); for (r, _) in ranked where r.text.utf8.count + 16 <= remaining { result.append(r); remaining -= r.text.utf8.count + 16 }; return result
+    }
+}
+
+public extension ContextEngine {
+    /// Retain the newest user message and complete earlier user/assistant pairs only.
+    static func history(_ messages: [Message], byteBudget: Int = 24_000) throws -> [Message] {
+        guard let last = messages.last, last.role == .user, !last.text.isEmpty, last.text.utf8.count <= byteBudget else { throw KelvinError.budgetExceeded }
+        var result = [last], remaining = byteBudget - last.text.utf8.count, index = messages.count - 1
+        while index >= 2 {
+            let assistant = messages[index-1], user = messages[index-2]
+            if assistant.role == .user { index -= 1; continue }
+            if user.role != .user { break }
+            let size = assistant.text.utf8.count + user.text.utf8.count
+            guard size <= remaining else { break }
+            result.insert(contentsOf: [user, assistant], at: 0); remaining -= size; index -= 2
+        }
+        return result
     }
 }

@@ -30,4 +30,4 @@ public struct Conversation: Codable, Identifiable, Sendable, Equatable {
     public init(workspaceID: UUID, title: String) { id = UUID(); self.workspaceID = workspaceID; self.title = title; messages = [] }
 }
 public enum PresenceState: String, Codable, Sendable { case idle, listening, understanding, thinking, speaking, working, searching, waitingForConfirmation, success, error, offline }
-public struct MemoryArchive: Codable, Sendable { public let version: Int; public let workspace: Workspace; public let records: [MemoryRecord]; public let conversations: [Conversation] }
+public struct MemoryArchive: Codable, Sendable { public let version: Int; public let workspace: Workspace; public let records: [MemoryRecord]; public let conversations: [Conversation]; public var links: [MemoryLink]? = nil }
