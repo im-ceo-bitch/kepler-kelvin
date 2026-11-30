@@ -156,12 +156,22 @@ jobs:
               sys.exit('Expected App Store distribution profile, not Development/Ad Hoc/Enterprise')
           if p['ExpirationDate'] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None): sys.exit('Expired profile')
           required = plistlib.load(open('Kelvin/KelvinCloud.entitlements','rb'))
+          def authorized(key, requested, grant):
+              # Apple can encode the iCloud services grant as "*" or as a list.
+              values = requested if isinstance(requested, list) else [requested]
+              grants = grant if isinstance(grant, list) else [grant]
+              for value in values:
+                  if isinstance(value, str) and '*' in value:
+                      return False
+                  if any(type(g) is type(value) and g == value for g in grants):
+                      continue
+                  if key == 'com.apple.developer.icloud-services' and value == 'CloudKit' and '*' in grants:
+                      continue
+                  return False
+              return bool(values)
+
           for key, value in required.items():
-              if isinstance(value,list):
-                  allowed=e.get(key,[])
-                  if not isinstance(allowed,list) or not all(item in allowed or '*' in allowed for item in value):
-                      sys.exit('Profile does not authorize entitlement: '+key)
-              elif e.get(key) != value:
+              if key not in e or not authorized(key, value, e[key]):
                   sys.exit('Profile does not authorize entitlement: '+key)
           certs = p.get('DeveloperCertificates', [])
           if not certs: sys.exit('Profile has no signing certificates')
