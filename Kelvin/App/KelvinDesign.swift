@@ -1,0 +1,185 @@
+import SwiftUI
+import UIKit
+
+// Design-only primitives. No provider, credential or persistence access.
+enum KelvinDesign {
+    static let pageInset: CGFloat = 20
+    static let radius: CGFloat = 24
+    static let smallRadius: CGFloat = 14
+    static let target: CGFloat = 44
+    static let foreground = Color.primary
+    static let surface = Color(uiColor: .secondarySystemBackground)
+    static let background = Color(uiColor: .systemBackground)
+    static let line = Color(uiColor: .separator).opacity(0.4)
+}
+
+struct KelvinWordmark: View {
+    var body: some View {
+        Text("kelvin.")
+            .font(.system(.title2, design: .default, weight: .semibold))
+            .tracking(-1.5)
+            .accessibilityLabel("Kelvin")
+    }
+}
+
+struct KelvinIconButton: View {
+    let symbol: String
+    let label: String
+    var prominent = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .frame(width: KelvinDesign.target, height: KelvinDesign.target)
+                .foregroundStyle(prominent ? Color(uiColor: .systemBackground) : Color.primary)
+                .background(prominent ? Color.primary : Color.clear, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+struct KelvinPrimaryButton: View {
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.headline).multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .padding(.horizontal, 12)
+                .foregroundStyle(Color(uiColor: .systemBackground))
+                .background(Color.primary, in: RoundedRectangle(cornerRadius: 16))
+        }.buttonStyle(.plain)
+    }
+}
+
+// Approved Forma F01, geometry in a 240 × 240 coordinate space.
+struct FormaSilhouette: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 120, y: 25))
+        p.addCurve(to: CGPoint(x: 211, y: 122), control1: CGPoint(x: 171, y: 25), control2: CGPoint(x: 211, y: 64))
+        p.addCurve(to: CGPoint(x: 120, y: 215), control1: CGPoint(x: 211, y: 181), control2: CGPoint(x: 171, y: 215))
+        p.addCurve(to: CGPoint(x: 29, y: 122), control1: CGPoint(x: 69, y: 215), control2: CGPoint(x: 29, y: 181))
+        p.addCurve(to: CGPoint(x: 120, y: 25), control1: CGPoint(x: 29, y: 64), control2: CGPoint(x: 69, y: 25))
+        p.closeSubpath()
+        let size = min(rect.width, rect.height), scale = size / 240
+        return p.applying(CGAffineTransform(scaleX: scale, y: scale))
+            .applying(CGAffineTransform(translationX: rect.midX - size / 2, y: rect.midY - size / 2))
+    }
+}
+
+enum FormaExpression: String, CaseIterable {
+    case idle, listening, understanding, thinking, speaking, working, searching, excited, curious, confused, concerned, success, error, confirmation, sleep, offline
+    // Base dimensions before approved 1.33 scaling; centers always 71 units apart.
+    var eyes: (CGFloat, CGFloat, CGFloat, CGFloat) {
+        switch self {
+        case .idle: return (20,44,20,44)
+        case .listening: return (26,51,26,51)
+        case .understanding: return (25,23,25,23)
+        case .thinking: return (16,30,16,30)
+        case .speaking: return (22,43,22,43)
+        case .working: return (18,32,18,32)
+        case .searching: return (20,36,20,36)
+        case .excited: return (30,58,30,58)
+        case .curious: return (18,30,27,55)
+        case .confused: return (26,13,19,38)
+        case .concerned: return (25,17,25,17)
+        case .success: return (32,12,32,12)
+        case .error: return (25,9,25,9)
+        case .confirmation: return (23,39,23,39)
+        case .sleep: return (25,3,25,3)
+        case .offline: return (11,11,11,11)
+        }
+    }
+}
+
+struct KelvinPresence: View {
+    var expression: FormaExpression = .idle
+    var animated = true
+    // Audio magnitude is a future UI contract; current app never fabricates audio.
+    var audioLevel: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0,
+                                paused: !animated || reduceMotion || scenePhase != .active || expression == .offline)) { timeline in
+            let t = animated && !reduceMotion && scenePhase == .active ? timeline.date.timeIntervalSinceReferenceDate : 0
+            GeometryReader { geo in
+                let unit = min(geo.size.width, geo.size.height) / 240
+                let eye = expression.eyes
+                let moving = animated && !reduceMotion && scenePhase == .active
+                let phase = t.truncatingRemainder(dividingBy: 6.4)
+                let blink: CGFloat = moving && expression != .sleep && expression != .offline && phase > 6.0 && phase < 6.22 ? max(0.08, CGFloat(abs(phase - 6.11) / 0.11)) : 1
+                let breath = moving && expression != .offline ? CGFloat(sin(t * (expression == .sleep ? 0.7 : 1.5))) * 0.018 : 0
+                let voice = moving && (expression == .listening || expression == .speaking) ? min(1, max(0, audioLevel)) * 0.045 : 0
+                let lookX: CGFloat = expression == .thinking ? 9 : expression == .searching && moving ? CGFloat(sin(t * 1.5)) * 10 : 0
+                let lookY: CGFloat = expression == .thinking ? -9 : expression == .sleep ? 9 : 0
+                let tilt = moving && expression == .thinking ? sin(t * 1.2) * 3 : expression == .curious ? -5 : expression == .confused ? 5 : 0
+                ZStack {
+                    FormaSilhouette().fill(Color.primary)
+                    Group {
+                        Capsule().frame(width: eye.0 * 1.33 * unit, height: max(2, eye.1 * 1.33 * blink) * unit)
+                            .rotationEffect(.degrees(expression == .concerned ? -17 : 0))
+                            .offset(x: (-35.5 + lookX) * unit, y: (-5 + lookY) * unit)
+                        Capsule().frame(width: eye.2 * 1.33 * unit, height: max(2, eye.3 * 1.33 * blink) * unit)
+                            .rotationEffect(.degrees(expression == .concerned ? 17 : 0))
+                            .offset(x: (35.5 + lookX) * unit, y: (-5 + lookY) * unit)
+                    }.foregroundStyle(Color(uiColor: .systemBackground))
+                }
+                .frame(width: 240 * unit, height: 240 * unit)
+                .scaleEffect(x: 1 + breath + voice, y: 1 + breath - voice / 2)
+                .rotationEffect(.degrees(tilt))
+                .opacity(expression == .offline ? 0.35 : expression == .sleep ? 0.7 : 1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: expression)
+        .accessibilityHidden(true) // State text is announced separately; no duplicate labels.
+    }
+}
+
+#if DEBUG
+struct FormaGallery_Previews: PreviewProvider {
+    static var previews: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))]) {
+                ForEach(FormaExpression.allCases, id: \.self) { expression in
+                    VStack { KelvinPresence(expression: expression, animated: false).frame(width: 100); Text(expression.rawValue).font(.caption) }
+                }
+            }.padding()
+        }.preferredColorScheme(.dark)
+    }
+}
+#endif
+
+// Native presentation contract for the future voice integration. Not exposed as a
+// working feature until the engineering layer supplies a real voice session.
+struct KelvinVoiceSurface: View {
+    let expression: FormaExpression
+    let status: String
+    let audioLevel: CGFloat
+    let muted: Bool
+    let transcript: String?
+    let toggleMute: () -> Void
+    let end: () -> Void
+    let returnToText: () -> Void
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                KelvinWordmark()
+                KelvinPresence(expression: expression, audioLevel: audioLevel).frame(maxWidth: 265)
+                Text(status).font(.title2.weight(.medium)).multilineTextAlignment(.center)
+                if let transcript { Text(transcript).font(.body).foregroundStyle(.secondary).textSelection(.enabled) }
+                HStack(spacing: 24) {
+                    KelvinIconButton(symbol: muted ? "mic.slash" : "mic", label: muted ? "Unmute microphone" : "Mute microphone", action: toggleMute)
+                    KelvinIconButton(symbol: "xmark", label: "End voice session", prominent: true, action: end)
+                    KelvinIconButton(symbol: "keyboard", label: "Continue with text", action: returnToText)
+                }.padding(.top, 16)
+            }.padding(24).frame(maxWidth: 500).frame(maxWidth: .infinity)
+        }.background(KelvinDesign.background)
+    }
+}

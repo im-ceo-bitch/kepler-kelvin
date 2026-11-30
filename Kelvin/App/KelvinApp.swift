@@ -38,25 +38,3 @@ struct ArchiveDocument: FileDocument {
     func exportMemory() async -> Data? {guard let store, let w = workspace else {return nil}; do {return try await store.export(workspace: w)} catch {status = error.localizedDescription; return nil}}
     func importMemory(_ data: Data) async {guard let store else {return}; do {let w = try await store.importArchive(data); workspaces = await store.workspaces(); await select(w.id)} catch {status = error.localizedDescription}}
 }
-struct RootView: View {
-    @StateObject private var state = AppState()
-    @State private var provider: Provider = .gemini
-    @State private var model = ""
-    @State private var key = ""
-    @State private var prompt = ""
-    @State private var name = ""
-    @State private var memory = ""
-    @State private var share = false
-    @State private var edit: MemoryRecord?
-    @State private var doc = ArchiveDocument(data: Data())
-    @State private var exporting = false
-    @State private var importing = false
-    @State private var confirmExport = false
-    var body: some View { NavigationStack { List {
-        Section { HStack(spacing: 0) {Text("kelvin").font(.largeTitle.bold()); Text(".ac").font(.largeTitle.bold()).foregroundStyle(Color(red:34/255,green:197/255,blue:94/255))}; Text("Personal Intelligence").foregroundStyle(.secondary); Text(state.status).font(.caption) }
-        Section("Workspace") { ForEach(state.workspaces) { w in Button {Task {await state.select(w.id)}} label: {HStack {Text(w.name); Spacer(); if state.workspace == w.id {Image(systemName:"checkmark")}}} }; TextField("New workspace", text: $name); Button("Create workspace") {let n = name; name = ""; Task {await state.addWorkspace(n)}} }
-        Section("Model connection") {Picker("Provider", selection:$provider) {ForEach(Provider.allCases,id:\.self){Text($0.rawValue).tag($0)}}; TextField("Exact provider model ID",text:$model).autocorrectionDisabled(); SecureField("API key",text:$key); Button("Save key on device") {state.saveKey(key,provider:provider); key = ""}; Button("Remove key",role:.destructive){state.removeKey(provider)}; Text("Messages and explicitly shared relevant memories are sent to the selected provider.").font(.caption) }
-        Section("Conversations") {Button("New conversation"){Task {await state.newChat()}}; ForEach(state.conversations){c in Button {state.conversation = c.id} label:{HStack{Text(c.title); Spacer(); if state.conversation == c.id {Image(systemName:"checkmark")}}}}; ForEach(state.conversations.first{$0.id == state.conversation}?.messages ?? []){m in VStack(alignment:.leading){Text(m.role.rawValue).font(.caption); Text(m.text)}}; TextField("Message",text:$prompt,axis:.vertical); Button("Send to provider") {let p = prompt; prompt = ""; state.send(p,config:ModelConfig(provider:provider,model:model))}.disabled(state.busy || state.conversation == nil || model.isEmpty || prompt.isEmpty); if state.busy {Button("Stop",role:.destructive){state.stop()}} }
-        Section("Memory") {ForEach(state.memories){r in VStack(alignment:.leading){Text(r.text); Text(r.shareWithModels ? "Provider sharing allowed" : "Local only").font(.caption); HStack{Button("Edit"){edit = r; memory = r.text; share = r.shareWithModels}.buttonStyle(.borderless); Button("Delete",role:.destructive){Task{await state.deleteMemory(r.id)}}.buttonStyle(.borderless)}}}; TextField("Memory",text:$memory,axis:.vertical); Toggle("Allow relevant memory to be sent to models",isOn:$share); Button(edit == nil ? "Save memory" : "Save changes"){let t = memory; let s = share; let r = edit; edit = nil; memory = ""; share = false; Task {if let r {await state.editMemory(r,text:t,share:s)} else {await state.addMemory(t,share:s)}}}; Button("Export memory") {confirmExport = true}; Button("Import memory") {importing = true} }
-    }.task {await state.start()}.navigationTitle("Kelvin").confirmationDialog("Export contains unencrypted conversations and memory. Save privately.",isPresented:$confirmExport,titleVisibility:.visible){Button("Export") {Task {if let d = await state.exportMemory(){doc = ArchiveDocument(data:d); exporting = true}}}}.fileExporter(isPresented:$exporting,document:doc,contentType:.json,defaultFilename:"memory.kelvin.json"){result in if case .failure(let e) = result {state.status = e.localizedDescription}}.fileImporter(isPresented:$importing,allowedContentTypes:[.json,.data]){result in do {let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer{if access {url.stopAccessingSecurityScopedResource()}}; let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0; guard size <= 50_000_000 else {throw KelvinError.invalidInput}; let d = try Data(contentsOf:url); Task {await state.importMemory(d)}} catch {state.status = error.localizedDescription}} } }
-}
