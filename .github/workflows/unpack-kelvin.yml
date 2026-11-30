@@ -16,10 +16,10 @@ concurrency:
 
 jobs:
   unpack:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: main
           fetch-depth: 0
@@ -40,7 +40,7 @@ jobs:
           archive = archives[0]
           if archive.is_symlink() or not archive.is_file():
               raise SystemExit('Invalid archive')
-          allowed_roots = {'Kelvin', 'Kelvin.xcodeproj', 'KelvinTests', 'docs'}
+          allowed_roots = {'Kelvin', 'Kelvin.xcodeproj', 'KelvinTests', 'docs', 'backend'}
           allowed_files = {'README.md', '.gitignore'}
           def ignored(parts):
               return any(p in {'__MACOSX', '.DS_Store', 'Thumbs.db'} or p.startswith('._') for p in parts)
@@ -62,12 +62,15 @@ jobs:
                       mode = stat.S_IFMT(item.external_attr >> 16)
                       if mode not in (0, stat.S_IFREG, stat.S_IFDIR):
                           raise SystemExit(f'Unsupported entry: {name}')
-                      if any(x.startswith('.') for x in parts) and tuple(parts) != ('.gitignore',):
+                      if any(x.startswith('.') for x in parts) and tuple(parts) not in {('.gitignore',), ('backend','.gitignore')}:
                           raise SystemExit(f'Hidden path rejected: {name}')
                       if parts[0] not in allowed_roots and not (len(parts)==1 and parts[0] in allowed_files):
                           raise SystemExit(f'Path not allowed: {name}')
-                      if any(x.lower() in {'xcuserdata','deriveddata','node_modules'} or x.lower().endswith(('.p12','.pem','.mobileprovision','.key','.zip')) for x in parts):
+                      if any(x.lower() in {'xcuserdata','deriveddata','node_modules'} or x.lower().endswith(('.p8','.p12','.pfx','.pem','.mobileprovision','.key','.zip','.jks','.keystore')) for x in parts):
                           raise SystemExit(f'Local or secret file rejected: {name}')
+                      # Do not allow an update to retarget a live database or override CI.
+                      if parts[0] == 'backend' and (parts[-1] in {'wrangler.toml','wrangler.json','wrangler.jsonc'} or parts[-1].startswith('.env')):
+                          raise SystemExit(f'Protected backend configuration: {name}')
                       key = str(p).casefold()
                       if key in seen:
                           raise SystemExit(f'Duplicate path: {name}')
@@ -94,6 +97,22 @@ jobs:
                       raise SystemExit(f'Destination conflict: {rel}')
                   if any(p.exists() and not p.is_dir() for p in target.parents if p != root):
                       raise SystemExit(f'Parent conflict: {rel}')
+              # Applied migrations are immutable. Append a new numbered migration instead.
+              for src in files:
+                  rel = src.relative_to(staging)
+                  target = root / rel
+                  if rel.parts[:2] == ('backend','migrations') and target.exists() and target.read_bytes() != src.read_bytes():
+                      raise SystemExit(f'Existing migration changed: {rel}')
+              # Do not silently replace the configured Xcode project with an old archive.
+              project = Path('Kelvin.xcodeproj/project.pbxproj')
+              if (root / project).is_file() and (staging / project).is_file():
+                  old = (root / project).read_text()
+                  new = (staging / project).read_text()
+                  for required in ('com.kelvin.ac','HVT4U96286','CODE_SIGN_ENTITLEMENTS','PrivacyInfo.xcprivacy'):
+                      if required in old and required not in new:
+                          raise SystemExit(f'ZIP removes release setting: {required}')
+                  if 'com.kepler.kelvin' in new:
+                      raise SystemExit('ZIP restores obsolete Bundle ID')
               for src in files:
                   target = root / src.relative_to(staging)
                   target.parent.mkdir(parents=True, exist_ok=True)
