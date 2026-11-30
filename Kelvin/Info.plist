@@ -21,7 +21,7 @@
 			<key>UTTypeDescription</key>
 			<string>Kelvin Memory Archive</string>
 			<key>UTTypeIdentifier</key>
-			<string>com.kepler.kelvin.memory</string>
+			<string>com.kelvin.ac.memory</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

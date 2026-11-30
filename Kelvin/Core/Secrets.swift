@@ -3,7 +3,7 @@ import Security
 import LocalAuthentication
 
 enum SecretStore {
-    static let service = "com.kepler.kelvin.vault"
+    static let service = "com.kelvin.ac.vault"
     static func base(_ id: String) -> [String:Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:id] }
     static func set(_ value: String, id: String) throws {
         let bytes = Data(value.utf8)
@@ -31,7 +31,7 @@ struct VaultCredential: Codable, Identifiable {
     var id:UUID; var service:String;var login:String;var secret:String
 }
 enum PasswordVault {
-    private static let service="com.kepler.kelvin.passwords"
+    private static let service="com.kelvin.ac.passwords"
     private static func base(_ id:UUID?=nil)->[String:Any]{var q:[String:Any]=[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service];if let id{q[kSecAttrAccount as String]=id.uuidString};return q}
     static func list() throws -> [(UUID,String)] {
         var q=base();q[kSecReturnAttributes as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitAll

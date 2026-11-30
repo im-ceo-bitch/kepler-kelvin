@@ -10,7 +10,7 @@ enum CloudMemory {
         #endif
     }
     struct Snapshot {var data:Data;var date:Date;var tag:String;var user:String}
-    private static var container:CKContainer {CKContainer(identifier:"iCloud.com.kepler.kelvin")}
+    private static var container:CKContainer {CKContainer(identifier:"iCloud.com.kelvin.ac")}
     private static let recordID=CKRecord.ID(recordName:"kelvin-memory-v1")
     static func read() async throws -> Snapshot? {
         guard enabled else{throw DomainError.missing};let user=(try await container.userRecordID()).recordName
