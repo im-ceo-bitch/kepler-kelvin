@@ -5,14 +5,22 @@ set -euo pipefail
 fail() { echo "error: Kelvin runtime packaging: $*" >&2; exit 1; }
 
 verify_layout() {
-    local executable="$1" framework="$2" arch
+    local executable="$1" framework="$2" arch app_archs framework_archs
     [[ -f "$executable" ]] || fail "App executable missing: $executable"
     [[ -f "$framework/llama" && -f "$framework/Info.plist" ]] || fail "Embedded llama.framework is incomplete: $framework"
     /usr/bin/xcrun otool -L "$executable" | /usr/bin/awk '$1 == "@rpath/llama.framework/llama" {found=1} END {exit !found}' || fail "Expected linked llama runtime not found"
     /usr/bin/xcrun otool -l "$executable" | /usr/bin/awk '$1=="cmd" {r=($2=="LC_RPATH")} r && $1=="path" && $2=="@executable_path/Frameworks" {found=1} END {exit !found}' || fail "Missing LC_RPATH @executable_path/Frameworks"
     /usr/bin/xcrun otool -D "$framework/llama" | /usr/bin/awk '$1=="@rpath/llama.framework/llama" {found=1} END {exit !found}' || fail "Unexpected llama install name"
-    for arch in $(/usr/bin/xcrun lipo -archs "$executable"); do
-        /usr/bin/xcrun lipo -verify_arch "$arch" "$framework/llama" || fail "llama framework missing architecture $arch"
+    app_archs=$(/usr/bin/xcrun lipo "$executable" -archs) || fail "Cannot read app architectures"
+    framework_archs=$(/usr/bin/xcrun lipo "$framework/llama" -archs) || fail "Cannot read llama framework architectures"
+    [[ -n "${app_archs//[[:space:]]/}" && -n "${framework_archs//[[:space:]]/}" ]] || fail "Empty Mach-O architecture list"
+    # Normalize whitespace and compare whole architecture names (arm64 != arm64e).
+    app_archs=$(printf '%s' "$app_archs" | /usr/bin/tr '\n\r\t' '   ')
+    framework_archs=$(printf '%s' "$framework_archs" | /usr/bin/tr '\n\r\t' '   ')
+    local -a required_archs
+    read -r -a required_archs <<< "$app_archs"
+    for arch in "${required_archs[@]}"; do
+        [[ " $framework_archs " == *" $arch "* ]] || fail "llama framework missing architecture $arch"
     done
 }
 

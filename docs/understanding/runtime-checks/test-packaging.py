@@ -20,8 +20,16 @@ case "$1:$2" in
   otool:-L) if [[ "${NO_LINK:-0}" == 0 ]]; then printf '  @rpath/llama.framework/llama (compatibility version 1.0.0)\\n'; fi ;;
   otool:-l) if [[ "${NO_RPATH:-0}" == 0 ]]; then printf 'Load command 1\\n          cmd LC_RPATH\\n      cmdsize 48\\n         path @executable_path/Frameworks (offset 12)\\n'; else printf '          cmd LC_RPATH\\n         path /usr/lib/swift (offset 12)\\n'; fi ;;
   otool:-D) if [[ "${WRONG_ID:-0}" == 0 ]]; then printf '@rpath/llama.framework/llama\\n'; else printf '/tmp/wrong.dylib\\n'; fi ;;
-  lipo:-archs) printf 'arm64\\n' ;;
-  lipo:-verify_arch) [[ "${WRONG_ARCH:-0}" == 0 ]] ;;
+  lipo:*)
+    if [[ "$#" == 3 && "$2" == -archs && -f "$3" ]]; then set -- lipo "$3" -archs; fi
+    [[ "$#" == 3 && -f "$2" && "$3" == -archs ]] || { echo 'invalid lipo invocation: expected input_file -archs' >&2; exit 91; }
+    if [[ "$2" == */llama ]]; then
+      [[ "${LIPO_FRAMEWORK_FAIL:-0}" == 0 ]] || exit 92
+      if [[ "${WRONG_ARCH:-0}" == 1 ]]; then printf 'arm64e\\n'; else printf '%s\\n' "${FRAMEWORK_ARCHS-arm64}"; fi
+    else
+      [[ "${LIPO_APP_FAIL:-0}" == 0 ]] || exit 93
+      printf '%s\\n' "${APP_ARCHS-arm64}"
+    fi ;;
   *) exit 90;;
 esac
 '''
@@ -65,4 +73,12 @@ esac
     def test_sign_failure(self): self.assertNotEqual(self.run_phase(SIGN_FAIL='1').returncode,0)
     def test_incomplete_existing(self):
         self.dest.mkdir(parents=True); self.failure(self.run_phase(),'Embedded llama.framework is incomplete')
+    def test_archs_read_failure_app(self): self.failure(self.run_phase(LIPO_APP_FAIL='1'),'Cannot read app architectures')
+    def test_archs_read_failure_framework(self): self.failure(self.run_phase(LIPO_FRAMEWORK_FAIL='1'),'Cannot read llama framework architectures')
+    def test_empty_app_archs(self): self.failure(self.run_phase(APP_ARCHS=''),'Empty Mach-O architecture list')
+    def test_empty_framework_archs(self): self.failure(self.run_phase(FRAMEWORK_ARCHS=''),'Empty Mach-O architecture list')
+    def test_multi_arch_success(self): self.success(self.run_phase(APP_ARCHS='arm64 x86_64',FRAMEWORK_ARCHS='x86_64 arm64'))
+    def test_multi_arch_missing(self): self.failure(self.run_phase(APP_ARCHS='arm64 x86_64',FRAMEWORK_ARCHS='arm64'),'missing architecture x86_64')
+    def test_whitespace_archs(self): self.success(self.run_phase(APP_ARCHS='arm64\tx86_64',FRAMEWORK_ARCHS='x86_64\narm64'))
+    def test_arch_exact_match(self): self.failure(self.run_phase(APP_ARCHS='arm64',FRAMEWORK_ARCHS='arm64e'),'missing architecture arm64')
 if __name__=='__main__': unittest.main(verbosity=2)
