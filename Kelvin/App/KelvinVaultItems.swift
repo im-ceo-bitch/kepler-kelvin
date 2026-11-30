@@ -1,4 +1,7 @@
 import SwiftUI
+import UniformTypeIdentifiers
+import PDFKit
+import UIKit
 
 @MainActor struct VaultItemSections: View {
     @ObservedObject var state: AppState
@@ -18,23 +21,60 @@ import SwiftUI
     @State private var busy = false
     @State private var adding = false
     @State private var filter: VaultItem.Kind?
+    @State private var unlocked = false
+    @State private var search = ""
+    @State private var documents: [VaultDocumentSummary] = []
+    @State private var documentFilter = false
+    @State private var importingDocument = false
+    @State private var previewDocument: VaultDocument?
+    @State private var deletingDocument: VaultDocumentSummary?
     private func label(_ k: VaultItem.Kind) -> String { switch k { case .password: return "Passwords"; case .secureNote: return "Secure notes"; case .apiKey: return "Access keys" } }
     private func symbol(_ k: VaultItem.Kind) -> String { switch k { case .password: return "lock"; case .secureNote: return "note.text"; case .apiKey: return "key" } }
     var body: some View {
-        Section("Personal Vault") {
-            Button { title = ""; username = ""; secret = ""; adding = true } label: { Label("Add protected item", systemImage: "plus.circle") }.disabled(busy)
-            Picker("Category", selection: $filter) {
-                Text("All items").tag(nil as VaultItem.Kind?)
-                ForEach(VaultItem.Kind.allCases, id: \.self) { k in Text(label(k)).tag(Optional(k)) }
-            }
-            if items.filter({ filter == nil || $0.kind == filter }).isEmpty { Text("No saved items in this category").font(.subheadline).foregroundStyle(.secondary) }
-            ForEach(items.filter { filter == nil || $0.kind == filter }) { item in
-                VStack(alignment:.leading,spacing:8) {
-                    Label(item.title, systemImage: symbol(item.kind)).font(.headline); Text(label(item.kind) + (item.username.isEmpty ? "" : " · " + item.username)).font(.caption).foregroundStyle(.secondary)
-                    if let date = item.lastRevealedAt { Text("Last revealed: \(date.formatted())").font(.caption).foregroundStyle(.secondary) }
-                    if revealID == item.id, let revealed { Text(revealed).privacySensitive(); Button("Lock") { hide() } }
-                    else { Button("Reveal with device authentication") { reveal(item) }.disabled(busy) }
-                    Button("Delete",role:.destructive) { deleting = item }.disabled(busy)
+        VStack(alignment: .leading, spacing: 18) {
+            if !unlocked {
+                VStack(alignment: .center, spacing: 16) {
+                    Image(systemName: "lock.shield").font(.system(size: 46, weight: .light))
+                    Text("Your Vault is locked").font(.title2.weight(.semibold))
+                    Text("Only you can unlock your private items.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    KelvinPrimaryButton(title: "Unlock Vault") { Task { do { try await AppleVault.authorizeManagement(); guard scenePhase == .active, state.workspace == workspace else { return }; unlocked = true; await reload() } catch { notice = "Authentication was not completed." } } }
+                }.frame(maxWidth: .infinity).padding(.vertical, 32).kelvinCard()
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack { Image(systemName: "shield.checkered").font(.title2); Spacer(); Label("On device", systemImage: "lock.fill").font(.caption) }
+                    Text("Only yours.").font(.title2.weight(.semibold)); Text("Private items are stored on this device.").font(.subheadline).foregroundStyle(.secondary)
+                    HStack { VStack(alignment: .leading) { Text("\(items.count + documents.count)").font(.title.weight(.semibold)); Text("Items").font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Lock") { lockVault() }.kelvinGlass() }
+                }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 24))
+                LazyVGrid(columns:[GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    ForEach(VaultItem.Kind.allCases, id: \.self) { k in
+                        Button { documentFilter = false; filter = filter == k ? nil : k } label: {
+                            VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: symbol(k)).font(.title2); Spacer(); Text("\(items.filter { $0.kind == k }.count)").font(.headline) }; Text(label(k)).font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(!documentFilter && filter == k ? Color.primary : Color.clear, lineWidth: 1) }
+                        }.buttonStyle(.plain)
+                    }
+                    Button { filter = nil; documentFilter.toggle() } label: {
+                        VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: "folder").font(.title2); Spacer(); Text("\(documents.count)").font(.headline) }; Text("Documents").font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(documentFilter ? Color.primary : Color.clear, lineWidth: 1) }
+                    }.buttonStyle(.plain)
+                }
+                HStack { Text(documentFilter ? "Documents" : filter.map(label) ?? "Recent items").font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else { title = ""; username = ""; secret = ""; adding = true } }.disabled(busy) }
+                TextField("Search Vault", text: $search).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
+                let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }
+                if visible.isEmpty && !documentFilter && documents.isEmpty { Text("No protected items here yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12) }
+                ForEach(visible) { item in
+                    VStack(alignment:.leading,spacing:12) {
+                        HStack { Image(systemName: symbol(item.kind)).font(.title3).frame(width: 34); VStack(alignment:.leading,spacing:4) { Text(item.title).font(.headline); Text(label(item.kind)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Menu { Button("Delete", role:.destructive) { deleting = item } } label: { Image(systemName:"ellipsis.circle") }.disabled(busy) }
+                        if revealID == item.id, let revealed { Text(revealed).privacySensitive(); Button("Lock item") { hide() }.kelvinGlass() }
+                        else { Button("Reveal securely") { reveal(item) }.kelvinGlass().disabled(busy) }
+                    }.kelvinCard()
+                }
+                if documentFilter || filter == nil {
+                    if documentFilter && documents.isEmpty { Text("Keep PDF files and images in your private space.").font(.subheadline).foregroundStyle(.secondary) }
+                    ForEach(documents.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { document in
+                        HStack(spacing: 10) {
+                            Button { openDocument(document) } label: { HStack { Image(systemName: "doc.text").font(.title2); VStack(alignment: .leading, spacing: 4) { Text(document.title).font(.headline); Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "lock").font(.caption) } }.buttonStyle(.plain).disabled(busy)
+                            Menu { Button("Delete", role: .destructive) { deletingDocument = document } } label: { Image(systemName: "ellipsis.circle") }.disabled(busy)
+                        }.kelvinCard()
+                    }
+                    Button { importingDocument = true } label: { Label("Add a document", systemImage: "plus") }.kelvinGlass().disabled(busy)
                 }
             }
             if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
@@ -48,24 +88,53 @@ import SwiftUI
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { let t = title,u = username,s = secret,k = kind; secret = ""; perform { try await state.addVaultItem(workspace:workspace,kind:k,title:t,username:u,secret:s); adding = false } }.disabled(title.isEmpty || secret.isEmpty || busy) }
             }.interactiveDismissDisabled(busy) }
         }
-        .task { await reload() }
-        .onChange(of:scenePhase) { _, phase in if phase == .background || (phase != .active && revealed != nil) { hide(); secret = "" } }
-        .onDisappear { hide(); secret = "" }
+        
+        .fileImporter(isPresented: $importingDocument, allowedContentTypes: [.pdf, .png, .jpeg]) { result in
+            do {
+                let url = try result.get(); let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let type = url.pathExtension.lowercased() == "pdf" ? "application/pdf" : url.pathExtension.lowercased() == "png" ? "image/png" : "image/jpeg"
+                let file = try FileHandle(forReadingFrom: url); defer { try? file.close() }
+                let bytes = try file.read(upToCount: VaultDocument.maximumBytes + 1) ?? Data()
+                let document = try VaultDocument(workspace: workspace, title: url.lastPathComponent, mediaType: type, bytes: bytes)
+                guard unlocked else { return }; perform { try await state.addVaultDocument(document) }
+            } catch { notice = "Choose a supported PDF or image under 10 MB." }
+        }
+        .sheet(isPresented: Binding(get: { previewDocument != nil }, set: { if !$0 { previewDocument = nil } })) {
+            NavigationStack { Group { if let document = previewDocument { if document.mediaType == "application/pdf" { KelvinVaultPDF(data: document.bytes) } else if let image = UIImage(data: document.bytes) { Image(uiImage: image).resizable().scaledToFit().padding() } else { Text("Unable to open document") } } else { Color.clear } }.privacySensitive().navigationTitle("Private document").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { previewDocument = nil } } } }
+        }
+        .confirmationDialog("Delete this private document?", isPresented: Binding(get: { deletingDocument != nil }, set: { if !$0 { deletingDocument = nil } })) {
+            Button("Delete", role: .destructive) { if let document = deletingDocument { perform { try await state.removeVaultDocument(document.id, workspace: workspace) } }; deletingDocument = nil }
+            Button("Cancel", role: .cancel) { deletingDocument = nil }
+        }
+        .onChange(of:scenePhase) { _, phase in if phase == .background { lockVault(); secret = "" } else if phase != .active { if revealed != nil { hide() }; previewDocument = nil } }
+        .onDisappear { lockVault(); secret = "" }
         .confirmationDialog("Delete protected item?",isPresented:Binding(get:{deleting != nil},set:{if !$0 { deleting = nil }})) {
             Button("Delete",role:.destructive) { if let item = deleting { hide(); perform { try await state.removeVaultItem(item.id,workspace:workspace) } }; deleting = nil }
             Button("Cancel",role:.cancel) { deleting = nil }
         }
     }
-    private func reload() async { do { items = try await state.listVaultItems(workspace:workspace) } catch { notice = "Vault unavailable" } }
+    private func reload() async { do { items = try await state.listVaultItems(workspace:workspace); documents = try state.listVaultDocuments(workspace: workspace); if !unlocked { items = []; documents = [] } } catch { notice = "Vault unavailable" } }
+    private func lockVault() { unlocked = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
     private func hide() { generation = UUID(); timer?.cancel(); timer = nil; revealed = nil; revealID = nil }
     private func perform(_ operation:@escaping @MainActor () async throws -> Void) { busy = true; Task { defer {busy = false}; do {try await operation(); notice = ""; await reload()} catch {notice = "Operation not authorized or unavailable"} } }
+    private func openDocument(_ document: VaultDocumentSummary) {
+        hide(); let request = generation
+        perform { let result = try await state.revealVaultDocument(document.id, workspace: workspace); guard unlocked, generation == request, scenePhase == .active, state.workspace == workspace else { return }; previewDocument = result }
+    }
     private func reveal(_ item:VaultItemSummary) {
         hide(); let request = generation
         perform {
             let value = try await state.revealVaultItem(item.id,workspace:workspace)
-            guard generation == request, scenePhase == .active, state.workspace == workspace else { return }
+            guard unlocked, generation == request, scenePhase == .active, state.workspace == workspace else { return }
             revealed = value; revealID = item.id
             timer = Task { try? await Task.sleep(nanoseconds:30_000_000_000); if !Task.isCancelled, generation == request { hide() } }
         }
     }
+}
+
+private struct KelvinVaultPDF: UIViewRepresentable {
+    let data: Data
+    func makeUIView(context: Context) -> PDFView { let view = PDFView(); view.autoScales = true; view.document = PDFDocument(data: data); return view }
+    func updateUIView(_ view: PDFView, context: Context) { if view.document == nil { view.document = PDFDocument(data: data) } }
+    static func dismantleUIView(_ uiView: PDFView, coordinator: ()) { uiView.document = nil }
 }

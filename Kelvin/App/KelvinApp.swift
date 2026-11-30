@@ -132,7 +132,7 @@ struct ArchiveDocument: FileDocument {
                     let skill = try LocalSkill.command(text); proposedTask = try LocalTask(workspace:w,skill:skill,id:request.id)
                     response = "Prepared a read-only GitHub workflow check for \(skill.title). Open Activity to approve execution. No network request has been sent."
                 }
-                else if offline { response = LocalIntelligence.isLocalCommand(text) ? try LocalIntelligence.execute(text, workspace:w, records:snapshot.records) : LocalIntelligence.basicReply(text, workspace:w, records:snapshot.records) }
+                else if offline { response = LocalIntelligence.isLocalCommand(text) ? try LocalIntelligence.execute(text, workspace:w, records:snapshot.records) : LocalIntelligence.basicReply(text, workspace:w, records:snapshot.records, history:history, language:UserDefaults.standard.string(forKey:"kelvin.voice.language"), humor:UserDefaults.standard.object(forKey:"kelvin.voice.humor") as? Double ?? 0.55) }
                 else { response = try await router.respond(conversation:c,workspace:w,models:candidates,messages:try ContextEngine.history(history),context:snapshot.records,onDelta:{ [weak self] delta in await self?.acceptDelta(delta,chat:c) }) }
                 try Task.checkCancellation(); guard let request else { throw KelvinError.invalidInput }; try await store.finishRequest(request,response:.init(role:.assistant,text:response),proposedTask:proposedTask); if proposedTask != nil { await refreshLocal(w) }; report("Completed",chat:c); await refresh(w)
             } catch {
@@ -167,6 +167,21 @@ struct ArchiveDocument: FileDocument {
     }
     func removeVaultItem(_ id:UUID,workspace w:UUID) async throws {
         try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeItem(id,workspace:w)
+    }
+    func listVaultDocuments(workspace w: UUID) throws -> [VaultDocumentSummary] {
+        guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.listDocuments(workspace: w)
+    }
+    func addVaultDocument(_ document: VaultDocument) async throws {
+        try await AppleVault.authorizeManagement(); guard workspace == document.workspaceID else { throw KelvinError.wrongWorkspace }; try vault.addDocument(document)
+    }
+    func revealVaultDocument(_ id: UUID, workspace w: UUID) async throws -> VaultDocument {
+        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.revealDocument(id, workspace: w)
+    }
+    func removeVaultDocument(_ id: UUID, workspace w: UUID) async throws {
+        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeDocument(id, workspace: w)
+    }
+    func hasSavedAccess(_ provider: Provider, workspace w: UUID) -> Bool {
+        guard workspace == w else { return false }; return vault.hasCredential(CredentialRef(workspace: w, provider: provider))
     }
     func saveGitHub(_ token: String) async {
         guard let w = workspace else { return }

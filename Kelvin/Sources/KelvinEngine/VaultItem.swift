@@ -20,3 +20,30 @@ public struct VaultItemSummary: Equatable, Sendable, Identifiable {
     public let title: String, username: String
     public let lastRevealedAt: Date?
 }
+
+/// The document payload is never represented as a chat attachment or a memory record.
+public struct VaultDocument: Codable, Sendable, Equatable {
+    public static let maximumBytes = 10 * 1024 * 1024
+    public let id: UUID
+    public let workspaceID: UUID
+    public let title: String
+    public let mediaType: String
+    public let bytes: Data
+    public let createdAt: Date
+    public init(workspace: UUID, title: String, mediaType: String, bytes: Data) throws {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, title.utf8.count <= 255,
+              !bytes.isEmpty, bytes.count <= Self.maximumBytes,
+              ["application/pdf", "image/png", "image/jpeg"].contains(mediaType) else { throw KelvinError.invalidInput }
+        let valid = mediaType == "application/pdf" ? bytes.starts(with: Data("%PDF-".utf8)) : mediaType == "image/png" ? bytes.starts(with: [137,80,78,71,13,10,26,10]) : bytes.starts(with: [255,216,255])
+        guard valid else { throw KelvinError.invalidInput }
+        self.id = UUID(); self.workspaceID = workspace; self.title = title; self.mediaType = mediaType; self.bytes = bytes; self.createdAt = Date()
+    }
+    public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt) }
+}
+public struct VaultDocumentSummary: Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public let title: String
+    public let mediaType: String
+    public let byteCount: Int
+    public let createdAt: Date
+}

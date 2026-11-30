@@ -21,6 +21,26 @@ final class ExperienceTests: XCTestCase {
         XCTAssertFalse(result.contains(secret)); XCTAssertTrue(result.contains("local mode"))
         XCTAssertTrue(LocalIntelligence.basicReply("save password", workspace: w, records: []).contains("protected form"))
     }
+    func testVoiceFirstBasicConversationAndHumor() {
+        let w = UUID()
+        let profession = LocalIntelligence.basicReply("Я бухгалтер", workspace: w, records: [], language: "ru-RU")
+        XCTAssertTrue(profession.contains("сверки"))
+        let history = [Message(role: .assistant, text: profession)]
+        XCTAssertTrue(LocalIntelligence.basicReply("Отчёты", workspace: w, records: [], history: history, language: "ru-RU").contains("приложениями"))
+        XCTAssertTrue(LocalIntelligence.basicReply("Не хочу работать", workspace: w, records: [], humor: 0.8).contains("Ха-ха"))
+        XCTAssertFalse(LocalIntelligence.basicReply("Не хочу работать", workspace: w, records: [], humor: 0).contains("Ха-ха"))
+        XCTAssertTrue(LocalIntelligence.basicReply("Telegram", workspace: w, records: []).contains("not available"))
+    }
+    func testPrivateDocumentValidationAndSummary() throws {
+        let workspace = UUID()
+        let payload = Data("%PDF-1.7 private-sentinel".utf8)
+        let doc = try VaultDocument(workspace: workspace, title: "Contract.pdf", mediaType: "application/pdf", bytes: payload)
+        XCTAssertEqual(doc.summary.byteCount, payload.count)
+        XCTAssertFalse(String(describing: doc.summary).contains("private-sentinel"))
+        XCTAssertThrowsError(try VaultDocument(workspace: workspace, title: "Wrong.pdf", mediaType: "application/pdf", bytes: Data("not a PDF".utf8)))
+        XCTAssertThrowsError(try VaultDocument(workspace: workspace, title: "Large.pdf", mediaType: "application/pdf", bytes: Data(count: VaultDocument.maximumBytes + 1)))
+        XCTAssertEqual(try JSONDecoder().decode(VaultDocument.self, from: JSONEncoder().encode(doc)), doc)
+    }
     func testConversationLifecycleAndPrivateFlag() async throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("memory")
         defer { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) }

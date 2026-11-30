@@ -27,16 +27,8 @@ struct KelvinIconButton: View {
     var prominent = false
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 19, weight: .medium))
-                .frame(width: KelvinDesign.target, height: KelvinDesign.target)
-                .foregroundStyle(prominent ? Color(uiColor: .systemBackground) : Color.primary)
-                .background(prominent ? Color.primary : Color.clear, in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(minWidth: 28, minHeight: 28) }
+            .buttonBorderShape(.circle).controlSize(.large).kelvinGlass(prominent: prominent).accessibilityLabel(label)
     }
 }
 
@@ -44,13 +36,7 @@ struct KelvinPrimaryButton: View {
     let title: String
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            Text(title).font(.headline).multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .padding(.horizontal, 12)
-                .foregroundStyle(Color(uiColor: .systemBackground))
-                .background(Color.primary, in: RoundedRectangle(cornerRadius: 16))
-        }.buttonStyle(.plain)
+        Button(action: action) { Text(title).font(.headline).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 36) }.controlSize(.large).kelvinGlass(prominent: true)
     }
 }
 
@@ -213,5 +199,63 @@ struct KelvinVoiceSurface: View {
                 }.padding(.top, 16)
             }.padding(24).frame(maxWidth: 500).frame(maxWidth: .infinity)
         }.background(KelvinDesign.background)
+    }
+}
+
+extension KelvinDesign { static let signal = Color(red: 34/255, green: 197/255, blue: 94/255) }
+
+extension View {
+    @ViewBuilder func kelvinGlass(prominent: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent { self.buttonStyle(.glassProminent) } else { self.buttonStyle(.glass) }
+        } else {
+            if prominent { self.buttonStyle(.borderedProminent) } else { self.buttonStyle(.bordered) }
+        }
+    }
+    func kelvinCard() -> some View {
+        self.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+struct KelvinPageTitle: View {
+    let title: String
+    let subtitle: String
+    var body: some View { VStack(alignment: .leading, spacing: 6) { Text(title).font(.largeTitle.weight(.semibold)).tracking(-1); Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader) }
+}
+struct KelvinRow: View {
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { HStack(spacing: 13) {
+            Image(systemName: symbol).font(.title3).frame(width: 42, height: 42).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 13))
+            VStack(alignment: .leading, spacing: 4) { Text(title).font(.body.weight(.medium)); Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+            Spacer(minLength: 6); Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        }.frame(minHeight: 56).contentShape(Rectangle()) }.buttonStyle(.plain)
+    }
+}
+
+@MainActor struct KelvinPersonalityView: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("kelvin.voice.humor") private var humor = 0.55
+    @AppStorage("kelvin.voice.warmth") private var warmth = 0.75
+    @AppStorage("kelvin.voice.energy") private var energy = 0.45
+    @AppStorage("kelvin.voice.language") private var language = "ru-RU"
+    @StateObject private var preview = VoiceInput()
+    var body: some View {
+        NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 24) {
+            HStack { KelvinPresence(expression: preview.speaking ? .speaking : .idle).frame(width: 78); KelvinPageTitle(title: "Your voice", subtitle: "The same Kelvin, your style.") }
+            Picker("Language", selection: $language) { Text("Русский").tag("ru-RU"); Text("English").tag("en-US"); Text("O‘zbekcha").tag("uz-UZ"); Text("Türkçe").tag("tr-TR") }
+            control("Humor", value: $humor, left: "Serious", right: "Playful")
+            control("Warmth", value: $warmth, left: "Reserved", right: "Expressive")
+            control("Energy", value: $energy, left: "Calm", right: "Energetic")
+            KelvinPrimaryButton(title: "Listen to Kelvin") { preview.language = language; preview.speak(language == "ru-RU" ? "Привет! Я рядом. Чем займёмся сегодня?" : language == "tr-TR" ? "Merhaba! Bugün ne yapalım?" : language == "uz-UZ" ? "Salom! Bugun nima qilamiz?" : "Hello! I’m here. What shall we do today?") }
+            Button("Restore defaults") { humor = 0.55; warmth = 0.75; energy = 0.45 }.kelvinGlass()
+            Text("Native voices depend on the languages installed on your device. Expressiveness is limited by the system voice.").font(.footnote).foregroundStyle(.secondary)
+        }.padding(24) }.navigationTitle("Personality").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } } }.onDisappear { preview.close() }
+    }
+    private func control(_ title: String, value: Binding<Double>, left: String, right: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) { Text(title).font(.headline); Slider(value: value, in: 0...1); HStack { Text(left); Spacer(); Text(right) }.font(.caption).foregroundStyle(.secondary) }
     }
 }

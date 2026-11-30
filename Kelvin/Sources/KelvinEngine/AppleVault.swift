@@ -78,6 +78,62 @@ public final class AppleVault: CredentialBroker, @unchecked Sendable {
         let name = "identity/gateway/\(workspace)/" + SHA256.hash(data:Data(origin.utf8)).map{String(format:"%02x",$0)}.joined()
         do { let bytes = try read(name); guard bytes.count == 32 else { throw KelvinError.denied }; return bytes } catch KelvinError.noCredential { let bytes = Curve25519.Signing.PrivateKey().rawRepresentation; try save(bytes,account:name); return bytes }
     }
+    // Dedicated encrypted document directory. No iCloud copies, no document text in the model broker.
+    private func documentDirectory(_ workspace: UUID) throws -> URL {
+        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var folder = base.appendingPathComponent("Kelvin/PrivateDocuments/", isDirectory: true).appendingPathComponent(workspace.uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues(); values.isExcludedFromBackup = true; try folder.setResourceValues(values)
+        return folder
+    }
+    private func documentCipher(_ workspace: UUID, create: Bool) throws -> AppleCipher {
+        let name = "identity/document-key/" + workspace.uuidString
+        do { let bytes = try read(name); guard bytes.count == 32 else { throw KelvinError.denied }; return AppleCipher(key: SymmetricKey(data: bytes)) }
+        catch KelvinError.noCredential { guard create else { throw KelvinError.noCredential }; let key = SymmetricKey(size: .bits256); try save(key.withUnsafeBytes { Data($0) }, account: name); return AppleCipher(key: key) }
+    }
+    private func decodeDocument(_ url: URL, workspace: UUID, cipher: AppleCipher) throws -> VaultDocument {
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= VaultDocument.maximumBytes * 2 else { throw KelvinError.invalidInput }
+        let document = try JSONDecoder().decode(VaultDocument.self, from: cipher.open(Data(contentsOf: url)))
+        guard document.workspaceID == workspace, document.id.uuidString == url.deletingPathExtension().lastPathComponent, document.bytes.count <= VaultDocument.maximumBytes else { throw KelvinError.denied }
+        return document
+    }
+    public func addDocument(_ document: VaultDocument) throws {
+        lock.lock(); defer { lock.unlock() }
+        let folder = try documentDirectory(document.workspaceID)
+        let existing = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "kvdoc" }
+        guard existing.count < 50 else { throw KelvinError.budgetExceeded }
+        let cipher = try documentCipher(document.workspaceID, create: existing.isEmpty)
+        let url = folder.appendingPathComponent(document.id.uuidString).appendingPathExtension("kvdoc")
+        let encrypted = try cipher.seal(JSONEncoder().encode(document))
+        #if os(iOS) || os(tvOS) || os(watchOS)
+        try encrypted.write(to: url, options: [.atomic, .completeFileProtection])
+        #else
+        try encrypted.write(to: url, options: [.atomic])
+        #endif
+    }
+    public func listDocuments(workspace: UUID) throws -> [VaultDocumentSummary] {
+        lock.lock(); defer { lock.unlock() }
+        let folder = try documentDirectory(workspace)
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "kvdoc" }
+        guard !files.isEmpty else { return [] }; let cipher = try documentCipher(workspace, create: false)
+        return try files.map { try decodeDocument($0, workspace: workspace, cipher: cipher).summary }.sorted { $0.createdAt > $1.createdAt }
+    }
+    public func revealDocument(_ id: UUID, workspace: UUID) throws -> VaultDocument {
+        lock.lock(); defer { lock.unlock() }
+        let url = try documentDirectory(workspace).appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc")
+        return try decodeDocument(url, workspace: workspace, cipher: documentCipher(workspace, create: false))
+    }
+    public func removeDocument(_ id: UUID, workspace: UUID) throws {
+        lock.lock(); defer { lock.unlock() }
+        let url = try documentDirectory(workspace).appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc")
+        try FileManager.default.removeItem(at: url)
+    }
+    public func hasCredential(_ ref: CredentialRef) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        var q = query(account(ref)); q[kSecMatchLimit as String] = kSecMatchLimitOne
+        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+    }
     public func memoryCipher(existingStore: Bool) throws -> AppleCipher {lock.lock(); defer{lock.unlock()}; let name = "memory-encryption-key"; do {let data = try read(name); guard data.count == 32 else {throw KelvinError.denied}; return AppleCipher(key:SymmetricKey(data:data))} catch KelvinError.noCredential {guard !existingStore else {throw KelvinError.denied}; let key = SymmetricKey(size:.bits256); try save(key.withUnsafeBytes{Data($0)},account:name); return AppleCipher(key:key)} }
 }
 public struct AppleCipher: DataCipher { private let key: SymmetricKey; fileprivate init(key: SymmetricKey){self.key=key}; public func seal(_ data: Data) throws -> Data {guard let bytes = try AES.GCM.seal(data,using:key).combined else {throw KelvinError.denied}; return bytes}; public func open(_ data: Data) throws -> Data {try AES.GCM.open(AES.GCM.SealedBox(combined:data),using:key)} }
