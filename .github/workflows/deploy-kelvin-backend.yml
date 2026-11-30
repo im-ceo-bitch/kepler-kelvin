@@ -1,7 +1,23 @@
 name: Deploy Kelvin Backend
 
+# One deployment path for the whole Kelvin backend: the official site (kelvin.ac),
+# the app API (api.kelvin.ac) and D1 migrations, all in the single Worker kelvin-backend.
+#   mode=audit            read-only Cloudflare audit (token, D1, Workers, domains, DNS)
+#   mode=create-database  create D1 kelvin-control-plane only if it does not exist; prints its ID
+#   mode=deploy           test, build, migrate D1 and deploy kelvin-backend, then verify over HTTPS
+# attach_site_domain=true moves kelvin.ac to kelvin-backend (production cut-over; owner approval required).
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: audit | create-database | deploy
+        type: choice
+        options: [audit, create-database, deploy]
+        default: audit
+      attach_site_domain:
+        description: Attach kelvin.ac to kelvin-backend (production cut-over)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,115 +27,149 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main'
+  backend:
+    if: github.repository == 'im-ceo-bitch/kepler-kelvin'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
+        working-directory: backend
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      KELVIN_D1_DATABASE_ID: ${{ vars.KELVIN_D1_DATABASE_ID }}
+      KELVIN_BACKEND_HOST: ${{ vars.KELVIN_BACKEND_HOST }}
+      ATTACH_SITE_DOMAIN: ${{ inputs.attach_site_domain }}
+      CI: 'true'
+      WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
 
-      - name: Check backend sources
+      - name: Check sources, secrets and variables
+        working-directory: .
         run: |
           set -euo pipefail
-          if compgen -G 'kelvin-update-*.zip' >/dev/null; then
-            echo 'Wait until the ZIP unpack workflow has finished.'; exit 1
+          if compgen -G 'kelvin-update-*.zip' >/dev/null; then echo '::error::Wait until the ZIP unpack workflow has finished.'; exit 1; fi
+          for f in backend/package.json backend/package-lock.json backend/wrangler.jsonc backend/src/index.mjs backend/src/api.mjs \
+                   backend/website/build.mjs backend/website/src/index.html backend/website/src/style.css backend/website/src/engine.js; do
+            test -f "$f" || { echo "::error::Missing backend/ source file: $f"; exit 1; }
+          done
+          compgen -G 'backend/migrations/*.sql' >/dev/null || { echo '::error::No D1 migrations in backend/migrations'; exit 1; }
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Missing secret CLOUDFLARE_API_TOKEN'; exit 1; }
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]] || { echo '::error::Missing or invalid secret CLOUDFLARE_ACCOUNT_ID'; exit 1; }
+          if [[ "${{ inputs.mode }}" == deploy ]]; then
+            [[ "$KELVIN_BACKEND_HOST" == api.kelvin.ac ]] || { echo '::error::Variable KELVIN_BACKEND_HOST must be api.kelvin.ac'; exit 1; }
+            [[ -n "$KELVIN_D1_DATABASE_ID" ]] || { echo '::error::Missing variable KELVIN_D1_DATABASE_ID'; exit 1; }
           fi
-          test -f backend/package.json || { echo 'Missing backend/ source tree. Add it before deploying.'; exit 1; }
-          test -f backend/src/index.mjs
-          test -d backend/migrations
-          compgen -G 'backend/migrations/*.sql' >/dev/null
+          echo 'Sources, secrets and variables present.'
+
+      - name: Cloudflare audit (read-only)
+        if: inputs.mode == 'audit'
+        run: bash scripts/cf-audit.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Create D1 kelvin-control-plane if missing
+        if: inputs.mode == 'create-database'
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import json, os, urllib.request
+          A=os.environ['CLOUDFLARE_ACCOUNT_ID']; H={'Authorization':'Bearer '+os.environ['CLOUDFLARE_API_TOKEN'],'Content-Type':'application/json'}
+          def call(method, path, body=None):
+              req=urllib.request.Request('https://api.cloudflare.com/client/v4'+path, method=method, headers=H, data=json.dumps(body).encode() if body else None)
+              with urllib.request.urlopen(req, timeout=30) as r: return json.load(r)
+          dbs=[d for d in call('GET', f'/accounts/{A}/d1/database?name=kelvin-control-plane&per_page=100')['result'] if d['name']=='kelvin-control-plane']
+          if dbs: db=dbs[0]; print('Existing D1 kept:', db['name'], db['uuid'])
+          else:
+              db=call('POST', f'/accounts/{A}/d1/database', {'name':'kelvin-control-plane'})['result']; print('Created D1:', db['name'], db['uuid'])
+          open(os.environ['GITHUB_STEP_SUMMARY'],'a').write(f"### D1 kelvin-control-plane\nID: `{db['uuid']}`\n")
+          PY
 
       - uses: actions/setup-node@v4
+        if: inputs.mode == 'deploy'
         with:
           node-version: '22'
 
-      - name: Test backend and install Wrangler
-        working-directory: backend
+      - name: Install dependencies and run backend tests (builds the site)
+        if: inputs.mode == 'deploy'
         run: |
           set -euo pipefail
-          if [[ -f package-lock.json ]]; then npm ci; else npm install --no-audit --no-fund; fi
+          npm ci --no-audit --no-fund
           npm test
-          # Use the project's locked Wrangler if present; otherwise install v4 on this disposable runner.
-          if [[ ! -x node_modules/.bin/wrangler ]]; then
-            npm install --no-save --no-package-lock --no-audit --no-fund wrangler@4
-          fi
           ./node_modules/.bin/wrangler --version
 
-      - name: Verify dedicated Kelvin database and prepare config
-        working-directory: backend
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          KELVIN_D1_DATABASE_ID: ${{ vars.KELVIN_D1_DATABASE_ID }}
-          KELVIN_BACKEND_HOST: ${{ vars.KELVIN_BACKEND_HOST }}
+      - name: Verify site build is the official site, not a placeholder
+        if: inputs.mode == 'deploy'
         run: |
           set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import json, os, re, urllib.request, uuid
-          from pathlib import Path
-          for k in ('CLOUDFLARE_API_TOKEN','CLOUDFLARE_ACCOUNT_ID','KELVIN_D1_DATABASE_ID','KELVIN_BACKEND_HOST'):
-              if not os.environ.get(k): raise SystemExit('Missing GitHub secret or variable: '+k)
-          account=os.environ['CLOUDFLARE_ACCOUNT_ID']
-          if not re.fullmatch(r'[a-fA-F0-9]{32}',account): raise SystemExit('Invalid Cloudflare account ID')
-          db=str(uuid.UUID(os.environ['KELVIN_D1_DATABASE_ID']))
-          host=os.environ['KELVIN_BACKEND_HOST']
-          if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.kelvin\.ac',host):
-              raise SystemExit('Use a dedicated Kelvin subdomain, e.g. api.kelvin.ac')
-          url=f'https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{db}'
-          req=urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['CLOUDFLARE_API_TOKEN']})
-          with urllib.request.urlopen(req,timeout=30) as r: data=json.load(r)
-          if not data.get('success') or data.get('result',{}).get('name')!='kelvin-control-plane' or data['result'].get('uuid')!=db:
-              raise SystemExit('Target must be the dedicated Kelvin D1 database kelvin-control-plane')
-          config = f'''name = "kelvin-backend"
-          main = "src/index.mjs"
-          compatibility_date = "2026-11-01"
-          workers_dev = false
-          preview_urls = false
-          routes = [{{ pattern = "{host}", custom_domain = true }}]
-          [vars]
-          APPLE_AUDIENCE = "com.kelvin.ac"
-          [[d1_databases]]
-          binding = "DB"
-          database_name = "kelvin-control-plane"
-          database_id = "{db}"
-          migrations_dir = "migrations"
-          '''
-          # The YAML block indents these TOML lines uniformly; TOML accepts leading whitespace.
-          Path('wrangler.ci.toml').write_text(config)
-          print('Dedicated Kelvin database verified; config prepared.')
+          test "$(find public -type f | wc -l)" -ge 1
+          size=$(wc -c < public/index.html); (( size > 30000 )) || { echo "::error::public/index.html is only $size bytes — refusing to deploy a placeholder"; exit 1; }
+          grep -q 'data-scene' public/index.html || { echo '::error::Official site markers missing'; exit 1; }
+          sha256sum public/index.html | tee "$RUNNER_TEMP/site.sha256"
+
+      - name: Verify dedicated Kelvin D1 database and prepare config
+        if: inputs.mode == 'deploy'
+        run: |
+          set -euo pipefail
+          node scripts/prepare-config.mjs
+          python3 -I - <<'PY'
+          import json, os, urllib.request
+          A=os.environ['CLOUDFLARE_ACCOUNT_ID']; db=os.environ['KELVIN_D1_DATABASE_ID']
+          req=urllib.request.Request(f'https://api.cloudflare.com/client/v4/accounts/{A}/d1/database/{db}', headers={'Authorization':'Bearer '+os.environ['CLOUDFLARE_API_TOKEN']})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r: d=json.load(r)
+          except urllib.error.HTTPError as e:
+              raise SystemExit(f'D1 lookup failed: HTTP {e.code} (database ID not in this account, or token lacks D1 read)')
+          if d.get('result',{}).get('name')!='kelvin-control-plane': raise SystemExit('Refusing: database is not kelvin-control-plane')
+          print('Verified D1 kelvin-control-plane', db)
           PY
+          ./node_modules/.bin/wrangler deploy --config wrangler.ci.jsonc --dry-run --outdir "$RUNNER_TEMP/kelvin-worker"
 
-      - name: Dry run Worker bundle
-        working-directory: backend
+      - name: Apply D1 migrations
+        if: inputs.mode == 'deploy'
         run: |
           set -euo pipefail
-          ./node_modules/.bin/wrangler deploy --config wrangler.ci.toml --dry-run --outdir "$RUNNER_TEMP/kelvin-worker"
+          ./node_modules/.bin/wrangler d1 migrations list DB --remote --config wrangler.ci.jsonc
+          ./node_modules/.bin/wrangler d1 migrations apply DB --remote --config wrangler.ci.jsonc
 
-      - name: Apply D1 migrations and deploy Worker
-        working-directory: backend
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CI: 'true'
+      - name: Deploy kelvin-backend
+        if: inputs.mode == 'deploy'
         run: |
           set -euo pipefail
-          ./node_modules/.bin/wrangler d1 migrations apply DB --remote --config wrangler.ci.toml
-          ./node_modules/.bin/wrangler deploy --config wrangler.ci.toml
+          ./node_modules/.bin/wrangler deploy --config wrangler.ci.jsonc 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+          ./node_modules/.bin/wrangler deployments list --name kelvin-backend 2>&1 | tail -12
 
-      - name: Verify backend health
-        env:
-          KELVIN_BACKEND_HOST: ${{ vars.KELVIN_BACKEND_HOST }}
+      - name: Verify API health and site over HTTPS
+        if: inputs.mode == 'deploy'
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 4 --max-time 20 "https://${KELVIN_BACKEND_HOST}/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("service")=="kelvin-control-plane" and int(d.get("version",0))>=2, "Unexpected backend response"'
-          printf '### Kelvin Backend deployed\nD1 migrations applied and HTTPS health endpoint verified.\n' >> "$GITHUB_STEP_SUMMARY"
+          expected=$(cut -d' ' -f1 "$RUNNER_TEMP/site.sha256")
+          sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])')
+          check_site() {
+            for i in $(seq 1 18); do
+              got=$(curl -fsS --max-time 20 "$1" | sha256sum | cut -d' ' -f1 || true)
+              [[ "$got" == "$expected" ]] && { echo "Site OK at $1 (sha256 $got)"; return 0; }
+              sleep 10
+            done
+            echo "::error::Site at $1 does not serve the built official site"; return 1
+          }
+          check_site "https://kelvin-backend.$sub.workers.dev/"
+          for i in $(seq 1 30); do
+            if body=$(curl -fsS --max-time 20 "https://$KELVIN_BACKEND_HOST/health"); then break; fi
+            sleep 10
+          done
+          echo "health: ${body:-<no response>}"
+          python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]) or {}; assert d.get("service")=="kelvin-backend" and int(d.get("version",0))>=2' "${body:-null}" || { echo '::error::API health check failed'; exit 1; }
+          if [[ "$ATTACH_SITE_DOMAIN" == true ]]; then check_site "https://kelvin.ac/"; fi
+          {
+            echo '### Kelvin Backend deployed'
+            echo "- Worker: kelvin-backend (commit ${GITHUB_SHA})"
+            echo "- API: https://$KELVIN_BACKEND_HOST/health → $body"
+            echo "- Site verified on workers.dev; kelvin.ac attached: $ATTACH_SITE_DOMAIN"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove generated configuration
         if: always()
-        run: rm -f backend/wrangler.ci.toml
+        run: rm -f wrangler.ci.jsonc
