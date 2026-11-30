@@ -4,18 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Marketing version (App Store Connect)'
+        description: 'Version (e.g. 1.1, 1.2) — build number automatic'
         required: true
-        default: '1.0'
-        type: string
-      build_number:
-        description: 'Optional unique CFBundleVersion; default: UTC date/minute'
-        required: false
-        default: ''
+        default: '1.1'
         type: string
 
 permissions:
-  contents: read
+  contents: write # reserve a unique build number using a dedicated Git tag
 
 concurrency:
   group: kelvin-ios-testflight
@@ -59,7 +54,6 @@ jobs:
         shell: bash
         env:
           VERSION_INPUT: ${{ inputs.version }}
-          BUILD_INPUT: ${{ inputs.build_number }}
         run: |
           set -euo pipefail
           test -d "$DEVELOPER_DIR" || { echo 'Xcode 26.6 not installed on this runner'; exit 1; }
@@ -71,18 +65,11 @@ jobs:
           test -f "$PROJECT/project.pbxproj"
           test -f Kelvin/PrivacyInfo.xcprivacy || { echo 'Privacy manifest missing; merge the audited release changes first.'; exit 1; }
           test -f Kelvin/KelvinCloud.entitlements
-          # A time-based build number avoids resetting the sequence when the workflow is renamed.
-          # Concurrent runs are serialized; use the manual input if Apple already has this number.
-          build="${BUILD_INPUT:-$(python3 -c 'import time; minutes=int(time.time()//60); days, minute=divmod(minutes,1440); print(f"{days-18262}.{minute//100}.{minute%100}")')}"
-          python3 - "$VERSION_INPUT" "$build" <<'PY'
+          python3 - "$VERSION_INPUT" <<'PY'
           import re, sys
-          version, build = sys.argv[1:]
-          if not re.fullmatch(r'[0-9]+\.[0-9]+(?:\.[0-9]+)?', version):
-              sys.exit('Invalid marketing version')
-          if not re.fullmatch(r'[1-9][0-9]{0,3}(?:\.[0-9]{1,2}){0,2}', build):
-              sys.exit('Invalid build number; enter an unused CFBundleVersion manually')
+          if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?', sys.argv[1]):
+              sys.exit('Invalid marketing version; enter e.g. 1.1')
           PY
-          printf 'RELEASE_VERSION=%s\nRELEASE_BUILD=%s\n' "$VERSION_INPUT" "$build" >> "$GITHUB_ENV"
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=iOS' -showBuildSettings -json > "$RUNNER_TEMP/kelvin-settings.json"
           python3 - "$RUNNER_TEMP/kelvin-settings.json" <<'PY'
@@ -208,6 +195,164 @@ jobs:
             cp "$dir/profile.mobileprovision" "$profile_dir/$uuid.mobileprovision"
           done
           rm -f "$dir/certificate.p12"
+
+      - name: Reserve next iOS build number
+        shell: bash
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          GH_RELEASE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid
+
+
+          def normalize_version(value):
+              if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?', value):
+                  raise ValueError('Enter a version like 1.1 or 1.2.3')
+              parts = value.split('.')
+              return '.'.join(parts[:2]) if len(parts) == 3 and parts[2] == '0' else value
+
+
+          def next_build(apple, reserved):
+              numbers = [0]
+              for value in apple:
+                  if not isinstance(value, str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}', value):
+                      raise ValueError('Unrecognized existing Apple build number')
+                  numbers.append(int(value.split('.')[0]))
+              for value in reserved:
+                  if not re.fullmatch(r'[1-9][0-9]*', value):
+                      raise ValueError('Invalid reservation tag')
+                  numbers.append(int(value))
+              result = max(numbers) + 1
+              if result > 9999:
+                  raise ValueError('Integer build range exhausted; select a new iOS version')
+              return str(result)
+
+
+          def b64url(value):
+              return base64.urlsafe_b64encode(value).rstrip(b'=').decode('ascii')
+
+
+          def der_to_raw(signature):
+              # P-256 signatures have a short-form DER sequence length (<128).
+              if len(signature) < 8 or signature[0] != 0x30 or signature[1] != len(signature) - 2:
+                  raise ValueError('Unexpected ECDSA signature')
+              pos, out = 2, b''
+              for _ in range(2):
+                  if pos + 2 > len(signature) or signature[pos] != 2:
+                      raise ValueError('Invalid ECDSA integer')
+                  size = signature[pos + 1]
+                  pos += 2
+                  value = signature[pos:pos + size]
+                  pos += size
+                  if not value or value[0] & 0x80 or len(value) != size:
+                      raise ValueError('Invalid ECDSA integer')
+                  value = value.lstrip(b'\0')
+                  if len(value) > 32:
+                      raise ValueError('Expected P-256 key')
+                  out += value.rjust(32, b'\0')
+              if pos != len(signature):
+                  raise ValueError('Trailing ECDSA data')
+              return out
+
+
+          def apple_token():
+              kid = os.environ['ASC_KEY_ID']
+              issuer = str(uuid.UUID(os.environ['ASC_ISSUER_ID']))
+              if not re.fullmatch(r'[A-Za-z0-9]+', kid):
+                  raise ValueError('Invalid ASC key ID')
+              now = int(time.time())
+              header = dict(alg='ES256', kid=kid, typ='JWT')
+              claims = dict(iss=issuer, iat=now, exp=now+600, aud='appstoreconnect-v1')
+              signing_input = '.'.join(b64url(json.dumps(x,separators=(',',':')).encode()) for x in (header,claims))
+              key = base64.b64decode(''.join(os.environ['ASC_PRIVATE_KEY_BASE64'].split()), validate=True)
+              with tempfile.TemporaryDirectory() as directory:
+                  path = os.path.join(directory,'key.p8')
+                  fd = os.open(path, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600)
+                  with os.fdopen(fd,'wb') as f:
+                      f.write(key)
+                  signature = subprocess.run(['openssl','dgst','-sha256','-sign',path], input=signing_input.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+              return signing_input+'.'+b64url(der_to_raw(signature))
+
+
+          def request(url, token, host, data=None):
+              parsed = urllib.parse.urlsplit(url)
+              if parsed.scheme != 'https' or parsed.netloc != host:
+                  raise ValueError('Unexpected API host')
+              headers = {'Authorization':'Bearer '+token,'Accept':'application/json','User-Agent':'Kelvin-Release-Allocator'}
+              if host == 'api.github.com':
+                  headers.update({'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'})
+              if data is not None:
+                  headers['Content-Type'] = 'application/json'
+              req = urllib.request.Request(url,headers=headers,data=None if data is None else json.dumps(data).encode())
+              # No automatic redirect may forward an Authorization header to another host.
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, *args, **kwargs):
+                      return None
+              opener = urllib.request.build_opener(NoRedirect())
+              try:
+                  with opener.open(req,timeout=30) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as exc:
+                  raise RuntimeError(f'{host} returned HTTP {exc.code}; no build uploaded') from None
+
+
+          def apple_builds(version, token, app_id):
+              host = 'api.appstoreconnect.apple.com'
+              def pages(url):
+                  seen = set()
+                  while url:
+                      if url in seen or len(seen) >= 500:
+                          raise ValueError('Invalid Apple pagination')
+                      seen.add(url)
+                      payload = request(url,token,host)
+                      if not isinstance(payload.get('data'),list):
+                          raise ValueError('Invalid Apple list response')
+                      yield from payload['data']
+                      url = (payload.get('links') or {}).get('next')
+              base = 'https://'+host+'/v1/'
+              for item in pages(base+'apps/'+app_id+'/preReleaseVersions?limit=200'):
+                  attr = item['attributes']
+                  if attr['platform'] == 'IOS' and normalize_version(attr['version']) == version:
+                      identifier = urllib.parse.quote(item['id'],safe='')
+                      for build in pages(base+'preReleaseVersions/'+identifier+'/builds?limit=200'):
+                          yield build['attributes']['version']
+
+
+          def allocate(version):
+              version = normalize_version(version)
+              if os.environ['GITHUB_REPOSITORY'] != 'im-ceo-bitch/kepler-kelvin' or os.environ['GITHUB_REF'] != 'refs/heads/main':
+                  raise ValueError('Release allocation is allowed only on reviewed main')
+              apple = list(apple_builds(version, apple_token(), '6840878583'))
+              token = os.environ['GH_RELEASE_TOKEN']
+              host = 'api.github.com'
+              base = 'https://'+host+'/repos/'+os.environ['GITHUB_REPOSITORY']+'/git/'
+              prefix = 'tags/kelvin-ios-build/'+version+'/'
+              refs = request(base+'matching-refs/'+prefix,token,host)
+              if not isinstance(refs,list):
+                  raise ValueError('Invalid GitHub reservation list')
+              reserved = [r['ref'][len('refs/'+prefix):] for r in refs if r['ref'].startswith('refs/'+prefix)]
+              number = next_build(apple,reserved)
+              ref = 'refs/'+prefix+number
+              result = request(base+'refs',token,host,dict(ref=ref,sha=os.environ['GITHUB_SHA']))
+              if result.get('ref') != ref:
+                  raise ValueError('Build reservation not confirmed')
+              with open(os.environ['GITHUB_ENV'],'a') as f:
+                  f.write('RELEASE_VERSION='+version+'\nRELEASE_BUILD='+number+'\n')
+              print(f'Reserved iOS version {version}, build {number}')
+
+
+          if __name__ == '__main__':
+              try:
+                  allocate(os.environ['VERSION_INPUT'])
+              except Exception as exc:
+                  # Do not log HTTP response bodies or credentials.
+                  raise SystemExit('Build allocation failed: '+str(exc) if isinstance(exc,(ValueError,RuntimeError)) else 'Build allocation failed: '+type(exc).__name__) from None
+          PY
 
       - name: Create signed Release archive
         shell: bash
