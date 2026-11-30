@@ -39,13 +39,23 @@ public actor AppleCloudTransport: MemorySnapshotTransport {
         guard bytes.count <= 32*1024*1024 else {throw MemoryError.oversized}
         try await checkAccount()
         let id=CKRecord.ID(recordName:name(scope)), db=container.privateCloudDatabase
-        let record: CKRecord
+        // Isolate the throwing lookup from the version check. A version conflict
+        // must never enter the missing-record creation path.
+        let existing: CKRecord?
         do {
-            record=try await db.record(for:id)
-            guard let expectedVersion, record.recordChangeTag == expectedVersion else {throw SnapshotSyncError.conflict}
-        } catch let e as CKError where e.code == .unknownItem {
+            existing = try await db.record(for: id)
+        } catch let error as CKError where error.code == .unknownItem {
+            existing = nil
+        }
+        let record: CKRecord
+        if let existing {
+            guard let expectedVersion, existing.recordChangeTag == expectedVersion else {
+                throw SnapshotSyncError.conflict
+            }
+            record = existing
+        } else {
             guard expectedVersion == nil else {throw SnapshotSyncError.conflict}
-            record=CKRecord(recordType:"KelvinUnderstanding",recordID:id)
+            record = CKRecord(recordType: "KelvinUnderstanding", recordID: id)
         }
         guard let sealed=try AES.GCM.seal(bytes,using:key,authenticating:Data(name(scope).utf8)).combined else {throw MemoryError.invalid}
         let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
