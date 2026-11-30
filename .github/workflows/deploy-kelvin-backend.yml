@@ -76,7 +76,7 @@ jobs:
           with urllib.request.urlopen(req,timeout=30) as r: data=json.load(r)
           if not data.get('success') or data.get('result',{}).get('name')!='kelvin-control-plane' or data['result'].get('uuid')!=db:
               raise SystemExit('Target must be the dedicated Kelvin D1 database kelvin-control-plane')
-          config = f'''name = "kepler-kelvin-backend"
+          config = f'''name = "kelvin-backend"
           main = "src/index.mjs"
           compatibility_date = "2026-11-01"
           workers_dev = false
