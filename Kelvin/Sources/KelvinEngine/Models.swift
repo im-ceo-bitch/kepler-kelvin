@@ -13,6 +13,31 @@ public struct URLTransport: HTTPTransport {
     public init() {}
     public func send(_ request: URLRequest) async throws -> (Data, Int) { let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForRequest = 45; config.timeoutIntervalForResource = 90; config.httpShouldSetCookies = false; config.urlCache = nil; let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil); defer { session.finishTasksAndInvalidate() }; let (data, response) = try await session.data(for: request); guard let http = response as? HTTPURLResponse, data.count <= 4_000_000 else { throw KelvinError.invalidResponse }; return (data, http.statusCode) }
 }
+/// User-triggered discovery against the same fixed official provider hosts as model requests.
+public struct ProviderCatalog: Sendable {
+    private let transport: any HTTPTransport
+    public init(transport: any HTTPTransport = URLTransport()) { self.transport = transport }
+    public func models(provider: Provider, key: String) async throws -> [String] {
+        guard !key.isEmpty, key.utf8.count <= 8192, !key.contains("\n"), !key.contains("\r") else { throw KelvinError.invalidInput }
+        let url: String; var headers: [String: String] = [:]
+        switch provider {
+        case .openAI: url = "https://api.openai.com/v1/models"; headers["Authorization"] = "Bearer \(key)"
+        case .anthropic: url = "https://api.anthropic.com/v1/models"; headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01"
+        case .gemini: url = "https://generativelanguage.googleapis.com/v1beta/models"; headers["x-goog-api-key"] = key
+        default: throw KelvinError.invalidInput
+        }
+        var request = URLRequest(url: URL(string: url)!); request.httpMethod = "GET"; for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        let (data, status) = try await transport.send(request); guard status == 200 else { throw KelvinError.http(status) }; guard data.count <= 4_000_000, let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw KelvinError.invalidResponse }
+        let rows = object[provider == .gemini ? "models" : "data"] as? [[String: Any]] ?? []
+        let names: [String] = rows.compactMap { row in
+            if provider == .gemini { guard let name = row["name"] as? String, name.hasPrefix("models/"), (row["supportedGenerationMethods"] as? [String])?.contains("generateContent") == true else { return nil }; return String(name.dropFirst(7)) }
+            guard let id = row["id"] as? String else { return nil }
+            if provider == .anthropic { return id.hasPrefix("claude-") ? id : nil }
+            let lower = id.lowercased(); guard (lower.hasPrefix("gpt-") || lower.range(of: "^o[0-9]", options: .regularExpression) != nil), !["audio", "realtime", "transcribe", "tts", "image", "search", "embedding", "moderation"].contains(where: { lower.contains($0) }) else { return nil }; return id
+        }
+        return Array(Set(names.filter { $0.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", options: .regularExpression) != nil && (provider != .gemini || !$0.contains(":")) })).sorted().prefix(200).map { $0 }
+    }
+}
 public struct ModelClient: Sendable {
     private let transport: any HTTPTransport; private let broker: any CredentialBroker; private let native: (any OnDeviceInference)?
     public init(transport: any HTTPTransport = URLTransport(), broker: any CredentialBroker, native: (any OnDeviceInference)? = nil) { self.transport = transport; self.broker = broker; self.native = native }

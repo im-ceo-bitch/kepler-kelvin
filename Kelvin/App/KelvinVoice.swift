@@ -79,6 +79,7 @@ struct KelvinVoiceView: View {
     @ObservedObject var state: AppState
     let config: ModelConfig
     let routing: RoutingPolicy
+    var basic = false
     @StateObject private var voice = VoiceInput()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -116,8 +117,8 @@ struct KelvinVoiceView: View {
         .onDisappear { voice.close() }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in voice.close() }
         .confirmationDialog("Send this transcript?", isPresented: $confirm) {
-            Button("Send") { let text = voice.transcript; sending = true; Task { defer { sending = false }; if chat == nil { await state.newChat(); chat = state.conversation }; guard let chat else { return }; state.conversation = chat; if state.send(text, config: config, policy: routing) { voice.transcript = "" } } }
+            Button("Send") { let text = voice.transcript; sending = true; Task { defer { sending = false }; if chat == nil { await state.newChat(); chat = state.conversation }; guard let chat else { return }; state.conversation = chat; if state.send(text, config: config, policy: routing, basic: basic) { voice.transcript = "" } } }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("The permitted model receives the transcript and authorized conversation context.") }
+        } message: { Text(basic ? "The transcript stays in this local chat." : "The permitted model receives the transcript and authorized conversation context.") }
     }
 }

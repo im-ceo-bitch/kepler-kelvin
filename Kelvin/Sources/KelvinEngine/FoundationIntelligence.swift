@@ -88,6 +88,16 @@ public struct PortableMemory: Codable, Sendable {
 
 /// Explicit commands are deterministic. They never make network requests.
 public enum LocalIntelligence {
+    /// A limited, deterministic introduction, not a bundled language model. Never invokes a provider.
+    public static func basicReply(_ text: String, workspace: UUID, records: [MemoryRecord]) -> String {
+        let input = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let russian = input.range(of: "[а-яё]", options: .regularExpression) != nil
+        if ["парол", "password", "api key", "ключ", "vault", "сейф"].contains(where: { input.contains($0) }) { return russian ? "Открой сейф в нижней панели. Секреты лучше вводить в защищённой форме, не в чате." : "Open Vault in the tab bar. Enter secrets in the protected form, not in chat." }
+        if ["gemini", "claude", "chatgpt", "модел", "model", "connect"].contains(where: { input.contains($0) }) { return russian ? "Открой «Сервисы», чтобы подключить модель. Базовый Kelvin работает локально и не требует аккаунта." : "Open Services to connect a model. Kelvin Basic stays on this device and needs no provider account." }
+        if ["бухгалтер", "accountant", "accounting", "developer", "разработчик", "предприниматель", "business"].contains(where: { input.contains($0) }) { return russian ? "Расскажи, какие задачи повторяются чаще всего. В разделе «Вы → Память» можно сохранить описание работы локально. Для сложного анализа документов можно подключить дополнительную модель в «Сервисах»." : "Which responsibilities repeat most often? Save your work preferences under You → Memory. You can connect an additional model in Services for complex analysis." }
+        if let next = DiscoveryEngine.next(workspace: workspace, records: records) { return russian ? "Я Kelvin. Сейчас я работаю в базовом локальном режиме, без внешней модели. Расскажи о своей работе и привычках в разделе «Вы → Память»; там можно подтвердить, что именно мне запомнить." : "I’m Kelvin, currently in basic local mode. My next getting-to-know-you question: \(next.text) Save the answer under You → Memory when you want me to remember it." }
+        return russian ? "Я могу помочь с локальной памятью и сейфом. Для свободного диалога и сложных задач подключи модель в «Сервисах»." : "I can guide you to local memory and Vault. Connect a model in Services for open-ended conversation and complex work."
+    }
     public static func isLocalCommand(_ text: String) -> Bool { let s = text.trimmingCharacters(in:.whitespacesAndNewlines); return s == "/help" || s == "/memory" || s.hasPrefix("/memory ") || s.hasPrefix("/github ") || s == "/github" }
     public static func execute(_ text: String, workspace: UUID, records: [MemoryRecord]) throws -> String {
         let s = text.trimmingCharacters(in:.whitespacesAndNewlines)

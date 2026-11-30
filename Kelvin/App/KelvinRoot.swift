@@ -2,6 +2,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PDFKit
 
+private enum KelvinTab: String, CaseIterable {
+    case chat = "Kelvin", tasks = "Tasks", vault = "Vault", services = "Services", profile = "You"
+    var icon: String { switch self { case .chat: return "bubble.left"; case .tasks: return "checklist"; case .vault: return "lock.shield"; case .services: return "square.grid.2x2"; case .profile: return "person.crop.circle" } }
+}
+
 private enum KelvinPage: String, CaseIterable, Identifiable {
     case discover = "Discover", infrastructure = "Infrastructure", browser = "Browser"
     case home = "Home", conversations = "Conversations", chat = "Conversation", activity = "Activity", workspaces = "Workspaces", connections = "Connections", memory = "Memory", vault = "Vault", personal = "Personal"
@@ -36,6 +41,18 @@ private enum KelvinAppearance: String, CaseIterable {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var page: KelvinPage = .home
+    @State private var basicMode = true
+    @State private var showAdvanced = false
+    @State private var setupProvider: Provider?
+    @State private var setupKey = ""
+    @State private var setupModels: [String] = []
+    @State private var setupModel = ""
+    @State private var setupNotice = ""
+    @State private var setupBusy = false
+    @State private var chatDrafts: [UUID: String] = [:]
+    @State private var homeDraft = ""
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var drawer = false
     @State private var started = false
     @State private var operation = false
@@ -114,7 +131,8 @@ private enum KelvinAppearance: String, CaseIterable {
         return (currentChat?.messages.suffix(11) ?? []).reduce(0) { $0 + $1.text.utf8.count }
     }
     private var exceedsBudget: Bool { inputBytes > 24_000 }
-    private var canSend: Bool { ready && !state.busy && state.activeCount < 3 && (LocalIntelligence.isLocalCommand(prompt) || (routing.mode == .manual ? validModel : (try? routing.candidates(primary: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))) != nil)) && inputBytes > 0 && !exceedsBudget }
+    private var effectiveBasic: Bool { basicMode || currentChat?.localOnly == true }
+    private var canSend: Bool { ready && !state.busy && state.activeCount < 3 && (effectiveBasic || LocalIntelligence.isLocalCommand(prompt) || (routing.mode == .manual ? validModel : (try? routing.candidates(primary: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))) != nil)) && inputBytes > 0 && !exceedsBudget }
     private var expression: FormaExpression { state.busy ? .thinking : chatOutcome }
     private var visibleChats: [Conversation] {
         state.conversations.reversed().filter { c in
@@ -128,23 +146,24 @@ private enum KelvinAppearance: String, CaseIterable {
     private func setPage(_ target: KelvinPage) {
         composerFocused = false
         if page == .vault && target != .vault { key = "" }; if page == .connections && target != .connections { gatewayToken = ""; remotePrompt = ""; dedicatedGateway = false; cloudToken = "" }
-        if target == .vault && page != .vault { vaultProvider = provider == .onDevice ? .gemini : provider }
+        if target == .vault && page != .vault { key = "" }
         if target == .conversations && page != .conversations { showArchived = false }
-        if target == .home && page != .home { prompt = ""; chatOutcome = .idle; state.conversation = nil }
+        if target == .home && page != .home && state.conversation == nil { chatOutcome = .idle }
         page = target
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { drawer = false }
     }
     private func closeDrawer() { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { drawer = false } }
     private func newConversation() {
         guard canChangeContext else { return }
-        state.conversation = nil; prompt = ""; chatOutcome = .idle; state.status = ""
+        saveDraft(); state.conversation = nil; homeDraft = ""; prompt = ""; chatOutcome = .idle; state.status = ""
         setPage(.home) // Create the stored conversation only when its first message is sent.
     }
     private func openConversation(_ c: Conversation) {
         guard (canChangeContext || (state.busy && c.id == state.conversation)), c.workspaceID == state.workspace else { return }
-        if state.conversation != c.id { prompt = "" }
+        if state.conversation != c.id { saveDraft(); prompt = chatDrafts[c.id] ?? "" }
         state.conversation = c.id; chatOutcome = .idle; setPage(.chat)
     }
+    private func saveDraft() { if let id = state.conversation { chatDrafts[id] = prompt } else { homeDraft = prompt } }
     private func rememberConfig() {
         if let w = state.workspace {
             let config = ModelConfig(provider: provider, model: model, endpoint: provider == .local ? endpoint : nil)
@@ -154,6 +173,7 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private func restoreConfig() {
         let config = state.workspace.flatMap { id in configs[id] ?? UserDefaults.standard.data(forKey:"kelvin.config.\(id.uuidString)").flatMap { try? JSONDecoder().decode(ModelConfig.self,from:$0) } }
+        basicMode = config == nil || (state.workspace.map { UserDefaults.standard.bool(forKey: "kelvin.basic.\($0.uuidString)") } ?? true); chatDrafts = [:]; homeDraft = ""
         provider = config?.provider ?? .gemini; model = config?.model ?? ""; endpoint = config?.endpoint ?? ""
         routing = state.workspace.flatMap { UserDefaults.standard.data(forKey: "kelvin.routing.\($0.uuidString)") }.flatMap { try? JSONDecoder().decode(RoutingPolicy.self, from: $0) } ?? RoutingPolicy()
         vaultProvider = provider == .onDevice ? .gemini : provider; key = ""; prompt = ""; search = ""; memorySearch = ""; discoveryAnswer = ""; linkFrom = nil; linkTo = nil; linkRelation = ""; gatewayOrigin = ""; gatewayToken = ""; remotePrompt = ""; dedicatedGateway = false; cloudOrigin = ""; cloudToken = ""; backupCode = ""; chatOutcome = .idle
@@ -199,12 +219,13 @@ private enum KelvinAppearance: String, CaseIterable {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let config = ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil)
         let needsConversation = page == .home || state.conversation == nil
+        let useBasic = effectiveBasic
         guard !exceedsBudget else { state.status = "The message and recent history exceed the provider input limit."; return }
         operation = true; state.status = ""; chatOutcome = .idle; composerFocused = false
         Task {
             if needsConversation { state.conversation = nil; await state.newChat() }
             if state.conversation != nil {
-                if state.send(text, config: config, policy: routing) { prompt = ""; setPage(.chat) }
+                if state.send(text, config: config, policy: routing, basic: useBasic) { prompt = ""; homeDraft = ""; if let id = state.conversation { chatDrafts[id] = nil }; setPage(.chat) }
             }
             operation = false
         }
@@ -218,10 +239,12 @@ private enum KelvinAppearance: String, CaseIterable {
                     if regular { sidebar(permanent: true).frame(width: 285); Divider() }
                     VStack(spacing: 0) {
                         header(regular: regular)
-                        if state.busy && page != .chat { activeRequestBar }
+                        if state.activeCount > 0 && page != .chat { activeRequestBar }
                         if !state.status.isEmpty && !state.busy && page != .chat { statusBar }
                         if !started { Spacer(); ProgressView("Opening Kelvin…"); Spacer() }
-                        else { pageBody.frame(maxWidth: .infinity, maxHeight: .infinity) }
+                        else { pageBody.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            if !composerFocused { tabBar }
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(KelvinDesign.background)
@@ -252,9 +275,11 @@ private enum KelvinAppearance: String, CaseIterable {
         .task(id: chatOutcome) {
             if chatOutcome == .success { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled && chatOutcome == .success { chatOutcome = .idle } }
         }
+        .sheet(isPresented: Binding(get: { setupProvider != nil }, set: { if !$0 { clearSetup() } })) { providerSetup.interactiveDismissDisabled(setupBusy) }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { key = ""; setupKey = ""; setupModels = []; setupModel = "" } }
         .sheet(isPresented: $showIntro, onDismiss: { introductionSeen = true }) { introduction }
         .sheet(isPresented: $editor, onDismiss: clearMemoryDraft) { memoryEditor }
-        .sheet(isPresented: $showVoiceInfo) { KelvinVoiceView(state: state, config: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil), routing: routing).onDisappear { if state.conversation != nil { setPage(.chat) } } }
+        .sheet(isPresented: $showVoiceInfo) { KelvinVoiceView(state: state, config: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil), routing: routing, basic: effectiveBasic).onDisappear { if state.conversation != nil { setPage(.chat) } } }
         .alert("Rename conversation", isPresented: $showRename) { TextField("Title", text: $renameText); Button("Save") { if let c = renamingChat { let title = renameText; Task { await state.updateChat(c, title: title) } } }; Button("Cancel", role: .cancel) {} }
         .confirmationDialog("Delete conversation permanently?", isPresented: $showChatDelete) { Button("Delete", role: .destructive) { if let c = deletingChat { Task { await state.deleteChat(c); if state.conversation == nil { setPage(.conversations) } } } } }
         .confirmationDialog("Insert document text into this draft?", isPresented: $confirmText) { Button("Insert for review") { if let text = pendingText, state.workspace == importWorkspace, state.conversation == importConversation { prompt += text }; pendingText = nil }; Button("Cancel", role: .cancel) { pendingText = nil } } message: { Text("Text will be visible in the draft. It is not sent until you submit the message.") }
@@ -310,7 +335,7 @@ private enum KelvinAppearance: String, CaseIterable {
         }.padding(.horizontal, 12).padding(.vertical, 3)
     }
     private var activeRequestBar: some View {
-        HStack { ProgressView(); Text(state.status).font(.footnote); Spacer(); Button("Stop", role: .destructive) { state.stop() }.font(.footnote.bold()).disabled(state.status == "Cancellation requested") }
+        Button { setPage(.activity) } label: { HStack { ProgressView(); Text("\(state.activeCount) active requests").font(.footnote.weight(.medium)); Spacer(); Image(systemName: "chevron.right").font(.caption) } }.buttonStyle(.plain)
             .padding(.horizontal, 20).padding(.vertical, 8).background(KelvinDesign.surface)
     }
     private var statusBar: some View {
@@ -330,7 +355,7 @@ private enum KelvinAppearance: String, CaseIterable {
         case .conversations: conversationsView
         case .activity: activityView
         case .workspaces: workspacesView
-        case .connections: connectionsView
+        case .connections: servicesView
         case .memory: memoryView
         case .vault: vaultView
         case .personal: personalView
@@ -347,25 +372,42 @@ private enum KelvinAppearance: String, CaseIterable {
             }.buttonStyle(.plain).disabled(operation).padding(.horizontal, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
-                    navRow(.home)
                     Button(action: newConversation) { navLabel("New conversation", icon: "square.and.pencil") }.buttonStyle(.plain).disabled(!canChangeContext)
-                    TextField("Search conversations", text: $search).textFieldStyle(.roundedBorder).padding(.horizontal, 10).padding(.vertical, 5)
-                    groupLabel("RECENT")
-                    ForEach(Array(visibleChats.filter { $0.archived != true }.prefix(7))) { c in
-                        Button { openConversation(c) } label: { navLabel(displayTitle(c), icon: "bubble.left") }.buttonStyle(.plain).disabled(!canChangeContext && !(state.busy && c.id == state.conversation))
-                    }
+                    groupLabel("YOUR KELVIN")
+                    ForEach([KelvinPage.workspaces, .activity, .vault, .connections, .memory, .discover]) { navRow($0) }
+                    Divider().padding(.vertical, 8)
+                    TextField("Search conversations", text: $search).textFieldStyle(.roundedBorder).padding(.horizontal, 10)
+                    groupLabel("PINNED")
+                    ForEach(visibleChats.filter { $0.pinned == true && $0.archived != true }) { c in sidebarChat(c) }
+                    groupLabel("CONVERSATIONS")
+                    ForEach(visibleChats.filter { $0.pinned != true && $0.archived != true }) { c in sidebarChat(c) }
                     if visibleChats.isEmpty { Text("No conversations").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12) }
                     navRow(.conversations)
-                    groupLabel("INTELLIGENCE")
-                    navRow(.activity)
-                    navRow(.discover)
-                    navRow(.browser)
-                    groupLabel("YOUR CONTROL")
-                    ForEach([KelvinPage.memory, .vault, .connections, .infrastructure, .workspaces]) { navRow($0) }
                 }.padding(.top, 10)
             }.scrollDismissesKeyboard(.interactively)
             Divider(); navRow(.personal).padding(.top, 5)
         }.padding(.vertical, 12).padding(.horizontal, 6).background(KelvinDesign.background)
+    }
+    private func sidebarChat(_ c: Conversation) -> some View {
+        Button { openConversation(c) } label: {
+            HStack(spacing: 2) { navLabel(displayTitle(c), icon: c.pinned == true ? "pin" : "bubble.left"); if state.runningIDs.contains(c.id) { ProgressView().controlSize(.small).padding(.trailing, 8) } }
+                .background(state.conversation == c.id ? KelvinDesign.surface : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(.plain).disabled(!canChangeContext).contextMenu { chatActions(c) }
+    }
+    private var selectedTab: KelvinTab {
+        switch page { case .home, .chat, .conversations: return .chat; case .activity: return .tasks; case .vault: return .vault; case .connections, .infrastructure, .browser: return .services; default: return .profile }
+    }
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(KelvinTab.allCases, id: \.self) { tab in
+                Button {
+                    switch tab { case .chat: setPage(state.conversation == nil ? .home : .chat); case .tasks: setPage(.activity); case .vault: setPage(.vault); case .services: setPage(.connections); case .profile: setPage(.personal) }
+                } label: {
+                    VStack(spacing: 4) { Image(systemName: tab.icon).font(.system(size: 21, weight: selectedTab == tab ? .semibold : .regular)); Text(tab.rawValue).font(.caption2).lineLimit(1).minimumScaleFactor(0.75) }
+                        .foregroundStyle(selectedTab == tab ? Color.primary : Color.secondary).frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
+            }
+        }.padding(.horizontal, 8).padding(.vertical, 5).background(.regularMaterial).overlay(alignment: .top) { Divider() }
     }
     private func groupLabel(_ label: String) -> some View { Text(label).font(.caption2.weight(.medium)).tracking(1).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.top, 15).padding(.bottom, 4) }
     private func navLabel(_ title: String, icon: String) -> some View {
@@ -384,7 +426,12 @@ private enum KelvinAppearance: String, CaseIterable {
                     KelvinPresence(expression: expression).frame(maxWidth: composerFocused ? 92 : 205)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: composerFocused)
                     Text(greeting).font(.system(.largeTitle, design: .default, weight: .medium)).tracking(-0.9).multilineTextAlignment(.center)
-                    Text("What shall we do today?").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text(effectiveBasic ? "Let’s get to know each other." : "What shall we do today?").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    if effectiveBasic {
+                        Label("Kelvin Basic · on this device", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
+                        if state.discoveryQuestion != nil { Button("Get to know me") { setPage(.discover) }.buttonStyle(.bordered) }
+                        Button("Connect more intelligence") { setPage(.connections) }.font(.subheadline)
+                    }
                     if state.workspace == nil { Text("Local workspace unavailable. Review the status above.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                     
                 }.padding(24).frame(maxWidth: .infinity).frame(minHeight: geo.size.height)
@@ -404,9 +451,9 @@ private enum KelvinAppearance: String, CaseIterable {
                     Label("Message and history exceed the input limit", systemImage: "exclamationmark.circle").font(.caption.weight(.medium))
                     Text("Shorten the message or start a new conversation. Saved history is unchanged.").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.horizontal, 8).padding(.top, 5).accessibilityElement(children: .combine)
-            } else if !validModel && ready {
+            } else if !effectiveBasic && !validModel && ready {
                 Button { setPage(.connections) } label: {
-                    Label("Choose a model to send messages", systemImage: "link").font(.caption.weight(.medium))
+                    Label("Choose a model or use Kelvin Basic", systemImage: "link").font(.caption.weight(.medium))
                 }.buttonStyle(.plain).padding(.horizontal, 8).frame(minHeight: 44)
             }
             TextField("Message Kelvin…", text: $prompt, axis: .vertical)
@@ -421,7 +468,7 @@ private enum KelvinAppearance: String, CaseIterable {
                     KelvinIconButton(symbol: "stop.fill", label: "Stop request", prominent: true) { state.stop() }.disabled(state.status == "Cancellation requested")
                 } else if inputBytes > 0 {
                     KelvinIconButton(symbol: "waveform", label: "Voice options") { composerFocused = false; showVoiceInfo = true }
-                    KelvinIconButton(symbol: "arrow.up", label: "Send to selected provider", prominent: true, action: send).disabled(!canSend).opacity(canSend ? 1 : 0.4)
+                    KelvinIconButton(symbol: "arrow.up", label: effectiveBasic ? "Send locally" : "Send to selected provider", prominent: true, action: send).disabled(!canSend).opacity(canSend ? 1 : 0.4)
                 } else {
                     KelvinIconButton(symbol: "waveform", label: "Voice options", prominent: true) { composerFocused = false; showVoiceInfo = true }
                 }
@@ -430,10 +477,10 @@ private enum KelvinAppearance: String, CaseIterable {
             .padding(.horizontal, 12).padding(.vertical, 8)
     }
     private var contextButton: some View {
-        Button { pendingWorkspace = nil; composerFocused = false; showWorkspacePicker = true } label: {
-            HStack(spacing: 4) { Text(workspaceName).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }
+        Button { setPage(.connections) } label: {
+            HStack(spacing: 4) { Text(effectiveBasic ? "Kelvin Basic" : providerTitle(provider)).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }
                 .font(.caption).foregroundStyle(.secondary).frame(minHeight: 44)
-        }.buttonStyle(.plain).disabled(!canChangeContext).accessibilityLabel("Switch workspace, current: \(workspaceName)")
+        }.buttonStyle(.plain).disabled(!canChangeContext).accessibilityLabel("Intelligence, current: \(effectiveBasic ? "Kelvin Basic" : providerTitle(provider))")
     }
     private var workspacePicker: some View {
         NavigationStack {
@@ -470,7 +517,7 @@ private enum KelvinAppearance: String, CaseIterable {
                             Text(state.status).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                         if state.canRetry {
-                            Button("Retry saved request") { state.retry(config:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil),policy:routing) }.disabled(!ready || state.activeCount >= 3 || (routing.mode == .manual ? !validModel : (try? routing.candidates(primary:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil))) == nil))
+                            Button("Retry saved request") { state.retry(config:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil),policy:routing,basic:effectiveBasic) }.disabled(!ready || state.activeCount >= 3 || (!effectiveBasic && (routing.mode == .manual ? !validModel : (try? routing.candidates(primary:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil))) == nil)))
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }.frame(maxWidth: 720).padding(20).frame(maxWidth: .infinity)
@@ -567,9 +614,48 @@ private enum KelvinAppearance: String, CaseIterable {
         }.listStyle(.insetGrouped)
     }
     private func providerTitle(_ value: Provider) -> String {
-        switch value { case .openAI: return "OpenAI"; case .anthropic: return "Anthropic"; case .gemini: return "Gemini"; case .local: return "Personal computer (llama.cpp)"; case .onDevice: return "On-device (llama.cpp)" }
+        switch value { case .openAI: return "ChatGPT"; case .anthropic: return "Claude"; case .gemini: return "Gemini"; case .local: return "Personal computer (llama.cpp)"; case .onDevice: return "On-device (llama.cpp)" }
     }
     private func persistRouting() { if let w = state.workspace, let data = try? JSONEncoder().encode(routing) { UserDefaults.standard.set(data, forKey: "kelvin.routing.\(w.uuidString)") } }
+    private func clearSetup() { setupProvider = nil; setupKey = ""; setupModels = []; setupModel = ""; setupNotice = "" }
+    private func chooseBasic() { basicMode = true; if let w = state.workspace { UserDefaults.standard.set(true, forKey: "kelvin.basic.\(w.uuidString)") }; newConversation() }
+    private func chooseExternal() { basicMode = false; if let w = state.workspace { UserDefaults.standard.set(false, forKey: "kelvin.basic.\(w.uuidString)") }; rememberConfig(); newConversation() }
+    private var servicesView: some View {
+        Group {
+            if showAdvanced { VStack(spacing: 0) { Button("Back to services") { showAdvanced = false }.frame(maxWidth: .infinity, alignment: .leading).padding(); connectionsView } }
+            else { ScrollView { VStack(alignment: .leading, spacing: 18) {
+                Text("Your intelligence.").font(.largeTitle.weight(.medium))
+                Text("Connect the services you already use. Kelvin Basic is always available.").foregroundStyle(.secondary)
+                Button(action: chooseBasic) { HStack { KelvinPresence(animated: false).frame(width: 52); VStack(alignment: .leading) { Text("Kelvin Basic").font(.headline); Text("Local · no account needed").font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: basicMode ? "checkmark.circle.fill" : "chevron.right") }.padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)) }.buttonStyle(.plain)
+                Text("Models").font(.title3.weight(.semibold))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) { ForEach([Provider.openAI, .anthropic, .gemini], id: \.self) { p in
+                    Button { clearSetup(); setupProvider = p } label: { VStack(alignment: .leading, spacing: 10) { Image(systemName: p == .openAI ? "circle.hexagongrid" : p == .anthropic ? "asterisk" : "sparkles").font(.title); Text(providerTitle(p)).font(.headline); Label("Connect", systemImage: "plus").font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)) }.buttonStyle(.plain).disabled(!ready)
+                } }
+                Text("Apps & devices").font(.title3.weight(.semibold))
+                Button { setPage(.browser) } label: { navLabel("Browser", icon: "globe") }.buttonStyle(.plain)
+                Button { setPage(.infrastructure) } label: { navLabel("My devices", icon: "desktopcomputer") }.buttonStyle(.plain)
+                Button { showAdvanced = true } label: { navLabel("Advanced connections & routing", icon: "slider.horizontal.3") }.buttonStyle(.plain)
+                Text("Telegram and other OpenClaw providers require a supported account connection. Not available in this build.").font(.footnote).foregroundStyle(.secondary)
+            }.padding(20).frame(maxWidth: 620).frame(maxWidth: .infinity) } }
+        }
+    }
+    private var providerSetup: some View {
+        NavigationStack { ScrollView { VStack(spacing: 18) {
+            KelvinPresence(expression: setupBusy ? .thinking : .idle).frame(width: 110)
+            if let p = setupProvider {
+                Text("Connect \(providerTitle(p))").font(.title2.weight(.medium))
+                Text("I’ll help you connect your existing access. Your subscription may not include developer access.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button { let url = p == .openAI ? "https://platform.openai.com/api-keys" : p == .anthropic ? "https://console.anthropic.com/settings/keys" : "https://aistudio.google.com/apikey"; if let target = URL(string: url) { openURL(target) } } label: { Label("Open official setup", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Color.primary)
+                SecureField("Access key (or use saved access)", text: $setupKey).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(setupBusy)
+                Button("Find available models") { let secret = setupKey; setupBusy = true; setupNotice = ""; setupModels = []; setupModel = ""; Task { defer { setupBusy = false }; do { setupModels = try await state.availableModels(p, enteredKey: secret); setupModel = setupModels.first ?? ""; setupNotice = setupModels.isEmpty ? "No compatible text models found." : "Choose a model below." } catch { setupNotice = "Unable to load models. Check your access or try advanced setup." } } }.buttonStyle(.bordered).disabled(setupBusy)
+                if !setupModels.isEmpty { Picker("Model", selection: $setupModel) { ForEach(setupModels, id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu) }
+                if setupBusy { ProgressView() }
+                if !setupNotice.isEmpty { Text(setupNotice).font(.footnote).foregroundStyle(.secondary) }
+                KelvinPrimaryButton(title: "Save access & use model") { let secret = setupKey, chosen = setupModel; setupBusy = true; Task { defer { setupBusy = false }; if !secret.isEmpty { guard await state.saveKey(secret, provider:p) else { setupNotice = "Access was not saved. Try again."; return } } else { guard (try? await state.availableModels(p, enteredKey: ""))?.contains(chosen) == true else { setupNotice = "Saved access unavailable. Enter your access key again."; return } }; provider = p; model = chosen; endpoint = ""; routing.mode = .manual; persistRouting(); clearSetup(); chooseExternal() } }.disabled(setupBusy || setupModel.isEmpty)
+                Label("Access is stored in your device’s Keychain. It is not included in chat prompts. Automatic account sign-in is not available yet.", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary)
+            }
+        }.padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity) }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { clearSetup() }.disabled(setupBusy) } } }
+    }
     private var connectionsView: some View {
         List {
             Section("Intelligence freedom") {
@@ -587,6 +673,7 @@ private enum KelvinAppearance: String, CaseIterable {
                 Text("Use a trusted Qwen3 ChatML GGUF that fits this device. Weights are checked against the SHA-256 you provide. The runtime is experimental until device benchmarks pass.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("Intelligence routing") {
+                Button("Use selected model in new chat") { chooseExternal() }.disabled(!validModel || !ready)
                 Picker("Mode", selection: $routing.mode) { ForEach(IntelligenceMode.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.disabled(!canChangeContext)
                 Button("Authorize selected model for automatic routing") {
                     routing.approved.removeAll { $0.provider == provider }
@@ -633,7 +720,7 @@ private enum KelvinAppearance: String, CaseIterable {
     private var vaultView: some View {
         List {
             Section {
-                HStack(spacing: 14) { Image(systemName: "lock.shield").font(.largeTitle); VStack(alignment: .leading, spacing: 5) { Text("Your credentials").font(.headline); Text("Stored locally using Keychain").font(.caption).foregroundStyle(.secondary) } }
+                HStack(spacing: 14) { Image(systemName: "lock.shield").font(.largeTitle); VStack(alignment: .leading, spacing: 5) { Text("Your private Vault").font(.headline); Text("Stored locally using Keychain").font(.caption).foregroundStyle(.secondary) } }
             }
             Section("\(workspaceName) · \(providerTitle(vaultProvider))") {
                 Picker("Provider", selection: $vaultProvider) { ForEach(Provider.allCases.filter{$0 != .onDevice}, id: \.self) { Text(providerTitle($0)).tag($0) } }.disabled(!canChangeContext)
@@ -745,7 +832,7 @@ private enum KelvinAppearance: String, CaseIterable {
         List {
             Section { HStack(spacing: 14) { KelvinPresence(animated: false).frame(width: 64); VStack(alignment: .leading) { KelvinWordmark(); Text("Personal Intelligence").font(.caption).foregroundStyle(.secondary) } } }
             Section("Appearance") { Picker("Theme", selection: $appearance) { ForEach(KelvinAppearance.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) } }; Text("System Reduce Motion is respected automatically.").font(.footnote).foregroundStyle(.secondary) }
-            Section("Your control") { Button("Memory") { setPage(.memory) }; Button("Vault") { setPage(.vault) }; Button("Connections") { setPage(.connections) }; Button("About Kelvin") { introStep = 0; showIntro = true } }
+            Section("Your control") { Button("Get to know me") { setPage(.discover) }; Button("Workspaces") { setPage(.workspaces) }; Button("Memory") { setPage(.memory) }; Button("Vault") { setPage(.vault) }; Button("Connections") { setPage(.connections) }; Button("About Kelvin") { introStep = 0; showIntro = true } }
         }.listStyle(.insetGrouped)
     }
     private var introduction: some View {
@@ -769,7 +856,7 @@ private enum KelvinAppearance: String, CaseIterable {
                             introRow("Privacy and credentials", "Provider keys are stored in Keychain and used for authentication. Sent messages and relevant memories you explicitly allow are shared with the selected provider. Do not include secrets in messages.", "lock.shield")
                         default:
                             Text("Let’s get started.").font(.largeTitle.weight(.medium)).tracking(-0.8)
-                            introRow("Connect a model", "Choose a provider, enter its exact model ID and save a credential in Vault.", "link")
+                            introRow("Start with Kelvin Basic", "Get to know Kelvin without an external account. Connect a more capable model whenever you want.", "sparkles")
                             introRow("Start at your own pace", "Skip setup now and return to Connections whenever you are ready. No microphone or other permissions are requested here.", "hand.raised")
                         }
                     }.padding(24).frame(maxWidth: 540).frame(maxWidth: .infinity)
@@ -778,8 +865,8 @@ private enum KelvinAppearance: String, CaseIterable {
                     HStack(spacing: 6) {
                         ForEach(0..<4) { step in Capsule().fill(step == introStep ? Color.primary : Color.secondary.opacity(0.25)).frame(width: step == introStep ? 22 : 7, height: 5) }
                     }.accessibilityLabel("Step \(introStep + 1) of 4")
-                    KelvinPrimaryButton(title: introStep == 3 ? "Choose a model" : "Continue") {
-                        if introStep == 3 { introductionSeen = true; showIntro = false; setPage(.connections) }
+                    KelvinPrimaryButton(title: introStep == 3 ? "Meet Kelvin" : "Continue") {
+                        if introStep == 3 { introductionSeen = true; showIntro = false; setPage(.home) }
                         else { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) { introStep += 1 } }
                     }
                     HStack {

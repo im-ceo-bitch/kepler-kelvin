@@ -13,15 +13,21 @@ import SwiftUI
     @State private var timer: Task<Void,Never>?
     @State private var deleting: VaultItemSummary?
     @State private var busy = false
+    @State private var adding = false
+    @State private var filter: VaultItem.Kind?
+    private func label(_ k: VaultItem.Kind) -> String { switch k { case .password: return "Passwords"; case .secureNote: return "Secure notes"; case .apiKey: return "Access keys" } }
+    private func symbol(_ k: VaultItem.Kind) -> String { switch k { case .password: return "lock"; case .secureNote: return "note.text"; case .apiKey: return "key" } }
     var body: some View {
         Section("Personal Vault") {
-            Picker("Type",selection:$kind) { ForEach(VaultItem.Kind.allCases,id:\.self) { Text($0.rawValue).tag($0) } }
-            TextField("Name",text:$title); TextField("Username (optional)",text:$username).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("Secret",text:$secret).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Save protected item") { let t = title,u = username,s = secret,k = kind; secret = ""; perform { try await state.addVaultItem(workspace:workspace,kind:k,title:t,username:u,secret:s); title = ""; username = "" } }.disabled(title.isEmpty || secret.isEmpty || busy)
-            ForEach(items) { item in
+            Button { title = ""; username = ""; secret = ""; adding = true } label: { Label("Add protected item", systemImage: "plus.circle") }.disabled(busy)
+            Picker("Category", selection: $filter) {
+                Text("All items").tag(nil as VaultItem.Kind?)
+                ForEach(VaultItem.Kind.allCases, id: \.self) { k in Text(label(k)).tag(Optional(k)) }
+            }
+            if items.filter({ filter == nil || $0.kind == filter }).isEmpty { Text("No saved items in this category").font(.subheadline).foregroundStyle(.secondary) }
+            ForEach(items.filter { filter == nil || $0.kind == filter }) { item in
                 VStack(alignment:.leading,spacing:8) {
-                    Text(item.title); Text(item.kind.rawValue + (item.username.isEmpty ? "" : " · " + item.username)).font(.caption).foregroundStyle(.secondary)
+                    Label(item.title, systemImage: symbol(item.kind)).font(.headline); Text(label(item.kind) + (item.username.isEmpty ? "" : " · " + item.username)).font(.caption).foregroundStyle(.secondary)
                     if let date = item.lastRevealedAt { Text("Last revealed: \(date.formatted())").font(.caption).foregroundStyle(.secondary) }
                     if revealID == item.id, let revealed { Text(revealed).privacySensitive(); Button("Lock") { hide() } }
                     else { Button("Reveal with device authentication") { reveal(item) }.disabled(busy) }
@@ -29,6 +35,15 @@ import SwiftUI
                 }
             }
             if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+        }
+        .sheet(isPresented: $adding, onDismiss: { secret = ""; username = ""; title = "" }) {
+            NavigationStack { Form {
+                Section { Picker("Type",selection:$kind) { ForEach(VaultItem.Kind.allCases,id:\.self) { Text(label($0)).tag($0) } }; TextField("Name",text:$title); TextField("Username (optional)",text:$username).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("Secret",text:$secret).textInputAutocapitalization(.never).autocorrectionDisabled() }
+                Section { Text("This entry stays in the local Keychain. Device authentication is required to save or reveal it.").font(.footnote).foregroundStyle(.secondary) }
+            }.navigationTitle("Protected item").navigationBarTitleDisplayMode(.inline).toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { adding = false }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { let t = title,u = username,s = secret,k = kind; secret = ""; perform { try await state.addVaultItem(workspace:workspace,kind:k,title:t,username:u,secret:s); adding = false } }.disabled(title.isEmpty || secret.isEmpty || busy) }
+            }.interactiveDismissDisabled(busy) }
         }
         .task { await reload() }
         .onChange(of:scenePhase) { _, phase in if phase == .background || (phase != .active && revealed != nil) { hide(); secret = "" } }

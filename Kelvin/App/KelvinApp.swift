@@ -95,14 +95,20 @@ struct ArchiveDocument: FileDocument {
     func answerDiscovery(_ text: String) async { guard let store, let w = workspace, let q = discoveryQuestion else { return }; do { try TrustEngine.rejectSecrets([text], protectedValues:try await vault.protectedValues()); try await store.add(DiscoveryEngine.answer(q, text: text, workspace: w), workspace: w); await refresh(w) } catch { status = error.localizedDescription } }
     func addLink(from: UUID, to: UUID, relation: String) async { guard let store, let w = workspace else { return }; do { try TrustEngine.rejectSecrets([relation], protectedValues:try await vault.protectedValues()); try await store.link(.init(workspaceID:w,from:from,to:to,relation:relation),workspace:w); await refresh(w) } catch { status = error.localizedDescription } }
     func removeLink(_ id: UUID) async { guard let store, let w = workspace else { return }; do { try await store.unlink(id, workspace:w); await refresh(w) } catch { status = error.localizedDescription } }
-    func saveKey(_ key: String, provider: Provider, endpoint: String? = nil) async { guard let w = workspace else {return}; do { try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.set(key, ref: CredentialRef(workspace: w, provider: provider, endpoint: endpoint)); status = "Credential saved locally" } catch {status = error.localizedDescription} }
+    @discardableResult func saveKey(_ key: String, provider: Provider, endpoint: String? = nil) async -> Bool { guard let w = workspace else {return false}; do { try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.set(key, ref: CredentialRef(workspace: w, provider: provider, endpoint: endpoint)); status = "Credential saved locally"; return true } catch {status = error.localizedDescription; return false} }
     func removeKey(_ provider: Provider, endpoint: String? = nil) async { guard let w = workspace else {return}; do { try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.remove(CredentialRef(workspace: w, provider: provider, endpoint: endpoint)); status = "Credential removed" } catch {status = error.localizedDescription} }
+    func availableModels(_ provider: Provider, enteredKey: String) async throws -> [String] {
+        guard let w = workspace else { throw KelvinError.wrongWorkspace }
+        let secret: String
+        if enteredKey.isEmpty { secret = try await vault.credential(CredentialRef(workspace:w,provider:provider)) } else { secret = enteredKey }
+        return try await ProviderCatalog().models(provider:provider,key:secret)
+    }
     private func report(_ text: String, chat: UUID) { requestStatus[chat] = text; if conversation == chat { status = text } }
-    @discardableResult func send(_ text: String, config: ModelConfig, policy: RoutingPolicy = RoutingPolicy()) -> Bool { launch(text: text, config:config,policy:policy,retry:false) }
-    func retry(config:ModelConfig, policy:RoutingPolicy) { guard canRetry, let c = conversation, let text = conversations.first(where:{$0.id == c})?.messages.last?.text else { return }; _ = launch(text:text,config:config,policy:policy,retry:true) }
-    private func launch(text:String, config:ModelConfig, policy:RoutingPolicy, retry:Bool) -> Bool {
+    @discardableResult func send(_ text: String, config: ModelConfig, policy: RoutingPolicy = RoutingPolicy(), basic: Bool = false) -> Bool { launch(text: text, config:config,policy:policy,retry:false,basic:basic) }
+    func retry(config:ModelConfig, policy:RoutingPolicy, basic:Bool = false) { guard canRetry, let c = conversation, let text = conversations.first(where:{$0.id == c})?.messages.last?.text else { return }; _ = launch(text:text,config:config,policy:policy,retry:true,basic:basic) }
+    private func launch(text:String, config:ModelConfig, policy:RoutingPolicy, retry:Bool, basic:Bool) -> Bool {
         guard let store, let w = workspace, let c = conversation, !runningIDs.contains(c), runningIDs.count < 3, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        let offline = LocalIntelligence.isLocalCommand(text); let candidates = (try? policy.candidates(primary: config)) ?? []; guard offline || !candidates.isEmpty else { status = "No authorized model"; return false }
+        let offline = basic || conversations.first(where: { $0.id == c })?.localOnly == true || LocalIntelligence.isLocalCommand(text); let candidates = (try? policy.candidates(primary: config)) ?? []; guard offline || !candidates.isEmpty else { status = "No authorized model"; return false }
         runningIDs.insert(c); report("Thinking", chat:c); streamingText[c] = ""
         runs[c] = Task { [weak self] in
             guard let self else { return }
@@ -111,6 +117,7 @@ struct ArchiveDocument: FileDocument {
             do {
                 try TrustEngine.rejectSecrets([text], protectedValues: try await vault.protectedValues())
                 try Task.checkCancellation()
+                if offline { try await store.markConversationLocal(c, workspace:w) }
                 if retry { request = try await store.resumeRequest(conversation:c,workspace:w) }
                 else { request = try await store.beginRequest(Message(role:.user,text:text),conversation:c,workspace:w) }
                 await refresh(w)
@@ -123,7 +130,7 @@ struct ArchiveDocument: FileDocument {
                     let skill = try LocalSkill.command(text); proposedTask = try LocalTask(workspace:w,skill:skill,id:request.id)
                     response = "Prepared a read-only GitHub workflow check for \(skill.title). Open Activity to approve execution. No network request has been sent."
                 }
-                else if offline { response = try LocalIntelligence.execute(text, workspace:w, records:snapshot.records) }
+                else if offline { response = LocalIntelligence.isLocalCommand(text) ? try LocalIntelligence.execute(text, workspace:w, records:snapshot.records) : LocalIntelligence.basicReply(text, workspace:w, records:snapshot.records) }
                 else { response = try await router.respond(conversation:c,workspace:w,models:candidates,messages:try ContextEngine.history(history),context:snapshot.records,onDelta:{ [weak self] delta in await self?.acceptDelta(delta,chat:c) }) }
                 try Task.checkCancellation(); guard let request else { throw KelvinError.invalidInput }; try await store.finishRequest(request,response:.init(role:.assistant,text:response),proposedTask:proposedTask); if proposedTask != nil { await refreshLocal(w) }; report("Completed",chat:c); await refresh(w)
             } catch {

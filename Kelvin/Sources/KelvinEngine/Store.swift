@@ -52,6 +52,12 @@ public actor MemoryStore {
     public func delete(_ id: UUID, workspace: UUID) throws { try check(workspace); var n = state; n.records.removeAll{$0.id == id && $0.workspaceID == workspace}; n.links?.removeAll { $0.workspaceID == workspace && ($0.from == id || $0.to == id) }; guard n.records.count != state.records.count else { throw KelvinError.missingRecord }; try commit(n) }
     public func conversations(_ workspace: UUID) throws -> [Conversation] { try check(workspace); return state.conversations.filter{$0.workspaceID == workspace} }
     public func createConversation(workspace: UUID, title: String) throws -> Conversation { try check(workspace); guard !title.isEmpty, title.count <= 200 else { throw KelvinError.invalidInput }; let c = Conversation(workspaceID: workspace, title: title); var n = state; n.conversations.append(c); try commit(n); return c }
+    public func markConversationLocal(_ id: UUID, workspace: UUID) throws {
+        try check(workspace)
+        guard let i = state.conversations.firstIndex(where: { $0.id == id && $0.workspaceID == workspace }) else { throw KelvinError.missingRecord }
+        guard state.conversations[i].localOnly != true else { return }
+        var n = state; n.conversations[i].localOnly = true; try commit(n)
+    }
     public func updateConversation(_ id: UUID, workspace: UUID, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) throws {
         try check(workspace)
         guard let i = state.conversations.firstIndex(where: { $0.id == id && $0.workspaceID == workspace }) else { throw KelvinError.missingRecord }
@@ -71,6 +77,7 @@ public actor MemoryStore {
         try check(workspace)
         guard let source = state.conversations.first(where: { $0.id == id && $0.workspaceID == workspace }), let end = source.messages.firstIndex(where: { $0.id == messageID }) else { throw KelvinError.missingRecord }
         var c = Conversation(workspaceID: workspace, title: String((source.title + " · Branch").prefix(200)))
+        c.localOnly = source.localOnly
         c.messages = source.messages[...end].map { Message(role: $0.role, text: $0.text) }
         var n = state; n.conversations.append(c); try commit(n); return c
     }
