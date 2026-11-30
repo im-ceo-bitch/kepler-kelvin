@@ -5,7 +5,13 @@ import UniformTypeIdentifiers
 @MainActor struct LocalTaskSections: View {
     @ObservedObject var state: AppState
     @State private var kind = 0
-    @State private var left = "", right = "", owner = "", repo = "", sha = "", token = "", contact = ""
+    @State private var left = ""
+    @State private var right = ""
+    @State private var owner = ""
+    @State private var repo = ""
+    @State private var sha = ""
+    @State private var token = ""
+    @State private var contact = ""
     @State private var selecting = false
     @State private var leftFile = true
     @State private var notice = ""

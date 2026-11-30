@@ -5,7 +5,10 @@ import SwiftUI
     let workspace: UUID
     @Environment(\.scenePhase) private var scenePhase
     @State private var items: [VaultItemSummary] = []
-    @State private var title = "", username = "", secret = "", notice = ""
+    @State private var title = ""
+    @State private var username = ""
+    @State private var secret = ""
+    @State private var notice = ""
     @State private var kind: VaultItem.Kind = .password
     @State private var revealed: String?
     @State private var revealID: UUID?
