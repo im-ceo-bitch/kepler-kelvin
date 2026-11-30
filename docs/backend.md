@@ -29,7 +29,7 @@ Implemented (from the reviewed `Kelvin/Backend/worker.mjs`):
 - `POST /v1/admin/accounts` (operator provisioning, `PROVISION_TOKEN` secret)
 - `GET /v1/account`, `DELETE /v1/account`, `DELETE /v1/session`
 
-Called by the app but **not implemented** — answer `501 {"error":"not_implemented"}`:
+Called by the app but **not implemented** (details: docs/api-roadmap.md) — answer `501 {"error":"not_implemented"}`:
 - `POST /v1/challenge`, `POST /v1/apple/session` (Sign in with Apple; needs Apple identity-token verification, audience `com.kelvin.ac`)
 - `GET /v1/me`
 - `/v1/runtime/*` (`nodes`, `jobs`, `pair`, task mutations — OpenClaw bridge, secure pairing, remote task queue)
