@@ -1,0 +1,352 @@
+PASS: migration retains drafts
+PASS: migration retains discovery
+PASS: migration retains workspace IDs
+PASS: memory consent off by default
+PASS: isolation and record consent
+PASS: personal scope isolation
+PASS: archive round trip
+PASS: portable ZIP package round trip
+PASS: reject corrupted archive
+PASS: reject orphan scope
+PASS: reject duplicate ID
+PASS: workspace deletion isolates others
+PASS: context budget
+PASS: exclude unfinished responses
+PASS: OpenAI fixed endpoint
+PASS: OpenAI no API key in model body
+PASS: OpenAI invalid path rejected
+PASS: Claude fixed endpoint
+PASS: Claude no API key in model body
+PASS: Claude invalid path rejected
+PASS: Gemini fixed endpoint
+PASS: Gemini no API key in model body
+PASS: Gemini invalid path rejected
+PASS: OpenAI text event
+PASS: OpenAI done
+PASS: Claude text event
+PASS: Claude done
+PASS: Gemini text, exclude thoughts
+PASS: truncation not success
+PASS: stream error rejected
+PASS: upload is a write
+PASS: CI read is non-mutating
+PASS: reject unsafe operation
+PASS: reject unsafe operation
+PASS: reject unsafe operation
+PASS: reject unsafe operation
+PASS: execution scope isolation
+PASS: reject invalid state transition
+PASS: interrupted write requires reconciliation
+PASS: interrupted read can be resubmitted
+PASS: ledger round trip
+PASS: GitHub credentials separated by workspace
+PASS: adaptive accounting follow-up
+PASS: local discovery suggests relevant tools
+PASS: strict tool proposal
+PASS: reject unsupported tool or invalid proposal
+PASS: reject unsupported tool or invalid proposal
+PASS: reject unsupported tool or invalid proposal
+PASS: workflow watcher is read-only
+PASS: reject invalid workflow watcher
+PASS: reject invalid workflow watcher
+PASS: reject invalid workflow watcher
+PASS: missing CI is pending
+PASS: unrelated success rejected
+PASS: new attempt overrides stale success
+PASS: latest failure overrides previous success
+PASS: skipped not success
+PASS: exact workflow success
+PASS: incomplete CI list rejected
+PASS: bounded poll stops after verified success
+PASS: bounded poll stops after budget
+PASS: journal cleanup retains uncertain writes and other workspaces
+PASS: cleanup retains active tasks
+PASS: CSV detects mismatches and missing IDs exactly
+PASS: CSV CRLF and decimal equivalence
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: only failed jobs of exact run and SHA selected
+PASS: allow signed GitHub log host
+PASS: reject unsafe log redirect
+PASS: reject unsafe log redirect
+PASS: reject unsafe log redirect
+PASS: reject unsafe log redirect
+PASS: reject unsafe log redirect
+PASS: filter known secret markers from diagnostic lines
+PASS: browser accepts reviewed HTTPS address
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: recent node available
+PASS: stale node not available
+PASS: revoked node not available
+PASS: expired node not available
+PASS: remote health result attributed to node
+PASS: inconsistent remote receipt not success
+94 checks passed
+
+> kepler-kelvin-backend@0.2.0 test
+> node --test tests/*.test.mjs
+
+TAP version 13
+# (node:2449) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: challenge stores only nonce hash
+ok 1 - challenge stores only nonce hash
+  ---
+  duration_ms: 39.815084
+  type: 'test'
+  ...
+# Subtest: expired or unknown challenge cannot authenticate
+ok 2 - expired or unknown challenge cannot authenticate
+  ---
+  duration_ms: 1.572674
+  type: 'test'
+  ...
+# Subtest: session identity and scope
+ok 3 - session identity and scope
+  ---
+  duration_ms: 1.644923
+  type: 'test'
+  ...
+# Subtest: device list isolated by account
+ok 4 - device list isolated by account
+  ---
+  duration_ms: 2.469517
+  type: 'test'
+  ...
+# Subtest: revoke session only
+ok 5 - revoke session only
+  ---
+  duration_ms: 2.67637
+  type: 'test'
+  ...
+# Subtest: delete account only its devices
+ok 6 - delete account only its devices
+  ---
+  duration_ms: 3.672353
+  type: 'test'
+  ...
+# Subtest: valid signed identity
+ok 7 - valid signed identity
+  ---
+  duration_ms: 23.714763
+  type: 'test'
+  ...
+# Subtest: reject audience
+ok 8 - reject audience
+  ---
+  duration_ms: 1.432963
+  type: 'test'
+  ...
+# Subtest: reject nonce
+ok 9 - reject nonce
+  ---
+  duration_ms: 0.822491
+  type: 'test'
+  ...
+# Subtest: reject expired
+ok 10 - reject expired
+  ---
+  duration_ms: 0.813237
+  type: 'test'
+  ...
+# Subtest: reject issuer
+ok 11 - reject issuer
+  ---
+  duration_ms: 0.851275
+  type: 'test'
+  ...
+# Subtest: reject future
+ok 12 - reject future
+  ---
+  duration_ms: 0.855952
+  type: 'test'
+  ...
+# Subtest: reject old
+ok 13 - reject old
+  ---
+  duration_ms: 0.951046
+  type: 'test'
+  ...
+# Subtest: reject algorithm mismatch
+ok 14 - reject algorithm mismatch
+  ---
+  duration_ms: 1.306041
+  type: 'test'
+  ...
+# Subtest: reject tampered signature
+ok 15 - reject tampered signature
+  ---
+  duration_ms: 3.01471
+  type: 'test'
+  ...
+# Subtest: health
+ok 16 - health
+  ---
+  duration_ms: 1.944204
+  type: 'test'
+  ...
+# Subtest: protected endpoint requires bearer
+ok 17 - protected endpoint requires bearer
+  ---
+  duration_ms: 0.720808
+  type: 'test'
+  ...
+# Subtest: reject memory in control plane request
+ok 18 - reject memory in control plane request
+  ---
+  duration_ms: 2.559824
+  type: 'test'
+  ...
+# (node:2456) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: replacing pairing code invalidates previous invitation; queue is bounded
+ok 19 - replacing pairing code invalidates previous invitation; queue is bounded
+  ---
+  duration_ms: 69.571987
+  type: 'test'
+  ...
+# (node:2482) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: pair requires authenticated phone, strict fields
+ok 20 - pair requires authenticated phone, strict fields
+  ---
+  duration_ms: 34.484749
+  type: 'test'
+  ...
+# Subtest: one-time code and separate scoped node tokens
+ok 21 - one-time code and separate scoped node tokens
+  ---
+  duration_ms: 13.166192
+  type: 'test'
+  ...
+# Subtest: expired enrollment rejected
+ok 22 - expired enrollment rejected
+  ---
+  duration_ms: 5.165997
+  type: 'test'
+  ...
+# Subtest: list isolated, no credentials returned
+ok 23 - list isolated, no credentials returned
+  ---
+  duration_ms: 2.294393
+  type: 'test'
+  ...
+# Subtest: other-account jobs and arbitrary tools denied
+ok 24 - other-account jobs and arbitrary tools denied
+  ---
+  duration_ms: 2.246701
+  type: 'test'
+  ...
+# Subtest: enqueue idempotently and claim once
+ok 25 - enqueue idempotently and claim once
+  ---
+  duration_ms: 5.847446
+  type: 'test'
+  ...
+# Subtest: completion restricted to target and active lease
+ok 26 - completion restricted to target and active lease
+  ---
+  duration_ms: 5.319108
+  type: 'test'
+  ...
+# Subtest: expired lease not replayed or completed
+ok 27 - expired lease not replayed or completed
+  ---
+  duration_ms: 6.398447
+  type: 'test'
+  ...
+# Subtest: cancel and revoke isolate accounts and stop new claims
+ok 28 - cancel and revoke isolate accounts and stop new claims
+  ---
+  duration_ms: 5.345708
+  type: 'test'
+  ...
+# Subtest: account deletion removes runtime state only for owner
+ok 29 - account deletion removes runtime state only for owner
+  ---
+  duration_ms: 1.810132
+  type: 'test'
+  ...
+1..29
+# tests 29
+# suites 0
+# pass 29
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 328.869319
+
+> kepler-kelvin-core@0.1.0 test
+> node --test tests/*.test.mjs
+
+TAP version 13
+# Subtest: HTTPS origin only
+ok 1 - HTTPS origin only
+  ---
+  duration_ms: 2.765043
+  type: 'test'
+  ...
+# Subtest: bearer scoped to selected endpoint, no redirect
+ok 2 - bearer scoped to selected endpoint, no redirect
+  ---
+  duration_ms: 24.617501
+  type: 'test'
+  ...
+# Subtest: response bound
+ok 3 - response bound
+  ---
+  duration_ms: 0.691915
+  type: 'test'
+  ...
+# Subtest: empty queue
+ok 4 - empty queue
+  ---
+  duration_ms: 0.428968
+  type: 'test'
+  ...
+# Subtest: health only result, no raw stdout
+ok 5 - health only result, no raw stdout
+  ---
+  duration_ms: 3.457288
+  type: 'test'
+  ...
+# Subtest: unsupported and expired jobs rejected
+ok 6 - unsupported and expired jobs rejected
+  ---
+  duration_ms: 0.261064
+  type: 'test'
+  ...
+# Subtest: fixed OpenClaw command with no shell or captured output
+ok 7 - fixed OpenClaw command with no shell or captured output
+  ---
+  duration_ms: 2.070855
+  type: 'test'
+  ...
+# Subtest: unavailable and timeout
+ok 8 - unavailable and timeout
+  ---
+  duration_ms: 9.256101
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 102.498554
+PASS: local Worker/SQLite + Core HTTP contract end-to-end (mock health, no live network)

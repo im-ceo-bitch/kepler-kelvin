@@ -1,0 +1,89 @@
+PASS: migration retains drafts
+PASS: migration retains discovery
+PASS: migration retains workspace IDs
+PASS: memory consent off by default
+PASS: isolation and record consent
+PASS: personal scope isolation
+PASS: archive round trip
+PASS: portable ZIP package round trip
+PASS: reject corrupted archive
+PASS: reject orphan scope
+PASS: reject duplicate ID
+PASS: workspace deletion isolates others
+PASS: context budget
+PASS: exclude unfinished responses
+PASS: OpenAI fixed endpoint
+PASS: OpenAI no API key in model body
+PASS: OpenAI invalid path rejected
+PASS: Claude fixed endpoint
+PASS: Claude no API key in model body
+PASS: Claude invalid path rejected
+PASS: Gemini fixed endpoint
+PASS: Gemini no API key in model body
+PASS: Gemini invalid path rejected
+PASS: OpenAI text event
+PASS: OpenAI done
+PASS: Claude text event
+PASS: Claude done
+PASS: Gemini text, exclude thoughts
+PASS: truncation not success
+PASS: stream error rejected
+PASS: upload is a write
+PASS: CI read is non-mutating
+PASS: reject unsafe operation
+PASS: reject unsafe operation
+PASS: reject unsafe operation
+PASS: reject unsafe operation
+PASS: execution scope isolation
+PASS: reject invalid state transition
+PASS: interrupted write requires reconciliation
+PASS: interrupted read can be resubmitted
+PASS: ledger round trip
+PASS: GitHub credentials separated by workspace
+PASS: adaptive accounting follow-up
+PASS: local discovery suggests relevant tools
+PASS: strict tool proposal
+PASS: reject unsupported tool or invalid proposal
+PASS: reject unsupported tool or invalid proposal
+PASS: reject unsupported tool or invalid proposal
+PASS: workflow watcher is read-only
+PASS: reject invalid workflow watcher
+PASS: reject invalid workflow watcher
+PASS: reject invalid workflow watcher
+PASS: missing CI is pending
+PASS: unrelated success rejected
+PASS: new attempt overrides stale success
+PASS: latest failure overrides previous success
+PASS: skipped not success
+PASS: exact workflow success
+PASS: incomplete CI list rejected
+PASS: bounded poll stops after verified success
+PASS: bounded poll stops after budget
+PASS: journal cleanup retains uncertain writes and other workspaces
+PASS: cleanup retains active tasks
+PASS: CSV detects mismatches and missing IDs exactly
+PASS: CSV CRLF and decimal equivalence
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: reject malformed or ambiguous CSV
+PASS: only failed jobs of exact run and SHA selected
+PASS: allow signed GitHub log host
+PASS: reject unsafe log redirect
+PASS: reject unsafe log redirect
+PASS: reject unsafe log redirect
+PASS: reject unsafe log redirect
+PASS: reject unsafe log redirect
+PASS: filter known secret markers from diagnostic lines
+PASS: browser accepts reviewed HTTPS address
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+PASS: reject unsafe browser proposal
+88 checks passed

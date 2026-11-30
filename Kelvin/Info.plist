@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSContactsUsageDescription</key>
+	<string>Поиск выбранного контакта по твоему запросу.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Голосовое обращение к Kelvin</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Создание напоминаний после подтверждения.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Преобразование голосового обращения в текст</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Kelvin Memory Archive</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.kepler.kelvin.memory</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>kelvin</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

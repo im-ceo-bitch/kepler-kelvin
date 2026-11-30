@@ -1,0 +1,13 @@
+.DS_Store
+__MACOSX/
+._*
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+.env
+.env.*
+*.p12
+*.mobileprovision
+*.pem
+*.key
