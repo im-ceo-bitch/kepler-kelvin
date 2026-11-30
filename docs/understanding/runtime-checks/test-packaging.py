@@ -1,7 +1,9 @@
 """Portable shell-logic tests with simulated Apple tools. Not an Xcode/device test."""
-import os, pathlib, shutil, subprocess, tempfile, unittest
+import os, pathlib, shutil, subprocess, tempfile, unittest, re, json
 ROOT=pathlib.Path(__file__).resolve().parents[3]
 SCRIPT=ROOT/'Kelvin/Build/ensure-llama-framework.sh'
+PROJECT=ROOT/'Kelvin.xcodeproj/project.pbxproj'
+PHASE=json.loads(re.search(r'0000000000000000000000F5 = .*?shellScript = ("(?:\\.|[^"\\])*");',PROJECT.read_text()).group(1))
 class Packaging(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
@@ -28,13 +30,19 @@ esac
         self.tool('codesign','#!/bin/bash\nset -eu\necho "$*" >> "$TEST_LOG"\n[[ "${SIGN_FAIL:-0}" == 0 ]]\n')
         s=SCRIPT.read_text()
         for name in ('xcrun','ditto','codesign'): s=s.replace('/usr/bin/'+name,str(self.tools/name))
-        self.script=self.root/'phase.sh'; self.script.write_text(s)
+        self.source_root=self.root/'checkout with spaces'
+        self.script=self.source_root/'Kelvin/Build/ensure-llama-framework.sh'
+        self.script.parent.mkdir(parents=True); self.script.write_text(s)
+        self.env['SRCROOT']=str(self.source_root)
     def tool(self,name,body):
         path=self.tools/name; path.write_text(body); path.chmod(0o755)
     def run_phase(self,*args,**env):
-        return subprocess.run(['bash',str(self.script),*args],env=self.env|env,text=True,capture_output=True)
+        command=['/bin/bash',str(self.script),*args] if args else ['/bin/sh','-c',PHASE]
+        return subprocess.run(command,env=self.env|env,text=True,capture_output=True)
     def success(self,result): self.assertEqual(result.returncode,0,result.stderr)
     def failure(self,result,reason): self.assertNotEqual(result.returncode,0); self.assertIn(reason,result.stderr)
+    def test_missing_srcroot_fails_closed(self):
+        self.failure(self.run_phase(SRCROOT=''),'SRCROOT is unset')
     def test_copies_missing_and_signs(self):
         self.success(self.run_phase()); self.assertTrue((self.dest/'llama').is_file()); self.assertIn('--force --sign test-signing-identity', (self.root/'tool.log').read_text())
     def test_existing_no_duplicate_copy(self):
