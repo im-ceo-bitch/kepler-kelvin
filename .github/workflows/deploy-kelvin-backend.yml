@@ -5,7 +5,7 @@ name: Deploy Kelvin Backend
 #   mode=audit            read-only Cloudflare audit (token, D1, Workers, domains, DNS)
 #   mode=create-database  create D1 kelvin-control-plane only if it does not exist; prints its ID
 #   mode=deploy           test, build, migrate D1 and deploy kelvin-backend, then verify over HTTPS
-# attach_site_domain=true moves kelvin.ac to kelvin-backend (production cut-over; owner approval required).
+# Every deploy keeps BOTH custom domains on kelvin-backend: kelvin.ac (site) and api.kelvin.ac (API).
 on:
   workflow_dispatch:
     inputs:
@@ -14,10 +14,6 @@ on:
         type: choice
         options: [audit, create-database, deploy]
         default: audit
-      attach_site_domain:
-        description: Attach kelvin.ac to kelvin-backend (production cut-over)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -40,7 +36,6 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       KELVIN_D1_DATABASE_ID: ${{ vars.KELVIN_D1_DATABASE_ID }}
       KELVIN_BACKEND_HOST: ${{ vars.KELVIN_BACKEND_HOST }}
-      ATTACH_SITE_DOMAIN: ${{ inputs.attach_site_domain }}
       CI: 'true'
       WRANGLER_SEND_METRICS: 'false'
     steps:
@@ -162,12 +157,14 @@ jobs:
           done
           echo "health: ${body:-<no response>}"
           python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]) or {}; assert d.get("service")=="kelvin-backend" and int(d.get("version",0))>=2' "${body:-null}" || { echo '::error::API health check failed'; exit 1; }
-          if [[ "$ATTACH_SITE_DOMAIN" == true ]]; then check_site "https://kelvin.ac/"; fi
+          check_site "https://kelvin.ac/"
+          curl -fsS --max-time 20 -o /dev/null "https://kelvin.ac/" -w 'kelvin.ac TLS/HTTP: %{http_version} %{response_code}\n'
+          if curl -s --max-time 20 "https://kelvin.ac/health" | grep -q '"service":"kelvin-backend"'; then echo '::error::API is reachable on the site host'; exit 1; fi
           {
             echo '### Kelvin Backend deployed'
             echo "- Worker: kelvin-backend (commit ${GITHUB_SHA})"
             echo "- API: https://$KELVIN_BACKEND_HOST/health → $body"
-            echo "- Site verified on workers.dev; kelvin.ac attached: $ATTACH_SITE_DOMAIN"
+            echo "- Site verified byte-for-byte on https://kelvin.ac and workers.dev"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove generated configuration

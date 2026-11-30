@@ -9,9 +9,9 @@ One Worker, **kelvin-backend**, serves both:
 | `kelvin-backend.<account>.workers.dev` | Pre-cut-over verification of the site | static assets | same as site |
 
 Deployment: **only** `.github/workflows/deploy-kelvin-backend.yml` ("Deploy Kelvin Backend", manual).
-Modes: `audit` (read-only), `create-database`, `deploy`. `attach_site_domain=true` moves `kelvin.ac` from the legacy Worker `kepler-kelvin-web` (owner approval required).
+Modes: `audit` (read-only), `create-database`, `deploy`. Every deploy attaches both `kelvin.ac` and `api.kelvin.ac` (Wrangler replaces the domain set, so both must stay in `wrangler.jsonc`).
 
-Guards: sources present; built site > 30 KB, contains the official scenes and embeds `website/src` CSS/JS (placeholder rejected by tests and workflow); `KELVIN_D1_DATABASE_ID` must be a real UUID of the D1 database named `kelvin-control-plane` (zero placeholder rejected); worker name must be `kelvin-backend`; routes limited to `api.kelvin.ac` and (on cut-over) `kelvin.ac`; site is verified byte-for-byte over HTTPS after deploy.
+Guards: sources present; built site > 30 KB, contains the official scenes and embeds `website/src` CSS/JS (placeholder rejected by tests and workflow); `KELVIN_D1_DATABASE_ID` must be a real UUID of the D1 database named `kelvin-control-plane` (zero placeholder rejected); worker name must be `kelvin-backend`; routes must be exactly `kelvin.ac` and `api.kelvin.ac`; site is verified byte-for-byte over HTTPS after deploy.
 
 ## Website source
 
