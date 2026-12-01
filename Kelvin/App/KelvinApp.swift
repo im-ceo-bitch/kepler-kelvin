@@ -4,7 +4,7 @@ import UserNotifications
 import Contacts
 
 @main struct KelvinApp: App {
-    var body: some Scene { WindowGroup { RootView() } }
+    var body: some Scene { WindowGroup { KelvinInterfaceHost() } }
 }
 extension UTType { static let kelvinMemory = UTType(exportedAs: "com.kelvin.ac.memory", conformingTo: .json) }
 struct ArchiveDocument: FileDocument {

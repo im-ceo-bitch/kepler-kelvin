@@ -335,7 +335,7 @@ import CoreGraphics
     #endif
 }
 /// Camera session is owned by a single serial queue; no file recording and no audio input.
-private final class LiveCameraCapture:NSObject,AVCaptureVideoDataOutputSampleBufferDelegate,@unchecked Sendable {
+final class LiveCameraCapture:NSObject,AVCaptureVideoDataOutputSampleBufferDelegate,@unchecked Sendable {
     private let queue=DispatchQueue(label:"ac.kelvin.live.camera")
     private let session=AVCaptureSession()
     private let context=CIContext(options:[.cacheIntermediates:false])

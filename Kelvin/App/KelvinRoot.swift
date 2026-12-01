@@ -34,8 +34,24 @@ private enum KelvinAppearance: String, CaseIterable {
     var scheme: ColorScheme? { self == .system ? nil : self == .light ? .light : .dark }
 }
 
-@MainActor struct RootView: View {
-    @StateObject private var state = AppState()
+enum KelvinHostSection: String, Identifiable {
+    case providers = "Models & providers", connections = "Connections & devices", vault = "Vault", memory = "Manage memory", tasks = "Task tools", account = "Account & privacy", browser = "Browser", projects = "Workspaces", activity = "Activity", conversations = "Manage chats", personality = "Personalization"
+    var id: String { rawValue }
+}
+
+@MainActor struct KelvinServicePanel: View {
+    @StateObject private var state: AppState
+    private let integrationControls = true
+    private let section: KelvinHostSection
+    @Environment(\.dismiss) private var closePanel
+    init(sharedState: AppState, section: KelvinHostSection) {
+        _state = StateObject(wrappedValue: sharedState)
+        self.section = section
+        let initial: KelvinPage
+        switch section { case .providers, .connections: initial = .connections; case .vault: initial = .vault; case .memory: initial = .memory; case .tasks, .activity: initial = .activity; case .account, .personality: initial = .personal; case .browser: initial = .browser; case .projects: initial = .workspaces; case .conversations: initial = .conversations }
+        _page = State(initialValue: initial)
+        _showAdvanced = State(initialValue: section == .connections)
+    }
     @AppStorage("kelvin.understanding.learningEnabled") private var learningEnabled = false
     @AppStorage("kelvin.understanding.semanticEnabled") private var semanticEnabled = false
     @AppStorage("kelvin.ui.appearance") private var appearance = KelvinAppearance.system.rawValue
@@ -191,6 +207,7 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private func newConversation() {
         guard canChangeContext else { return }
+        if integrationControls { state.conversation = nil; return }
         saveDraft(); state.conversation = nil; homeDraft = ""; prompt = ""; chatOutcome = .idle; state.status = ""
         showTextHome = false; setPage(.home) // Create the stored conversation only when its first message is sent.
     }
@@ -219,7 +236,7 @@ private enum KelvinAppearance: String, CaseIterable {
         guard canChangeContext else { return }
         if id == state.workspace { return }
         rememberConfig(); operation = true; state.status = ""
-        Task { await state.select(id); restoreConfig(); state.conversation = nil; operation = false; setPage(.home) }
+        Task { await state.select(id); restoreConfig(); state.conversation = nil; operation = false; if !integrationControls { setPage(.home) } }
     }
     private func requestWorkspace(_ id: UUID) {
         guard id != state.workspace, canChangeContext else { return }
@@ -234,7 +251,7 @@ private enum KelvinAppearance: String, CaseIterable {
         rememberConfig(); operation = true; state.status = ""
         Task {
             await state.addWorkspace(n)
-            if state.workspace != old { name = ""; restoreConfig(); state.conversation = nil; setPage(.home) }
+            if state.workspace != old { name = ""; restoreConfig(); state.conversation = nil; if !integrationControls { setPage(.home) } }
             operation = false
         }
     }
@@ -350,17 +367,43 @@ private enum KelvinAppearance: String, CaseIterable {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { launchRevealing = false }
         if !reduceMotion { try? await Task.sleep(for: .milliseconds(220)) }
         guard !Task.isCancelled else { return }
-        if !introductionSeen && state.workspace != nil { firstVoice = true; showVoiceInfo = true }
+        if !integrationControls && !introductionSeen && state.workspace != nil { firstVoice = true; showVoiceInfo = true }
     }
 
+    private var embeddedContent: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if !started { ProgressView() } else {
+                    if section == .tasks { List { LocalTaskSections(state: state).id(state.workspace) } }
+                    else if section == .personality { KelvinPersonalityView(state: state) }
+                    else {
+                        switch page {
+                        case .connections: servicesView
+                        case .vault: vaultView
+                        case .memory: memoryView
+                        case .activity: activityView
+                        case .workspaces: workspacesView
+                        case .personal: personalView
+                        case .browser: KelvinBrowserPage()
+                        case .infrastructure: infrastructureView
+                        case .conversations: conversationsView
+                        default: Text("Return to the Kelvin chat to continue.").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !state.status.isEmpty { Text(state.status).font(.caption).foregroundStyle(.secondary).padding(8) }
+            }.navigationTitle(section.rawValue).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { rememberConfig(); closePanel() } } }
+        }
+    }
     private var lifecycleView: some View {
-        launchLayout
+        embeddedContent
         .preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
         .task {
             guard !started else { return }
-            await state.start(); restoreConfig(); state.conversation = nil; started = true
+            restoreConfig(); started = state.workspace != nil
         }
-        .task(id: started) { await finishLaunch() }
+        // The upstream chat owns launch and navigation; no legacy launch screen is shown.
         .onChange(of: state.workspace) { _, _ in showLive = false }
         .onChange(of: state.busy) { old, new in
             if old && !new {
