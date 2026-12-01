@@ -50,15 +50,15 @@ jobs:
             test -n "${!var:-}" || { echo "Missing GitHub secret: $var"; exit 1; }
           done
 
-      - name: Verify Xcode, release version and project
+      - name: Fast preflight (no Xcode package resolution)
         shell: bash
         env:
           VERSION_INPUT: ${{ inputs.version }}
         run: |
           set -euo pipefail
           test -d "$DEVELOPER_DIR" || { echo 'Xcode 26.6 not installed on this runner'; exit 1; }
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$DEVELOPER_DIR/../Info.plist"
           if compgen -G 'kelvin-update-*.zip' >/dev/null; then
             echo 'Pending ZIP update: wait until Unpack Kelvin update succeeds, then rerun.'; exit 1
           fi
@@ -70,15 +70,30 @@ jobs:
           if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?', sys.argv[1]):
               sys.exit('Invalid marketing version; enter e.g. 1.1')
           PY
-          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
-            -destination 'generic/platform=iOS' -showBuildSettings -json > "$RUNNER_TEMP/kelvin-settings.json"
-          python3 - "$RUNNER_TEMP/kelvin-settings.json" <<'PY'
-          import json, os, sys, plistlib
-          entries = json.load(open(sys.argv[1]))
-          apps = [e['buildSettings'] for e in entries if e.get('buildSettings', {}).get('WRAPPER_EXTENSION') == 'app']
-          if len(apps) != 1:
-              sys.exit('Expected one iOS app target; extensions require explicit signing mappings')
-          s = apps[0]
+          # Read the reviewed project directly; do not resolve Swift packages twice.
+          # The signed archive below independently verifies the effective identity.
+          python3 - <<'PY'
+          import json, os, sys, plistlib, subprocess, pathlib, xml.etree.ElementTree as ET
+          project = pathlib.Path(os.environ['PROJECT'])
+          data = json.loads(subprocess.check_output(['/usr/bin/plutil', '-convert', 'json', '-o', '-', str(project/'project.pbxproj')]))
+          objects = data['objects']; root = objects[data['rootObject']]
+          apps = [(i, objects[i]) for i in root['targets'] if objects[i].get('productType') == 'com.apple.product-type.application']
+          if len(apps) != 1 or len(root['targets']) != 1:
+              sys.exit('Expected one app target; extensions require explicit signing mappings')
+          target_id, target = apps[0]
+          scheme = ET.parse(project/'xcshareddata'/'xcschemes'/(os.environ['SCHEME']+'.xcscheme'))
+          archive = scheme.find('ArchiveAction')
+          entries = [x for x in scheme.findall('.//BuildActionEntry') if x.get('buildForArchiving') == 'YES']
+          if archive is None or archive.get('buildConfiguration') != 'Release' or len(entries) != 1:
+              sys.exit('Expected a single Release archive target')
+          ref = entries[0].find('BuildableReference')
+          if ref is None or ref.get('BlueprintIdentifier') != target_id or ref.get('ReferencedContainer') != 'container:'+str(project):
+              sys.exit('Archive scheme points to the wrong target')
+          configs = [objects[i] for i in objects[target['buildConfigurationList']]['buildConfigurations']]
+          release = [c for c in configs if c['name'] == 'Release']
+          if len(release) != 1:
+              sys.exit('Expected one Release configuration')
+          s = release[0]['buildSettings']
           if s.get('PRODUCT_BUNDLE_IDENTIFIER') != os.environ['BUNDLE_ID']:
               sys.exit('Wrong Bundle ID. Merge the com.kelvin.ac migration first.')
           if s.get('DEVELOPMENT_TEAM') != os.environ['EXPECTED_TEAM']:
@@ -118,9 +133,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          for var in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64; do
-            test -n "${!var:-}" || { echo "Missing GitHub secret: $var"; exit 1; }
-          done
           dir="$RUNNER_TEMP/kelvin-signing"
           mkdir -p "$dir"
           python3 - "$dir" <<'PY'
@@ -422,17 +434,20 @@ jobs:
           PY
 
       - name: Create signed Release archive
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Kelvin.xcarchive" \
             -derivedDataPath "$RUNNER_TEMP/KelvinDerivedData" \
+            -showBuildTimingSummary \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$EXPECTED_TEAM" \
             CODE_SIGN_IDENTITY="$SIGNING_SHA" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
             CODE_SIGN_ENTITLEMENTS=Kelvin/KelvinCloud.entitlements \
             MARKETING_VERSION="$RELEASE_VERSION" CURRENT_PROJECT_VERSION="$RELEASE_BUILD" \
             archive
+          printf "### Archive duration: %s seconds\n" "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify signed archive and prepare export options
         shell: bash
@@ -461,6 +476,25 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           security cms -D -i "$app/embedded.mobileprovision" > "$RUNNER_TEMP/kelvin-embedded.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/kelvin-embedded.plist")" = "$PROFILE_UUID"
+          # Validate effective signed entitlements, not only declared project settings.
+          codesign -d --entitlements :- "$app" > "$RUNNER_TEMP/kelvin-signed-entitlements.plist"
+          python3 - "$RUNNER_TEMP/kelvin-signed-entitlements.plist" <<'PY'
+          import os, plistlib, sys
+          signed = plistlib.load(open(sys.argv[1], 'rb'))
+          required = plistlib.load(open('Kelvin/KelvinCloud.entitlements', 'rb'))
+          team = os.environ['EXPECTED_TEAM']; bundle = os.environ['BUNDLE_ID']
+          if signed.get('application-identifier') != team+'.'+bundle or signed.get('com.apple.developer.team-identifier') != team:
+              sys.exit('Signed application identity mismatch')
+          if signed.get('get-task-allow', False) is not False:
+              sys.exit('Unexpected development signing')
+          for key, value in required.items():
+              actual = signed.get(key)
+              if isinstance(value, list):
+                  if not isinstance(actual, list) or any(v not in actual for v in value):
+                      sys.exit('Signed application missing entitlement: '+key)
+              elif actual != value:
+                  sys.exit('Signed application missing entitlement: '+key)
+          PY
           echo 'Signed archive validated locally.'
 
       - name: Upload internal TestFlight build
@@ -472,9 +506,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          for var in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64; do
-            test -n "${!var:-}" || { echo "Missing GitHub secret: $var"; exit 1; }
-          done
           key="$RUNNER_TEMP/kelvin-signing/AuthKey.p8"
           python3 - "$key" <<'PY'
           import base64, os, pathlib, re, sys, uuid
@@ -488,6 +519,7 @@ jobs:
             -exportPath "$RUNNER_TEMP/KelvinExport" -exportOptionsPlist "$RUNNER_TEMP/KelvinExportOptions.plist" \
             -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          printf '### Export and Apple upload duration: %s seconds\n' "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
           printf '### Kelvin uploaded to App Store Connect\nVersion: %s (%s)\n\nInternal TestFlight only; Apple processing and tester assignment are separate.\n' "$RELEASE_VERSION" "$RELEASE_BUILD" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove temporary signing material
