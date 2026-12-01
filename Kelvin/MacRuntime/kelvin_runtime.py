@@ -311,7 +311,7 @@ def run_worker(conn,home,once=False):
             nonlocal stopping
             stopping=True
         signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGINT,stop)
-        next_poll=0; backoff=5; next_cleanup=0
+        next_poll=0; backoff=5; next_cleanup=0; next_learning=0
         while not stopping:
             set_setting(conn,'heartbeat',time.time())
             if time.monotonic()>=next_cleanup:
@@ -351,6 +351,13 @@ def run_worker(conn,home,once=False):
                 except Exception:
                     set_setting(conn,'telegram_account_error','Account poll failed; check local login, dependency, or rate limit.');account_backoff=min(account_backoff*2,600)
                 next_account=time.monotonic()+account_backoff
+            if not stopping and not setting(conn,'paused',False) and setting(conn,'instant_notifications',False) and time.monotonic()>=next_learning:
+                try:
+                    import adaptive_learning as al
+                    al.notify_suggestions(conn);set_setting(conn,'instant_notification_error',None)
+                except Exception:
+                    set_setting(conn,'instant_notification_error','Learning suggestion notification unavailable; inspect local suggestions.')
+                next_learning=time.monotonic()+300
             if once: break
             time.sleep(0.5 if job else 1)
         set_setting(conn,'heartbeat',0)
@@ -384,11 +391,15 @@ def main(argv=None):
     s=sub.add_parser('workflow-delete'); s.add_argument('name'); s.add_argument('--confirm',action='store_true',required=True)
     s=sub.add_parser('native'); s.add_argument('--confirm',action='store_true'); s.add_argument('operation'); s.add_argument('parameters',nargs='*')
     s=sub.add_parser('delegate'); s.add_argument('--executable',required=True); s.add_argument('--confirm',action='store_true',required=True)
+    import learning as l
+    l.register(sub)
     args=p.parse_args(argv)
     try:
         conn=connect(args.home)
         with contextlib.closing(conn):
-            if args.action.startswith('bridge-'):
+            if args.action.startswith('learn-'):
+                print(json.dumps(l.cli(conn,args),ensure_ascii=False))
+            elif args.action.startswith('bridge-'):
                 import bridge as b
                 if args.action=='bridge-pair':
                     if not sys.stdout.isatty(): raise RuntimeErrorSafe('Pairing requires an interactive terminal.')

@@ -31,6 +31,12 @@ def parse(text):
     if norm in ('следи за сообщениями клиентов','следи за сообщениями клиентов iumrah','мониторь telegram','monitor telegram'): norm='/monitor'
     if norm in ('останови мониторинг telegram','останови мониторинг'): norm='/unmonitor'
     if norm.startswith('выполни сценарий '): norm='/workflow '+norm[len('выполни сценарий '):]
+    if norm in ('/learning-insights','/learning-suggestions'): return ('learning_insights',norm)
+    if norm=='/learned': return ('learning_list',None)
+    if norm.startswith('/learned '):
+        parts=norm.split()
+        if len(parts)!=2 or not NAME.fullmatch(parts[1]): raise k.RuntimeErrorSafe('Use /learned NAME.')
+        return ('learning_plan',parts[1])
     if norm.startswith('/ask-chatgpt '):
         return ('confirm',{'operation':'ask-chatgpt','parameters':[],'input':text.strip().split(None,1)[1]})
     if norm.startswith('/draft-chatgpt '):
@@ -145,6 +151,16 @@ def query(conn,kind):
 
 def chat(conn,text):
     kind,value=parse(text)
+    if kind=='learning_insights':
+        import adaptive_learning as al
+        return {'route':'local','result':al.analytics(conn) if value=='/learning-insights' else al.suggestions(conn)}
+    if kind in ('learning_list','learning_plan'):
+        import learning as l
+        l.init(conn)
+        if kind=='learning_list':
+            return {'route':'local','result':[{'name':r['name'],'revision':r['revision'],'approved':bool(r['approved'])} for r in conn.execute('SELECT * FROM instant_skills ORDER BY updated DESC LIMIT 100')]}
+        plan=l.describe(l.get(conn,value))
+        return {'route':'needs_confirmation','executed':False,'plan':{'operation':'learn-run','name':value,'revision':plan['revision'],'variants':list(plan['variants']),'approved':plan['approved'],'note':'Review / run in local Mac terminal; no remote GUI execution.'}}
     if kind=='job':
         row=conn.execute('SELECT * FROM jobs WHERE id=?',(value,)).fetchone()
         if not row: raise k.RuntimeErrorSafe('Job not found.')
@@ -157,6 +173,11 @@ def chat(conn,text):
     if kind=='plan': return {'route':'local','job_id':k.enqueue(conn,'workflow',[json.dumps(validate_steps(value),separators=(',',':'))]),'state':'queued'}
     if kind=='workflow': return {'route':'local','job_id':submit_workflow(conn,value),'state':'queued'}
     if kind=='skill': return {'route':'local','job_id':k.enqueue(conn,*value),'state':'queued'}
+    # Explicitly bound phrases route to local confirmation; never forward stale bindings.
+    if kind=='unknown':
+        import adaptive_learning as al
+        bound=al.alias_plan(conn,text)
+        if bound is not None: return bound
     # Unknown text stays on the machine; caller decides whether to request another model.
     return {'route':'needs_intelligence','executed':False,'message':'Неизвестная локальная команда. Запрос не отправлен внешней модели.'}
 

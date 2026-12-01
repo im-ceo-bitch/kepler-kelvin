@@ -35,7 +35,8 @@ func window(_ app: NSRunningApplication) throws -> (CGWindowID, CGRect) {
 }
 @MainActor func run() async throws {
     let a=Array(CommandLine.arguments.dropFirst()); guard let op=a.first else { throw Failure("Use permissions, inspect, ocr, click, key, type or browser-status") }
-    if op=="permissions" && a.count==1 { try emit(["accessibility":AXIsProcessTrusted(),"screenRecording":CGPreflightScreenCaptureAccess()]); return }
+    if op.hasPrefix("learning-") { try runInstantLearning(a); return }
+    if op=="permissions" && a.count==1 { try emit(["accessibility":AXIsProcessTrusted(),"screenRecording":CGPreflightScreenCaptureAccess(),"inputMonitoring":CGPreflightListenEventAccess()]); return }
     guard a.count>=2 else { throw Failure("Target application required") }; let name=a[1]; let app=try front(name)
     switch op {
     case "inspect" where a.count==2: try emit(inspect(app))
@@ -47,7 +48,7 @@ func window(_ app: NSRunningApplication) throws -> (CGWindowID, CGRect) {
         let image=try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
         _=try front(name); let r=VNRecognizeTextRequest(); r.recognitionLevel = .accurate; try VNImageRequestHandler(cgImage:image,options:[:]).perform([r]); let lines=(r.results ?? []).prefix(100).compactMap{$0.topCandidates(1).first?.string}; try emit(["text":String(lines.joined(separator:"\n").prefix(12000)),"note":"Local OCR; may contain private text. Do not forward automatically."])
     case "click" where a.count==4:
-        try requireAX(); guard let x=Double(a[2]),let y=Double(a[3]),x.isFinite,y.isFinite,x>=0,y>=0,x<=1,y<=1 else { throw Failure("Coordinates must be normalized within target window") }; let (_,r)=try window(app); let point=CGPoint(x:r.minX+x*r.width,y:r.minY+y*r.height); var hit:AXUIElement?; guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit)==.success,let h=hit else { throw Failure("Target element not accessible") }; var pid:pid_t=0; guard AXUIElementGetPid(h,&pid)==.success,pid==app.processIdentifier else { throw Failure("Another application covers target") }; _=try front(name)
+        try requireAX(); guard let x=Double(a[2]),let y=Double(a[3]),x.isFinite,y.isFinite,x>=0,y>=0,x<=1,y<=1 else { throw Failure("Coordinates must be normalized within target window") }; let (_,r)=try window(app); let point=CGPoint(x:r.minX+x*r.width,y:r.minY+y*r.height); var hit:AXUIElement?; guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit) == .success,let h=hit else { throw Failure("Target element not accessible") }; var pid:pid_t=0; guard AXUIElementGetPid(h,&pid) == .success,pid==app.processIdentifier else { throw Failure("Another application covers target") }; _=try front(name)
         guard let d=CGEvent(mouseEventSource:nil,mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),let u=CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else { throw Failure("Mouse event unavailable") }; d.postToPid(app.processIdentifier);u.postToPid(app.processIdentifier); try emit(["delivered":true,"verifiedEffect":false])
     case "key" where a.count==3:
         try requireAX(); let keys:[String:CGKeyCode]=["escape":53,"tab":48,"left":123,"right":124,"up":126,"down":125]; guard let code=keys[a[2]] else { throw Failure("Key not in safe list; submit and destructive shortcuts excluded") }; _=try front(name); try key(code,pid:app.processIdentifier); try emit(["delivered":true,"verifiedEffect":false])

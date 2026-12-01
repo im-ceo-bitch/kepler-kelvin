@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Kelvin local learning fixture</title>
+<style>body{font:18px system-ui;max-width:650px;margin:4rem auto;padding:1rem}button,input{font:inherit;padding:.8rem;margin:.5rem;border:1px solid #888;border-radius:8px}label{display:block} [hidden]{display:none!important}</style>
+<h1>Kelvin safe workflow fixture</h1><p>Test only. No data is sent or stored. Use non-secret text.</p>
+<section id="choose"><button id="alpha" onclick="choose('Alpha')">Alpha</button><button id="beta" onclick="choose('Beta')">Beta</button></section>
+<section id="draft" hidden><label for="sample">Sample text</label><input id="sample" type="text" autocomplete="off"><button id="preview" onclick="preview()">Preview</button></section>
+<section id="result" hidden><p id="echo"></p><button id="alpha_done" hidden>Alpha complete</button><button id="beta_done" hidden>Beta complete</button></section>
+<p><button id="reset" onclick="resetFixture()">Reset fixture</button></p>
+<script>let mode='';const el=id=>document.getElementById(id);function choose(v){mode=v;el('choose').hidden=true;el('draft').hidden=false}function preview(){if(!mode||!el('sample').value.trim())return;el('echo').textContent=el('sample').value;el('draft').hidden=true;el('result').hidden=false;el('alpha_done').hidden=mode!=='Alpha';el('beta_done').hidden=mode!=='Beta'}function resetFixture(){mode='';el('sample').value='';el('echo').textContent='';el('choose').hidden=false;el('draft').hidden=true;el('result').hidden=true;el('alpha_done').hidden=true;el('beta_done').hidden=true}</script></html>

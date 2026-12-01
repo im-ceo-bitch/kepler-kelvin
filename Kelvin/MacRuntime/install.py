@@ -18,7 +18,7 @@ def main():
     agents=Path.home()/'Library'/'LaunchAgents'; agents.mkdir(parents=True,exist_ok=True)
     plist=agents/(LABEL+'.plist'); destination=home/'kelvin_runtime.py'; module=home/'autonomy.py'; asc=home/'asc.py'; helper=home/'kelvin-computer'
     domain=f'gui/{os.getuid()}'
-    if any(p.exists() or p.is_symlink() for p in (plist,destination,module,asc,helper,*[home/name for name in ('intelligence.py','telegram_account.py','bridge.py')])):
+    if any(p.exists() or p.is_symlink() for p in (plist,destination,module,asc,helper,*[home/name for name in ('intelligence.py','telegram_account.py','bridge.py','learning.py','adaptive_learning.py')])):
         raise SystemExit('Runtime files already exist. No files replaced. See the update instructions.')
     if subprocess.run(['/bin/launchctl','print',domain+'/'+LABEL],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
         raise SystemExit('Existing service detected; no changes made.')
@@ -26,7 +26,7 @@ def main():
     if not os.path.isabs(python): raise SystemExit('Python must have an absolute path.')
     source=Path(__file__).resolve().parent
     subprocess.run(['/bin/bash',str(source/'Native'/'build.sh')],check=True)
-    for src,dst,mode in [(source/'kelvin_runtime.py',destination,0o600),(source/'autonomy.py',module,0o600),(source/'asc.py',asc,0o600),*[(source/name,home/name,0o600) for name in ('intelligence.py','telegram_account.py','bridge.py')],(source/'Native'/'build'/'kelvin-computer',helper,0o700)]:
+    for src,dst,mode in [(source/'kelvin_runtime.py',destination,0o600),(source/'autonomy.py',module,0o600),(source/'asc.py',asc,0o600),*[(source/name,home/name,0o600) for name in ('intelligence.py','telegram_account.py','bridge.py','learning.py','adaptive_learning.py')],(source/'Native'/'build'/'kelvin-computer',helper,0o700)]:
         with src.open('rb') as inp, dst.open('xb') as out: shutil.copyfileobj(inp,out)
         dst.chmod(mode)
     config={'Label':LABEL,'ProgramArguments':[python,'-u',str(destination),'worker'],
