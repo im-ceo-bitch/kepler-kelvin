@@ -1,0 +1,46 @@
+{
+  "base": "kepler-kelvin-main 3.zip",
+  "baseSHA256": "9529681c7beb9aa290e00fc03f8a953b5dffb77edf236e22c22c41920697be06",
+  "files": [
+    {
+      "path": "Kelvin/App/KelvinApp.swift",
+      "previousSHA256": "9094460a1b660a26b4777c118d20ded58acd38097bd8ac01ecea03dfec450052",
+      "SHA256": "06a25c05fcca65f3fc0a9776fc382333da9bdfba10ecd48958932d220352d69d"
+    },
+    {
+      "path": "Kelvin/App/KelvinRoot.swift",
+      "previousSHA256": "ad53f3b97c8d73e4d72f3aacd50e5fe0e26a0935ac7ddd3289aa74d764206172",
+      "SHA256": "64ed83b0025c0a302c83df57bc652dd20abc9030082d5f661610d79211d89e36"
+    },
+    {
+      "path": "Kelvin/MacRuntime/bridge.py",
+      "previousSHA256": "90b23cb565cd75485718cd608bfb8e0f509393e2f3b61ad5e454a3db2338c666",
+      "SHA256": "21101ba98b79d377575502ac346f418c05b7b0bb52bdbd6fc098d7753a202db1"
+    },
+    {
+      "path": "Kelvin/MacRuntime/install.py",
+      "previousSHA256": "65c32390edb869f46897935a4d5dd6f042920042633ca511c55e35254fba814c",
+      "SHA256": "92777603cbc766d1194ce73ff1eb504ff85ca3fea791c3f1d0bf5de77f007fc5"
+    },
+    {
+      "path": "Kelvin/MacRuntime/chatgpt_account.py",
+      "previousSHA256": null,
+      "SHA256": "fe9bb752514e5da44619331216404b952b466230ac12d1919e8db15d91d6c1a9"
+    },
+    {
+      "path": "Kelvin/MacRuntime/install_chatgpt_update.py",
+      "previousSHA256": null,
+      "SHA256": "d3c9017e74ae2c25c5c9c6f0b9cfba74daf82484d5dda5627a2938540027ce91"
+    },
+    {
+      "path": "Kelvin/MacRuntime/tests/test_chatgpt_account.py",
+      "previousSHA256": null,
+      "SHA256": "742376411730f8e780c2937aba9c9fb0e49a7b3b6bb1f8617511c7325b40c3d3"
+    },
+    {
+      "path": "docs/chatgpt-accounts/README.md",
+      "previousSHA256": null,
+      "SHA256": "13eb93bfbe9d98dcf88ec549bafe6e299854eb49804d414b0678997dced1cef0"
+    }
+  ]
+}

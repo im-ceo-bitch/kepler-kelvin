@@ -3,6 +3,7 @@ import contextlib,hashlib,hmac,json,re,secrets,time,uuid
 from http.server import BaseHTTPRequestHandler,HTTPServer
 import kelvin_runtime as k
 import autonomy as a
+import chatgpt_account as cg
 
 def pair(conn,workspace,allow_launch=False):
     try: workspace=str(uuid.UUID(workspace))
@@ -45,23 +46,31 @@ def dispatch(conn,conf,request_id,text):
     return result
 
 def serve(home,port=8765):
+    accounts=cg.Manager(home)
     class Handler(BaseHTTPRequestHandler):
         def setup(self): super().setup();self.connection.settimeout(8)
         def log_message(self,*_): pass
         def reply(self,status,result):
             data=json.dumps(result,ensure_ascii=False).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
         def do_POST(self):
-            if self.path!='/v1/kelvin/command': return self.reply(404,{'error':'Not found'})
+            if self.path not in ('/v1/kelvin/command','/v1/kelvin/chatgpt'): return self.reply(404,{'error':'Not found'})
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if not 1<=size<=8192 or self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type')!='application/json': raise ValueError()
                 obj=json.loads(self.rfile.read(size)); token=self.headers.get('Authorization','').removeprefix('Bearer ')
-                if not isinstance(obj,dict) or set(obj)!={'workspace','id','text'}: raise ValueError()
+                if not isinstance(obj,dict) or not isinstance(obj.get('workspace'),str): raise ValueError()
+                if self.path=='/v1/kelvin/command' and set(obj)!={'workspace','id','text'}: raise ValueError()
                 with contextlib.closing(k.connect(home)) as conn:
                     conf=auth(conn,token,obj['workspace'])
                     if not conf: return self.reply(403,{'error':'Pairing denied'})
-                    result=dispatch(conn,conf,obj['id'],obj['text'])
+                    if self.path=='/v1/kelvin/chatgpt':
+                        def authorized():
+                            with contextlib.closing(k.connect(home)) as check:
+                                return k.setting(check,'bridge_pair')==conf
+                        result=accounts.request(conf,obj,authorized)
+                    else: result=dispatch(conn,conf,obj['id'],obj['text'])
                 self.reply(200,result)
+            except cg.SafeError as e: self.reply(409,{'state':'error','code':str(e),'models':[]})
             except k.RuntimeErrorSafe as e: self.reply(409,{'error':str(e)})
             except Exception: self.reply(400,{'error':'Invalid or unavailable companion request'})
         def do_GET(self): self.reply(405,{'error':'POST required'})

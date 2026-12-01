@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import PDFKit
+import UIKit
 
 private enum KelvinTab: String, CaseIterable {
     case chat = "Kelvin", tasks = "Tasks", vault = "Vault", services = "Services", profile = "You"
@@ -45,6 +46,13 @@ private enum KelvinAppearance: String, CaseIterable {
     @State private var page: KelvinPage = .home
     @State private var basicMode = true
     @State private var showAdvanced = false
+    @State private var chatGPTStatus = KelvinChatGPTStatus.initial
+    @State private var chatGPTChoice = ""
+    @State private var subscriptionModel: String?
+    @State private var chatGPTJob: Task<Void,Never>?
+    @State private var chatGPTGeneration = UUID()
+    @State private var chatGPTConfirmDisconnect = false
+    @State private var chatGPTConfirmConnect = false
     @State private var setupProvider: Provider?
     @State private var setupKey = ""
     @State private var setupModels: [String] = []
@@ -154,9 +162,9 @@ private enum KelvinAppearance: String, CaseIterable {
         guard page == .chat, state.conversation != nil else { return 0 }
         return (currentChat?.messages.suffix(11) ?? []).reduce(0) { $0 + $1.text.utf8.count }
     }
-    private var exceedsBudget: Bool { inputBytes > 24_000 }
-    private var effectiveBasic: Bool { basicMode || currentChat?.localOnly == true }
-    private var canSend: Bool { ready && !state.busy && state.activeCount < 3 && (effectiveBasic || AppState.isMacCommand(prompt) || VaultIntent.detect(prompt) != nil || LocalIntelligence.isLocalCommand(prompt) || (routing.mode == .manual ? validModel : (try? routing.candidates(primary: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))) != nil)) && inputBytes > 0 && !exceedsBudget }
+    private var exceedsBudget: Bool { inputBytes > (subscriptionModel == nil ? 24_000 : 4000) }
+    private var effectiveBasic: Bool { (basicMode && subscriptionModel == nil) || currentChat?.localOnly == true }
+    private var canSend: Bool { ready && !state.busy && state.activeCount < 3 && (effectiveBasic || subscriptionModel != nil || AppState.isMacCommand(prompt) || VaultIntent.detect(prompt) != nil || LocalIntelligence.isLocalCommand(prompt) || (routing.mode == .manual ? validModel : (try? routing.candidates(primary: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))) != nil)) && inputBytes > 0 && !exceedsBudget }
     private var expression: FormaExpression { state.busy ? .thinking : chatOutcome }
     private var visibleChats: [Conversation] {
         state.conversations.reversed().filter { c in
@@ -200,6 +208,7 @@ private enum KelvinAppearance: String, CaseIterable {
         }
     }
     private func restoreConfig() {
+        subscriptionModel = state.workspace.flatMap { UserDefaults.standard.string(forKey: "kelvin.chatgpt.model.\($0.uuidString)") }.flatMap { $0.range(of:"^openai/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",options:.regularExpression) != nil ? $0 : nil }; chatGPTGeneration = UUID(); chatGPTJob?.cancel(); chatGPTJob = nil; chatGPTStatus = .initial; chatGPTChoice = ""
         let config = state.workspace.flatMap { id in configs[id] ?? UserDefaults.standard.data(forKey:"kelvin.config.\(id.uuidString)").flatMap { try? JSONDecoder().decode(ModelConfig.self,from:$0) } }
         basicMode = config == nil || (state.workspace.map { UserDefaults.standard.bool(forKey: "kelvin.basic.\($0.uuidString)") } ?? true); chatDrafts = [:]; homeDraft = ""
         provider = config?.provider ?? .gemini; model = config?.model ?? ""; endpoint = config?.endpoint ?? ""
@@ -249,12 +258,13 @@ private enum KelvinAppearance: String, CaseIterable {
         let config = ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil)
         let needsConversation = page == .home || state.conversation == nil
         let useBasic = effectiveBasic
+        let selectedSubscription = subscriptionModel
         guard !exceedsBudget else { state.status = "The message and recent history exceed the provider input limit."; return }
         operation = true; state.status = ""; chatOutcome = .idle; composerFocused = false
         Task {
             if needsConversation { state.conversation = nil; await state.newChat() }
             if state.conversation != nil {
-                if state.send(text, config: config, policy: routing, basic: useBasic) { prompt = ""; homeDraft = ""; if let id = state.conversation { chatDrafts[id] = nil }; setPage(.chat) }
+                if state.send(text, config: config, policy: routing, basic: useBasic, subscriptionModel: selectedSubscription) { prompt = ""; homeDraft = ""; if let id = state.conversation { chatDrafts[id] = nil }; setPage(.chat) }
             }
             operation = false
         }
@@ -546,7 +556,7 @@ private enum KelvinAppearance: String, CaseIterable {
                     Text("What shall we do today?").foregroundStyle(.secondary)
                     HStack(spacing: 20) {
                         KelvinIconButton(symbol: "keyboard", label: "Write a message") { showTextHome.toggle(); composerFocused = showTextHome }
-                        KelvinIconButton(symbol: "waveform", label: "Talk to Kelvin", prominent: true) { showVoiceInfo = true }
+                        KelvinIconButton(symbol: "waveform", label: "Talk to Kelvin", prominent: true) { showVoiceInfo = true }.disabled(subscriptionModel != nil)
                         KelvinIconButton(symbol: "paperclip", label: "Attach a document") { importWorkspace = state.workspace; importConversation = state.conversation; importingText = true; importing = true; showTextHome = true }
                     }.padding(.top, 14)
                     Button { showLive = true } label: {
@@ -556,7 +566,8 @@ private enum KelvinAppearance: String, CaseIterable {
                             Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                         }.kelvinCard()
                     }.buttonStyle(.plain).disabled(!ready)
-                    Label(effectiveBasic ? "Kelvin Basic · on this device" : "Your connected intelligence", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
+                    Label(effectiveBasic ? "Kelvin Basic · on this device" : subscriptionModel != nil ? "ChatGPT · subscription on Mac" : "Your connected intelligence", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
+                    if subscriptionModel != nil { Text("Text only · no automatic provider fallback").font(.footnote).foregroundStyle(.secondary) }
                     if effectiveBasic { Button("Explore more intelligence") { setPage(.connections) }.font(.footnote).kelvinGlass() }
                 }.padding(28).frame(maxWidth: .infinity).padding(.top, 40)
             }.scrollDismissesKeyboard(.interactively)
@@ -603,7 +614,7 @@ private enum KelvinAppearance: String, CaseIterable {
                     Label("Message and history exceed the input limit", systemImage: "exclamationmark.circle").font(.caption.weight(.medium))
                     Text("Shorten the message or start a new conversation. Saved history is unchanged.").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.horizontal, 8).padding(.top, 5).accessibilityElement(children: .combine)
-            } else if !effectiveBasic && !validModel && ready {
+            } else if subscriptionModel == nil && !effectiveBasic && !validModel && ready {
                 Button { setPage(.connections) } label: {
                     Label("Choose a model or use Kelvin Basic", systemImage: "link").font(.caption.weight(.medium))
                 }.buttonStyle(.plain).padding(.horizontal, 8).frame(minHeight: 44)
@@ -619,10 +630,10 @@ private enum KelvinAppearance: String, CaseIterable {
                 if state.busy {
                     KelvinIconButton(symbol: "stop.fill", label: "Stop request", prominent: true) { state.stop() }.disabled(state.status == "Cancellation requested")
                 } else if inputBytes > 0 {
-                    KelvinIconButton(symbol: "waveform", label: "Voice options") { composerFocused = false; showVoiceInfo = true }
+                    KelvinIconButton(symbol: "waveform", label: "Voice options") { composerFocused = false; showVoiceInfo = true }.disabled(subscriptionModel != nil)
                     KelvinIconButton(symbol: "arrow.up", label: (effectiveBasic || AppState.isMacCommand(prompt) || LearningCommand.recognizes(prompt)) ? "Send locally" : "Send to selected provider", prominent: true, action: send).disabled(!canSend).opacity(canSend ? 1 : 0.4)
                 } else {
-                    KelvinIconButton(symbol: "waveform", label: "Voice options", prominent: true) { composerFocused = false; showVoiceInfo = true }
+                    KelvinIconButton(symbol: "waveform", label: "Voice options", prominent: true) { composerFocused = false; showVoiceInfo = true }.disabled(subscriptionModel != nil)
                 }
             }
         }.padding(9).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius))
@@ -630,9 +641,9 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private var contextButton: some View {
         Button { setPage(.connections) } label: {
-            HStack(spacing: 4) { Text(effectiveBasic ? "Kelvin Basic" : providerTitle(provider)).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }
+            HStack(spacing: 4) { Text(effectiveBasic ? "Kelvin Basic" : subscriptionModel != nil ? "ChatGPT" : providerTitle(provider)).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }
                 .font(.caption).foregroundStyle(.secondary).frame(minHeight: 44)
-        }.buttonStyle(.plain).disabled(!canChangeContext).accessibilityLabel("Intelligence, current: \(effectiveBasic ? "Kelvin Basic" : providerTitle(provider))")
+        }.buttonStyle(.plain).disabled(!canChangeContext).accessibilityLabel("Intelligence, current: \(effectiveBasic ? "Kelvin Basic" : subscriptionModel != nil ? "ChatGPT subscription" : providerTitle(provider))")
     }
     private var workspacePicker: some View {
         NavigationStack {
@@ -669,7 +680,7 @@ private enum KelvinAppearance: String, CaseIterable {
                             Text(state.status).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                         if state.canRetry {
-                            Button("Retry saved request") { state.retry(config:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil),policy:routing,basic:effectiveBasic) }.disabled(!ready || state.activeCount >= 3 || (!effectiveBasic && (routing.mode == .manual ? !validModel : (try? routing.candidates(primary:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil))) == nil)))
+                            Button("Retry saved request") { state.retry(config:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil),policy:routing,basic:effectiveBasic) }.disabled(!ready || state.activeCount >= 3 || subscriptionModel != nil || (!effectiveBasic && (routing.mode == .manual ? !validModel : (try? routing.candidates(primary:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil))) == nil)))
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }.frame(maxWidth: 720).padding(20).frame(maxWidth: .infinity)
@@ -809,8 +820,8 @@ private enum KelvinAppearance: String, CaseIterable {
     }
     private func persistRouting() { if let w = state.workspace, let data = try? JSONEncoder().encode(routing) { UserDefaults.standard.set(data, forKey: "kelvin.routing.\(w.uuidString)") } }
     private func clearSetup() { setupProvider = nil; setupKey = ""; setupModels = []; setupModel = ""; setupNotice = ""; setupManual = false; showGoogleSetup = false; googleProject = ""; googleServiceAccount = "" }
-    private func chooseBasic() { basicMode = true; if let w = state.workspace { UserDefaults.standard.set(true, forKey: "kelvin.basic.\(w.uuidString)") }; newConversation() }
-    private func chooseExternal() { basicMode = false; if let w = state.workspace { UserDefaults.standard.set(false, forKey: "kelvin.basic.\(w.uuidString)") }; rememberConfig(); newConversation() }
+    private func chooseBasic() { subscriptionModel = nil; if let w = state.workspace { UserDefaults.standard.removeObject(forKey: "kelvin.chatgpt.model.\(w.uuidString)") }; basicMode = true; if let w = state.workspace { UserDefaults.standard.set(true, forKey: "kelvin.basic.\(w.uuidString)") }; newConversation() }
+    private func chooseExternal() { subscriptionModel = nil; if let w = state.workspace { UserDefaults.standard.removeObject(forKey: "kelvin.chatgpt.model.\(w.uuidString)") }; basicMode = false; if let w = state.workspace { UserDefaults.standard.set(false, forKey: "kelvin.basic.\(w.uuidString)") }; rememberConfig(); newConversation() }
     private var servicesView: some View {
         Group {
             if showAdvanced { VStack(spacing: 0) { Button("Back to services") { showAdvanced = false }.frame(maxWidth: .infinity, alignment: .leading).padding(); connectionsView } }
@@ -826,10 +837,20 @@ private enum KelvinAppearance: String, CaseIterable {
                         if !state.basicDownloadStatus.isEmpty { Text(state.basicDownloadStatus).font(.caption).foregroundStyle(.secondary) }
                     }.kelvinCard()
                 }
-                Text("Models").font(.title3.weight(.semibold))
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) { ForEach(Provider.directCatalog, id: \.self) { p in
-                    Button { clearSetup(); setupProvider = p } label: { VStack(alignment: .leading, spacing: 10) { Image(systemName: p == .openAI ? "circle.hexagongrid" : p == .anthropic ? "asterisk" : "sparkles").font(.title); Text(providerTitle(p)).font(.headline); Label(state.workspace.map { state.hasSavedAccess(p, workspace: $0) } == true ? "Access saved" : "Connect", systemImage: state.workspace.map { state.hasSavedAccess(p, workspace: $0) } == true ? "checkmark.circle" : "plus").font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)) }.buttonStyle(.plain).disabled(!ready)
-                } }
+                Text("AI Models").font(.title3.weight(.semibold))
+                chatGPTCard
+                ForEach(Provider.directCatalog.filter { $0 != .openAI }, id: \.self) { p in
+                    Button { clearSetup(); setupProvider = p } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: p == .anthropic ? "asterisk" : "sparkles").font(.system(size: 25, weight: .medium)).frame(width: 42, height: 42)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(providerTitle(p)).font(.headline)
+                                Text(state.workspace.map { state.hasSavedAccess(p, workspace: $0) } == true ? "Access saved" : "Manage account").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(); Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
+                    }.buttonStyle(.plain).disabled(!ready)
+                }
                 Text("Apps & devices").font(.title3.weight(.semibold))
                 KelvinRow(title: "Browser", subtitle: "Open and browse websites", symbol: "globe") { setPage(.browser) }
                 KelvinRow(title: "My devices", subtitle: "Personal computer and runtime", symbol: "desktopcomputer") { setPage(.infrastructure) }
@@ -839,6 +860,116 @@ private enum KelvinAppearance: String, CaseIterable {
             }.padding(20).frame(maxWidth: 620).frame(maxWidth: .infinity) } }
         }
     }
+    // The subscription route is intentionally separate from the OpenAI Platform API key.
+    private var chatGPTCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: "circle.hexagongrid.fill").font(.system(size: 30, weight: .medium)).frame(width: 42, height: 42).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ChatGPT").font(.title3.weight(.semibold))
+                    if chatGPTStatus.verified { Label("Connected", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green) }
+                    else if chatGPTStatus.working { Text("Connecting securely…").font(.caption).foregroundStyle(.secondary) }
+                    else if chatGPTStatus.state == "unverified" { Text("Account saved · test required").font(.caption).foregroundStyle(.secondary) }
+                    else { Text("Connect your existing account").font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                if chatGPTStatus.verified { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title2) }
+                else { Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary) }
+            }
+            if chatGPTStatus.verified {
+                LabeledContent("Account", value: chatGPTStatus.account ?? "ChatGPT (plan not reported)").font(.subheadline)
+                LabeledContent("Authentication", value: "Codex OAuth").font(.subheadline)
+                LabeledContent("Billing", value: "Subscription / quota").font(.subheadline)
+                LabeledContent("Runtime", value: "OpenClaw · Mac").font(.subheadline)
+                if let time = chatGPTStatus.verifiedAt, time.isFinite, time > 0 {
+                    LabeledContent("Last verified") { Text(Date(timeIntervalSince1970: time), style: .relative) }.font(.caption)
+                }
+            }
+            if chatGPTStatus.state == "awaiting", let code = chatGPTStatus.deviceCode,
+               code.range(of: "^[A-Z0-9]{4,5}-[A-Z0-9]{4,5}$", options: .regularExpression) != nil,
+               chatGPTStatus.url == "https://auth.openai.com/codex/device", let url = URL(string: "https://auth.openai.com/codex/device") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Authorize your device", systemImage: "shield.checkered").font(.headline)
+                    Text(code).font(.system(.title2, design: .monospaced).weight(.semibold)).textSelection(.enabled).accessibilityLabel("One-time device code \(code)")
+                    Button { openURL(url) } label: { Label("Open official OpenAI sign-in", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity, minHeight: 36) }.kelvinGlass(prominent: true)
+                    Text("Use only the code shown here. Return to Kelvin after approving the sign-in. Never share the code with another person.").font(.caption).foregroundStyle(.secondary)
+                }.padding(12).background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 14))
+            } else if !chatGPTStatus.verified && chatGPTStatus.state != "unverified" && !chatGPTStatus.working {
+                Button { chatGPTConfirmConnect = true } label: {
+                    Label("Continue with ChatGPT", systemImage: "circle.hexagongrid").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(KelvinDesign.background).background(Color.primary, in: RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(.plain).disabled(!ready || state.busy || chatGPTJob != nil)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { ForEach(["Free", "Go", "Plus", "Pro", "Business"], id: \.self) { plan in Text(plan).font(.caption2.weight(.medium)).padding(.horizontal, 7).padding(.vertical, 5).background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 7)) } }
+                    Text("Free · Go · Plus · Pro · Business").font(.caption)
+                }
+                Text("No API key required. Eligibility and usage depend on your account and model.").font(.caption).foregroundStyle(.secondary)
+            }
+            if chatGPTStatus.working { ProgressView().frame(maxWidth: .infinity, alignment: .leading) }
+            if !chatGPTStatus.models.isEmpty && !chatGPTStatus.working {
+                Picker("Model", selection: $chatGPTChoice) { Text("Select model").tag(""); ForEach(chatGPTStatus.models, id: \.self) { ref in Text(ref).tag(ref) } }.pickerStyle(.menu)
+                Button("Test connection") { chatGPTOperation("test", model: chatGPTChoice) }.kelvinGlass().disabled(chatGPTChoice.isEmpty || chatGPTJob != nil || state.busy)
+                if chatGPTStatus.verified && chatGPTChoice == chatGPTStatus.model {
+                    KelvinPrimaryButton(title: subscriptionModel == chatGPTChoice ? "Selected for text chat" : "Use in Kelvin chat") {
+                        guard let w = state.workspace else { return }; subscriptionModel = chatGPTChoice; UserDefaults.standard.set(chatGPTChoice,forKey:"kelvin.chatgpt.model.\(w.uuidString)"); newConversation(); showTextHome = true
+                    }.disabled(!ready || state.busy || chatGPTJob != nil)
+                    Text("Only your current text is sent. No Vault, memory, tools, or automatic paid fallback. Voice uses a separate connection.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if chatGPTStatus.state == "error" {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("Connection requires attention", systemImage: "exclamationmark.triangle").font(.subheadline.weight(.semibold))
+                    Text(chatGPTStatus.explanation).font(.subheadline).foregroundStyle(.secondary)
+                    Text("Diagnostic: \(chatGPTStatus.code)").font(.caption.monospaced()).textSelection(.enabled)
+                    Button("Copy diagnostics") { UIPasteboard.general.string = "Kelvin ChatGPT: \(chatGPTStatus.code)" }.font(.caption).kelvinGlass()
+                }.padding(12).background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 12))
+            } else { Text(chatGPTStatus.explanation).font(.caption).foregroundStyle(.secondary) }
+            if chatGPTStatus.working {
+                Button("Cancel operation", role: .cancel) { chatGPTOperation("cancel") }.kelvinGlass().disabled(state.busy)
+            } else {
+                Button("Check account & models") { chatGPTOperation("inspect") }.kelvinGlass().disabled(chatGPTJob != nil || state.busy || !ready)
+                if chatGPTStatus.verified || chatGPTStatus.state == "unverified" || !chatGPTStatus.models.isEmpty || chatGPTStatus.state == "error" {
+                    Button("Disconnect account", role: .destructive) { chatGPTConfirmDisconnect = true }.font(.subheadline).disabled(chatGPTJob != nil || state.busy || !ready)
+                }
+            }
+            Divider()
+            Button("OpenAI Platform API key (separate)") { clearSetup(); setupProvider = .openAI }.font(.caption).foregroundStyle(.secondary).disabled(!ready)
+        }.padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
+            .task(id: state.workspace) { chatGPTOperation("status") }
+            .onDisappear { chatGPTGeneration = UUID(); chatGPTJob?.cancel(); chatGPTJob = nil }
+            .confirmationDialog("Connect your ChatGPT account?", isPresented: $chatGPTConfirmConnect, titleVisibility: .visible) {
+                Button("Continue securely") { chatGPTOperation("start", authenticate: true) }; Button("Cancel", role: .cancel) {}
+            } message: { Text("OpenClaw on your paired Mac will start an isolated Codex sign-in. Your password is entered only on OpenAI. Existing providers are not changed.") }
+            .confirmationDialog("Disconnect this ChatGPT profile?", isPresented: $chatGPTConfirmDisconnect, titleVisibility: .visible) {
+                Button("Disconnect", role: .destructive) { chatGPTOperation("disconnect", authenticate: true) }; Button("Cancel", role: .cancel) {}
+            } message: { Text("Remove only the isolated subscription credential on your Mac. This does not sign out of the ChatGPT app or revoke all OpenAI sessions.") }
+    }
+    private func chatGPTOperation(_ action: String, model: String? = nil, authenticate: Bool = false) {
+        guard let w = state.workspace else { return }
+        if action != "cancel" && chatGPTJob != nil { return }
+        chatGPTJob?.cancel()
+        let generation = UUID(); chatGPTGeneration = generation
+        chatGPTJob = Task {
+            defer { if chatGPTGeneration == generation { chatGPTJob = nil } }
+            do {
+                if authenticate { try await state.authorizeChatGPTManagement(for:w) }
+                var result = try await state.chatGPTRequest(action,model:model,for:w)
+                for attempt in 0...550 {
+                    guard !Task.isCancelled, chatGPTGeneration == generation, state.workspace == w else { return }
+                    chatGPTStatus = result
+                    if !result.models.contains(chatGPTChoice) { chatGPTChoice = result.model ?? result.models.first ?? "" }
+                    if !result.working || attempt == 550 { break }
+                    try await Task.sleep(for:.seconds(2))
+                    result = try await state.chatGPTRequest("status",for:w)
+                }
+            } catch {
+                guard !Task.isCancelled, chatGPTGeneration == generation, state.workspace == w else { return }
+                let code = (error as? KelvinChatGPTFailure)?.code ?? "OPERATION_NOT_AUTHORIZED"
+                chatGPTStatus = .init(state: "error", code: code)
+            }
+        }
+    }
+
     private var providerSetup: some View {
         NavigationStack { ScrollView { VStack(spacing: 18) {
             KelvinPresence(expression: setupBusy ? .thinking : .idle).frame(width: 110)

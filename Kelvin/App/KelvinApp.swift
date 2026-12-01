@@ -233,7 +233,7 @@ struct ArchiveDocument: FileDocument {
         let result = try await ProviderCatalog().models(provider:provider,key:secret); guard workspace == w else { throw KelvinError.wrongWorkspace }; return result
     }
     private func report(_ text: String, chat: UUID) { requestStatus[chat] = text; if conversation == chat { status = text } }
-    @discardableResult func send(_ text: String, config: ModelConfig, policy: RoutingPolicy = RoutingPolicy(), basic: Bool = false, voice: Bool = false) -> Bool { launch(text: text, config:config,policy:policy,retry:false,basic:basic,voice:voice) }
+    @discardableResult func send(_ text: String, config: ModelConfig, policy: RoutingPolicy = RoutingPolicy(), basic: Bool = false, voice: Bool = false, subscriptionModel: String? = nil) -> Bool { launch(text: text, config:config,policy:policy,retry:false,basic:basic,voice:voice,subscriptionModel:subscriptionModel) }
     func retry(config:ModelConfig, policy:RoutingPolicy, basic:Bool = false) { guard canRetry, let c = conversation, let text = conversations.first(where:{$0.id == c})?.messages.last?.text else { return }; _ = launch(text:text,config:config,policy:policy,retry:true,basic:basic) }
     static func isMacCommand(_ text:String) -> Bool { text.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().hasPrefix("/mac ") }
     private static func macURL(_ raw:String) throws -> URL {
@@ -254,10 +254,10 @@ struct ArchiveDocument: FileDocument {
         if let id=obj["job_id"] as? Int {return "Mac Runtime accepted job \(id). Check /mac /job \(id) for verified completion."}
         let out=try JSONSerialization.data(withJSONObject:obj,options:[.prettyPrinted,.sortedKeys]);return String(decoding:out,as:UTF8.self)
     }
-    private func launch(text:String, config:ModelConfig, policy:RoutingPolicy, retry:Bool, basic:Bool, voice:Bool = false) -> Bool {
+    private func launch(text:String, config:ModelConfig, policy:RoutingPolicy, retry:Bool, basic:Bool, voice:Bool = false, subscriptionModel:String? = nil) -> Bool {
         guard let store, let w = workspace, let c = conversation, !runningIDs.contains(c), runningIDs.count < 3, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard VaultIntent.detect(text) == nil else { status = "Use the protected Vault for this request."; return false }
-        let mac = Self.isMacCommand(text); let offline = mac || basic || conversations.first(where: { $0.id == c })?.localOnly == true || LocalIntelligence.isLocalCommand(text); let candidates = (try? policy.candidates(primary: config)) ?? []; guard offline || !candidates.isEmpty else { status = "No authorized model"; return false }
+        let mac = Self.isMacCommand(text); let offline = mac || basic || conversations.first(where: { $0.id == c })?.localOnly == true || LocalIntelligence.isLocalCommand(text); let candidates = (try? policy.candidates(primary: config)) ?? []; guard offline || subscriptionModel != nil || !candidates.isEmpty else { status = "No authorized model"; return false }
         cancelSemanticLearning()
         let learningEnabled = UserDefaults.standard.bool(forKey: "kelvin.understanding.learningEnabled")
         runningIDs.insert(c); report("Thinking", chat:c); streamingText[c] = ""
@@ -343,6 +343,7 @@ struct ArchiveDocument: FileDocument {
                         else { try TrustEngine.rejectSecrets([candidate], protectedValues: try await vault.protectedValues()); response = candidate }
                     }
                 }
+                else if let subscriptionModel { guard let request else { throw KelvinError.invalidInput }; response = try await chatGPTReply(text,model:subscriptionModel,workspace:w,requestID:request.id) }
                 else if voice { response = try await router.respond(conversation:c,workspace:w,models:candidates,messages:try ContextEngine.history(history),context:snapshot.records,voice:true) }
                 else { response = try await router.respond(conversation:c,workspace:w,models:candidates,messages:try ContextEngine.history(history),context:snapshot.records,onDelta:{ [weak self] delta in await self?.acceptDelta(delta,chat:c) }) }
                 try Task.checkCancellation(); guard let request else { throw KelvinError.invalidInput }; let parsed = voice && !mac ? KelvinTone.extract(response) : (text: response, tone: nil as KelvinTone?); guard !parsed.text.isEmpty else { throw KelvinError.invalidResponse }; try await store.finishRequest(request,response:.init(role:.assistant,text:parsed.text,voiceTone:parsed.tone),proposedTask:proposedTask,applyIntentEdit:intentEdit,protectedValues:protectedValues); if proposedTask != nil || intentEdit { await refreshLocal(w) }; report("Completed",chat:c); await refresh(w)
@@ -648,5 +649,106 @@ private final class BasicDownloadDelegate: NSObject, URLSessionDownloadDelegate,
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         guard request.url?.scheme == "https", request.url?.user == nil, request.url?.password == nil else { completionHandler(nil); return }
         completionHandler(request)
+    }
+}
+
+// Subscription credentials stay inside the isolated OpenClaw profile on the paired Mac.
+// These fields are an allowlisted diagnostic projection, never raw CLI output or tokens.
+struct KelvinChatGPTStatus: Decodable {
+    var state: String
+    var code: String
+    var models: [String] = []
+    var model: String?
+    var deviceCode: String?
+    var url: String?
+    var verifiedAt: Double?
+    var account: String?
+    var reply: String?
+    var operation: String?
+    var working: Bool { ["starting", "awaiting", "checking", "cancelling"].contains(state) }
+    var verified: Bool { state == "connected" && code == "VERIFIED" && model != nil }
+    static var initial: Self { .init(state: "unknown", code: "NOT_CHECKED") }
+    var explanation: String {
+        switch code {
+        case "NOT_CHECKED": return "Check your paired Mac or connect an account."
+        case "WORKING": return "Checking OpenClaw and account access…"
+        case "DEVICE_AUTH_REQUIRED": return "Enter this short-lived code only on the official OpenAI page."
+        case "VERIFIED": return "A real subscription model request succeeded."
+        case "TEST_REQUIRED": return "Account saved. Select a model and run a real connection test."
+        case "NOT_CONNECTED", "DISCONNECTED": return "No verified ChatGPT subscription connection."
+        case "HOST_OPT_IN_REQUIRED": return "Enable the ChatGPT adapter once on your trusted Mac. See the update instructions."
+        case "CLI_NOT_FOUND": return "The approved OpenClaw executable is unavailable. Check the Mac installation."
+        case "CLI_INCOMPATIBLE", "CLI_CONTRACT_UNKNOWN": return "The installed OpenClaw CLI is incompatible with this adapter. Check its version and supported commands."
+        case "DEVICE_AUTH_DISABLED", "BROWSER_CALLBACK_REQUIRED": return "Enable device-code authentication in ChatGPT Security, then retry. Browser-only callbacks require the Mac."
+        case "AUTH_TIMEOUT": return "Authorization expired. Request a fresh code."
+        case "AUTH_EXPIRED": return "OpenAI rejected or expired the login. Disconnect and reconnect."
+        case "ACCESS_DENIED": return "OpenAI denied access. Verify account, workspace permissions and model entitlement."
+        case "USAGE_LIMIT": return "The account reached a usage or rate limit. Try later or choose another connection manually."
+        case "BILLING_UNAVAILABLE": return "OpenAI reports a billing or entitlement restriction. No paid fallback was attempted."
+        case "MODEL_UNAVAILABLE": return "This model is unavailable. Refresh models and test a different one."
+        case "STATE_BUSY": return "Another account operation is in progress. Check its status before retrying."
+        case "PROFILE_AMBIGUOUS", "SUBSCRIPTION_NOT_VERIFIED": return "A unique OAuth subscription profile could not be verified. No API-key fallback is allowed."
+        case "NETWORK_FAILURE": return "OpenClaw or OpenAI did not respond. Check the Mac network and retry manually."
+        case "CANCELLING": return "Stopping the local authorization process…"
+        case "CANCELLED": return "The operation was cancelled. Check account status before reconnecting."
+        case "PAIRING_REQUIRED": return "Pair your Mac under Advanced connections first."
+        case "PAIRING_DENIED": return "The Mac rejected this pairing. Verify or renew it locally."
+        case "BRIDGE_UPDATE_REQUIRED": return "Your Mac companion must be updated to support subscription login."
+        case "GATEWAY_UNREACHABLE": return "The paired Mac is unreachable. Check private HTTPS, Tailscale and the companion service."
+        case "OPERATION_NOT_AUTHORIZED": return "Device authorization was cancelled or unavailable. Unlock and try again."
+        case "REQUEST_ALREADY_USED": return "This request was already submitted. Check its outcome before sending a new request."
+        case "UNSAFE_STORAGE": return "The Mac rejected unsafe local storage permissions. Repair permissions locally."
+        case "INVALID_MODEL_RESPONSE": return "The model did not return a valid test response. Choose another model or test again."
+        default: return "The operation could not be verified. Check diagnostics on your Mac before retrying."
+        }
+    }
+}
+struct KelvinChatGPTFailure: LocalizedError {
+    let code: String
+    var errorDescription: String? { KelvinChatGPTStatus(state: "error", code: code).explanation + " [\(code)]" }
+}
+
+extension AppState {
+    func chatGPTRequest(_ action: String, model: String? = nil, prompt: String? = nil, operationID: UUID? = nil, for w: UUID) async throws -> KelvinChatGPTStatus {
+        guard workspace == w else { throw KelvinError.wrongWorkspace }
+        guard let origin = UserDefaults.standard.string(forKey: "kelvin.mac.origin.\(w.uuidString)"), let token = try? vault.macPair(workspace:w) else { throw KelvinChatGPTFailure(code:"PAIRING_REQUIRED") }
+        let base = try Self.macURL(origin)
+        guard var components = URLComponents(url:base,resolvingAgainstBaseURL:false) else { throw KelvinError.invalidInput }
+        components.path = "/v1/kelvin/chatgpt"
+        guard let url = components.url else { throw KelvinError.invalidInput }
+        var payload: [String: String] = ["workspace":w.uuidString.lowercased(),"action":action]
+        if let model { payload["model"] = model }
+        if let prompt { try TrustEngine.rejectSecrets([prompt],protectedValues:try await vault.protectedValues()); payload["prompt"] = prompt }
+        if let operationID { payload["operation"] = operationID.uuidString.lowercased() }
+        var req=URLRequest(url:url);req.httpMethod="POST";req.setValue("application/json",forHTTPHeaderField:"Content-Type");req.setValue("Bearer "+token,forHTTPHeaderField:"Authorization");req.httpBody=try JSONEncoder().encode(payload)
+        let result: (Data,Int)
+        do { result = try await URLTransport().send(req) } catch { try Task.checkCancellation(); throw KelvinChatGPTFailure(code:"GATEWAY_UNREACHABLE") }
+        try Task.checkCancellation(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+        if result.1 == 403 { throw KelvinChatGPTFailure(code:"PAIRING_DENIED") }
+        if result.1 == 404 { throw KelvinChatGPTFailure(code:"BRIDGE_UPDATE_REQUIRED") }
+        guard [200,409].contains(result.1),result.0.count <= 100_000,let value=try? JSONDecoder().decode(KelvinChatGPTStatus.self,from:result.0),value.code.range(of:"^[A-Z_]{1,64}$",options:.regularExpression) != nil,value.models.count <= 80,value.models.allSatisfy({$0.range(of:"^openai/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",options:.regularExpression) != nil}) else { throw KelvinChatGPTFailure(code:"CLI_CONTRACT_UNKNOWN") }
+        return value
+    }
+    func authorizeChatGPTManagement(for w: UUID) async throws {
+        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+    }
+    private func chatGPTReply(_ text: String, model: String, workspace w: UUID, requestID: UUID) async throws -> String {
+        guard text.utf8.count <= 4000 else { throw KelvinError.invalidInput }
+        do {
+            var result = try await chatGPTRequest("ask",model:model,prompt:text,operationID:requestID,for:w)
+            for _ in 0..<110 {
+                if !result.working { break }
+                try await Task.sleep(for:.seconds(2))
+                result = try await chatGPTRequest("status",operationID:requestID,for:w)
+            }
+            guard result.operation == requestID.uuidString.lowercased(),result.verified,let reply=result.reply,!reply.isEmpty else { throw KelvinChatGPTFailure(code:result.working ? "NETWORK_FAILURE" : result.code) }
+            try TrustEngine.rejectSecrets([reply],protectedValues:try await vault.protectedValues()); return reply
+        } catch {
+            if Task.isCancelled {
+                // Explicit Stop cancels only this operation; no blind resend or provider fallback.
+                Task { [weak self] in _ = try? await self?.chatGPTRequest("cancel",operationID:requestID,for:w) }
+            }
+            throw error
+        }
     }
 }
