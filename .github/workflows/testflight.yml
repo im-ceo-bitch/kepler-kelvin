@@ -10,7 +10,8 @@ on:
         type: string
 
 permissions:
-  contents: write # reserve a unique build number using a dedicated Git tag
+  contents: read # checkout and read historic reservation tags
+  actions: read # read build-number reservation artifacts
 
 concurrency:
   group: kelvin-ios-testflight
@@ -237,7 +238,7 @@ jobs:
                   numbers.append(int(value.split('.')[0]))
               for value in reserved:
                   if not re.fullmatch(r'[1-9][0-9]*', value):
-                      raise ValueError('Invalid reservation tag')
+                      raise ValueError('Invalid reserved build number')
                   numbers.append(int(value))
               result = max(numbers) + 1
               if result > 9999:
@@ -306,24 +307,22 @@ jobs:
               time.sleep(delay)
 
 
-          def request(url, token, host, data=None):
+          def request(url, token, host):
               parsed = urllib.parse.urlsplit(url)
               if parsed.scheme != 'https' or parsed.netloc != host:
                   raise ValueError('Unexpected API host')
               headers = {'Authorization':'Bearer '+token,'Accept':'application/json','User-Agent':'Kelvin-Release-Allocator'}
               if host == 'api.github.com':
                   headers.update({'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'})
-              if data is not None:
-                  headers['Content-Type'] = 'application/json'
-              req = urllib.request.Request(url,headers=headers,data=None if data is None else json.dumps(data).encode())
-              operation = 'GET' if data is None else 'POST reservation'
+              req = urllib.request.Request(url,headers=headers,method='GET')
+              operation = 'GET'
               # No automatic redirect may forward an Authorization header to another host.
               class NoRedirect(urllib.request.HTTPRedirectHandler):
                   def redirect_request(self, *args, **kwargs):
                       return None
               opener = urllib.request.build_opener(NoRedirect())
-              # Only reads can be repeated blindly. Reservation writes are reconciled by allocate().
-              attempts = 5 if data is None else 1
+              # Only read requests are used by this allocator.
+              attempts = 5
               for attempt in range(attempts):
                   try:
                       with opener.open(req,timeout=20) as response:
@@ -380,6 +379,30 @@ jobs:
                           yield build['attributes']['version']
 
 
+          def artifact_reservations(base, token, host, version):
+              prefix = 'kelvin-ios-build-'+version+'-'
+              reserved = []
+              seen_ids = set()
+              for page in range(1, 501):
+                  payload = request(base+'actions/artifacts?per_page=100&page='+str(page),token,host)
+                  artifacts = payload.get('artifacts') if isinstance(payload,dict) else None
+                  if not isinstance(artifacts,list):
+                      raise ValueError('Invalid GitHub artifact list')
+                  for item in artifacts:
+                      identifier = item['id']
+                      if identifier in seen_ids:
+                          continue
+                      seen_ids.add(identifier)
+                      name = item.get('name','')
+                      if name.startswith(prefix):
+                          number = name[len(prefix):]
+                          if re.fullmatch(r'[1-9][0-9]*',number):
+                              reserved.append(number)
+                  if len(artifacts)<100:
+                      return reserved
+              raise ValueError('Artifact pagination limit reached; no build uploaded')
+
+
           def allocate(version):
               version = normalize_version(version)
               if os.environ['GITHUB_REPOSITORY'] != 'im-ceo-bitch/kepler-kelvin' or os.environ['GITHUB_REF'] != 'refs/heads/main':
@@ -387,42 +410,25 @@ jobs:
               apple = list(apple_builds(version, apple_token(), '6840878583'))
               token = os.environ['GH_RELEASE_TOKEN']
               host = 'api.github.com'
-              base = 'https://'+host+'/repos/'+os.environ['GITHUB_REPOSITORY']+'/git/'
+              base = 'https://'+host+'/repos/'+os.environ['GITHUB_REPOSITORY']+'/'
+              # Read historic reservations for compatibility with previous workflow versions.
+              # No Git ref creation or repository write permission is needed.
               prefix = 'tags/kelvin-ios-build/'+version+'/'
-
-              def reservations():
-                  refs = request(base+'matching-refs/'+prefix,token,host)
-                  if not isinstance(refs,list):
-                      raise ValueError('Invalid GitHub reservation list')
-                  return [r['ref'][len('refs/'+prefix):] for r in refs if r['ref'].startswith('refs/'+prefix)]
-
-              # A failed POST may have created its tag. Never reuse an ambiguous candidate,
-              # even if the tag points to this same commit (another run could own it).
-              uncertain = set()
-              for attempt in range(5):
-                  reserved = reservations()
-                  number = next_build(apple, reserved + list(uncertain))
-                  ref = 'refs/'+prefix+number
-                  try:
-                      result = request(base+'refs',token,host,dict(ref=ref,sha=os.environ['GITHUB_SHA']))
-                  except APIError as exc:
-                      if exc.status == 422:
-                          # Only a confirmed reservation collision is retryable.
-                          if number not in reservations():
-                              raise
-                      elif not exc.transient:
-                          raise
-                      uncertain.add(number)
-                      if attempt == 4:
-                          raise RuntimeError('Reservation attempts exhausted; no build uploaded') from None
-                      pause(attempt, exc)
-                      continue
-                  if not isinstance(result, dict) or result.get('ref') != ref or (result.get('object') or {}).get('sha') != os.environ['GITHUB_SHA']:
-                      raise ValueError('Build reservation not confirmed; no build uploaded')
-                  with open(os.environ['GITHUB_ENV'],'a') as f:
-                      f.write('RELEASE_VERSION='+version+'\nRELEASE_BUILD='+number+'\n')
-                  print(f'Reserved iOS version {version}, build {number}')
-                  return
+              refs = request(base+'git/matching-refs/'+prefix,token,host)
+              if not isinstance(refs,list):
+                  raise ValueError('Invalid historic GitHub reservation list')
+              reserved = [r['ref'][len('refs/'+prefix):] for r in refs if r['ref'].startswith('refs/'+prefix)]
+              reserved += artifact_reservations(base, token, host, version)
+              number = next_build(apple, reserved)
+              # Both ARM and Intel hold the same workflow concurrency lock through upload.
+              # Persist the reservation in the next step BEFORE compiling or uploading to Apple.
+              # A failed reservation step blocks all subsequent release steps.
+              from pathlib import Path
+              marker = Path(os.environ['RUNNER_TEMP'])/'kelvin-build-reservation.json'
+              marker.write_text(json.dumps(dict(version=version,build=number,run_id=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT'],commit=os.environ['GITHUB_SHA']))+'\n')
+              with open(os.environ['GITHUB_ENV'],'a') as f:
+                  f.write('RELEASE_VERSION='+version+'\nRELEASE_BUILD='+number+'\n')
+              print(f'Allocated iOS version {version}, build {number}; persisting reservation before archive.')
 
 
           if __name__ == '__main__':
@@ -432,6 +438,17 @@ jobs:
                   # Do not log HTTP response bodies or credentials.
                   raise SystemExit('Build allocation failed: '+str(exc) if isinstance(exc,(ValueError,RuntimeError)) else 'Build allocation failed: '+type(exc).__name__) from None
           PY
+
+      # Keep reservation artifacts until normal repository retention expires.
+      # Both release workflows must use this same allocator and concurrency group.
+      - name: Persist build number reservation
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kelvin-ios-build-${{ env.RELEASE_VERSION }}-${{ env.RELEASE_BUILD }}
+          path: ${{ runner.temp }}/kelvin-build-reservation.json
+          if-no-files-found: error
+          overwrite: false
+          compression-level: 0
 
       - name: Create signed Release archive
         timeout-minutes: 15
