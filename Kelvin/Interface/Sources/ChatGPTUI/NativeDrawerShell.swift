@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import Synchronization
 
 /// Only the drawer shell owns transient motion. Chat data, focus and scrolling
 /// are not recreated, scaled or moved into a different navigation hierarchy.
@@ -137,18 +138,40 @@ struct NativeDrawerShell<Sidebar: View, Content: View>: View {
 }
 
 /// Non-observable presentation sample; no publication or view invalidation per frame.
-private final class NativeDrawerPresentation {
-    var progress: CGFloat?
-    var width: CGFloat = 1
+/// Animatable's nonisolated setter can be invoked outside the main actor.
+private final class NativeDrawerPresentation: Sendable {
+    private struct Sample: Sendable {
+        var progress: CGFloat?
+        var width: CGFloat = 1
+    }
+    private let sample = Mutex(Sample())
+
+    var progress: CGFloat? {
+        get { sample.withLock { $0.progress } }
+        set { sample.withLock { $0.progress = newValue } }
+    }
+    var width: CGFloat {
+        get { sample.withLock { $0.width } }
+        set { sample.withLock { $0.width = newValue } }
+    }
+    func update(progress: CGFloat, width: CGFloat) {
+        sample.withLock {
+            $0.progress = progress
+            $0.width = width
+        }
+    }
 }
 
 private struct NativeDrawerTransform: AnimatableModifier {
-    var progress: CGFloat
-    let width: CGFloat
-    let presentation: NativeDrawerPresentation
-    var animatableData: CGFloat {
+    nonisolated var progress: CGFloat
+    nonisolated let width: CGFloat
+    nonisolated let presentation: NativeDrawerPresentation
+    nonisolated var animatableData: CGFloat {
         get { progress }
-        set { progress = newValue; presentation.progress = NativeDrawerPhysics.clamp(newValue); presentation.width = width }
+        set {
+            progress = newValue
+            presentation.update(progress: NativeDrawerPhysics.clamp(newValue), width: width)
+        }
     }
     func body(content: Content) -> some View {
         let fraction = NativeDrawerPhysics.clamp(progress)
