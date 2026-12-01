@@ -182,6 +182,30 @@ struct ArchiveDocument: FileDocument {
         guard let store, let w = workspace, c.workspaceID == w else { return }
         do { let branch = try await store.branchConversation(c.id, through: message.id, workspace: w); await refresh(w); if workspace == w { conversation = branch.id } } catch { status = error.localizedDescription }
     }
+    // Live engineering surface: only one reviewed record, never Vault contents.
+    func liveMemoryChoices(_ w: UUID?) -> [String] {
+        guard let w, workspace == w else { return [] }
+        return Array(Set(memories.filter { $0.workspaceID == w && $0.confirmed && $0.shareWithModels && $0.text.utf8.count <= 2000 }.map(\.text))).sorted().prefix(30).map { $0 }
+    }
+    func authorizeLiveMemory(_ text: String, workspace w: UUID?) async -> Bool {
+        guard let w, workspace == w, let store else { return false }
+        do {
+            let records=try await store.snapshot(w).records
+            guard let record=records.first(where: { $0.text == text && $0.workspaceID == w && $0.confirmed && $0.shareWithModels }), text.utf8.count <= 2000,
+                  !records.contains(where: { !$0.confirmed && $0.learningBaseID == record.id && $0.learningBaseUpdatedAt == record.updatedAt }) else { return false }
+            try TrustEngine.validateContext(workspace:w,records:[record],messages:[],protectedValues:try await vault.protectedValues())
+            return workspace == w && memories.contains(where: { $0.id == record.id && $0.text == text && $0.confirmed && $0.shareWithModels })
+        } catch { return false }
+    }
+    func saveLiveMemory(_ text: String, workspace w: UUID?) async -> Bool {
+        guard let w, workspace == w, let store, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, text.utf8.count <= 4000, VaultIntent.detect(text) == nil else { return false }
+        do {
+            try TrustEngine.rejectSecrets([text],protectedValues:try await vault.protectedValues())
+            guard workspace == w else { return false }
+            try await store.add(MemoryRecord(workspaceID:w,category:.episodic,text:text,source:"live/user-reviewed",shareWithModels:false),workspace:w)
+            await refresh(w);return true
+        } catch { return false }
+    }
     func addMemory(_ text: String, category: MemoryCategory = .preferences, share: Bool) async { guard let store, let w = workspace else {return}; do {try TrustEngine.rejectSecrets([text], protectedValues:try await vault.protectedValues()); try await store.add(MemoryRecord(workspaceID: w, category: category, text: text, shareWithModels: share), workspace: w); await refresh(w)} catch {status = error.localizedDescription} }
     func editMemory(_ record: MemoryRecord, text: String, share: Bool) async {guard let store, let w = workspace else {return}; do {try TrustEngine.rejectSecrets([text], protectedValues:try await vault.protectedValues()); try await store.edit(record.id, workspace: w, text: text, confirmed: true, share: share, expectedUpdatedAt: record.updatedAt); await refresh(w)} catch {status = error.localizedDescription}}
     func deleteMemory(_ id: UUID) async {guard let store, let w = workspace else {return}; do {try await store.delete(id, workspace: w); await refresh(w)} catch {status = error.localizedDescription}}
@@ -566,8 +590,8 @@ struct ArchiveDocument: FileDocument {
     }
     var savedRemoteOrigin: String { guard let w = workspace else { return "" }; return UserDefaults.standard.string(forKey:"kelvin.remote.origin." + w.uuidString) ?? "" }
     func hasRemoteAccess(origin: String) -> Bool { guard let w = workspace else { return false }; return (try? vault.agentToken(workspace:w,origin:origin)) != nil }
-    func startRemote(origin:String, token enteredToken:String, prompt:String) async {
-        guard let store, let w = workspace, remoteJobs.count < 3 else { return }
+    @discardableResult func startRemote(origin:String, token enteredToken:String, prompt:String) async -> UUID? {
+        guard let store, let w = workspace, remoteJobs.count < 3 else { return nil }
         do {
             let run = try RemoteRun(workspace:w,origin:origin,prompt:prompt)
             try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
@@ -588,7 +612,8 @@ struct ArchiveDocument: FileDocument {
                 }
                 await refreshRemote(w); await refreshLocal(w)
             }
-        } catch { if workspace == w { status = error.localizedDescription } }
+            return run.id
+        } catch { if workspace == w { status = error.localizedDescription }; return nil }
     }
     func reviewRemote(_ run:RemoteRun, outcome:RemoteRun.OutcomeReview?) async {
         guard let store, workspace == run.workspaceID else { return }

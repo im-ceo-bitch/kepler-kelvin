@@ -1,0 +1,36 @@
+{
+  "emotion_tables.py": {
+    "path": "config/prompts/prompts_emotion.py",
+    "sha256": "f523b1d779049d383893ff724a17a614a6b39d1815416e4438eff059e0dcea0a",
+    "ranges": [
+      [
+        1,
+        17
+      ],
+      [
+        455,
+        1023
+      ]
+    ],
+    "adapted_sha256": "a27a49cef7e44abfe55bdef9e0c96c8edab93cb4e52733f6177facdd31f71bcc"
+  },
+  "emotion_heuristic.py": {
+    "path": "main_routers/system_router/emotion.py",
+    "sha256": "a6c37c4ac90a8222c98e11518ead2857a68ac31d51aeaaf6208a0382de36d177",
+    "ranges": [
+      [
+        1,
+        14
+      ],
+      [
+        69,
+        603
+      ],
+      [
+        665,
+        910
+      ]
+    ],
+    "adapted_sha256": "f2b8ea31a9fbb283c8c776b67964cb2efe8fef4b691e10f2c20c01405427ca61"
+  }
+}

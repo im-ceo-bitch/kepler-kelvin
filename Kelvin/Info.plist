@@ -21,6 +21,10 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Камера используется для снимков или живого видеопотока только после вашего явного разрешения в Kelvin Live.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Подключение к вашему доверенному Mac для живого диалога.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Поиск выбранного контакта по твоему запросу.</string>
 	<key>NSFaceIDUsageDescription</key>

@@ -1,0 +1,820 @@
+# -*- coding: utf-8 -*-
+# Copyright 2025-2026 Project N.E.K.O. Team
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Kelvin adaptation: exact upstream source slices; omit web/model/config imports and routes.
+import difflib
+import math
+import re
+from .emotion_tables import (
+    get_emotion_keywords_flat,
+    get_angry_attack_patterns_flat,
+    get_sad_vulnerable_patterns_flat,
+    get_happy_playful_patterns_flat,
+    get_heuristic_negation_tokens_flat,
+    get_heuristic_tight_negation_tokens_flat,
+    get_heuristic_negation_blocklist_flat,
+    get_heuristic_contrast_conjunctions_flat,
+    get_emotion_label_aliases_flat,
+    get_emotion_negation_prefixes_flat,
+    get_emotion_negation_words_flat,
+    get_emotion_negation_suffixes_flat,
+    get_emotion_negation_suffix_exceptions_flat,
+    get_emotion_negation_degree_adverbs_flat,
+    get_heuristic_modal_negations_flat,
+    get_emotion_keyword_false_friends_flat,
+)
+
+# Multilingual keywords/aliases live in config/prompts/prompts_emotion.py; flatten indexes here only.
+_EMOTION_LABEL_ALIASES = get_emotion_label_aliases_flat()
+
+
+_EMOTION_CANONICAL_LABELS = ("happy", "sad", "angry", "surprised", "neutral")
+
+
+_EMOTION_NORMALIZED_ALIAS_LOOKUP = {}
+
+
+_EMOTION_COMPACT_ALIAS_LOOKUP = {}
+
+
+for _alias, _canonical in _EMOTION_LABEL_ALIASES.items():
+    _normalized_alias = re.sub(r"[\s\-_]+", " ", str(_alias).strip().lower())
+    if not _normalized_alias:
+        continue
+    _EMOTION_NORMALIZED_ALIAS_LOOKUP[_normalized_alias] = _canonical
+    _compact_alias = re.sub(r"[\W_]+", "", _normalized_alias, flags=re.UNICODE)
+    if _compact_alias and _compact_alias not in _EMOTION_COMPACT_ALIAS_LOOKUP:
+        _EMOTION_COMPACT_ALIAS_LOOKUP[_compact_alias] = _canonical
+
+
+_EMOTION_FUZZY_ALIAS_KEYS = tuple(_EMOTION_NORMALIZED_ALIAS_LOOKUP.keys())
+
+
+_EMOTION_FUZZY_COMPACT_KEYS = tuple(_EMOTION_COMPACT_ALIAS_LOOKUP.keys())
+
+
+_ASCII_EMOTION_ALIAS_RE = re.compile(r"^[a-z0-9]+(?:\s+[a-z0-9]+)*$")
+
+
+# Negation vocabularies likewise live by language in config/prompts/prompts_emotion.py; flatten indexes here only.
+_EMOTION_NEGATION_WORDS = frozenset(get_emotion_negation_words_flat())
+
+
+_EMOTION_NEGATION_PREFIXES = get_emotion_negation_prefixes_flat()
+
+
+_EMOTION_NEGATION_SUFFIXES = get_emotion_negation_suffixes_flat()
+
+
+_EMOTION_NEGATION_SUFFIX_EXCEPTIONS = tuple(sorted({
+    re.sub(r"[\W_]+", "", str(word).strip().lower(), flags=re.UNICODE)
+    for word in get_emotion_negation_suffix_exceptions_flat()
+    if str(word).strip()
+}, key=len, reverse=True))
+
+
+# Preserve apostrophes: splitting don't into don+t loses both from negation tables, while
+# _is_negated_ascii_match scans three preceding tokens to evaluate don't be sad.
+_EMOTION_TOKEN_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", flags=re.UNICODE)
+
+
+_NON_WORD_RE = re.compile(r"[\W_]", flags=re.UNICODE)
+
+
+_EMOTION_NEGATION_COMPACT_PREFIXES = tuple(sorted({
+    re.sub(r"[\W_]+", "", str(negation).strip().lower(), flags=re.UNICODE)
+    for negation in (*_EMOTION_NEGATION_PREFIXES, *_EMOTION_NEGATION_WORDS)
+    if str(negation).strip()
+}, key=len, reverse=True))
+
+
+_EMOTION_NEGATION_COMPACT_SUFFIXES = tuple(sorted({
+    re.sub(r"[\W_]+", "", str(negation).strip().lower(), flags=re.UNICODE)
+    for negation in _EMOTION_NEGATION_SUFFIXES
+    if str(negation).strip()
+}, key=len, reverse=True))
+
+
+_EMOTION_NEGATION_COMPACT_PREFIX_SET = frozenset(_EMOTION_NEGATION_COMPACT_PREFIXES)
+
+
+_HEURISTIC_MODAL_NEGATIONS = tuple(sorted(
+    {
+        re.sub(r"[\W_]+", "", str(word).strip().lower(), flags=re.UNICODE)
+        for word in get_heuristic_modal_negations_flat()
+        if str(word).strip()
+    },
+    key=len,
+    reverse=True,
+))
+
+
+_EMOTION_NEGATION_CONTEXT_WINDOW = max(
+    (len(negation) for negation in _EMOTION_NEGATION_COMPACT_PREFIXES),
+    default=6,
+)
+
+
+_EMOTION_DEGREE_ADVERBS = tuple(sorted(
+    {
+        re.sub(r"[\W_]+", "", str(adverb).strip().lower(), flags=re.UNICODE)
+        for adverb in get_emotion_negation_degree_adverbs_flat()
+        if str(adverb).strip()
+    },
+    key=len,
+    reverse=True,
+))
+
+
+def _strip_degree_adverbs(text):
+    """Peel degree adverbs off the end of `text`, longest first, repeatedly.
+
+    The compact negation test compares a punctuation-free window against the
+    negation table, so a degree adverb sitting between the negation and the
+    emotion word breaks the comparison and the label comes back as the emotion
+    itself -- the opposite of what the model said. English needs no such thing:
+    its match runs over the last three *tokens*, and a compact CJK window has no
+    token boundaries to count.
+
+    Longest first, and repeatedly, because adverbs stack and because a shorter
+    entry can be the tail of a longer one -- strip the short one and the
+    remainder no longer matches anything.
+    """
+    # Example: 不怎麼開心 has window 不怎麼; strip 怎麼 before checking endswith 不;
+    # 不是很特別開心 needs 特別 and 很 stripped successively.
+    previous = None
+    while text and text != previous:
+        previous = text
+        for adverb in _EMOTION_DEGREE_ADVERBS:
+            if text.endswith(adverb):
+                text = text[:-len(adverb)]
+                break
+    return text
+
+
+def _looks_like_emotion_compact_candidate(candidate, cutoff):
+    if not candidate:
+        return False
+    if candidate in _EMOTION_COMPACT_ALIAS_LOOKUP:
+        return True
+    return bool(difflib.get_close_matches(
+        candidate,
+        _EMOTION_FUZZY_COMPACT_KEYS,
+        n=1,
+        cutoff=cutoff,
+    ))
+
+
+def _modal_ends_window(window, modal):
+    """Whether `window` ends with `modal`, honouring word boundaries in Latin.
+
+    Han and kana have none to honour, so those entries are compared as written.
+    A Latin one has to end a word as well: `una jornada feliz` ends in the four
+    letters of the Spanish `nada` and came back with no emotion at all.
+    """
+    if not window.endswith(modal):
+        return False
+    if _UNBOUNDED_SCRIPT_RE.search(modal):
+        return True
+    head = window[:-len(modal)]
+    return not head or not head[-1].isalnum()
+
+
+def _strip_negation_blocklist(text):
+    """Drop the words that merely *contain* a negation character.
+
+    Removed rather than blanked: both callers compare against the end of a
+    fixed-width window, so leaving spaces behind would push a real negation out
+    of that window and the phrase would read as un-negated.
+    """
+    # e.g. `別特別開心` -- blanking would leave `別  `, which ends in whitespace
+    # rather than in the negation that is actually there.
+    for phrase in _HEURISTIC_NEGATION_BLOCKLIST:
+        if phrase and phrase in text:
+            text = text.replace(phrase, '')
+    return text
+
+
+def _alias_after(compact_text, position):
+    """Whether any emotion alias appears at or after `position`.
+
+    Scoped to what follows the marker on purpose, so the very word being denied
+    cannot count as the later assertion. On today's tables the per-match check in
+    the alias scan happens to reach the same answer either way, so no test can
+    tell the two apart — the scoping is intent, not a load-bearing optimisation.
+    """
+    tail = compact_text[position:]
+    return any(alias and alias in tail for alias in _EMOTION_COMPACT_ALIAS_LOOKUP)
+
+
+def _suffix_negates_at(compact_text, position, marker):
+    """Whether the postposed marker at `position` really is a negation there.
+
+    Some words open with one: the Japanese conjunction for "or" starts with the
+    plain negative ending, so an alias followed by it read as denied when the
+    sentence is simply listing alternatives.
+    """
+    if not compact_text.startswith(marker, position):
+        return False
+    return not any(
+        compact_text.startswith(exception, position)
+        for exception in _EMOTION_NEGATION_SUFFIX_EXCEPTIONS
+    )
+
+
+def _marker_attaches_to_head(head):
+    """Whether a postposed negation is denying the emotion word right before it.
+
+    "so sad I can't even cry" is sad: the marker denies the crying, and the
+    sadness is the reason it is being mentioned. The fuzzy test alone read the
+    whole run before the marker as one misspelt emotion word and answered the
+    opposite. So when the head does contain an emotion word, that word has to be
+    the thing the marker sits against; a head with none is still handed to the
+    fuzzy test, which is what it was for.
+    """
+    # For 難過哭不出來, 不出來 negates 哭 rather than 難過.
+    present = [alias for alias in _EMOTION_COMPACT_ALIAS_LOOKUP if alias and alias in head]
+    return any(head.endswith(alias) for alias in present) if present else True
+
+
+def _last_clause_cut(head):
+    """Index of the last thing in `head` that ends a clause, or -1 for none.
+
+    Punctuation or a contrast conjunction, whichever comes later. Both mark the
+    same thing for our purposes: what precedes it is being left behind.
+    """
+    cut = max((head.rfind(delim) for delim in _HEURISTIC_CLAUSE_DELIMITERS), default=-1)
+    for conjunction in _HEURISTIC_CONTRAST_CONJUNCTIONS:
+        found = head.rfind(conjunction)
+        if found >= 0:
+            cut = max(cut, found + len(conjunction) - 1)
+    return cut
+
+
+def _has_negated_emotion_phrase(
+    normalized_text, compact_text, fuzzy_compact_cutoff, is_contiguous=None
+):
+    # Blocklist first, once, for both of the whole-label branches below: `sin
+    # duda feliz` is emphatic agreement and the negation inside that fixed phrase
+    # is not one. The heuristic already read this table; on the label side only
+    # the per-match path did, so the two branches that answer for the whole label
+    # went on treating the phrase as a denial.
+    sanitized_text = _strip_negation_blocklist(normalized_text)
+    sanitized_compact = re.sub(r"[\W_]+", "", sanitized_text, flags=re.UNICODE)
+    tokens = [token for token in _EMOTION_TOKEN_RE.findall(sanitized_text) if token]
+    # The two branches below answer for the WHOLE label off a single negation at
+    # its front, so they may only speak for a label that *is* one clause. Both
+    # read `não triste, feliz` as one run -- the negation dropped and the rest
+    # glued into `tristefeliz`, which scores close enough to `triste` at the
+    # confidence the endpoint passes -- and returned neutral, so the label named
+    # the emotion it was asserting and got nothing. Past a clause break the
+    # per-match scan is the one that can answer; it looks at each alias on its
+    # own. (The postposed loop further down is scoped by `_alias_after` instead,
+    # which is sharper: `我笑不起來，其實真的開心不起來` has a comma and still has
+    # to be vetoed.)
+    single_clause = _last_clause_cut(normalized_text) < 0
+    if tokens and single_clause and any(
+        token in _EMOTION_NEGATION_WORDS for token in tokens
+    ):
+        remaining_compact = re.sub(
+            r"[\W_]+",
+            "",
+            "".join(token for token in tokens if token not in _EMOTION_NEGATION_WORDS),
+            flags=re.UNICODE,
+        )
+        if _looks_like_emotion_compact_candidate(remaining_compact, fuzzy_compact_cutoff):
+            return True
+
+    for negation in _EMOTION_NEGATION_COMPACT_PREFIXES:
+        if not single_clause or not sanitized_compact.startswith(negation):
+            continue
+        # Same string the `startswith` above tested, not the unstripped one:
+        # slicing one by an offset found in the other mixes two coordinate
+        # spaces. No input distinguishes them on today's tables -- consistency
+        # here is intent, not something a test can hold in place.
+        rest = sanitized_compact[len(negation):]
+        if tokens and not _UNBOUNDED_SCRIPT_RE.search(negation):
+            # A negation in a script that has word boundaries has to *be* the
+            # first word, not merely open it. Compacting hides that: `nice happy`
+            # starts with `ni` and `nadando feliz` with `nada`, and the remainder
+            # of each fuzzy-matches the emotion word once the cutoff drops to
+            # what the endpoint passes. Compared compacted so contractions still
+            # line up (`isn't` against `isnt`).
+            if re.sub(r"[\W_]+", "", tokens[0], flags=re.UNICODE) != negation:
+                continue
+            # And what follows has to be an alias outright, not merely close to
+            # one -- the same rule a single CJK character gets. `nada más feliz`
+            # is a superlative comparison, and fuzzy-matching `másfeliz` to the
+            # emotion word read it as the denial of what it asserts.
+            if rest in _EMOTION_COMPACT_ALIAS_LOOKUP:
+                return True
+            continue
+        if len(negation) == 1:
+            # A single character is as likely to be the first half of a word as a
+            # negation, so it only counts when what follows is an alias outright.
+            # Fuzzy-matching past it read `非常生氣` as "not 生氣" (`常生氣` scores
+            # 0.8 against `生氣`) and answered neutral at the confidence the
+            # endpoint actually passes -- the emotion word itself never won.
+            if rest in _EMOTION_COMPACT_ALIAS_LOOKUP:
+                return True
+            continue
+        if _looks_like_emotion_compact_candidate(rest, fuzzy_compact_cutoff):
+            return True
+
+    for negation in _EMOTION_NEGATION_COMPACT_SUFFIXES:
+        # Every occurrence, not just the first: `我笑不起來，其實真的開心不起來`
+        # negates its *last* emotion word, and stopping at the first marker read
+        # the label as the emotion it actually denies.
+        marker_index = compact_text.find(negation)
+        while marker_index > 0:
+            # The same original-text contiguity rule the per-match scan uses:
+            # punctuation is gone from compact_text, so a marker that opens the
+            # next clause looks attached to the alias ending this one.
+            if (
+                is_contiguous is not None and not is_contiguous(marker_index)
+            ) or not _suffix_negates_at(compact_text, marker_index, negation):
+                marker_index = compact_text.find(negation, marker_index + 1)
+                continue
+            head = compact_text[:marker_index]
+            # This branch answers for the ENTIRE label, so it may only fire when
+            # nothing follows the marker: `我難過不起來但很開心` denies the first
+            # emotion and asserts the second, and vetoing here would report the
+            # denial as the answer. A marker that negates one word among several
+            # is handled per match in the alias scan below instead.
+            if _marker_attaches_to_head(head) and _looks_like_emotion_compact_candidate(
+                head, fuzzy_compact_cutoff
+            ) and not _alias_after(compact_text, marker_index + len(negation)):
+                return True
+            marker_index = compact_text.find(negation, marker_index + 1)
+
+    return False
+
+
+# All heuristic keywords/patterns are maintained by language in config/prompts/prompts_emotion.py; flatten here only.
+_EMOTION_KEYWORDS = get_emotion_keywords_flat()
+
+
+_SAD_VULNERABLE_PATTERNS = get_sad_vulnerable_patterns_flat()
+
+
+_ANGRY_ATTACK_PATTERNS = get_angry_attack_patterns_flat()
+
+
+_HAPPY_PLAYFUL_PATTERNS = get_happy_playful_patterns_flat()
+
+
+def _normalize_emotion_label(raw_emotion, raw_confidence=None):
+    emotion_text = str(raw_emotion or "").strip().lower()
+    if not emotion_text:
+        return "neutral"
+    normalized_text = re.sub(r"[\s\-_]+", " ", emotion_text)
+    if normalized_text in _EMOTION_NORMALIZED_ALIAS_LOOKUP:
+        return _EMOTION_NORMALIZED_ALIAS_LOOKUP[normalized_text]
+
+    compact_text = re.sub(r"[\W_]+", "", emotion_text, flags=re.UNICODE)
+    if compact_text in _EMOTION_COMPACT_ALIAS_LOOKUP:
+        return _EMOTION_COMPACT_ALIAS_LOOKUP[compact_text]
+
+    high_confidence = raw_confidence is not None and _coerce_emotion_confidence(raw_confidence, 0.0) >= 0.72
+    fuzzy_alias_cutoff = 0.74 if high_confidence else 0.9
+    fuzzy_compact_cutoff = 0.72 if high_confidence else 0.88
+
+    # Where each compact character came from, so a clause boundary can be found in
+    # the original text. compact_text has the punctuation removed, which is what
+    # made `不是，非常开心` look contiguous.
+    compact_origin = [
+        index for index, char in enumerate(emotion_text)
+        if not _NON_WORD_RE.match(char)
+    ]
+
+    def _suffix_is_contiguous(position):
+        """Whether nothing was dropped between the alias and the marker.
+
+        compact_text has the punctuation removed, so a marker one clause later
+        looks adjacent, and the denial in that clause would be read as denying
+        the emotion the first clause asserts.
+        """
+        # Example: 開心，不下去了 -- 不下去 belongs to the following clause.
+        if position <= 0 or position >= len(compact_origin):
+            return True
+        return compact_origin[position] == compact_origin[position - 1] + 1
+
+    if _has_negated_emotion_phrase(
+        normalized_text, compact_text, fuzzy_compact_cutoff, _suffix_is_contiguous
+    ):
+        return "neutral"
+
+    def _is_negated_ascii_match(match_start):
+        # Three tokens of lookback is generous enough to cross a clause: `não
+        # triste, feliz` and `not sad but happy` both name the emotion they are
+        # asserting *after* the one they deny, and the denial reached forward and
+        # cancelled it. So stop at whichever comes last — punctuation or a
+        # contrast conjunction. The compact path already scopes this way; the
+        # ASCII one never did.
+        head = normalized_text[:match_start]
+        head = _strip_negation_blocklist(head[_last_clause_cut(head) + 1:])
+        prefix_tokens = _EMOTION_TOKEN_RE.findall(head)
+        return any(token in _EMOTION_NEGATION_WORDS for token in prefix_tokens[-3:])
+
+    def _current_clause(match_start):
+        """The compact text before `match_start` that shares its clause.
+
+        Punctuation is gone from compact_text, so a comma earlier in the label
+        would otherwise be invisible and the lookback would reach across it.
+        """
+        prefix = compact_text[max(0, match_start - _EMOTION_NEGATION_CONTEXT_WINDOW):match_start]
+        if match_start >= len(compact_origin):
+            return prefix
+        head = emotion_text[:compact_origin[match_start]]
+        cut = max((head.rfind(delim) for delim in _HEURISTIC_CLAUSE_DELIMITERS), default=-1)
+        if cut < 0:
+            return prefix
+        # How many compact characters survive the cut — anything before the
+        # delimiter belongs to a different clause.
+        kept = sum(1 for origin in compact_origin[:match_start] if origin > cut)
+        return prefix[len(prefix) - min(len(prefix), kept):]
+
+    def _is_negated_compact_match(match_start):
+        # The blocklist goes first, before anything measures this window: `別` is
+        # a negation on its own but only a syllable inside `個別` / `區別`, and the
+        # adjacency test below cannot tell them apart -- it read `個別難過` as
+        # "don't be sad" and answered neutral.
+        prefix = _strip_negation_blocklist(_current_clause(match_start))
+        peeled = _strip_degree_adverbs(prefix)
+        adverbs = len(prefix) - len(peeled)
+        # A negation adjacent to the alias still counts, as long as it reaches
+        # back past the intensifiers rather than living inside one: `我不太开心`
+        # ends with the negation `不太`, while `我特別開心` only appears to end
+        # with `別` because `特別` is an adverb. Peeling first and testing second
+        # would lose the former; testing first and peeling never would keep the
+        # latter.
+        if any(
+            len(negation) > adverbs and prefix.endswith(negation)
+            for negation in _EMOTION_NEGATION_COMPACT_PREFIXES
+        ):
+            return True
+        # No early-out when nothing was peeled: the test above already ran every
+        # negation against the unchanged window, so the two below can only agree.
+        # The negation, if there is one, is what peeling uncovers, and it has to
+        # really be one: a single character is a coincidence waiting to happen
+        # (`分别很开心` peels to `分别`), so it must be the whole of what is left;
+        # two or more are specific enough to sit after other text (`我沒有很生氣`).
+        return peeled in _EMOTION_NEGATION_COMPACT_PREFIX_SET or any(
+            len(negation) > 1 and peeled.endswith(negation)
+            for negation in _EMOTION_NEGATION_COMPACT_PREFIXES
+        )
+
+    alias_items = sorted(
+        _EMOTION_NORMALIZED_ALIAS_LOOKUP.items(),
+        key=lambda item: len(item[0]),
+        reverse=True
+    )
+    # Every un-negated match, then one rule to pick between them. Returning on the
+    # first alias found made the answer depend on dict order rather than on the
+    # text: `中性但開心` and `平靜但生氣` are the same shape yet came back neutral
+    # and angry respectively.
+    matches: list[tuple[int, int, str]] = []
+    for alias, canonical in alias_items:
+        if not alias:
+            continue
+        if _ASCII_EMOTION_ALIAS_RE.match(alias):
+            pattern = r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])"
+            for match in re.finditer(pattern, normalized_text):
+                if not _is_negated_ascii_match(match.start()):
+                    # Positions are compared across scripts, so both kinds have to
+                    # be in the same space: an ASCII index counts the punctuation
+                    # that compact_text drops, and leading punctuation alone was
+                    # enough to order a later alias ahead of an earlier one.
+                    compact_start = len(
+                        _NON_WORD_RE.sub("", normalized_text[:match.start()])
+                    )
+                    # Same postposed check the compact branch does. A label can
+                    # mix scripts -- `sadじゃないけどhappy` denies the ASCII alias
+                    # with a Japanese suffix -- and without this the denied half
+                    # stayed in the running and won the ranking.
+                    marker_at = compact_start + len(alias)
+                    if _suffix_is_contiguous(marker_at) and any(
+                        _suffix_negates_at(compact_text, marker_at, marker)
+                        for marker in _EMOTION_NEGATION_COMPACT_SUFFIXES
+                    ):
+                        continue
+                    matches.append((compact_start, -len(alias), canonical))
+            continue
+
+        compact_alias = re.sub(r"[\W_]+", "", alias, flags=re.UNICODE)
+        if not compact_alias:
+            continue
+        search_start = 0
+        while True:
+            match_start = compact_text.find(compact_alias, search_start)
+            if match_start < 0:
+                break
+            marker_at = match_start + len(compact_alias)
+            if not _is_negated_compact_match(match_start) and not (
+                _suffix_is_contiguous(marker_at) and any(
+                    _suffix_negates_at(compact_text, marker_at, marker)
+                    for marker in _EMOTION_NEGATION_COMPACT_SUFFIXES
+                )
+            ):
+                matches.append((match_start, -len(compact_alias), canonical))
+            search_start = match_start + len(compact_alias)
+
+    if matches:
+        # A named emotion outranks `neutral`: a label saying both (`中性但開心`)
+        # is hedging, and the named half is the one worth showing. Within a rank,
+        # earliest in the text, longest alias first — so the answer is a property
+        # of the label, not of iteration order.
+        named = [m for m in matches if m[2] != "neutral"] or matches
+        return min(named)[2]
+
+    fuzzy_alias_match = difflib.get_close_matches(
+        normalized_text,
+        _EMOTION_FUZZY_ALIAS_KEYS,
+        n=1,
+        cutoff=fuzzy_alias_cutoff
+    )
+    if fuzzy_alias_match:
+        return _EMOTION_NORMALIZED_ALIAS_LOOKUP[fuzzy_alias_match[0]]
+
+    if compact_text:
+        fuzzy_compact_match = difflib.get_close_matches(
+            compact_text,
+            _EMOTION_FUZZY_COMPACT_KEYS,
+            n=1,
+            cutoff=fuzzy_compact_cutoff
+        )
+        if fuzzy_compact_match:
+            return _EMOTION_COMPACT_ALIAS_LOOKUP[fuzzy_compact_match[0]]
+
+    if high_confidence:
+        fuzzy_canonical = difflib.get_close_matches(
+            normalized_text,
+            _EMOTION_CANONICAL_LABELS,
+            n=1,
+            cutoff=0.55
+        )
+        if fuzzy_canonical:
+            return fuzzy_canonical[0]
+
+    return "neutral"
+
+
+
+def _coerce_emotion_confidence(raw_confidence, default=0.5):
+    try:
+        confidence = float(raw_confidence)
+    except (TypeError, ValueError):
+        confidence = float(default)
+    if not math.isfinite(confidence):
+        confidence = float(default)
+    return max(0.0, min(1.0, confidence))
+
+
+# Maintain heuristic negation-lookback tokens / contrast conjunctions by language in config/prompts/prompts_emotion.py.
+_HEURISTIC_NEGATION_TOKENS = get_heuristic_negation_tokens_flat()
+
+
+# The Latin entries in that table carry padding spaces to fake a word boundary,
+# which only works on one side: `no ` also matches inside `sino ` / `bueno ` /
+# `uno `, so `sino que estoy feliz` came back with no emotion at all. Match those
+# on real boundaries instead and leave the CJK entries on the substring path,
+# where there are no word boundaries to find.
+# The split is by writing system, not by `isascii()`: `não ` and `jamás ` are
+# Latin words that merely carry an accent, and leaving them on the substring path
+# meant `senão fico feliz` found `não ` inside `senão` and lost the emotion.
+# Scripts with no word boundaries to find -- Han, kana, Hangul -- stay on
+# substring, where their entries are morpheme fragments rather than words.
+_UNBOUNDED_SCRIPT_RE = re.compile(
+    r"[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]"
+)
+_HEURISTIC_WORD_NEGATIONS = tuple(
+    token for token in _HEURISTIC_NEGATION_TOKENS
+    if token.strip() and not _UNBOUNDED_SCRIPT_RE.search(token)
+)
+def _word_boundary_regex(tokens):
+    """Any of `tokens`, each having to start and end a word.
+
+    An empty set compiles to a pattern that never matches, rather than to the
+    zero-width `\\b(?:)\\b`, which matches at every word boundary and would read
+    every sentence as negated.
+    """
+    if not tokens:
+        return re.compile(r"(?!)")
+    return re.compile(r"\b(?:%s)\b" % "|".join(
+        re.escape(token.strip()) for token in sorted(tokens, key=len, reverse=True)
+    ))
+
+
+_HEURISTIC_ASCII_NEGATION_RE = _word_boundary_regex(_HEURISTIC_WORD_NEGATIONS)
+_HEURISTIC_CJK_NEGATION_TOKENS = tuple(
+    token for token in _HEURISTIC_NEGATION_TOKENS
+    if _UNBOUNDED_SCRIPT_RE.search(token)
+)
+
+
+_HEURISTIC_TIGHT_NEGATION_TOKENS = get_heuristic_tight_negation_tokens_flat()
+
+
+_HEURISTIC_NEGATION_BLOCKLIST = get_heuristic_negation_blocklist_flat()
+
+
+_EMOTION_KEYWORD_FALSE_FRIENDS = get_emotion_keyword_false_friends_flat()
+
+
+_HEURISTIC_CONTRAST_CONJUNCTIONS = get_heuristic_contrast_conjunctions_flat()
+
+
+_HEURISTIC_NEGATION_LOOKBACK = 14
+
+
+# Single-character Chinese negation (不/没/别/未 etc.) has many false positives; require immediate emotion-word adjacency
+# to avoid triggering on nonnegative compounds such as 不错/不思议/不具合.
+_HEURISTIC_TIGHT_NEGATION_LOOKBACK = 2
+
+
+# Clause separators: content beyond a separator belongs to another clause and no longer modifies this match.
+# Avoid matching the earlier 不 as negation of 生气 in 我不是难过，我是生气.
+_HEURISTIC_CLAUSE_DELIMITERS = (
+    '.', ',', ';', '!', '?', '\n',
+    '，', '。', '；', '！', '？', '、', '：', ':',
+)
+
+
+def _has_heuristic_negation_before(text_value, position):
+    if position <= 0:
+        return False
+    start = max(0, position - _HEURISTIC_NEGATION_LOOKBACK)
+    window = text_value[start:position]
+    # 1. Discard window content before punctuation separators; inspect only preceding text in the matched keyword's clause.
+    last_delim = -1
+    for delim in _HEURISTIC_CLAUSE_DELIMITERS:
+        idx = window.rfind(delim)
+        if idx > last_delim:
+            last_delim = idx
+    if last_delim >= 0:
+        window = window[last_delim + 1:]
+    # 2. Prefix sentence starts with a space to handle space-delimited tokens uniformly, such as ` no ` / ` but `.
+    window = ' ' + window
+    # 3. Concessive/contrast conjunctions also terminate negation scope for not X but Y / 不是 X 而是 Y,
+    #    preventing first-half negation from carrying onto the second emotion keyword.
+    last_conj = -1
+    for conj in _HEURISTIC_CONTRAST_CONJUNCTIONS:
+        idx = window.rfind(conj)
+        if idx >= 0:
+            end_pos = idx + len(conj)
+            if end_pos > last_conj:
+                last_conj = end_pos
+    if last_conj >= 0:
+        window = window[last_conj:]
+    # 4. Exclude fixed nonnegative phrases: not/不/не in affirmative not only / 不仅 / не только constructions
+    #    are not actual negation; replace such phrases with equal-length spaces before token matching.
+    sanitized = _strip_negation_blocklist(window)
+    # 5. Multicharacter negation tokens, with broad lookback.
+    if any(token in sanitized for token in _HEURISTIC_CJK_NEGATION_TOKENS):
+        return True
+    if _HEURISTIC_ASCII_NEGATION_RE.search(sanitized):
+        return True
+    # 5.5. Modal compound negations (不會 / 不算 / 不再 / 未必) negate emotion only immediately adjacent;
+    #      adding them to broad lookback would negate another predicate in the same clause,
+    #      e.g. 我不会唱歌也很开心. Strip trailing intensifiers, then require immediate
+    #      placement before the emotion word.
+    #      Check before and after stripping: after handles 不會真的開心; before handles overlapping keywords.
+    #      有什麼好開心的 matches longer 好開心, leaving 有什麼 in the window, itself
+    #      negation. Stripping 什麼 breaks it, letting the longer match escape even though shorter 開心
+    #      is correctly suppressed, misclassifying the sentence as happy.
+    #      Strip trailing window whitespace first: modal-table entries are compacted, while windows are raw slices;
+    #      the pre-keyword space in Latin-script text prevents nada<space> matching nada.
+    window_tail = sanitized.rstrip()
+    peeled_window = _strip_degree_adverbs(window_tail)
+    if any(
+        _modal_ends_window(window_tail, modal) or _modal_ends_window(peeled_window, modal)
+        for modal in _HEURISTIC_MODAL_NEGATIONS
+    ):
+        return True
+    # 6. Single-character Chinese negations count only at the window's end immediately before the keyword,
+    #    preventing nonnegative compounds such as 不错/不思议/不具合 from triggering broad negation.
+    if _HEURISTIC_TIGHT_NEGATION_TOKENS:
+        tight_window = sanitized[-_HEURISTIC_TIGHT_NEGATION_LOOKBACK:]
+        if any(token in tight_window for token in _HEURISTIC_TIGHT_NEGATION_TOKENS):
+            return True
+    return False
+
+
+# Match English keywords with ASCII-only word boundaries, preventing happy inside unhappy and surprised
+# inside unsurprised from reversing emotion meaning.
+# Do not use \b: Python's default Unicode regex treats CJK as \w too, so mixed-script
+# text such as 好happy啊 / 超annoyed欸 has no word boundary between 好 and h,
+# making English keywords miss entirely. Use ASCII-letter lookarounds instead:
+# (?<![a-zA-Z])keyword(?![a-zA-Z]), allowing CJK / punctuation / whitespace as boundaries.
+_ASCII_WORD_KEYWORD_RE_CACHE = {}
+
+
+def _is_ascii_word_keyword(keyword):
+    if not keyword:
+        return False
+    return all(c.isascii() and (c.isalpha() or c in " '") for c in keyword)
+
+
+def _has_heuristic_negation_after(text_value, position):
+    """Whether a postposed negation marker follows the keyword that ended here.
+
+    Chinese negates from behind too — the label parser learned this first, and
+    the heuristic reads the same user text. Anchored right after the keyword: a
+    marker further along belongs to some later phrase.
+    """
+    return any(
+        _suffix_negates_at(text_value, position, marker)
+        for marker in _EMOTION_NEGATION_COMPACT_SUFFIXES
+    )
+
+
+def _count_keyword_hits(text_value, keyword):
+    if not keyword or not text_value:
+        return 0
+    if _is_ascii_word_keyword(keyword):
+        pattern = _ASCII_WORD_KEYWORD_RE_CACHE.get(keyword)
+        if pattern is None:
+            pattern = re.compile(r'(?<![a-zA-Z])' + re.escape(keyword) + r'(?![a-zA-Z])')
+            _ASCII_WORD_KEYWORD_RE_CACHE[keyword] = pattern
+        hits = 0
+        for match in pattern.finditer(text_value):
+            if not _has_heuristic_negation_before(text_value, match.start()):
+                hits += 1
+        return hits
+    hits = 0
+    search_start = 0
+    while True:
+        pos = text_value.find(keyword, search_start)
+        if pos < 0:
+            break
+        if not _has_heuristic_negation_before(text_value, pos) and not (
+            _has_heuristic_negation_after(text_value, pos + len(keyword))
+        ):
+            hits += 1
+        search_start = pos + len(keyword)
+    return hits
+
+
+def _infer_emotion_from_text(text):
+    text_value = str(text or "").lower()
+    if not text_value:
+        return None, 0
+
+    # Dropped before anything is counted: these read as an emotion keyword but
+    # are not one, and no negation is involved for the negation machinery to
+    # catch. Removing rather than blanking keeps the lookback windows tight.
+    for phrase in _EMOTION_KEYWORD_FALSE_FRIENDS:
+        if phrase and phrase in text_value:
+            text_value = text_value.replace(phrase, '')
+    if not text_value:
+        return None, 0
+
+    scores = {key: 0 for key in _EMOTION_KEYWORDS}
+    for emotion, keywords in _EMOTION_KEYWORDS.items():
+        for keyword in keywords:
+            scores[emotion] += _count_keyword_hits(text_value, keyword)
+
+    if "!!" in text_value or "！？" in text_value or "!?" in text_value or "??" in text_value:
+        scores["surprised"] += 1
+
+    sad_vulnerable_hits = sum(_count_keyword_hits(text_value, p) for p in _SAD_VULNERABLE_PATTERNS)
+    angry_attack_hits = sum(_count_keyword_hits(text_value, p) for p in _ANGRY_ATTACK_PATTERNS)
+    happy_playful_hits = sum(_count_keyword_hits(text_value, p) for p in _HAPPY_PLAYFUL_PATTERNS)
+
+    if sad_vulnerable_hits:
+        scores["sad"] += sad_vulnerable_hits * 2
+    if angry_attack_hits:
+        scores["angry"] += angry_attack_hits * 2
+    if happy_playful_hits and not sad_vulnerable_hits and not angry_attack_hits:
+        # Playful patterns (哈哈/嘿嘿/嘻嘻/可爱/好耶 etc.) overlap heavily with happy keywords.
+        # Keyword scoring already accumulates repeated hits; add only one extra signal boost here,
+        # avoiding double amplification of fillers such as haha haha haha / 哈哈哈哈哈 triggering overrides.
+        scores["happy"] += 1
+    if sad_vulnerable_hits and happy_playful_hits:
+        # Treat hurt feelings / wanting to cry beneath an affectionate surface as sad before happy.
+        scores["sad"] += 1
+
+    best_emotion = None
+    best_score = 0
+    for emotion, score in scores.items():
+        if score > best_score:
+            best_emotion = emotion
+            best_score = score
+
+    if best_score <= 0:
+        return None, 0
+    return best_emotion, best_score
+
+

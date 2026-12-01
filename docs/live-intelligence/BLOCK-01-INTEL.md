@@ -1,0 +1,17 @@
+# Block 01 checkpoint 04 — Intel dependency remediation (not a release)
+
+The actual Mac preflight: x86_64, macOS 15.8.3, CPython 3.11.18 via uv. User's `uv sync --locked --no-build --dry-run` stopped at aiotieba 4.8.0. The exact user-supplied N.E.K.O. lock is preserved without changes. No production installation, signing or runtime launch.
+
+## Reproducible profile
+
+`intel_profile_builder.py` evaluates the lock's platform markers, extras and dependency closure and ranks CPython 3.11/macOS 15.8 Intel wheel tags. It produces `intel-profile.json`. Full upstream graph: 299 distributions (285 registry wheels, 13 blocked, one local wheel). Reduced desktop analysis excludes aiotieba, bilibili-api-dev, pyncm-async, pyautogui, pyperclip and translatepy at roots, leaving 268 packages, one blocker: cryptography 50.0.2. This is an analysis only: the full upstream server is not run with missing dependencies. In particular google-genai -> google-auth -> cryptography, and original speaker profile / visit identity code also imports cryptography. Upstream 49+ removed Intel macOS support. No downgrade, replacement, fake module or source build is authorized. ONNX Runtime 1.23.2 remains the pinned Intel branch.
+
+The alternative candidate `voice-core-probe` is scoped to upstream direct realtime transport, DSP and common support dependencies, excluding Google SDK and unrelated desktop features; 41 exact registry wheel URLs, all tagged compatible with target and hashed by upstream lock, approximately 59 MiB compressed. It is not a functioning server or a provider selection. Full upstream, Google Gemini voice and all provider live integration remain blocked/unverified. Apple Silicon unchanged. No changes to existing Kelvin, memory, Instant Learning or OpenClaw after checkpoint 03.
+
+`intel_profile.py` checks the exact upstream archive and selected artifact identities against its original lock. Creates a disposable virtual environment, no alternate indexes, no build, pinned direct wheels, isolated environment with no inherited provider credentials, one math thread; dry-run default. Optional `--install-probe` installs only in temp and verifies native dependencies; optional `--restricted-account-smoke` runs original upstream import and synthetic DSP only in a separate restricted test account, not a sandbox. The standalone user diagnostic only supports dependency checks, not upstream execution. No real audio, API key or server is used. Actual Mac check required.
+
+## Verification in the development container
+
+20/20 Python tests (9 new profile tests, 11 existing relay/staging), archive/profile reproducibility and standalone pin validation. Actual upstream import and 48k->16k streaming synthetic DSP (32,000 bytes output for 1 second) passed on Linux Python 3.13 with available host packages, not the pinned 3.11 wheel set. Upstream config emitted optional migration warnings (portalocker not installed in Linux host); the candidate plan includes portalocker. This is not a full config initialization or provider test. No Apple SDK build or Intel wheel installation performed here.
+
+Next gate: temporary installation/import of exact candidate wheels on the actual Mac. Then a separate direct-client adapter compatible with the existing native wire protocol and permission model, provider choice and real provider/Apple checks. Do not use this profile to start the upstream full main server. Block 01 remains open. Block 02 not started. No release ZIP.

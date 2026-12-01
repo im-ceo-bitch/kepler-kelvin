@@ -81,6 +81,7 @@ private enum KelvinAppearance: String, CaseIterable {
     @State private var confirmGoogleCreate = false
     @State private var confirmRouterConnect = false
     @State private var showVoiceInfo = false
+    @State private var showLive = false
     @State private var renamingChat: Conversation?
     @State private var renameText = ""
     @State private var showRename = false
@@ -305,6 +306,7 @@ private enum KelvinAppearance: String, CaseIterable {
                             if tab == .chat { KelvinWordmark(width: 82) }
                             else { Text(tab.rawValue).font(.headline) }
                         }
+                        if tab == .chat { ToolbarItem(placement: .topBarTrailing) { Button { showLive = true } label: { Image(systemName: "waveform.circle") }.accessibilityLabel("Kelvin Live").disabled(!ready) } }
                         if tab == .chat { ToolbarItem(placement: .topBarTrailing) { Button(action: newConversation) { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat").disabled(!canChangeContext) } }
                     }
                 }.tabItem { Label(tab.rawValue, systemImage: tab.icon) }.tag(tab)
@@ -349,6 +351,7 @@ private enum KelvinAppearance: String, CaseIterable {
             await state.start(); restoreConfig(); state.conversation = nil; started = true
         }
         .task(id: started) { await finishLaunch() }
+        .onChange(of: state.workspace) { _, _ in showLive = false }
         .onChange(of: state.busy) { old, new in
             if old && !new {
                 chatOutcome = state.status == "Completed" ? .success : state.status.localizedCaseInsensitiveContains("cancel") ? .idle : .error
@@ -374,6 +377,14 @@ private enum KelvinAppearance: String, CaseIterable {
         .sheet(item: $remoteDetail) { run in remoteMonitor(run) }
         .sheet(isPresented:$showRemoteComposer,onDismiss:{ gatewayToken = ""; remotePrompt = ""; dedicatedGateway = false }) { remoteComposer }
         .sheet(isPresented: $editor, onDismiss: clearMemoryDraft) { memoryEditor }
+        .fullScreenCover(isPresented: $showLive) {
+            NavigationStack {
+                liveSurface
+                    .navigationTitle("Kelvin Live")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showLive = false } } }
+            }.tint(Color.primary)
+        }
         .fullScreenCover(isPresented: $showVoiceInfo, onDismiss: { if firstVoice { introductionSeen = true }; firstVoice = false; setPage(.home) }) { KelvinVoiceView(state: state, config: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil), routing: routing, basic: firstVoice || effectiveBasic, firstMeeting: firstVoice) }
     }
 
@@ -538,12 +549,47 @@ private enum KelvinAppearance: String, CaseIterable {
                         KelvinIconButton(symbol: "waveform", label: "Talk to Kelvin", prominent: true) { showVoiceInfo = true }
                         KelvinIconButton(symbol: "paperclip", label: "Attach a document") { importWorkspace = state.workspace; importConversation = state.conversation; importingText = true; importing = true; showTextHome = true }
                     }.padding(.top, 14)
+                    Button { showLive = true } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "waveform.circle.fill").font(.title2)
+                            VStack(alignment: .leading, spacing: 3) { Text("Kelvin Live").font(.headline); Text("Голос и зрение в реальном времени").font(.caption).foregroundStyle(.secondary) }
+                            Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                        }.kelvinCard()
+                    }.buttonStyle(.plain).disabled(!ready)
                     Label(effectiveBasic ? "Kelvin Basic · on this device" : "Your connected intelligence", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
                     if effectiveBasic { Button("Explore more intelligence") { setPage(.connections) }.font(.footnote).kelvinGlass() }
                 }.padding(28).frame(maxWidth: .infinity).padding(.top, 40)
             }.scrollDismissesKeyboard(.interactively)
             if showTextHome || !prompt.isEmpty { composer }
         }
+    }
+
+    private var liveSurface: some View {
+            let origin = state.savedRemoteOrigin
+            let workspace = state.workspace
+            return KelvinLiveAcceptance(taskSubmit: !origin.isEmpty && state.hasRemoteAccess(origin:origin) ? { prompt in
+                guard state.workspace == workspace, state.savedRemoteOrigin == origin, state.hasRemoteAccess(origin:origin),
+                      let id = await state.startRemote(origin:origin,token:"",prompt:prompt) else { return "Task not confirmed. Check Activity." }
+                // Observe only the journal entry returned by this submission. Never resend.
+                for _ in 0..<600 {
+                    guard !Task.isCancelled,state.workspace == workspace else { return "Tracking stopped; the task may still be running." }
+                    if let job=state.remoteRuns.first(where:{$0.id==id}) {
+                        switch job.phase {
+                        case .replyReceived: return "OpenClaw reply received. Review external effects in Activity."
+                        case .aborted: return "OpenClaw reported an aborted task."
+                        case .failed: return "OpenClaw task failed. Check Activity."
+                        case .uncertain: return "OpenClaw outcome uncertain. Do not retry automatically."
+                        default: break
+                        }
+                    }
+                    do { try await Task.sleep(for:.seconds(1)) } catch { return "Tracking stopped; check Activity." }
+                }
+                return "Task status pending. Check Activity; do not retry automatically."
+            } : nil, memoryChoices:state.liveMemoryChoices(workspace),validateMemory:{ text in
+                await state.authorizeLiveMemory(text,workspace:workspace)
+            },saveMemory:{ text in
+                await state.saveLiveMemory(text,workspace:workspace)
+            }, productMode: true)
     }
 
     private var greeting: String {

@@ -1,0 +1,22 @@
+{
+  "archive_sha256": "1e860abc8c3201f677ddb71198620961b1b8b64d6bf2d14b4a3c90ad00615ecb",
+  "archive_root": "N.E.K.O-main/",
+  "git_commit": null,
+  "files": {
+    "main_routers/websocket_router.py": "bd59f2f0efadf87f931695da6755df024d37fc81c6c735f4b481e817e56359b3",
+    "static/app/app-websocket.js": "8221a7ab86d1cd226921a4f92797274a53c484a7643f62d81ec4cf7a971096a7",
+    "docs/api/websocket/protocol.md": "ece57140294db74ae8adaf885c9b73a6ed97967edce09846233646040508b257",
+    "docs/api/websocket/message-types.md": "0ab790d063df22c852628be7d3c56fcdf3b2f07794b0d23daf481e29ee8968a1",
+    "docs/api/websocket/audio-streaming.md": "bc59f453929aeb1cb2ea38e91165db8b6f31d56912184666ac9488bb006fb940",
+    "pyproject.toml": "6c19e89c996ec1b0ad700cad52c9d81662db30c853426adb618d979d16573ed2",
+    "uv.lock": "705641ffceab9de199fa0e93b8d893a0b36b181d7801774007618977fa856343",
+    "app/main_server/__main__.py": "a3c2010bcb838b40117061ca177845cfab6cec4e005c86e8a5a35c8175df1147",
+    "utils/config_manager/storage_roots.py": "2ff7edf32a143a0a9e1498606b02da2fa8cb09787a172282220744563857562e",
+    "utils/language_utils.py": "4b209d5971ce049cc25c26c54c64162d7e1a6820d7fc041f84326ba74d077c08",
+    "config/network.py": "17c7732d25a1eebaa893b7ccbb18d7e0d9e6f21aa240d254399de27ca9433b9d",
+    "config/character_defaults.py": "46992efadf4e0eecb9a92e28b26d0d4983059972a0740c7364b89e60c87f4b63",
+    "utils/config_manager/characters.py": "a7eb91e192a18951dc8aeeeb9a67d6822fe8496c21aba816119fbce49c5dabde",
+    "config/native_runtime.py": "408198822fe80e5563c95a386e4539f87f00c3cf076408e7622584a539126d98",
+    "tests/testbench/presets/default_character/characters.json": "f88a9aaba1117ac278e2c2ec214036999a34349b50ad446a9b77cf7a2b306034"
+  }
+}
