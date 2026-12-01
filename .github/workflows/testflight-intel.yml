@@ -456,14 +456,64 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Scope signing and release metadata to the app target, never to SPM targets.
+          # Changes are local to this ephemeral runner; the repository is not modified.
+          python3 - <<'PY'
+          import copy, json, os, pathlib, re, subprocess, sys
+          path = pathlib.Path(os.environ['PROJECT']) / 'project.pbxproj'
+          def load_project():
+              return json.loads(subprocess.check_output(['plutil', '-convert', 'json', '-o', '-', '--', str(path)]))
+          before = load_project()
+          objects = before['objects']; project = objects[before['rootObject']]
+          apps = [objects[i] for i in project['targets'] if objects[i].get('productType') == 'com.apple.product-type.application']
+          if len(apps) != 1 or len(project['targets']) != 1:
+              sys.exit('Expected exactly one app target')
+          app = apps[0]
+          configs = objects[app['buildConfigurationList']]['buildConfigurations']
+          release = [i for i in configs if objects[i]['name'] == 'Release']
+          if len(release) != 1:
+              sys.exit('Expected exactly one app Release configuration')
+          config_id = release[0]; settings = objects[config_id]['buildSettings']
+          if settings.get('PRODUCT_BUNDLE_IDENTIFIER') != os.environ['BUNDLE_ID'] or settings.get('DEVELOPMENT_TEAM') != os.environ['EXPECTED_TEAM'] or settings.get('CODE_SIGN_ENTITLEMENTS') != 'Kelvin/KelvinCloud.entitlements':
+              sys.exit('Unexpected app signing configuration')
+          values = {'CODE_SIGN_STYLE': 'Manual', 'DEVELOPMENT_TEAM': os.environ['EXPECTED_TEAM'],
+                    'CODE_SIGN_IDENTITY': os.environ['SIGNING_SHA'], 'PROVISIONING_PROFILE_SPECIFIER': os.environ['PROFILE_UUID'],
+                    'MARKETING_VERSION': os.environ['RELEASE_VERSION'], 'CURRENT_PROJECT_VERSION': os.environ['RELEASE_BUILD']}
+          for key, value in values.items():
+              if not re.fullmatch(r'[A-Za-z0-9.-]+', value):
+                  sys.exit('Unexpected value for ' + key)
+          if not re.fullmatch(r'[A-Fa-f0-9]{40}', values['CODE_SIGN_IDENTITY']) or not re.fullmatch(r'[A-Fa-f0-9-]{36}', values['PROVISIONING_PROFILE_SPECIFIER']):
+              sys.exit('Invalid signing identity or profile UUID')
+          original = path.read_text()
+          pattern = r'(?m)^([ \t]*' + re.escape(config_id) + r'(?:[ \t]+/\*[^\n]*?\*/)?[ \t]*=[ \t]*\{\s*isa\s*=\s*XCBuildConfiguration\s*;\s*buildSettings\s*=\s*\{)([^{}]*)(\}\s*;\s*name\s*=\s*Release\s*;\s*\}\s*;)'
+          def replace(match):
+              body = match.group(2)
+              for key, value in values.items():
+                  item = r'(?<![A-Za-z0-9_])' + re.escape(key) + r'\s*=\s*(?:"[^"\n]*"|[^;]*);'
+                  body, n = re.subn(item, lambda _: key + ' = "' + value + '";', body)
+                  if n > 1:
+                      sys.exit('Duplicate build setting: ' + key)
+                  if not n:
+                      body += '\n                ' + key + ' = "' + value + '";\n'
+              return match.group(1) + body + match.group(3)
+          updated, count = re.subn(pattern, replace, original)
+          if count != 1:
+              sys.exit('App Release project format changed; refusing an unsafe signing edit')
+          expected = copy.deepcopy(before)
+          expected['objects'][config_id]['buildSettings'].update(values)
+          path.write_text(updated)
+          try:
+              if load_project() != expected:
+                  raise ValueError('Unexpected project changes outside the intended app Release settings')
+          except BaseException:
+              path.write_text(original)
+              raise
+          print('App-target-only signing configured and verified; Swift packages remain untouched.')
+          PY
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Kelvin.xcarchive" \
             -derivedDataPath "$RUNNER_TEMP/KelvinDerivedData" \
             -showBuildTimingSummary \
-            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$EXPECTED_TEAM" \
-            CODE_SIGN_IDENTITY="$SIGNING_SHA" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
-            CODE_SIGN_ENTITLEMENTS=Kelvin/KelvinCloud.entitlements \
-            MARKETING_VERSION="$RELEASE_VERSION" CURRENT_PROJECT_VERSION="$RELEASE_BUILD" \
             archive
           printf "### Archive duration: %s seconds\n" "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
 
