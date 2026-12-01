@@ -279,6 +279,21 @@ jobs:
               return signing_input+'.'+b64url(der_to_raw(signature))
 
 
+          class APIError(RuntimeError):
+              def __init__(self, host, operation, status=None, transient=False, delay=0):
+                  self.status, self.transient, self.delay = status, transient, delay
+                  detail = f'HTTP {status}' if status is not None else 'transport or response error'
+                  super().__init__(f'{host} {operation}: {detail}; no build uploaded')
+
+
+          def pause(attempt, error):
+              delay = max(2 ** attempt, error.delay)
+              if delay > 60:
+                  raise RuntimeError('API retry window exceeds 60 seconds; rerun later')
+              print(f'{error}; retrying in {delay:.0f}s', flush=True)
+              time.sleep(delay)
+
+
           def request(url, token, host, data=None):
               parsed = urllib.parse.urlsplit(url)
               if parsed.scheme != 'https' or parsed.netloc != host:
@@ -289,16 +304,46 @@ jobs:
               if data is not None:
                   headers['Content-Type'] = 'application/json'
               req = urllib.request.Request(url,headers=headers,data=None if data is None else json.dumps(data).encode())
+              operation = 'GET' if data is None else 'POST reservation'
               # No automatic redirect may forward an Authorization header to another host.
               class NoRedirect(urllib.request.HTTPRedirectHandler):
                   def redirect_request(self, *args, **kwargs):
                       return None
               opener = urllib.request.build_opener(NoRedirect())
-              try:
-                  with opener.open(req,timeout=30) as response:
-                      return json.load(response)
-              except urllib.error.HTTPError as exc:
-                  raise RuntimeError(f'{host} returned HTTP {exc.code}; no build uploaded') from None
+              # Only reads can be repeated blindly. Reservation writes are reconciled by allocate().
+              attempts = 5 if data is None else 1
+              for attempt in range(attempts):
+                  try:
+                      with opener.open(req,timeout=20) as response:
+                          return json.load(response)
+                  except urllib.error.HTTPError as exc:
+                      status = exc.code
+                      headers = exc.headers or {}
+                      limited = status == 429 or (status == 403 and (headers.get('Retry-After') is not None or headers.get('X-RateLimit-Remaining') == '0'))
+                      transient = limited or status in (408, 500, 502, 503, 504)
+                      delay = 0
+                      retry_after = headers.get('Retry-After')
+                      if retry_after is not None:
+                          try:
+                              delay = max(0, int(retry_after))
+                          except ValueError:
+                              import email.utils
+                              try:
+                                  delay = max(0, email.utils.parsedate_to_datetime(retry_after).timestamp() - time.time())
+                              except (ValueError, TypeError, OverflowError):
+                                  delay = 60
+                      elif limited:
+                          try:
+                              delay = max(60, int(headers.get('X-RateLimit-Reset', '0')) - time.time())
+                          except ValueError:
+                              delay = 60
+                      exc.close()
+                      error = APIError(host, operation, status, transient, delay)
+                  except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+                      error = APIError(host, operation, transient=True)
+                  if not error.transient or attempt + 1 == attempts:
+                      raise error from None
+                  pause(attempt, error)
 
 
           def apple_builds(version, token, app_id):
@@ -332,18 +377,40 @@ jobs:
               host = 'api.github.com'
               base = 'https://'+host+'/repos/'+os.environ['GITHUB_REPOSITORY']+'/git/'
               prefix = 'tags/kelvin-ios-build/'+version+'/'
-              refs = request(base+'matching-refs/'+prefix,token,host)
-              if not isinstance(refs,list):
-                  raise ValueError('Invalid GitHub reservation list')
-              reserved = [r['ref'][len('refs/'+prefix):] for r in refs if r['ref'].startswith('refs/'+prefix)]
-              number = next_build(apple,reserved)
-              ref = 'refs/'+prefix+number
-              result = request(base+'refs',token,host,dict(ref=ref,sha=os.environ['GITHUB_SHA']))
-              if result.get('ref') != ref:
-                  raise ValueError('Build reservation not confirmed')
-              with open(os.environ['GITHUB_ENV'],'a') as f:
-                  f.write('RELEASE_VERSION='+version+'\nRELEASE_BUILD='+number+'\n')
-              print(f'Reserved iOS version {version}, build {number}')
+
+              def reservations():
+                  refs = request(base+'matching-refs/'+prefix,token,host)
+                  if not isinstance(refs,list):
+                      raise ValueError('Invalid GitHub reservation list')
+                  return [r['ref'][len('refs/'+prefix):] for r in refs if r['ref'].startswith('refs/'+prefix)]
+
+              # A failed POST may have created its tag. Never reuse an ambiguous candidate,
+              # even if the tag points to this same commit (another run could own it).
+              uncertain = set()
+              for attempt in range(5):
+                  reserved = reservations()
+                  number = next_build(apple, reserved + list(uncertain))
+                  ref = 'refs/'+prefix+number
+                  try:
+                      result = request(base+'refs',token,host,dict(ref=ref,sha=os.environ['GITHUB_SHA']))
+                  except APIError as exc:
+                      if exc.status == 422:
+                          # Only a confirmed reservation collision is retryable.
+                          if number not in reservations():
+                              raise
+                      elif not exc.transient:
+                          raise
+                      uncertain.add(number)
+                      if attempt == 4:
+                          raise RuntimeError('Reservation attempts exhausted; no build uploaded') from None
+                      pause(attempt, exc)
+                      continue
+                  if not isinstance(result, dict) or result.get('ref') != ref or (result.get('object') or {}).get('sha') != os.environ['GITHUB_SHA']:
+                      raise ValueError('Build reservation not confirmed; no build uploaded')
+                  with open(os.environ['GITHUB_ENV'],'a') as f:
+                      f.write('RELEASE_VERSION='+version+'\nRELEASE_BUILD='+number+'\n')
+                  print(f'Reserved iOS version {version}, build {number}')
+                  return
 
 
           if __name__ == '__main__':
