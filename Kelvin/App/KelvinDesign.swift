@@ -1,4 +1,5 @@
 import SwiftUI
+import ChatGPTUI
 import UIKit
 
 // Design-only primitives. No provider, credential or persistence access.
@@ -27,7 +28,7 @@ struct KelvinIconButton: View {
     var prominent = false
     let action: () -> Void
     var body: some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(minWidth: 28, minHeight: 28) }
+        Button(action: action) { KelvinCupertinoIcon(symbol: symbol, size: 19, weight: .medium).frame(minWidth: 28, minHeight: 28) }
             .buttonBorderShape(.circle).controlSize(.large).kelvinGlass(prominent: prominent).accessibilityLabel(label)
     }
 }

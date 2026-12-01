@@ -275,7 +275,7 @@
                     Button {
                         showsFilter.toggle()
                     } label: {
-                        Image(systemName: "line.3.horizontal.decrease").font(.system(size: 19)).frame(
+                        KelvinCupertinoIcon(symbol: "line.3.horizontal.decrease", size: 19).frame(
                             width: 36, height: 36)
                     }.accessibilityLabel("Filter transactions")
                 }
@@ -397,13 +397,13 @@
                 Button {
                     onOpen("Attachments")
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 24))
+                    KelvinCupertinoIcon(symbol: "plus", size: 24)
                 }.accessibilityLabel("Feature attachments")
                 TextField(placeholder, text: $draft, axis: .vertical).font(.system(size: 17)).lineLimit(1...6)
                 Button {
                     onOpen("Dictation")
                 } label: {
-                    Image(systemName: "mic").font(.system(size: 22))
+                    KelvinCupertinoIcon(symbol: "mic", size: 22)
                 }.accessibilityLabel("Feature dictation")
                 Button {
                     if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -416,7 +416,7 @@
                         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             VoiceBars()
                         } else {
-                            Image(systemName: "arrow.up").font(.system(size: 20, weight: .semibold))
+                            KelvinCupertinoIcon(symbol: "arrow.up", size: 20, weight: .semibold)
                         }
                     }.foregroundStyle(.white).frame(width: 34, height: 34).background(ChatDesign.blue, in: Circle())
                 }.accessibilityLabel(

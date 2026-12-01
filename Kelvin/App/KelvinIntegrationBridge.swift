@@ -66,6 +66,7 @@ import AVFoundation
     init() {
         ui.hostBrand = "Kelvin"
         ui.appearance = UserDefaults.standard.string(forKey: "kelvin.ui.appearance") ?? "System"
+        ui.accentName = UserDefaults.standard.string(forKey: "kelvin.ui.accent") ?? "Lime"
         ui.webSearch = false
         ui.hostCommands = [
             .chat: [], .work: ["Task tools", "Activity", "Vault"], .workTask: ["Task tools", "Activity"],
@@ -125,6 +126,7 @@ import AVFoundation
         ui.settings.onAction = { [weak self] action in
             if case .openLink(_, let url) = action { self?.open(url) }
         }
+        engine.$conversation.removeDuplicates().sink { [weak self] value in Task { @MainActor in self?.ui.hostSelectedConversation = value } }.store(in: &observing)
         engine.$conversations.sink { [weak self] _ in Task { @MainActor in self?.refreshHistory() } }.store(in: &observing)
         engine.$memories.sink { [weak self] _ in Task { @MainActor in self?.refreshMemory() } }.store(in: &observing)
         engine.$workspace.sink { [weak self] _ in Task { @MainActor in self?.refreshHistory(); self?.refreshProjects() } }.store(in: &observing)
@@ -214,6 +216,8 @@ import AVFoundation
         guard engine.conversations.contains(where: { $0.id == id }), !engine.runningIDs.contains(id) else { notice("This conversation is busy or unavailable."); return }
         cancel(); resetAudio(); ui.newChat(); engine.conversation = id; ui.messages = messages(current); refreshModel()
     }
+    var canEnterNativeTabs: Bool { ready && !contextChanging && operation == nil && engine.activeCount == 0 && !engine.busy && ui.draft.isEmpty && ui.attachments.isEmpty && ui.media.isEmpty && !ui.showsVoice && ui.composerMode != .dictating }
+    func rejectTabChange() { notice("Finish the active request or save the draft before opening Kelvin services.") }
     func closeServices() { ui.appearance = UserDefaults.standard.string(forKey: "kelvin.ui.appearance") ?? "System"; audio.language = UserDefaults.standard.string(forKey: "kelvin.voice.language") ?? audio.language; refreshHistory(); refreshMemory(); refreshModel(); refreshRemote(); refreshProjects(); ui.messages = messages(current) }
     private func refreshProjects() {
         ui.hostWorkspaceName = engine.workspaces.first(where: { $0.id == engine.workspace })?.name ?? ""
@@ -390,10 +394,12 @@ import AVFoundation
             let accepted = engine.send(text, config: config, policy: policy, basic: local || (basic && useSub == nil), voice: voice, subscriptionModel: useSub)
             guard accepted else { fail(engine.status.isEmpty ? "Kelvin could not start this request." : engine.status, responseID); return }
             let previousCount = current?.messages.count ?? 0
+            var displayed = ""
             while engine.runningIDs.contains(id) {
                 guard !Task.isCancelled, generation == token else { return }
-                if let responseID { ui.updateResponse(id: responseID, text: engine.streamingText[id] ?? "") }
-                do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                let next = engine.streamingText[id] ?? ""
+                if let responseID, displayed != next { displayed = next; ui.updateResponse(id: responseID, text: next) }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             }
             guard generation == token, engine.workspace == w, engine.conversation == id else { return }
             let row = current
@@ -557,12 +563,40 @@ import AVFoundation
 @MainActor struct KelvinInterfaceHost: View {
     @StateObject private var bridge = KelvinIntegrationBridge()
     @Environment(\.scenePhase) private var phase
+    private enum NativeTab: String, Hashable { case kelvin, tasks, vault, services, you }
+    @State private var selectedTab: NativeTab = .kelvin
     var body: some View {
-        ChatGPTView(state: bridge.ui, hostVoiceAccessory: AnyView(KelvinLiveAccessory(bridge: bridge))) {
-            KelvinHostCameraPreview(bridge: bridge)
+        TabView(selection: Binding(get: { selectedTab }, set: { next in
+            guard next != selectedTab else { return }
+            if selectedTab == .kelvin && next != .kelvin && !bridge.canEnterNativeTabs { bridge.rejectTabChange(); return }
+            if selectedTab != .kelvin && bridge.engine.busy { return }
+            selectedTab = next
+            if next == .kelvin { Task { @MainActor in await Task.yield(); bridge.closeServices() } }
+        })) {
+            ChatGPTView(state: bridge.ui, hostVoiceAccessory: AnyView(KelvinLiveAccessory(bridge: bridge))) {
+                KelvinHostCameraPreview(bridge: bridge)
+            }
+            .toolbarVisibility(bridge.ui.showsDrawer ? .hidden : .visible, for: .tabBar)
+            .tabItem { Label("Kelvin", systemImage: "waveform") }.tag(NativeTab.kelvin)
+            Group { if selectedTab == .tasks { KelvinServicePanel(sharedState: bridge.engine, section: .activity, embeddedTab: true) } else { Color.clear } }
+                .tabItem { Label("Tasks", systemImage: "checklist") }.tag(NativeTab.tasks)
+            Group { if selectedTab == .vault { KelvinServicePanel(sharedState: bridge.engine, section: .vault, embeddedTab: true) } else { Color.clear } }
+                .tabItem { Label("Vault", systemImage: "lock.shield") }.tag(NativeTab.vault)
+            Group { if selectedTab == .services { KelvinServicePanel(sharedState: bridge.engine, section: .connections, embeddedTab: true) } else { Color.clear } }
+                .tabItem { Label("Services", systemImage: "square.grid.2x2") }.tag(NativeTab.services)
+            Group { if selectedTab == .you {
+                KelvinServicePanel(sharedState: bridge.engine, section: .account, embeddedTab: true, openChatSettings: {
+                    selectedTab = .kelvin; bridge.closeServices(); bridge.ui.open(.settings)
+                })
+            } else { Color.clear } }
+                .tabItem { Label("You", systemImage: "person.crop.circle") }.tag(NativeTab.you)
         }
+        .tint(bridge.ui.accentColor)
+        .preferredColorScheme(bridge.ui.appearance == "System" ? nil : bridge.ui.appearance == "Light" ? .light : .dark)
+        .sensoryFeedback(.selection, trigger: selectedTab)
             .task { await bridge.start() }
             .onChange(of: bridge.ui.appearance) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.appearance") }
+            .onChange(of: bridge.ui.accentName) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.accent") }
             .sheet(item: $bridge.panel, onDismiss: { bridge.closeServices() }) { section in
                 KelvinServicePanel(sharedState: bridge.engine, section: section)
             }

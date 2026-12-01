@@ -59,6 +59,7 @@ public struct HostConversation: Identifiable, Equatable, Sendable {
 @MainActor @Observable public final class ChatState {
     public var draft = ""
     public var hostConversations: [HostConversation]?
+    public var hostSelectedConversation: UUID?
     public var hostBrand: String?
     public var hostNotice: String?
     public var hostModelOptions: [String] = []
@@ -191,7 +192,7 @@ public struct HostConversation: Identifiable, Equatable, Sendable {
         guard responseID == id, composerMode == .responding,
             let index = messages.firstIndex(where: { $0.id == id })
         else { return }
-        messages[index].text = text
+        if messages[index].text != text { messages[index].text = text }
         if finished {
             responseID = nil
             composerMode = .idle

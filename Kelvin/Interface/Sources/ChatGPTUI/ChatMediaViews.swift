@@ -11,7 +11,7 @@
                     image.resizable().scaledToFill()
                 } else {
                     Rectangle().fill(Color(white: 0.15)).overlay {
-                        Image(systemName: "photo").font(.system(size: 28)).foregroundStyle(.secondary)
+                        KelvinCupertinoIcon(symbol: "photo", size: 28).foregroundStyle(.secondary)
                     }
                 }
             }.clipped().overlay(alignment: .bottomLeading) {

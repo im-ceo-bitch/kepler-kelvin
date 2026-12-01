@@ -157,7 +157,7 @@
                     Text("Items you add to Favorites will\nappear here.").font(.system(size: 17)).foregroundStyle(
                         .secondary
                     ).multilineTextAlignment(.center)
-                    Image(systemName: "bookmark").font(.system(size: 24)).foregroundStyle(.secondary).padding(.top, 22)
+                    KelvinCupertinoIcon(symbol: "bookmark", size: 24).foregroundStyle(.secondary).padding(.top, 22)
                 } else {
                     Text(state.query.isEmpty ? "No items" : "No results").font(.system(size: 17)).foregroundStyle(
                         .secondary)
@@ -226,7 +226,7 @@
         private var bottomBar: some View {
             HStack(spacing: 12) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 19))
+                    KelvinCupertinoIcon(symbol: "magnifyingglass", size: 19)
                     TextField("Search", text: $state.query).font(.system(size: 17)).accessibilityIdentifier(
                         "space.search")
                 }
@@ -254,7 +254,7 @@
                         Label("Upload files", systemImage: "arrow.up.to.line")
                     }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 27)).frame(width: 48, height: 48).glassEffect(
+                    KelvinCupertinoIcon(symbol: "plus", size: 27).frame(width: 48, height: 48).glassEffect(
                         .regular.interactive(), in: Circle())
                 }.menuOrder(.fixed).accessibilityLabel("Add to Space")
             }

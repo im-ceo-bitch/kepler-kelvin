@@ -130,7 +130,7 @@ public struct ScheduledPresentationState: Equatable, Sendable {
                 VStack(spacing: 0) {
                     if queryIsEmpty {
                         VStack(spacing: 24) {
-                            Image(systemName: "magnifyingglass").font(.system(size: 27)).foregroundStyle(.secondary)
+                            KelvinCupertinoIcon(symbol: "magnifyingglass", size: 27).foregroundStyle(.secondary)
                             Text("Search chats, files, and projects").font(.system(size: 17)).multilineTextAlignment(
                                 .center)
                         }.frame(maxWidth: .infinity).padding(.top, geometry.size.height * 0.21)
@@ -140,7 +140,7 @@ public struct ScheduledPresentationState: Equatable, Sendable {
                             Button {
                                 showFilters = true
                             } label: {
-                                Image(systemName: "slider.horizontal.3").font(.system(size: 20)).frame(
+                                KelvinCupertinoIcon(symbol: "slider.horizontal.3", size: 20).frame(
                                     width: 44, height: 44)
                             }.accessibilityLabel("Search filters")
                             ScrollView(.horizontal) {
@@ -199,14 +199,14 @@ public struct ScheduledPresentationState: Equatable, Sendable {
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 12) {
                     HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 20)).accessibilityHidden(true)
+                        KelvinCupertinoIcon(symbol: "magnifyingglass", size: 20).accessibilityHidden(true)
                         TextField("Search", text: $state.search).font(.system(size: 17)).focused($focused)
                             .autocorrectionDisabled().accessibilityIdentifier("search.input")
                         if !state.search.isEmpty {
                             Button {
                                 state.search = ""
                             } label: {
-                                Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(
+                                KelvinCupertinoIcon(symbol: "xmark.circle.fill", size: 20).foregroundStyle(
                                     .secondary)
                             }.contentShape(Rectangle().inset(by: -12)).accessibilityLabel("Clear search")
                         }
@@ -368,7 +368,7 @@ public struct ScheduledPresentationState: Equatable, Sendable {
                 Menu {
                     Button("Delete", systemImage: "trash", role: .destructive) { state.scheduled.delete(id: task.id) }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary)
+                    KelvinCupertinoIcon(symbol: "ellipsis", size: 20, weight: .semibold).foregroundStyle(.secondary)
                         .frame(width: 28, height: 40)
                 }.contentShape(Rectangle().inset(by: -8)).accessibilityLabel("Task options: \(task.title)")
                     .accessibilityIdentifier("schedule.options.\(task.id)")
@@ -419,7 +419,7 @@ public struct ScheduledPresentationState: Equatable, Sendable {
                         draft.instructions = draft.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
                         onSave(draft)
                     } label: {
-                        Image(systemName: "checkmark").font(.system(size: 24)).foregroundStyle(.white)
+                        KelvinCupertinoIcon(symbol: "checkmark", size: 24).foregroundStyle(.white)
                             .frame(width: 44, height: 44).background(valid ? accent : Color.gray, in: Circle())
                             .glassEffect(.regular.interactive(), in: Circle())
                     }.disabled(!valid).accessibilityLabel("Save task").accessibilityIdentifier("schedule.save")
@@ -433,10 +433,10 @@ public struct ScheduledPresentationState: Equatable, Sendable {
                                 if chosenIcon {
                                     Text(draft.emoji).font(.system(size: 22))
                                 } else {
-                                    Image(systemName: "face.smiling").font(.system(size: 20)).overlay(
+                                    KelvinCupertinoIcon(symbol: "face.smiling", size: 20).overlay(
                                         alignment: .topTrailing
                                     ) {
-                                        Image(systemName: "plus").font(.system(size: 9, weight: .bold)).offset(
+                                        KelvinCupertinoIcon(symbol: "plus", size: 9, weight: .bold).offset(
                                             x: 4, y: -2)
                                     }
                                 }
@@ -478,7 +478,7 @@ public struct ScheduledPresentationState: Equatable, Sendable {
                                     HStack {
                                         Text(intervalLabel)
                                         Spacer()
-                                        Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold))
+                                        KelvinCupertinoIcon(symbol: "chevron.right", size: 15, weight: .semibold)
                                     }
                                     .foregroundStyle(.secondary).padding(.horizontal, 24).frame(height: 56)
                                 }.accessibilityLabel("Repeat interval")
@@ -531,7 +531,7 @@ public struct ScheduledPresentationState: Equatable, Sendable {
                     Text(title).foregroundStyle(.primary)
                     Spacer()
                     Text(selection.wrappedValue).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold))
+                    KelvinCupertinoIcon(symbol: "chevron.up.chevron.down", size: 13, weight: .semibold)
                         .foregroundStyle(.secondary).padding(.leading, 8)
                 }
                 .padding(.horizontal, 24).frame(height: 56).contentShape(Rectangle())

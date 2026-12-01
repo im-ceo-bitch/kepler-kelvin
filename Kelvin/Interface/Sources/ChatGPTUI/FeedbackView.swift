@@ -34,7 +34,7 @@
                         Text("Issue")
                         Spacer()
                         Text(issue).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 12)).foregroundStyle(.secondary)
+                        KelvinCupertinoIcon(symbol: "chevron.up.chevron.down", size: 12).foregroundStyle(.secondary)
                     }.font(.system(size: 17)).padding(16).background(ChatDesign.raised, in: Capsule())
                 }.menuOrder(.fixed)
                 VStack(alignment: .trailing) {

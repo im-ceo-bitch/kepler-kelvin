@@ -186,7 +186,7 @@
                 Button {
                     showsAttachments.toggle()
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 25)).frame(width: 22, height: 32)
+                    KelvinCupertinoIcon(symbol: "plus", size: 25).frame(width: 22, height: 32)
                 }.accessibilityLabel("Dot attachments")
                 TextField("Message", text: $state.draft, axis: .vertical).font(.system(size: 17)).lineLimit(1...6)
                     .focused($composerFocused).accessibilityIdentifier("dot.composer").onChange(of: composerFocused) {
@@ -197,13 +197,13 @@
                         state.onAction(.dictation)
                         notice = "Dot dictation has not yet been captured."
                     } label: {
-                        Image(systemName: "mic").font(.system(size: 22))
+                        KelvinCupertinoIcon(symbol: "mic", size: 22)
                     }.accessibilityLabel("Dot dictation")
                 } else {
                     Button {
                         _ = state.send()
                     } label: {
-                        Image(systemName: "arrow.up").font(.system(size: 21, weight: .semibold)).foregroundStyle(.white)
+                        KelvinCupertinoIcon(symbol: "arrow.up", size: 21, weight: .semibold).foregroundStyle(.white)
                             .frame(width: 34, height: 34).background(
                                 Color(red: 0.38, green: 0.55, blue: 0.75), in: Circle())
                     }.accessibilityLabel("Send dot message")
@@ -221,7 +221,7 @@
                             attachment(title)
                         } label: {
                             HStack(spacing: 16) {
-                                Image(systemName: symbol).font(.system(size: 22)).frame(width: 44, height: 44)
+                                KelvinCupertinoIcon(symbol: symbol, size: 22).frame(width: 44, height: 44)
                                     .background(.white.opacity(0.1), in: Circle())
                                 Text(title).font(.system(size: 20))
                                 Spacer()
@@ -251,7 +251,7 @@
                                 selectedMessage = nil
                                 notice = "The expanded reaction picker has not yet been captured."
                             } label: {
-                                Image(systemName: "face.smiling").font(.system(size: 24))
+                                KelvinCupertinoIcon(symbol: "face.smiling", size: 24)
                             }.accessibilityLabel("More reactions")
                         }.padding(12).glassEffect(.regular, in: Capsule())
                     }

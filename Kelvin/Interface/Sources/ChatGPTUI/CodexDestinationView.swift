@@ -72,7 +72,7 @@
             HStack(spacing: 12) {
                 if showsSearch {
                     HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 22))
+                        KelvinCupertinoIcon(symbol: "magnifyingglass", size: 22)
                         TextField("Search chats", text: $state.query).font(.system(size: 17)).accessibilityIdentifier(
                             "codex.search")
                     }.padding(.horizontal, 14).frame(height: 44).glassEffect(.regular.interactive(), in: Capsule())
@@ -115,7 +115,7 @@
                         } label: {
                             HStack(spacing: 8) {
                                 Text("Codex").font(.system(size: 17, weight: .semibold))
-                                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                                KelvinCupertinoIcon(symbol: "chevron.down", size: 11, weight: .semibold)
                             }
                         }.accessibilityIdentifier("codex.menu")
                         Spacer()
@@ -192,7 +192,7 @@
                 state.newTask(project: project)
                 composerFocused = true
             } label: {
-                Image(systemName: "square.and.pencil").font(.system(size: 18)).foregroundStyle(.secondary).frame(
+                KelvinCupertinoIcon(symbol: "square.and.pencil", size: 18).foregroundStyle(.secondary).frame(
                     width: 32, height: 36)
             }.accessibilityLabel(project.map { "New task in \($0)" } ?? "New Codex task")
         }
@@ -239,7 +239,7 @@
                 Button {
                     gap("Codex attachments")
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 24))
+                    KelvinCupertinoIcon(symbol: "plus", size: 24)
                 }.accessibilityLabel("Codex attachments")
                 TextField(state.selectedTask != nil ? "Follow up" : "Ask Codex", text: $state.draft, axis: .vertical)
                     .font(.system(size: 17)).lineLimit(1...6).focused($composerFocused).accessibilityIdentifier(
@@ -247,7 +247,7 @@
                 Button {
                     gap("Codex dictation")
                 } label: {
-                    Image(systemName: "mic").font(.system(size: 22))
+                    KelvinCupertinoIcon(symbol: "mic", size: 22)
                 }.accessibilityLabel("Codex dictation")
                 Button {
                     if state.selectedTask?.isRunning == true {
@@ -260,9 +260,9 @@
                 } label: {
                     Group {
                         if state.selectedTask?.isRunning == true {
-                            Image(systemName: "stop.fill").font(.system(size: 15))
+                            KelvinCupertinoIcon(symbol: "stop.fill", size: 15)
                         } else if !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Image(systemName: "arrow.up").font(.system(size: 20, weight: .semibold))
+                            KelvinCupertinoIcon(symbol: "arrow.up", size: 20, weight: .semibold)
                         } else {
                             VoiceBars()
                         }
@@ -313,8 +313,8 @@
                 showsMenu = false
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "checkmark").font(.system(size: 15)).opacity(checked ? 1 : 0).frame(width: 10)
-                    Image(systemName: symbol).font(.system(size: 20)).frame(width: 22)
+                    KelvinCupertinoIcon(symbol: "checkmark", size: 15).opacity(checked ? 1 : 0).frame(width: 10)
+                    KelvinCupertinoIcon(symbol: symbol, size: 20).frame(width: 22)
                     Text(title).font(.system(size: 17))
                     Spacer(minLength: 0)
                 }.frame(height: 43).contentShape(Rectangle())
@@ -459,7 +459,7 @@
                     } label: {
                         HStack {
                             Text("September").fontWeight(.semibold)
-                            Image(systemName: "chevron.down").font(.system(size: 10))
+                            KelvinCupertinoIcon(symbol: "chevron.down", size: 10)
                         }
                     }
                     if !state.archivedTasks.isEmpty && archiveFilter != "Cloud"
@@ -497,7 +497,7 @@
         private func connection(_ name: String, detail: String, symbol: String, connected: Binding<Bool>) -> some View {
             Toggle(isOn: connected) {
                 HStack(spacing: 12) {
-                    Image(systemName: symbol).font(.system(size: 24)).foregroundStyle(.secondary).frame(width: 22)
+                    KelvinCupertinoIcon(symbol: symbol, size: 24).foregroundStyle(.secondary).frame(width: 22)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
                         Text(name)

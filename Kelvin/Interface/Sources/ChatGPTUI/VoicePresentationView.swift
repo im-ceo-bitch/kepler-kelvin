@@ -219,7 +219,7 @@
                     Button {
                         state.voice.requestScreenSharing()
                     } label: {
-                        Image(systemName: "arrow.up.square.fill").font(.system(size: 25)).frame(width: 48, height: 48)
+                        KelvinCupertinoIcon(symbol: "arrow.up.square.fill", size: 25).frame(width: 48, height: 48)
                             .background(.blue, in: Circle())
                     }.accessibilityLabel("Stop sharing screen").accessibilityIdentifier("voice.sharing")
                 }
@@ -234,7 +234,7 @@
                 Button {
                     state.setVoice(false)
                 } label: {
-                    Image(systemName: "xmark").font(.system(size: 22)).foregroundStyle(.black).frame(
+                    KelvinCupertinoIcon(symbol: "xmark", size: 22).foregroundStyle(.black).frame(
                         width: 48, height: 48
                     ).background(.white, in: Circle())
                 }.accessibilityLabel("End voice").accessibilityIdentifier("voice.end")
@@ -258,11 +258,11 @@
                     }
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "globe").font(.system(size: 20))
+                        KelvinCupertinoIcon(symbol: "globe", size: 20)
                         Text("Language")
                         Spacer()
                         Text(state.voice.language).foregroundStyle(.gray)
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
+                        KelvinCupertinoIcon(symbol: "chevron.up.chevron.down", size: 10, weight: .semibold)
                             .foregroundStyle(.gray)
                     }
                     .font(.system(size: 17)).padding(.horizontal, 20).frame(height: 50).background(
@@ -304,7 +304,7 @@
                 attachmentsPresented.toggle()
                 morePresented = false
             } label: {
-                Image(systemName: "plus").font(.system(size: 24)).frame(width: 24, height: 44)
+                KelvinCupertinoIcon(symbol: "plus", size: 24).frame(width: 24, height: 44)
             }.accessibilityLabel("Voice attachments")
         }
         private var attachmentPopover: some View {
@@ -334,7 +334,7 @@
                                 ).frame(width: 44, height: 44).background(.white.opacity(0.07), in: Circle())
                                 Text("Think harder").font(.system(size: 20))
                                 Spacer()
-                                if state.thinkHarder { Image(systemName: "checkmark").font(.system(size: 18)) }
+                                if state.thinkHarder { KelvinCupertinoIcon(symbol: "checkmark", size: 18) }
                             }.foregroundStyle(state.thinkHarder ? ChatDesign.blue : .white).padding(.horizontal, 22)
                                 .frame(height: 68)
                         }
@@ -368,12 +368,12 @@
         {
             Button(action: action) {
                 HStack(spacing: 16) {
-                    Image(systemName: symbol).font(.system(size: 22)).rotationEffect(
+                    KelvinCupertinoIcon(symbol: symbol, size: 22).rotationEffect(
                         .degrees(symbol == "paperclip" ? -45 : 0)
                     ).frame(width: 44, height: 44).background(.white.opacity(0.07), in: Circle())
                     Text(title).font(.system(size: 20)).multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
-                    if selected { Image(systemName: "checkmark").font(.system(size: 18)) }
+                    if selected { KelvinCupertinoIcon(symbol: "checkmark", size: 18) }
                 }.foregroundStyle(selected ? ChatDesign.blue : .white).padding(.horizontal, 22).frame(height: 68)
             }
         }

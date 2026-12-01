@@ -110,10 +110,10 @@
             Button(action: action) {
                 ZStack {
                     if symbol == "document.viewfinder" {
-                        Image(systemName: "viewfinder").font(.system(size: 23, weight: .medium))
-                        Image(systemName: "doc.on.doc").font(.system(size: 13, weight: .medium))
+                        KelvinCupertinoIcon(symbol: "viewfinder", size: 23, weight: .medium)
+                        KelvinCupertinoIcon(symbol: "doc.on.doc", size: 13, weight: .medium)
                     } else {
-                        Image(systemName: symbol).font(.system(size: 23, weight: .medium))
+                        KelvinCupertinoIcon(symbol: symbol, size: 23, weight: .medium)
                     }
                 }.frame(width: 44, height: 44).glassEffect(
                     .regular.tint(.black.opacity(0.24)).interactive(), in: Circle())

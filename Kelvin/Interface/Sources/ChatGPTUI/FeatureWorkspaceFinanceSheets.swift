@@ -37,7 +37,7 @@
         }
         private var plaid: some View {
             VStack(spacing: 28) {
-                Image(systemName: "square.on.square.intersection").font(.system(size: 32, weight: .semibold))
+                KelvinCupertinoIcon(symbol: "square.on.square.intersection", size: 32, weight: .semibold)
                     .foregroundStyle(.black).frame(width: 48, height: 48).background(
                         .white, in: RoundedRectangle(cornerRadius: 12)
                     ).accessibilityLabel("Plaid logo approximation")
@@ -234,7 +234,7 @@
                                                     notice = "This response action is available to the host."
                                                 }
                                             } label: {
-                                                Image(systemName: symbol).font(.system(size: 17)).foregroundStyle(
+                                                KelvinCupertinoIcon(symbol: symbol, size: 17).foregroundStyle(
                                                     .secondary)
                                             }
                                         }

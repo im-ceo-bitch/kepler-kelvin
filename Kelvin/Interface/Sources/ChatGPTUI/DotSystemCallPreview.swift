@@ -36,7 +36,7 @@
                             Button {
                                 onAction(.mute(!presentation.microphoneMuted))
                             } label: {
-                                Image(systemName: "mic.slash.fill").font(.system(size: 22)).foregroundStyle(
+                                KelvinCupertinoIcon(symbol: "mic.slash.fill", size: 22).foregroundStyle(
                                     presentation.microphoneMuted
                                         ? Color(.sRGB, red: 1, green: 0, blue: 0, opacity: 1) : .white
                                 )
@@ -47,7 +47,7 @@
                             Button {
                                 onAction(.endCall)
                             } label: {
-                                Image(systemName: "phone.down.fill").font(.system(size: 23)).frame(
+                                KelvinCupertinoIcon(symbol: "phone.down.fill", size: 23).frame(
                                     width: 48, height: 48
                                 ).background(Color.red, in: Circle())
                             }.accessibilityLabel("End system call preview")

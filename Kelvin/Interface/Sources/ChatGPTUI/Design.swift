@@ -9,6 +9,7 @@
     enum ChatDesign {
         static let blue = Color(red: 0.22, green: 0.39, blue: 0.95)
         static let canvas = Color.adaptive(dark: 0, light: 1)
+        static let drawerCanvas = Color.adaptive(dark: 0.065, light: 0.968)
         static let card = Color.adaptive(dark: 0.12, light: 1)
         static let settingsCanvas = Color(uiColor: .systemGroupedBackground)
         static let surface = Color.adaptive(dark: 0.12, light: 0.95)
@@ -19,7 +20,7 @@
         let symbol: String
         var size: CGFloat = 44
         var body: some View {
-            Image(systemName: symbol).font(.system(size: 22, weight: .regular))
+            KelvinCupertinoIcon(symbol: symbol, size: 22, weight: .regular)
                 .frame(width: size, height: size).glassEffect(.regular.interactive(), in: .circle)
         }
     }
@@ -84,7 +85,7 @@
         var detailDot: Color? = nil
         var body: some View {
             HStack(spacing: 14) {
-                if let icon { Image(systemName: icon).font(.system(size: 20)).foregroundStyle(color).frame(width: 23) }
+                if let icon { KelvinCupertinoIcon(symbol: icon, size: 20).foregroundStyle(color).frame(width: 23) }
                 Text(title).foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 HStack(spacing: 5) {
@@ -93,12 +94,12 @@
                         Text(detail).foregroundStyle(ChatDesign.secondary).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     if pickerIndicator {
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold))
+                        KelvinCupertinoIcon(symbol: "chevron.up.chevron.down", size: 13, weight: .semibold)
                             .foregroundStyle(ChatDesign.secondary).accessibilityHidden(true)
                     }
                 }
                 if chevron && !pickerIndicator {
-                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(
+                    KelvinCupertinoIcon(symbol: "chevron.right", size: 13, weight: .semibold).foregroundStyle(
                         ChatDesign.secondary)
                 }
             }.font(.system(size: 17)).padding(.horizontal, 18).frame(minHeight: 52).contentShape(Rectangle())
@@ -160,7 +161,7 @@
     }
 
     extension ChatState {
-        var accentColor: Color {
+        public var accentColor: Color {
             switch accentName {
             case "Cyan": .cyan
             case "Green": .mint

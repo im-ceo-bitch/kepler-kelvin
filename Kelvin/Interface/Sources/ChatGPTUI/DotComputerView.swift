@@ -92,7 +92,7 @@
         }
         private func utility(_ name: String, symbol: String, action: @escaping () -> Void) -> some View {
             Button(action: action) {
-                Image(systemName: symbol).font(.system(size: 18)).frame(width: 44, height: 44).overlay {
+                KelvinCupertinoIcon(symbol: symbol, size: 18).frame(width: 44, height: 44).overlay {
                     Circle().stroke(.white.opacity(0.25))
                 }
             }.accessibilityLabel(name)

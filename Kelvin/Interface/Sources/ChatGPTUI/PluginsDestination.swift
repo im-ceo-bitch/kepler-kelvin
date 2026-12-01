@@ -286,7 +286,7 @@ public struct PluginFixture: Identifiable, Equatable, Sendable {
         private func sectionTitle(_ title: String) -> some View {
             HStack(spacing: 6) {
                 Text(title).font(.system(size: 17, weight: .semibold))
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                KelvinCupertinoIcon(symbol: "chevron.right", size: 14, weight: .semibold)
             }.foregroundStyle(.secondary)
         }
         private func row(_ plugin: PluginFixture) -> some View {
@@ -354,7 +354,7 @@ public struct PluginFixture: Identifiable, Equatable, Sendable {
                 HStack(spacing: 16) {
                     (Text("@\(selected.name) ").bold() + Text(prompt)).font(.system(size: 17)).foregroundStyle(.black)
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "arrow.right").font(.system(size: 18)).foregroundStyle(.black).frame(
+                    KelvinCupertinoIcon(symbol: "arrow.right", size: 18).foregroundStyle(.black).frame(
                         width: 32, height: 32
                     ).background(.white, in: Circle())
                 }.padding(16).background(.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 20)).overlay {
@@ -398,7 +398,7 @@ public struct PluginFixture: Identifiable, Equatable, Sendable {
                         showAccount = true
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "plus").font(.system(size: 23)).frame(width: 32, height: 32).background(
+                            KelvinCupertinoIcon(symbol: "plus", size: 23).frame(width: 32, height: 32).background(
                                 ChatDesign.raised, in: Circle())
                             Text("Connect another account").font(.system(size: 17))
                             Spacer()

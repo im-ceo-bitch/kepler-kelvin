@@ -65,7 +65,7 @@
         private var introduction: some View {
             VStack(spacing: 0) {
                 Spacer(minLength: 40)
-                Image(systemName: "heart.fill").font(.system(size: 25)).foregroundStyle(.white).frame(
+                KelvinCupertinoIcon(symbol: "heart.fill", size: 25).foregroundStyle(.white).frame(
                     width: 44, height: 44
                 ).background(.red, in: RoundedRectangle(cornerRadius: 18)).rotationEffect(.degrees(-8)).padding(
                     .bottom, 34)
@@ -108,7 +108,7 @@
                             }.padding(.horizontal, 24)
                         } else {
                             VStack(spacing: 16) {
-                                Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 25))
+                                KelvinCupertinoIcon(symbol: "bubble.left.and.bubble.right", size: 25)
                                 Text("Health chats will appear here").font(.system(size: 17))
                             }.foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 68)
                         }
@@ -477,10 +477,10 @@
         private func outlinedRow(_ title: String, symbol: String? = nil, action: @escaping () -> Void) -> some View {
             Button(action: action) {
                 HStack(spacing: 12) {
-                    if let symbol { Image(systemName: symbol).font(.system(size: 19)) }
+                    if let symbol { KelvinCupertinoIcon(symbol: symbol, size: 19) }
                     Text(title).font(.system(size: 16, weight: .medium))
                     Spacer()
-                    Image(systemName: "plus").font(.system(size: 21)).frame(width: 34, height: 34).overlay {
+                    KelvinCupertinoIcon(symbol: "plus", size: 21).frame(width: 34, height: 34).overlay {
                         Circle().stroke(.white.opacity(0.2))
                     }
                 }.padding(.horizontal, 22).frame(minHeight: 60).overlay { Capsule().stroke(.white.opacity(0.2)) }

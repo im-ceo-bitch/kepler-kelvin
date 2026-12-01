@@ -101,7 +101,7 @@
                     Button {
                         state.moveQuestion(by: -1)
                     } label: {
-                        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(
+                        KelvinCupertinoIcon(symbol: "chevron.left", size: 18, weight: .semibold).frame(
                             width: 24, height: 32
                         ).contentShape(Rectangle())
                     }.disabled(!state.hasPreviousQuestion).accessibilityLabel("Previous question")
@@ -111,7 +111,7 @@
                     Button {
                         state.moveQuestion(by: 1)
                     } label: {
-                        Image(systemName: "chevron.right").font(.system(size: 18, weight: .semibold)).frame(
+                        KelvinCupertinoIcon(symbol: "chevron.right", size: 18, weight: .semibold).frame(
                             width: 24, height: 32
                         ).contentShape(Rectangle())
                     }.disabled(!state.hasNextQuestion).accessibilityLabel("Next question").accessibilityIdentifier(
@@ -120,7 +120,7 @@
                     Button {
                         state.closeClarification()
                     } label: {
-                        Image(systemName: "xmark").font(.system(size: 19)).frame(width: 32, height: 32).contentShape(
+                        KelvinCupertinoIcon(symbol: "xmark", size: 19).frame(width: 32, height: 32).contentShape(
                             Rectangle())
                     }.accessibilityLabel("Close questions").accessibilityIdentifier("work.question.close")
                 }
@@ -165,7 +165,7 @@
             ZStack {
                 Color(white: 0.115).ignoresSafeArea()
                 VStack(spacing: 16) {
-                    Image(systemName: "doc.text").font(.system(size: 28))
+                    KelvinCupertinoIcon(symbol: "doc.text", size: 28)
                     Text("No files yet").font(.system(size: 17))
                 }.foregroundStyle(.secondary)
             }.safeAreaInset(edge: .top) {
@@ -187,7 +187,7 @@
                 Button {
                     state.onAction(.attachments)
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 24))
+                    KelvinCupertinoIcon(symbol: "plus", size: 24)
                 }.accessibilityLabel("Work attachments")
                 TextField(
                     state.status == .working ? "Follow up" : "Work with ChatGPT", text: $state.followUpDraft,
@@ -197,7 +197,7 @@
                 Button {
                     state.onAction(.dictation)
                 } label: {
-                    Image(systemName: "mic").font(.system(size: 22))
+                    KelvinCupertinoIcon(symbol: "mic", size: 22)
                 }.accessibilityLabel("Work dictation")
                 Button {
                     if state.status == .working {
@@ -210,11 +210,11 @@
                 } label: {
                     Group {
                         if state.status == .working {
-                            Image(systemName: "stop.fill").font(.system(size: 14))
+                            KelvinCupertinoIcon(symbol: "stop.fill", size: 14)
                         } else if state.followUpDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             VoiceBars()
                         } else {
-                            Image(systemName: "arrow.up").font(.system(size: 19, weight: .semibold))
+                            KelvinCupertinoIcon(symbol: "arrow.up", size: 19, weight: .semibold)
                         }
                     }.foregroundStyle(.white).frame(width: 34, height: 34).background(ChatDesign.blue, in: Circle())
                 }.disabled(state.status == .working && state.stopRequested).accessibilityLabel(

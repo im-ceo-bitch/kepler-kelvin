@@ -67,7 +67,7 @@
                             Button {
                                 notice = "Profile editing is a host integration point."
                             } label: {
-                                Image(systemName: "pencil").font(.system(size: 15)).frame(width: 32, height: 32)
+                                KelvinCupertinoIcon(symbol: "pencil", size: 15).frame(width: 32, height: 32)
                                     .background(ChatDesign.raised, in: Circle())
                             }.accessibilityLabel("Edit profile")
                         }
@@ -149,6 +149,7 @@
                             })
                     }.menuOrder(.fixed).accessibilityIdentifier("settings.accent")
                 }
+                if state.hostBrand != nil { GroupCard { KelvinNativeIconSettings() } }
                 sectionTitle("App settings")
                 GroupCard {
                     navRow("General", icon: "gearshape", page: .general)

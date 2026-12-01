@@ -29,8 +29,8 @@
                         )
                         RowDivider()
                         HStack(alignment: .top, spacing: 14) {
-                            Image(state.about.appName == "Kelvin" ? "KelvinBrandMark" : "ChatGPTKnot", bundle: .module).resizable().scaledToFit().frame(width: 20, height: 20)
-                                .frame(width: 23).padding(.top, 2).accessibilityHidden(true)
+                            Image(state.about.appName == "Kelvin" ? "KelvinBrandMark" : "ChatGPTKnot", bundle: .module).resizable().scaledToFit().frame(width: state.about.appName == "Kelvin" ? 70 : 20, height: 20)
+                                .frame(width: state.about.appName == "Kelvin" ? 70 : 23).padding(.top, 2).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(state.about.appName).font(.system(size: 17)).accessibilityIdentifier(
                                     "settings.about.appName")

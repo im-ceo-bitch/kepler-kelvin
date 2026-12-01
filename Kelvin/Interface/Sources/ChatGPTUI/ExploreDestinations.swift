@@ -32,7 +32,7 @@
                         view
                     } else {
                         VStack(spacing: 0) {
-                            Image(systemName: "square.grid.2x2").font(.system(size: 42, weight: .semibold))
+                            KelvinCupertinoIcon(symbol: "square.grid.2x2", size: 42, weight: .semibold)
                                 .foregroundStyle(.secondary)
                             Text("No sites yet").font(.system(size: 20, weight: .semibold)).padding(.top, 28)
                             Text("Create a site with ChatGPT and it will\nappear here.").font(.system(size: 20))
@@ -47,7 +47,7 @@
                     }
                 }
                 HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 19)).foregroundStyle(.secondary)
+                    KelvinCupertinoIcon(symbol: "magnifyingglass", size: 19).foregroundStyle(.secondary)
                     TextField(
                         "Search sites", text: $state.sitesQuery,
                         prompt: Text("Search sites").foregroundStyle(Color(uiColor: .secondaryLabel))

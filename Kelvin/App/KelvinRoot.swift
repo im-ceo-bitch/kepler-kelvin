@@ -1,4 +1,5 @@
 import SwiftUI
+import ChatGPTUI
 import UniformTypeIdentifiers
 import PDFKit
 import UIKit
@@ -43,12 +44,18 @@ enum KelvinHostSection: String, Identifiable {
     @StateObject private var state: AppState
     private let integrationControls = true
     private let section: KelvinHostSection
+    private let embeddedTab: Bool
+    private let startPage: KelvinPage
+    private let openChatSettings: (() -> Void)?
     @Environment(\.dismiss) private var closePanel
-    init(sharedState: AppState, section: KelvinHostSection) {
+    init(sharedState: AppState, section: KelvinHostSection, embeddedTab: Bool = false, openChatSettings: (() -> Void)? = nil) {
         _state = StateObject(wrappedValue: sharedState)
         self.section = section
+        self.embeddedTab = embeddedTab
+        self.openChatSettings = openChatSettings
         let initial: KelvinPage
         switch section { case .providers, .connections: initial = .connections; case .vault: initial = .vault; case .memory: initial = .memory; case .tasks, .activity: initial = .activity; case .account, .personality: initial = .personal; case .browser: initial = .browser; case .projects: initial = .workspaces; case .conversations: initial = .conversations }
+        self.startPage = initial
         _page = State(initialValue: initial)
         _showAdvanced = State(initialValue: section == .connections)
     }
@@ -81,6 +88,7 @@ enum KelvinHostSection: String, Identifiable {
     @Environment(\.scenePhase) private var scenePhase
     @State private var drawer = false
     @State private var started = false
+    @State private var configWorkspace: UUID?
     @State private var launchRevealing = true
     @State private var launchCollapsed = false
     @State private var launchStarted = Date()
@@ -218,13 +226,14 @@ enum KelvinHostSection: String, Identifiable {
     }
     private func saveDraft() { if let id = state.conversation { chatDrafts[id] = prompt } else { homeDraft = prompt } }
     private func rememberConfig() {
-        if let w = state.workspace {
+        if let w = state.workspace, configWorkspace == w {
             let config = ModelConfig(provider: provider, model: model, endpoint: provider == .local ? endpoint : nil)
             configs[w] = config
             if validModel, let data = try? JSONEncoder().encode(config) { UserDefaults.standard.set(data, forKey:"kelvin.config.\(w.uuidString)") }
         }
     }
     private func restoreConfig() {
+        configWorkspace = state.workspace
         subscriptionModel = state.workspace.flatMap { UserDefaults.standard.string(forKey: "kelvin.chatgpt.model.\($0.uuidString)") }.flatMap { $0.range(of:"^openai/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",options:.regularExpression) != nil ? $0 : nil }; chatGPTGeneration = UUID(); chatGPTJob?.cancel(); chatGPTJob = nil; chatGPTStatus = .initial; chatGPTChoice = ""
         let config = state.workspace.flatMap { id in configs[id] ?? UserDefaults.standard.data(forKey:"kelvin.config.\(id.uuidString)").flatMap { try? JSONDecoder().decode(ModelConfig.self,from:$0) } }
         basicMode = config == nil || (state.workspace.map { UserDefaults.standard.bool(forKey: "kelvin.basic.\($0.uuidString)") } ?? true); chatDrafts = [:]; homeDraft = ""
@@ -392,8 +401,12 @@ enum KelvinHostSection: String, Identifiable {
                     }
                 }
                 if !state.status.isEmpty { Text(state.status).font(.caption).foregroundStyle(.secondary).padding(8) }
-            }.navigationTitle(section.rawValue).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { rememberConfig(); closePanel() } } }
+            }.navigationTitle(embeddedTab && page != startPage ? page.rawValue : section.rawValue).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if !embeddedTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { rememberConfig(); closePanel() } } }
+                    else if page != startPage { ToolbarItem(placement: .topBarLeading) { Button { setPage(startPage) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back") } }
+                }
+                .onDisappear { if embeddedTab && page == .connections { rememberConfig() } }
         }
     }
     private var lifecycleView: some View {
@@ -1325,6 +1338,8 @@ enum KelvinHostSection: String, Identifiable {
                 Text("Review memories before sharing them with a connected model. Vault data stays on this device.").font(.footnote).foregroundStyle(.secondary)
             }.kelvinCard()
             HStack { Label("Appearance", systemImage: "circle.lefthalf.filled"); Spacer(); Picker("Theme", selection: $appearance) { ForEach(KelvinAppearance.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) } }.labelsHidden() }.kelvinCard()
+            if let openChatSettings { KelvinRow(title: "Settings", subtitle: "All app settings", symbol: "gearshape") { openChatSettings() } }
+            KelvinNativeIconSettings().kelvinCard()
             KelvinRow(title: "About Kelvin", subtitle: "Private Personal Intelligence", symbol: "info.circle") { showAbout = true }
         }.padding(20).frame(maxWidth: 650).frame(maxWidth: .infinity) }
     }

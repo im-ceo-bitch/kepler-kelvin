@@ -34,7 +34,7 @@
                         } }.padding(20) }.scrollIndicators(.hidden)
                     } else {
                         VStack(spacing: 16) {
-                            Image(systemName: "folder").font(.system(size: 14, weight: .medium)).frame(
+                            KelvinCupertinoIcon(symbol: "folder", size: 14, weight: .medium).frame(
                                 width: 32, height: 32
                             ).background(.secondary.opacity(0.3), in: RoundedRectangle(cornerRadius: 9))
                             Text("Start your first project").font(.system(size: 17))
@@ -54,7 +54,7 @@
                     }
                 }
                 HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 19)).foregroundStyle(.secondary)
+                    KelvinCupertinoIcon(symbol: "magnifyingglass", size: 19).foregroundStyle(.secondary)
                     TextField(
                         "Search projects", text: $state.query,
                         prompt: Text("Search projects").foregroundStyle(Color(uiColor: .secondaryLabel))

@@ -1,5 +1,7 @@
 #if os(iOS)
     import SwiftUI
+    import UIKit
+    import Combine
 
     /// A backend-independent, interactive interface study. Supply `ChatState.onAction` to integrate a host.
     public struct ChatGPTView: View {
@@ -15,6 +17,10 @@
         @State private var selectedText: ChatMessage?
         @State private var showsTemporarySettings = false
         @State private var showsWorkModels = false
+        @State private var followsTail = true
+        @State private var lastAutoScroll = Date.distantPast
+        @State private var keyboardVisible = false
+        @State private var userScrolling = false
         @Namespace private var tabNamespace
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         private let imagesArtwork: (ImageTemplate) -> AnyView?
@@ -56,23 +62,10 @@
         }
         public var body: some View {
             GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    ChatDesign.canvas.ignoresSafeArea()
-                    if state.showsDrawer { drawer.frame(width: min(310, geometry.size.width - 72)) }
-                    mainContent
-                        .frame(width: geometry.size.width)
-                        .background(ChatDesign.canvas)
-                        .mask {
-                            RoundedRectangle(cornerRadius: state.showsDrawer ? 54 : 0)
-                                .ignoresSafeArea(.container, edges: state.showsDrawer ? [] : .all)
-                        }
-                        .overlay {
-                            if state.showsDrawer {
-                                Color.white.opacity(0.08).onTapGesture { state.showsDrawer = false }
-                            }
-                        }
-                        .offset(x: state.showsDrawer ? min(310, geometry.size.width - 72) : 0)
-                }.animation(.spring(response: 0.38, dampingFraction: 0.86), value: state.showsDrawer)
+                NativeDrawerShell(isOpen: state.showsDrawer, onRequest: { state.showsDrawer = $0 },
+                    sidebar: drawer, content: mainContent,
+                    gestureEnabled: !composerFocused && !keyboardVisible && !state.showsAttachmentMenu && !state.photoPicker.isPresented && !state.camera.isPresented && state.page != .workTask)
+                    .sensoryFeedback(.selection, trigger: state.showsDrawer)
                     .overlay(alignment: .bottom) {
                         if state.photoPicker.isPresented {
                             RecentPhotosPanel(
@@ -93,6 +86,10 @@
                         }
                     }.animation(reduceMotion ? nil : .default, value: state.camera.isPresented)
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
+            .sensoryFeedback(.selection, trigger: state.model)
+            .sensoryFeedback(.selection, trigger: state.page)
             .foregroundStyle(.primary).tint(state.accentColor).preferredColorScheme(
                 state.appearance == "System" ? nil : state.appearance == "Light" ? .light : .dark
             )
@@ -149,7 +146,7 @@
                             expandedComposer = false
                             state.send()
                         } label: {
-                            Image(systemName: "arrow.up").font(.system(size: 22, weight: .semibold)).foregroundStyle(
+                            KelvinCupertinoIcon(symbol: "arrow.up", size: 22, weight: .semibold).foregroundStyle(
                                 .white
                             ).frame(width: 40, height: 40).background(state.accentColor, in: Circle())
                         }.disabled(!state.canSend).accessibilityLabel("Send expanded message")
@@ -326,21 +323,21 @@
             Button {
                 state.images.onAction(.requestAttachment)
             } label: {
-                Image(systemName: "paperclip").font(.system(size: 23)).frame(width: 28, height: 32)
+                KelvinCupertinoIcon(symbol: "paperclip", size: 23).frame(width: 28, height: 32)
             }.accessibilityLabel("Image attachments")
         }
         private var imagesDictation: some View {
             Button {
                 state.images.onAction(.requestDictation)
             } label: {
-                Image(systemName: "mic").font(.system(size: 22)).frame(width: 32, height: 32)
+                KelvinCupertinoIcon(symbol: "mic", size: 22).frame(width: 32, height: 32)
             }.accessibilityLabel("Dictate image prompt")
         }
         private var imagesSubmit: some View {
             Button {
                 state.images.submitPrompt(state.draft, context: state.composerContext)
             } label: {
-                Image(systemName: "arrow.up").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white).frame(
+                KelvinCupertinoIcon(symbol: "arrow.up", size: 22, weight: .semibold).foregroundStyle(.white).frame(
                     width: 32, height: 32
                 ).background(
                     state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -349,6 +346,7 @@
                 "Send image prompt")
         }
         private var topBar: some View {
+            GlassEffectContainer(spacing: 12) {
             HStack {
                 Button {
                     composerFocused = false
@@ -390,7 +388,7 @@
                             .frame(width: 23, height: 23)
                             .overlay {
                                 if state.temporaryChat {
-                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                                    KelvinCupertinoIcon(symbol: "checkmark", size: 11, weight: .bold)
                                 }
                             }
                             .frame(width: 44, height: 44)
@@ -405,7 +403,7 @@
                         Button {
                             state.newChat()
                         } label: {
-                            Image(systemName: "square.and.pencil").font(.system(size: 23)).frame(width: 32, height: 44)
+                            KelvinCupertinoIcon(symbol: "square.and.pencil", size: 23).frame(width: 32, height: 44)
                         }.accessibilityLabel("New chat")
                         Menu {
                             Button("Rename", systemImage: "pencil") {
@@ -420,12 +418,13 @@
                             }
                             Button("Delete", systemImage: "trash", role: .destructive) { if state.hostBrand != nil { state.onAction(.conversationCommand("delete")) } else { state.newChat() } }
                         } label: {
-                            Image(systemName: "ellipsis").font(.system(size: 22, weight: .bold)).frame(
+                            KelvinCupertinoIcon(symbol: "ellipsis", size: 22, weight: .bold).frame(
                                 width: 32, height: 44)
                         }.accessibilityLabel("Conversation options")
                     }.padding(.horizontal, 12).glassEffect(.regular.interactive(), in: Capsule())
                 }
             }.buttonStyle(.plain)
+            }
         }
         private var home: some View {
             VStack(spacing: 0) {
@@ -442,7 +441,7 @@
                     } label: {
                         HStack {
                             Text(state.temporaryPersonalized ? "Personalized" : "Unpersonalized")
-                            Image(systemName: "chevron.down").font(.system(size: 11))
+                            KelvinCupertinoIcon(symbol: "chevron.down", size: 11)
                         }.font(.system(size: 15)).foregroundStyle(.secondary)
                     }.padding(.top, 18)
                 } else if state.page == .work && state.draft.isEmpty && state.composerContext == nil {
@@ -462,6 +461,8 @@
                     }.font(.system(size: 17)).foregroundStyle(.secondary).frame(
                         maxWidth: .infinity, alignment: .leading
                     ).padding(.bottom, 20)
+                } else if state.hostBrand != nil && state.draft.isEmpty && !state.showsVoiceAnnouncement {
+                    Image("KelvinBrandMark", bundle: .module).resizable().scaledToFit().frame(width: 126, height: 37).accessibilityLabel("Kelvin")
                 } else if state.draft.isEmpty && state.showsVoiceAnnouncement {
                     VoiceOrb().padding(.bottom, 20)
                     Text("Meet the new Voice").font(.system(size: 17, weight: .semibold)).padding(.bottom, 4)
@@ -499,7 +500,7 @@
                     )
                     .overlay {
                         if presentation.showsPlayAffordance {
-                            Image(systemName: "play.circle").font(.system(size: 40, weight: .regular)).foregroundStyle(
+                            KelvinCupertinoIcon(symbol: "play.circle", size: 40, weight: .regular).foregroundStyle(
                                 .white
                             ).accessibilityHidden(true)
                         }
@@ -625,7 +626,7 @@
                                             Menu {
                                                 responseMoreMenu(message)
                                             } label: {
-                                                Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold))
+                                                KelvinCupertinoIcon(symbol: "ellipsis", size: 16, weight: .bold)
                                                     .foregroundStyle(.secondary)
                                             }.menuOrder(.fixed).accessibilityLabel("More response actions")
                                         }
@@ -636,9 +637,28 @@
                         Color.clear.frame(height: 2).id("bottom")
                     }.padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 20)
                 }.scrollDismissesKeyboard(.interactively)
-                    .onChange(of: state.messages.last?.text) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+                    .onScrollPhaseChange { _, phase in
+                        userScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                    }
+                    .onScrollGeometryChange(for: Bool.self) { geometry in
+                        geometry.contentSize.height - geometry.visibleRect.maxY < 100
+                    } action: { _, nearEnd in
+                        if userScrolling || nearEnd { followsTail = nearEnd }
+                    }
+                    .onAppear { followsTail = true; proxy.scrollTo("bottom", anchor: .bottom) }
+                    .onChange(of: state.messages.first?.id) { _, _ in
+                        followsTail = true; proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                    .onChange(of: state.messages.last?.text) { _, _ in
+                        guard followsTail, !userScrolling, Date().timeIntervalSince(lastAutoScroll) >= 0.10 else { return }
+                        lastAutoScroll = Date(); proxy.scrollTo("bottom", anchor: .bottom)
+                    }
                     .onChange(of: state.messages.count) { _, _ in
-                        withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                        if state.messages.last?.role == .user { followsTail = true }
+                        if followsTail { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                    .onChange(of: state.responseID) { _, value in
+                        if value == nil && followsTail && !userScrolling { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
             }
         }
@@ -652,21 +672,21 @@
                 Button {
                     state.finishDictation()
                 } label: {
-                    Image(systemName: "xmark").font(.system(size: 20)).frame(width: 32, height: 32).background(
+                    KelvinCupertinoIcon(symbol: "xmark", size: 20).frame(width: 32, height: 32).background(
                         .primary.opacity(0.1), in: Circle())
                 }.accessibilityLabel("Cancel dictation")
                 DictationWaveform(levels: state.dictationLevels).frame(maxWidth: .infinity).frame(height: 28)
                 Button {
                     state.finishDictation()
                 } label: {
-                    Image(systemName: "stop.fill").font(.system(size: 14)).frame(width: 32, height: 32).background(
+                    KelvinCupertinoIcon(symbol: "stop.fill", size: 14).frame(width: 32, height: 32).background(
                         .primary.opacity(0.1), in: Circle())
                 }.accessibilityLabel("Stop dictation")
                 Button {
                     state.finishDictation()
                     if state.canSend { state.send() }
                 } label: {
-                    Image(systemName: "arrow.up").font(.system(size: 21, weight: .semibold)).foregroundStyle(.white)
+                    KelvinCupertinoIcon(symbol: "arrow.up", size: 21, weight: .semibold).foregroundStyle(.white)
                         .frame(width: 32, height: 32).background(state.accentColor, in: Circle())
                 }.accessibilityLabel("Send dictation")
             }.padding(8).glassEffect(.regular, in: Capsule()).buttonStyle(.plain)
@@ -687,9 +707,10 @@
                     composerFocused = false
                     state.beginDictation()
                 } label: {
-                    Image(systemName: "mic").font(.system(size: 21)).frame(width: 27, height: 32)
+                    KelvinCupertinoIcon(symbol: "mic", size: 21).frame(width: 27, height: 32)
                 }.accessibilityLabel("Dictate").disabled(state.composerMode == .responding)
                 Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     if state.composerMode == .responding {
                         state.stop()
                     } else if state.canSend {
@@ -701,9 +722,9 @@
                 } label: {
                     Group {
                         if state.composerMode == .responding {
-                            Image(systemName: "stop.fill").font(.system(size: 14))
+                            KelvinCupertinoIcon(symbol: "stop.fill", size: 14)
                         } else if state.canSend || state.temporaryChat {
-                            Image(systemName: "arrow.up").font(.system(size: 20, weight: .semibold))
+                            KelvinCupertinoIcon(symbol: "arrow.up", size: 20, weight: .semibold)
                         } else {
                             VoiceBars()
                         }
@@ -727,7 +748,7 @@
                                         Button {
                                             state.removeMedia(item.id)
                                         } label: {
-                                            Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
+                                            KelvinCupertinoIcon(symbol: "xmark", size: 13, weight: .semibold)
                                                 .foregroundStyle(.white).frame(width: 24, height: 24).background(
                                                     .black.opacity(0.45), in: Circle())
                                         }.padding(7).accessibilityLabel(
@@ -787,7 +808,7 @@
                                 Button {
                                     expandedComposer = true
                                 } label: {
-                                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 17))
+                                    KelvinCupertinoIcon(symbol: "arrow.up.left.and.arrow.down.right", size: 17)
                                         .padding(4)
                                 }.accessibilityLabel("Expand composer")
                             }
@@ -799,7 +820,7 @@
                         Button {
                             state.finishDictation()
                         } label: {
-                            Image(systemName: "xmark").font(.system(size: 22)).frame(width: 32, height: 32)
+                            KelvinCupertinoIcon(symbol: "xmark", size: 22).frame(width: 32, height: 32)
                         }.accessibilityLabel("Cancel dictation")
                         Spacer()
                         Text("Listening…").font(.system(size: 14)).foregroundStyle(.secondary)
@@ -807,7 +828,7 @@
                         Button {
                             state.finishDictation(transcript: "This is a sample voice message.")
                         } label: {
-                            Image(systemName: "checkmark").font(.system(size: 19, weight: .semibold)).frame(
+                            KelvinCupertinoIcon(symbol: "checkmark", size: 19, weight: .semibold).frame(
                                 width: 32, height: 32
                             ).background(state.accentColor, in: Circle())
                         }.accessibilityLabel("Finish dictation")
@@ -835,7 +856,7 @@
                             composerFocused = false
                             state.beginDictation()
                         } label: {
-                            Image(systemName: "mic").font(.system(size: 23)).frame(width: 32, height: 32)
+                            KelvinCupertinoIcon(symbol: "mic", size: 23).frame(width: 32, height: 32)
                         }.disabled(state.composerMode == .responding).padding(.leading, 10).accessibilityLabel(
                             "Dictate")
                         Button {
@@ -851,9 +872,9 @@
                         } label: {
                             Group {
                                 if state.composerMode == .responding {
-                                    Image(systemName: "stop.fill").font(.system(size: 14))
+                                    KelvinCupertinoIcon(symbol: "stop.fill", size: 14)
                                 } else if state.canSend || state.temporaryChat {
-                                    Image(systemName: "arrow.up").font(.system(size: 20, weight: .semibold))
+                                    KelvinCupertinoIcon(symbol: "arrow.up", size: 20, weight: .semibold)
                                 } else {
                                     VoiceBars()
                                 }
@@ -876,7 +897,7 @@
             Button {
                 withAnimation(.snappy(duration: 0.22)) { state.showsAttachmentMenu.toggle() }
             } label: {
-                Image(systemName: "plus").font(.system(size: 26, weight: .regular)).frame(width: 32, height: 32)
+                KelvinCupertinoIcon(symbol: "plus", size: 26, weight: .regular).frame(width: 32, height: 32)
             }.accessibilityLabel("Add attachments and tools").accessibilityIdentifier("attachmentMenu")
         }
         private var attachmentPopover: some View {
@@ -908,7 +929,7 @@
                         ).background(.primary.opacity(0.07), in: Circle())
                         Text("Think harder").font(.system(size: 20))
                         Spacer()
-                        if state.thinkHarder { Image(systemName: "checkmark").font(.system(size: 18)) }
+                        if state.thinkHarder { KelvinCupertinoIcon(symbol: "checkmark", size: 18) }
                     }.foregroundStyle(state.thinkHarder ? state.accentColor : .primary).padding(.horizontal, 22).frame(
                         height: 68)
                 }
@@ -919,7 +940,7 @@
         private func attachmentRow(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
             Button(action: action) {
                 HStack(spacing: 16) {
-                    Image(systemName: symbol).font(.system(size: 22)).frame(width: 44, height: 44).background(
+                    KelvinCupertinoIcon(symbol: symbol, size: 22).frame(width: 44, height: 44).background(
                         .primary.opacity(0.07), in: Circle())
                     Text(title).font(.system(size: 20))
                     Spacer()
@@ -945,17 +966,17 @@
                 Button {
                     state.readAloudElapsed = max(0, state.readAloudElapsed - 15)
                 } label: {
-                    Image(systemName: "gobackward.15").font(.system(size: 22))
+                    KelvinCupertinoIcon(symbol: "gobackward.15", size: 22)
                 }.accessibilityLabel("Back 15 seconds")
                 Button {
                     state.readAloudElapsed += 15
                 } label: {
-                    Image(systemName: "goforward.15").font(.system(size: 22))
+                    KelvinCupertinoIcon(symbol: "goforward.15", size: 22)
                 }.accessibilityLabel("Forward 15 seconds")
                 Button {
                     state.closeReadAloud()
                 } label: {
-                    Image(systemName: "xmark").font(.system(size: 22))
+                    KelvinCupertinoIcon(symbol: "xmark", size: 22)
                 }.accessibilityLabel("Close player")
             }.padding(.horizontal, 20).frame(height: 70).glassEffect(.regular, in: RoundedRectangle(cornerRadius: 25))
                 .buttonStyle(.plain)
@@ -979,7 +1000,7 @@
                             }
                             Spacer(minLength: 0)
                             if state.temporaryPersonalized == personalized {
-                                Image(systemName: "checkmark.circle.fill").font(.system(size: 20))
+                                KelvinCupertinoIcon(symbol: "checkmark.circle.fill", size: 20)
                             }
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .overlay {
@@ -1025,7 +1046,7 @@
                                     }
                                     Spacer()
                                     if state.workModel == model {
-                                        Image(systemName: "checkmark").font(.system(size: 20))
+                                        KelvinCupertinoIcon(symbol: "checkmark", size: 20)
                                     }
                                 }.frame(minHeight: 61).contentShape(Rectangle())
                             }
@@ -1044,8 +1065,11 @@
         }
         private var drawer: some View {
             VStack(alignment: .leading, spacing: 0) {
+                GlassEffectContainer(spacing: 12) {
                 HStack {
-                    Text(state.hostBrand ?? "ChatGPT").font(.system(size: 22, weight: .bold))
+                    if state.hostBrand != nil {
+                        Image("KelvinBrandMark", bundle: .module).resizable().scaledToFit().frame(width: 106, height: 32).accessibilityLabel("Kelvin")
+                    } else { Text("ChatGPT").font(.system(size: 22, weight: .bold)) }
                     Spacer()
                     Button {
                         searchPresented.toggle()
@@ -1053,6 +1077,7 @@
                         GlassCircle(symbol: "magnifyingglass")
                     }.accessibilityLabel("Search chats")
                 }.padding(.horizontal, 24).padding(.bottom, 8)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(
@@ -1065,7 +1090,7 @@
                             Button {
                                 state.open(page)
                             } label: {
-                                Label(page.rawValue, systemImage: icon).font(.system(size: 17, weight: .medium)).frame(
+                                KelvinNativeLabel(title: page.rawValue, symbol: icon).font(.system(size: 17, weight: .medium)).frame(
                                     maxWidth: .infinity, alignment: .leading
                                 ).frame(height: 48)
                             }
@@ -1081,7 +1106,7 @@
                                 Button {
                                     state.open(page)
                                 } label: {
-                                    Label(page.rawValue, systemImage: icon).font(.system(size: 17, weight: .medium))
+                                    KelvinNativeLabel(title: page.rawValue, symbol: icon).font(.system(size: 17, weight: .medium))
                                         .frame(maxWidth: .infinity, alignment: .leading).frame(height: 48).contentShape(
                                             Rectangle())
                                 }.accessibilityIdentifier("explore.\(page.rawValue.lowercased())")
@@ -1090,7 +1115,7 @@
                             Button {
                                 state.open(.explore)
                             } label: {
-                                Label("Explore", systemImage: "square.grid.2x2").font(
+                                KelvinNativeLabel(title: "Explore", symbol: "square.grid.2x2").font(
                                     .system(size: 17, weight: .medium)
                                 ).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48).contentShape(
                                     Rectangle())
@@ -1100,7 +1125,8 @@
                         if let rows = state.hostConversations {
                             ForEach(rows.filter { $0.pinned == true && (state.search.isEmpty || $0.title.localizedCaseInsensitiveContains(state.search)) }) { item in
                                 Button { state.onAction(.openConversation(item.id)) } label: {
-                                    Label(item.title, systemImage: "bubble.left").font(.system(size: 17)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
+                                    KelvinNativeLabel(title: item.title, symbol: "bubble.left").font(.system(size: 17)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
+                                        .background(state.hostSelectedConversation == item.id ? ChatDesign.raised : .clear, in: RoundedRectangle(cornerRadius: 14))
                                 }
                             }
                         } else {
@@ -1123,7 +1149,8 @@
                         if let rows = state.hostConversations {
                             ForEach(rows.filter { $0.pinned == false && (state.search.isEmpty || $0.title.localizedCaseInsensitiveContains(state.search)) }) { item in
                                 Button { state.onAction(.openConversation(item.id)) } label: {
-                                    Text(item.title).font(.system(size: 17)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
+                                    Text(item.title).font(.system(size: 17)).lineLimit(1).padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
+                                        .background(state.hostSelectedConversation == item.id ? ChatDesign.raised : .clear, in: RoundedRectangle(cornerRadius: 14))
                                 }
                             }
                         } else {
@@ -1143,11 +1170,13 @@
                         }
                     }.padding(.horizontal, 24).padding(.bottom, 16)
                 }.scrollIndicators(.hidden)
+                GlassEffectContainer(spacing: 16) {
                 HStack {
                     Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         state.newChat()
                     } label: {
-                        Label("Chat", systemImage: "square.and.pencil").font(.system(size: 18, weight: .semibold))
+                        KelvinNativeLabel(title: "Chat", symbol: "square.and.pencil").font(.system(size: 18, weight: .semibold))
                             .padding(.horizontal, 21).frame(height: 48).glassEffect(
                                 .regular.tint(state.accentColor).interactive(), in: Capsule())
                     }.accessibilityLabel("New chat")
@@ -1155,10 +1184,13 @@
                     Button {
                         state.open(.settings)
                     } label: {
-                        GlassCircle(symbol: "gearshape", size: 48)
+                        if state.hostBrand != nil {
+                            Text(state.settings.account.avatarInitials).font(.system(size: 18, weight: .semibold)).frame(width: 36, height: 36).background(ChatDesign.raised, in: Circle()).frame(width: 48, height: 48).glassEffect(.regular.interactive(), in: .circle)
+                        } else { GlassCircle(symbol: "gearshape", size: 48) }
                     }.accessibilityLabel("Settings")
-                }.padding(.horizontal, 24)
-            }.buttonStyle(.plain).padding(.top, 2)
+                }.padding(.horizontal, 24).padding(.vertical, 6)
+                }
+            }.buttonStyle(.plain).padding(.top, 2).background(ChatDesign.drawerCanvas)
         }
         @ViewBuilder private func messageContextMenu(_ message: ChatMessage) -> some View {
             Button {
@@ -1211,8 +1243,8 @@
             }
         }
         private func messageAction(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-            Button(action: action) {
-                Group { if symbol == "square.on.square" { ChatCopySymbol.image } else { Image(systemName: symbol) } }
+            Button { UISelectionFeedbackGenerator().selectionChanged(); action() } label: {
+                KelvinCupertinoIcon(symbol: symbol, size: 15)
                     .font(.system(size: 15)).foregroundStyle(.secondary).frame(minWidth: 16, minHeight: 20)
             }.accessibilityLabel(label)
         }

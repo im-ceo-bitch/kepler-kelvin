@@ -77,7 +77,7 @@
         }
         private var notice: some View {
             HStack(spacing: 12) {
-                Image(systemName: "books.vertical").font(.system(size: 17)).frame(width: 18)
+                KelvinCupertinoIcon(symbol: "books.vertical", size: 17).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Your generated images moved to Library").font(.system(size: 13.5, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.9)
@@ -88,7 +88,7 @@
                 Button {
                     state.dismissNotice()
                 } label: {
-                    Image(systemName: "xmark").font(.system(size: 17)).frame(width: 20, height: 44)
+                    KelvinCupertinoIcon(symbol: "xmark", size: 17).frame(width: 20, height: 44)
                 }.accessibilityLabel("Dismiss Library notice")
             }.padding(16).frame(maxWidth: .infinity).overlay {
                 RoundedRectangle(cornerRadius: 26).stroke(.primary.opacity(0.07), lineWidth: 1)
@@ -100,7 +100,7 @@
                     supplied.frame(width: geometry.size.width, height: geometry.size.height).clipped()
                 } else {
                     Color.secondary.opacity(0.2).overlay {
-                        Image(systemName: "photo").font(.system(size: 34)).foregroundStyle(.secondary)
+                        KelvinCupertinoIcon(symbol: "photo", size: 34).foregroundStyle(.secondary)
                     }
                 }
             }

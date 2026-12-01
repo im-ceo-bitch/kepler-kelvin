@@ -54,7 +54,7 @@
                 } else if let poster = imageProvider(item) {
                     poster.resizable().scaledToFit()
                 } else {
-                    Image(systemName: "video").font(.system(size: 48)).foregroundStyle(.gray)
+                    KelvinCupertinoIcon(symbol: "video", size: 48).foregroundStyle(.gray)
                 }
             }.frame(width: size.width, height: size.height).clipped()
                 .accessibilityIdentifier("media.video")
@@ -148,7 +148,7 @@
                     Group {
                         if title == "Edit" {
                             Image(systemName: "bubble.left").overlay {
-                                Image(systemName: "plus").font(.system(size: 13, weight: .medium)).offset(y: -1)
+                                KelvinCupertinoIcon(symbol: "plus", size: 13, weight: .medium).offset(y: -1)
                             }
                         } else {
                             Image(systemName: symbol)
