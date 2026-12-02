@@ -6,6 +6,8 @@ import PDFKit
 import UniformTypeIdentifiers
 import PhotosUI
 import AVFoundation
+import WebKit
+import Security
 
 /// The upstream ChatGPTUI owns presentation. This adapter is the sole route to the existing Kelvin engine.
 @MainActor final class KelvinIntegrationBridge: ObservableObject {
@@ -13,6 +15,7 @@ import AVFoundation
     let engine = AppState()
     let audio = VoiceInput()
     @Published var panel: KelvinHostSection?
+    @Published var showAgents = false
     @Published var vaultIntent: VaultIntent?
     @Published var importFile = false
     @Published var reviewDocument = false
@@ -514,7 +517,13 @@ import AVFoundation
             guard operation == nil, let row = current, let message = row.messages.first(where: { $0.id == id }) else { return }
             Task { await engine.branchChat(row, through: message); ui.messages = messages(current); refreshHistory() }
         case .hostServices: showPanel(.providers)
-        case .hostCommand(let value): if let section = KelvinHostSection(rawValue: value) { showPanel(section) }
+        case .hostCommand(let value):
+            if value == "Agents" {
+                guard ready, !contextChanging, engine.workspace != nil else { notice("Select a workspace first."); return }
+                guard operation == nil, !ui.showsVoice, ui.composerMode != .dictating, panel == nil else { notice("Finish the current interaction first."); return }
+                ui.showsDrawer = false
+                showAgents = true
+            } else if let section = KelvinHostSection(rawValue: value) { showPanel(section) }
         case .requestFileImport: if ready, !contextChanging, operation == nil { importFile = true }
         case .conversationCommand(let value): conversationAction(value)
         case .openHostTask(let id): openTask(id)
@@ -597,6 +606,9 @@ import AVFoundation
             .task { await bridge.start() }
             .onChange(of: bridge.ui.appearance) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.appearance") }
             .onChange(of: bridge.ui.accentName) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.accent") }
+            .fullScreenCover(isPresented: $bridge.showAgents) {
+                if let workspace = bridge.engine.workspace { KelvinAgentsHost(workspace: workspace) }
+            }
             .sheet(item: $bridge.panel, onDismiss: { bridge.closeServices() }) { section in
                 KelvinServicePanel(sharedState: bridge.engine, section: section)
             }
@@ -679,5 +691,145 @@ import AVFoundation
         .alert("Authorize OpenClaw task", isPresented: $reviewTask) { TextField("Task instructions", text: $taskDraft); Button("Authorize and send") { let value = taskDraft; taskDraft = ""; taskBusy = true; Task { await bridge.submitLiveTask(value); taskBusy = false } }; Button("Cancel", role: .cancel) { taskDraft = "" } } message: { Text("The existing agent may execute actions on your computer. Verify its actual result in Activity.") }
         .alert("Kelvin Live", isPresented: Binding(get: { bridge.liveNotice != nil }, set: { if !$0 { bridge.liveNotice = nil } })) { Button("OK") { bridge.liveNotice = nil } } message: { Text(bridge.liveNotice ?? "") }
         .onDisappear { code = ""; consent = false; pendingPhoto = nil; memoryDraft = ""; taskDraft = "" }
+    }
+}
+
+// Block 03: isolated, owner-paired Agents UI. Never uses or discloses provider/Vault/OpenClaw credentials.
+private struct KelvinAgentsConnection: Equatable {
+    let origin: URL
+    let token: String
+    static func validated(_ origin: String, _ token: String) -> Self? {
+        guard token.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+              var parts = URLComponents(string: origin.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parts.scheme == "https", let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path == "/" else { return nil }
+        parts.path = "/"
+        guard let url = parts.url else { return nil }
+        return .init(origin: url, token: token)
+    }
+    func permits(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host?.lowercased() == origin.host?.lowercased() && (url.port ?? 443) == (origin.port ?? 443) && url.user == nil && url.password == nil
+    }
+}
+private enum KelvinAgentsKeychain {
+    static func query(_ workspace: UUID) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.kelvin.ac.agents-ui", kSecAttrAccount as String: workspace.uuidString]
+    }
+    static func load(_ workspace: UUID) -> KelvinAgentsConnection? {
+        var q = query(workspace); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
+              let parts = try? JSONDecoder().decode([String].self, from: data), parts.count == 2 else { return nil }
+        return KelvinAgentsConnection.validated(parts[0], parts[1])
+    }
+    static func save(_ connection: KelvinAgentsConnection, _ workspace: UUID) -> Bool {
+        guard let data = try? JSONEncoder().encode([connection.origin.absoluteString, connection.token]) else { return false }
+        let q = query(workspace)
+        let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var add = q; add[kSecValueData as String] = data; add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+    static func remove(_ workspace: UUID) -> Bool {
+        let result = SecItemDelete(query(workspace) as CFDictionary)
+        return result == errSecSuccess || result == errSecItemNotFound
+    }
+}
+@MainActor private struct KelvinAgentsHost: View {
+    let workspace: UUID
+    @Environment(\.dismiss) private var dismiss
+    @State private var origin = ""
+    @State private var token = ""
+    @State private var connection: KelvinAgentsConnection?
+    @State private var notice = ""
+    @State private var generation = UUID()
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let connection {
+                    VStack(spacing: 0) {
+                        if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary).padding(8) }
+                        KelvinAgentsWeb(connection: connection, notice: $notice).id(generation)
+                    }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text("Connect your team").font(.largeTitle.bold())
+                            Text("Use the private HTTPS address and dedicated Agents pairing code created on your Mac. This grants owner access to the team. Never use a public shared proxy or a provider API key.").foregroundStyle(.secondary)
+                            TextField("https://your-private-agents-host", text: $origin).textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                            SecureField("Agents pairing code", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                            Button("Connect") {
+                                guard let value = KelvinAgentsConnection.validated(origin, token.trimmingCharacters(in: .whitespacesAndNewlines)) else { notice = "Enter a valid HTTPS origin and 64-character pairing code."; return }
+                                guard KelvinAgentsKeychain.save(value, workspace) else { notice = "Could not save the pairing securely in Keychain."; return }
+                                connection = value; token = ""; notice = ""; generation = UUID()
+                            }.buttonStyle(.borderedProminent)
+                            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+                            Text("The Mac service must be running. Pairing can be revoked locally at any time.").font(.footnote).foregroundStyle(.secondary)
+                        }.padding(24)
+                    }
+                }
+            }
+            .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if connection != nil {
+                        Menu {
+                            Button("Reconnect", systemImage: "arrow.clockwise") { notice = ""; generation = UUID() }
+                            Button("Forget pairing", systemImage: "link.badge.minus", role: .destructive) {
+                                guard KelvinAgentsKeychain.remove(workspace) else { notice = "Could not remove pairing."; return }
+                                connection = nil; token = ""; notice = ""; generation = UUID()
+                            }
+                        } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Agents connection")
+                    }
+                }
+            }
+        }.onAppear {
+            if connection == nil, let saved = KelvinAgentsKeychain.load(workspace) { origin = saved.origin.absoluteString; connection = saved }
+        }
+    }
+}
+@MainActor private struct KelvinAgentsWeb: UIViewRepresentable {
+    let connection: KelvinAgentsConnection
+    @Binding var notice: String
+    func makeCoordinator() -> Coordinator { Coordinator(connection: connection, notice: $notice) }
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        var request = URLRequest(url: connection.origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+        request.setValue("Bearer " + connection.token, forHTTPHeaderField: "Authorization")
+        web.load(request)
+        return web
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) { uiView.stopLoading(); uiView.navigationDelegate = nil }
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
+        let connection: KelvinAgentsConnection
+        @Binding var notice: String
+        init(connection: KelvinAgentsConnection, notice: Binding<String>) { self.connection = connection; _notice = notice }
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url, connection.permits(url), navigationAction.targetFrame?.isMainFrame == true else { decisionHandler(.cancel); return }
+            // Only the authenticated application document; no arbitrary same-host navigation or external links.
+            guard url.path.isEmpty || url.path == "/", url.query == nil else { decisionHandler(.cancel); return }
+            decisionHandler(.allow)
+        }
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            guard let response = navigationResponse.response as? HTTPURLResponse, let url = response.url,
+                  connection.permits(url), response.statusCode == 200, response.mimeType == "text/html" else {
+                notice = "Agents connection denied or unavailable. Check the private Mac service and pairing code."
+                decisionHandler(.cancel); return
+            }
+            decisionHandler(.allow)
+        }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { notice = "Could not connect to the private Agents service. Check HTTPS and Mac connectivity." }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { notice = "Agents page failed to load. Use Reconnect." }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { notice = "Agents page stopped. Use Reconnect; pending Mac tasks may still be running." }
     }
 }

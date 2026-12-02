@@ -1,0 +1,16 @@
+Kelvin Multi-Agent Block 01, verification report
+Base: kepler-kelvin-main 6.zip (user upload).
+Source: OpenMausBot-main.zip (user upload), package version 0.1.191.
+
+PASS: original ZIP CRC; 9,415 included original regular files; per-file SHA-256 and bundle SHA-256; full extraction and verification; no case-insensitive path collisions. 956 omitted entries (enterprise and documentation media), listed individually in manifest. No original included upstream file rewritten.
+PASS: new Python adapter tests: 21/21 (local HTTP fixture; not a running upstream server). Includes authorization-file permissions, scoped binding, revocation, rollback on refused binding, wrong identity/edition, invalid IDs, no retry on failed POST, checksum/tamper and path validation, and secret-free inherited environment.
+PASS: original upstream external-runtime.ts authorization test: 1/1 (actual original module on Node 22 experimental type stripping; token binding, wrong token, mode, rotation, archived thread).
+PASS: existing Kelvin MacRuntime Python regression suite: 116/116.
+PASS: existing backend npm test: 13/13.
+PASS: syntax parse of all 35 Swift files referenced by Xcode project, using Swift 6.2.1 Linux frontend. Not compilation/linking against iOS SDK.
+PASS: Python syntax compile of all new .py files and Node syntax check of new .mjs test.
+PASS: exact original GitHub unpacker simulation; all 609 original regular files byte-identical; no project/backend/CI modification. See archive verification below.
+
+NOT RUN: actual pnpm locked dependency install, full upstream TypeScript typecheck/build and server startup. The environment has Node 22.16.0, no Node 24/pnpm cache and registry.npmjs.org DNS failed. This is an explicit release blocker for declaring live acceptance, not a passed test.
+NOT RUN: real macOS LaunchAgent, Intel memory/CPU, OAuth/provider execution, configured OpenClaw MCP or actual cross-engine handoff, Xcode build/sign/link/TestFlight. No access to Mac or iOS SDK in Linux. Owner pairing and service lifecycle were statically checked against original API and launchctl contract; not exercised on macOS.
+The package is a source integration checkpoint for local acceptance, not a verified production deployment. Keep existing OpenClaw service untouched. No claim of end-to-end operation until the Mac acceptance passes.

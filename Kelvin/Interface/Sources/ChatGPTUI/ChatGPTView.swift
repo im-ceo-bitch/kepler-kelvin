@@ -1095,6 +1095,14 @@
                                 ).frame(height: 48)
                             }
                         }
+                        if state.hostBrand == "Kelvin" {
+                            Button {
+                                state.onAction(.hostCommand("Agents"))
+                            } label: {
+                                KelvinNativeLabel(title: "Agents", symbol: "person.2").font(.system(size: 17, weight: .medium))
+                                    .frame(maxWidth: .infinity, alignment: .leading).frame(height: 48).contentShape(Rectangle())
+                            }.accessibilityIdentifier("kelvin.agents")
+                        }
                         if state.explore.isExpanded {
                             ForEach(
                                 Array(
