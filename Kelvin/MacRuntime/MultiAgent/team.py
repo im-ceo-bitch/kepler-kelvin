@@ -134,8 +134,12 @@ def extract_source(bundle,destination,m):
 def verify_source(path,m):
     require(path.is_dir() and not path.is_symlink() and not (path/'enterprise').exists() and not (path/'enterprise').is_symlink(),'Invalid OSS source')
     for name,sha in m['files'].items():
-        p=path.joinpath(*safe_member(name).parts)
-        require(p.is_file() and not p.is_symlink() and all(not parent.is_symlink() for parent in p.parents if parent!=path.parent) and digest(p)==sha,'Changed upstream file: '+name)
+        parts=safe_member(name).parts
+        p=path.joinpath(*parts)
+        # Check only the source tree, including its root. macOS temporary
+        # directories may have a system symlink ancestor (/var -> /private/var).
+        parents=p.parents[:len(parts)]
+        require(not p.is_symlink() and all(not parent.is_symlink() for parent in parents) and p.is_file() and digest(p)==sha,'Changed upstream file: '+name)
 
 def binary(path):
     p=Path(path).expanduser().resolve(strict=True)

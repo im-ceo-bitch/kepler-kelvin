@@ -119,4 +119,30 @@ class Source(unittest.TestCase):
             (p/'out/server/file.ts').write_bytes(b'tamper')
             with self.assertRaises(t.SafeError): t.verify_source(p/'out',m)
 
+    def test_source_with_system_like_symlink_ancestor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=pathlib.Path(tmp); real=p/'private'/'var'; real.mkdir(parents=True)
+            alias=p/'var'; alias.symlink_to(real,target_is_directory=True)
+            root=alias/'folders'/'out'; (root/'server').mkdir(parents=True)
+            content=b'hello'; (root/'server/file.ts').write_bytes(content)
+            m={'files':{'server/file.ts':hashlib.sha256(content).hexdigest()}}
+            t.verify_source(root,m)
+            (root/'server/file.ts').write_bytes(b'tampered')
+            with self.assertRaises(t.SafeError): t.verify_source(root,m)
+
+    def test_source_rejects_internal_and_root_symlinks_even_matching_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=pathlib.Path(tmp); root=p/'out'; (root/'server').mkdir(parents=True)
+            external=p/'external'; external.mkdir(); content=b'hello'
+            (external/'file.ts').write_bytes(content)
+            m={'files':{'server/file.ts':hashlib.sha256(content).hexdigest()}}
+            leaf=root/'server/file.ts'; leaf.symlink_to(external/'file.ts')
+            with self.assertRaises(t.SafeError): t.verify_source(root,m)
+            leaf.unlink(); leaf.parent.rmdir(); leaf.parent.symlink_to(external,target_is_directory=True)
+            with self.assertRaises(t.SafeError): t.verify_source(root,m)
+            leaf.parent.unlink(); leaf.parent.mkdir(); leaf.write_bytes(content)
+            t.verify_source(root,m)
+            alias=p/'root-alias'; alias.symlink_to(root,target_is_directory=True)
+            with self.assertRaises(t.SafeError): t.verify_source(alias,m)
+
 if __name__=='__main__': unittest.main()
