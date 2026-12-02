@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Owner-authorized, loopback-only Kelvin Agents UI facade. No generic upstream proxy."""
-import argparse, hashlib, hmac, json, mimetypes, os, re, secrets, sys, threading, time
+import argparse, fcntl, hashlib, hmac, json, mimetypes, os, re, secrets, stat, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -79,7 +79,21 @@ def pair(home,public_origin):
     t.atomic_json(home/'agents-ui-pair.json',{'origin':origin(public_origin),'digest':hashlib.sha256(token.encode()).hexdigest()})
     return token
 
-def serve(home,dist,port):
+def worker_watching(home):
+    # Observe the existing watch lock without creating any files or starting a worker.
+    path=home/'engineering-jobs'/'watch.lock'
+    if not path.exists() and not path.is_symlink(): return False
+    t.private_dir(path.parent)
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        st=os.fstat(fd)
+        t.require(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and not st.st_mode&0o077,'Unsafe watch lock')
+        try: fcntl.flock(fd,fcntl.LOCK_SH|fcntl.LOCK_NB)
+        except BlockingIOError: return True
+        return False
+    finally: os.close(fd)
+
+def serve(home,dist,port,backend="openmaus"):
     config_path=home/'agents-ui-pair.json'; dist=dist.resolve()
     t.require((dist/'index.html').is_file(),'Build the UI first')
     sessions={}; guard=threading.Lock(); slots=threading.BoundedSemaphore(4); writes=threading.Lock()
@@ -117,17 +131,42 @@ def serve(home,dist,port):
                 self.reply(200,target.read_bytes(),kind,cookie)
             except (OSError,KeyError,t.SafeError): self.reply(404,{'error':'Agents UI unavailable'})
         def do_POST(self):
-            if self.path!='/api/agents': return self.reply(404,{'error':'Not found'})
+            desktop=self.path=='/api/desktop'
+            if self.path!='/api/agents' and not (desktop and backend=='openclaw'): return self.reply(404,{'error':'Not found'})
             if not slots.acquire(blocking=False): return self.reply(429,{'error':'Busy; refresh later'})
             try:
-                conf=config(); ok,_=self.session(conf)
+                conf=config()
+                if desktop:
+                    raw=self.headers.get('Authorization','').removeprefix('Bearer ')
+                    ok=bool(TOKEN.fullmatch(raw) and hmac.compare_digest(hashlib.sha256(raw.encode()).hexdigest(),conf['digest']))
+                else: ok,_=self.session(conf)
                 if not ok or self.headers.get('Origin')!=conf['origin']: return self.reply(403,{'error':'Pairing or origin denied'})
                 size=int(self.headers.get('Content-Length','0'))
                 t.require(0<size<=MAX_BODY and not self.headers.get('Transfer-Encoding') and self.headers.get('Content-Type')=='application/json','Invalid request')
                 obj=json.loads(self.rfile.read(size)); t.require(isinstance(obj,dict) and set(obj)=={'op','body'} and isinstance(obj['body'],dict),'Invalid request')
-                op=obj['op']; read=op in ('roster','models','history','skills','memory')
+                op=obj['op']
+                if desktop:
+                    allowed={'desktop-snapshot','engineering-details','engineering-start','engineering-pause','engineering-stop'}
+                    t.require(isinstance(op,str) and op in allowed,'Desktop operation denied')
+                    t.require(set(obj['body'])==(set() if op=='desktop-snapshot' else {'id'}),'Invalid desktop request')
+                read=op in ('desktop-snapshot','roster','models','history','skills','memory','engineering-list','engineering-details')
                 def invoke():
-                    t.require(config()==conf,'Pairing revoked'); return run(m.Owner(home),op,obj['body'])
+                    t.require(config()==conf,'Pairing revoked')
+                    if backend=='openclaw':
+                        from openclaw_adapter import Studio
+                        if desktop and op=='desktop-snapshot':
+                            import engineering as eng
+                            data=Studio(home).run('roster',{})
+                            # Native presence never needs prompts, thread IDs or chat transcripts.
+                            bots=[select(b,('id','name','title','appearance','busy','state','lastStatus','engineeringJob','modelSelection')) for b in data['bots']]
+                            return {'bots':bots,'jobs':eng.list_jobs(home)['jobs'],'backend':'openclaw','workerWatching':worker_watching(home)}
+                        if op in ('engineering-list','engineering-details','engineering-start','engineering-pause','engineering-stop'):
+                            import engineering as eng
+                            if op=='engineering-list': return eng.list_jobs(home)
+                            if op=='engineering-details': return eng.details(home,obj['body'].get('id'))
+                            return eng.control(home,obj['body'].get('id'),op.removeprefix('engineering-'))
+                        return Studio(home).run(op,obj['body'])
+                    return run(m.Owner(home),op,obj['body'])
                 if read: result=invoke()
                 else:
                     if not writes.acquire(blocking=False): return self.reply(409,{'error':'Another owner operation is active; inspect before retrying'})
@@ -140,10 +179,10 @@ def serve(home,dist,port):
     with ThreadingHTTPServer(('127.0.0.1',port),Handler) as server: server.serve_forever()
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--home',type=Path,default=t.DEFAULT_HOME); s=p.add_subparsers(dest='cmd',required=True); a=s.add_parser('pair'); a.add_argument('origin'); s.add_parser('revoke'); a=s.add_parser('serve'); a.add_argument('--port',type=int,default=8789); a.add_argument('--dist',type=Path,required=True); args=p.parse_args(); home=t.private_dir(args.home)
+    p=argparse.ArgumentParser(); p.add_argument('--home',type=Path,default=t.DEFAULT_HOME); s=p.add_subparsers(dest='cmd',required=True); a=s.add_parser('pair'); a.add_argument('origin'); s.add_parser('revoke'); a=s.add_parser('serve'); a.add_argument('--port',type=int,default=8789); a.add_argument('--dist',type=Path,required=True); a.add_argument('--backend',choices=('openmaus','openclaw'),default='openmaus'); args=p.parse_args(); home=t.private_dir(args.home)
     if args.cmd=='pair': print(pair(home,args.origin))
     elif args.cmd=='revoke':
         path=home/'agents-ui-pair.json'
         if path.exists(): t.private_file(path).unlink()
-    else: serve(home,args.dist,args.port)
+    else: serve(home,args.dist,args.port,args.backend)
 if __name__=='__main__': main()
