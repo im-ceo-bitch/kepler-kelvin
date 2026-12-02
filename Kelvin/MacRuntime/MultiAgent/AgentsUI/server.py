@@ -159,7 +159,7 @@ def serve(home,dist,port,backend="openmaus"):
                             data=Studio(home).run('roster',{})
                             # Native presence never needs prompts, thread IDs or chat transcripts.
                             bots=[select(b,('id','name','title','appearance','busy','state','lastStatus','engineeringJob','modelSelection')) for b in data['bots']]
-                            return {'bots':bots,'jobs':eng.list_jobs(home)['jobs'],'backend':'openclaw','workerWatching':worker_watching(home)}
+                            return {'bots':bots,'jobs':eng.list_jobs(home)['jobs'],'backend':'openclaw','workerWatching':worker_watching(home),'unifiedVersion':1}
                         if op in ('engineering-list','engineering-details','engineering-start','engineering-pause','engineering-stop'):
                             import engineering as eng
                             if op=='engineering-list': return eng.list_jobs(home)

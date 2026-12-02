@@ -9,7 +9,6 @@ import "./index.css";
 import "./kelvin.css";
 
 type Row = Record<string, any>;
-type Store = ReturnType<typeof createGrokBotStore>;
 const empty: GrokBotContent = {appName:"Kelvin · Agents",viewer:{name:"Owner",initials:"K"},agents:[],replies:[],settings:[],tools:[],computers:[]};
 async function api(op:string,body:Row={}):Promise<Row> {
   const r=await fetch("/api/agents",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({op,body}),cache:"no-store"});
@@ -44,6 +43,7 @@ function DesktopAgents(){
 export default function App(){
   const [store]=useState(()=>createGrokBotStore(empty,undefined,"auto",{}));
   const [backend,setBackend]=useState("");
+  const [providers,setProviders]=useState<Row[]>([]);
   const [ready,setReady]=useState(false),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[panel,setPanel]=useState<"create"|"manage"|"engineering"|null>(null);
   const [jobs,setJobs]=useState<Row[]>([]),[jobDetails,setJobDetails]=useState<Row|null>(null),[jobLoading,setJobLoading]=useState(false);
   const [archiveConfirm,setArchiveConfirm]=useState(false);
@@ -73,7 +73,7 @@ export default function App(){
     catch(e){setNotice(err(e)+". Check current state before repeating.");}
     finally{mutating.current=false;setBusy(false);}
   }
-  async function loadModels(){try{const data=await api("models");setModels(data.models||[]);}catch(e){setNotice(err(e));}}
+  async function loadModels(){try{const data=await api("models");setModels(data.models||[]);setProviders(data.providers||[]);if(data.notice)setNotice(data.notice);}catch(e){setNotice(err(e));}}
   function create(nameValue:string){setName(nameValue);setTitle("");setSoul("");setChoice("");setShape("circle");setColor("#171717");setCurrent(null);setPanel("create");void loadModels();}
   function manage(id:string){const b=targetFor(id);if(!b||b.manager){setNotice("Kelvin is managed in the main application.");return;}setArchiveConfirm(false);if(b.state==="pending"){setNotice("This specialist needs reconciliation on Mac. Do not create it again.");return;}setCurrent(b);setName(b.name||"");setShape(b.appearance?.shape||"circle");setColor(b.appearance?.color||b.mascotBodyColor||"#171717");setTitle(b.title||"");setSoul(b.soul||"");setChoice(b.modelSelection?JSON.stringify([b.modelSelection.instanceId,b.modelSelection.model]):"");setSkills([]);setMemory(null);setPanel("manage");if(!b.group)void loadModels();}
   // Keep upstream navigation, components, and local visual interactions. Only host-owned mutations are replaced.
@@ -125,7 +125,7 @@ export default function App(){
     </section></div>}
     {panel&&panel!=="engineering"&&<div className="kelvin-overlay"><section className="kelvin-panel" role="dialog" aria-modal="true"><header><h2>{panel==="create"?"New agent":current?.name}</h2><button disabled={busy} onClick={()=>setPanel(null)}>Close</button></header>
       {(panel==="create"||backend==="openclaw")&&<label>Name<input value={name} onChange={e=>setName(e.target.value)} maxLength={100}/></label>}
-      {!current?.group&&<><label>Specialization<input value={title} onChange={e=>setTitle(e.target.value)} maxLength={200}/></label><label>Instructions<textarea value={soul} onChange={e=>setSoul(e.target.value)} placeholder={panel==="manage"?"Enter replacement instructions explicitly":"Describe the specialist's work"}/></label><label>Intelligence<select value={choice} onChange={e=>setChoice(e.target.value)}><option value="">Choose an available model</option>{options.map(x=><option key={x.value} value={x.value} disabled={x.disabled}>{x.label}</option>)}</select></label></>}
+      {!current?.group&&<><label>Specialization<input value={title} onChange={e=>setTitle(e.target.value)} maxLength={200}/></label><label>Instructions<textarea value={soul} onChange={e=>setSoul(e.target.value)} placeholder={panel==="manage"?"Enter replacement instructions explicitly":"Describe the specialist's work"}/></label>{backend==="openclaw"&&providers.length>0&&<p>Existing provider OAuth status: {providers.map(p=>`${p.provider} · ${p.status||"unknown"}`).join("; ")}. Status is not a generation test.</p>}<label>Intelligence<select value={choice} onChange={e=>setChoice(e.target.value)}><option value="">Choose an available model</option>{options.map(x=><option key={x.value} value={x.value} disabled={x.disabled}>{x.label}</option>)}</select></label></>}
       {panel==="create"&&backend==="openclaw"&&<><label>Avatar shape<select value={shape} onChange={e=>setShape(e.target.value)}>{["circle","blob","pebble","squircle","tablet","wedge","hex","cloud","teardrop"].map(x=><option key={x}>{x}</option>)}</select></label><label>Avatar color<input type="color" value={color} onChange={e=>setColor(e.target.value)}/></label><p>ChatGPT only. Engineering tools run in the separately authorized Mac workflow.</p></>}
       {panel==="create"?<button disabled={busy||!name.trim()||!title.trim()||!soul.trim()||!selection()} onClick={()=>{const sel=selection();if(sel)void mutate("create",{name,title,soul,shape,color,...sel},()=>setPanel(null));}}>{backend==="openclaw"?"Create agent":"Create agent · Ask first"}</button>:current&&<>
         {!current.group&&<><button disabled={busy||!selection()} onClick={()=>{const sel=selection();if(sel)void mutate("model",{id:current.id,...sel});}}>Save model</button><button disabled={busy||!title.trim()||!soul.trim()} onClick={()=>void mutate("profile",{id:current.id,name,title,soul})}>Save role & instructions</button><label>Avatar shape<select value={shape} onChange={e=>setShape(e.target.value)}>{["circle","blob","pebble","squircle","tablet","wedge","hex","cloud","teardrop"].map(x=><option key={x}>{x}</option>)}</select></label><label>Avatar color<input type="color" value={color} onChange={e=>setColor(e.target.value)}/></label><button disabled={busy} onClick={()=>void mutate("appearance",{id:current.id,shape,color})}>Save appearance</button>{backend!=="openclaw"&&<><button onClick={()=>void fetchSkills()}>Load skills</button>{skills.map(s=><label key={s.name||s.id}>{s.name||s.id}<input type="checkbox" checked={s.enabled===true} onChange={e=>void mutate("skill-toggle",{id:current.id,name:s.name||s.id,enabled:e.target.checked},()=>void fetchSkills())}/></label>)}<button onClick={()=>void fetchMemory()}>Load memory</button>{memory&&<><textarea value={memoryText} onChange={e=>setMemoryText(e.target.value)}/><button disabled={busy||!memory.hash} onClick={()=>void mutate("memory-write",{id:current.id,expected:memory.hash,text:memoryText},()=>void fetchMemory())}>Save memory</button></>}</>}</> }

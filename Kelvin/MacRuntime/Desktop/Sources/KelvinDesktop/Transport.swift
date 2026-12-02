@@ -40,7 +40,7 @@ final class Transport {
         session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
     }
     deinit { session.invalidateAndCancel() }
-    func call<T:Decodable>(_ operation: Operation,id: String?=nil,as type:T.Type) async throws -> T {
+    func call<T:Decodable>(_ operation: DesktopCore.Operation,id: String?=nil,as type:T.Type) async throws -> T {
         let url=pairing.origin.appendingPathComponent("api/desktop")
         var request=URLRequest(url:url); request.httpMethod="POST"
         request.setValue("Bearer "+pairing.token,forHTTPHeaderField:"Authorization")

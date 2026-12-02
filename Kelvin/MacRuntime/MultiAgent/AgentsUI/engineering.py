@@ -253,7 +253,7 @@ class Model:
             if image is not None:
                 images=image if isinstance(image,list) else [image]
                 require(1<=len(images)<=2 and all(isinstance(x,bytes) and 0<len(x)<=MAX_IMAGE for x in images),'Image too large or invalid')
-                catalog=s.cli.rpc('models.list').get('models',[])
+                catalog=s.model_rows(ident)
                 # Explicit native image capability is mandatory: no implicit media-model fallback.
                 matches=[m for m in catalog if isinstance(m,dict) and (m.get('key') or m.get('id')) in (agentrow['model'],agentrow['model'].split('/',1)[1]) and (m.get('provider')=='openai' or str(m.get('key') or m.get('id')).startswith('openai/'))]
                 require(len(matches)==1 and isinstance(matches[0].get('input'),list) and 'image' in matches[0]['input'],'Native ChatGPT vision capability not confirmed by Gateway catalog')
@@ -283,7 +283,10 @@ class Model:
         for m in messages:
             if not isinstance(m,dict) or m.get('role')!='assistant': continue
             c=m.get('content'); text=c if isinstance(c,str) else '\n'.join(x['text'] for x in c if isinstance(x,dict) and x.get('type')=='text' and isinstance(x.get('text'),str)) if isinstance(c,list) else ''
-            if text.strip(): replies.append(text)
+            if text.strip():
+                from openclaw_adapter import confirmed_reply
+                require(confirmed_reply(m,agentrow['model']),'Engineering response provider/model not confirmed; no patch or report accepted')
+                replies.append(text)
         require(replies and len(replies[-1].encode())<=64000,'No bounded assistant response')
         private_bytes(path/('response-'+turn+'.txt'),replies[-1].encode())
         return parse_response(replies[-1])

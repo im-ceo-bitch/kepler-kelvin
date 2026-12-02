@@ -1,5 +1,7 @@
 # Kelvin Agent Studio — Block 02: Engineering Workflow
 
+> **Unified 0.4:** manual installation and preflight commands below are historical. Use [KELVIN-UNIFIED.md](KELVIN-UNIFIED.md) for the current one-bundle build and app-managed setup. Do not migrate or reauthenticate OpenClaw to connect the unified app.
+
 This is a cumulative source update (Block 01 + Block 02). It does not install a second OpenClaw, change the working Telegram channel, copy credentials, enable general shell tools, update the Gateway, or build a native macOS GUI. The existing Agents WKWebView receives a small Engineering panel; upstream Grok Bots components stay intact. Block 03 is the native macOS app and animated floating windows. The worker is a foreground, locally started process that can continue while iOS is disconnected; it is not an installed daemon, and the Mac must stay awake and logged in.
 
 ## Acceptance gates

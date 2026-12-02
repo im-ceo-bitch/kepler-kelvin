@@ -1,5 +1,7 @@
 # Kelvin Agent Studio — OpenClaw connection (first integration checkpoint)
 
+> **Unified 0.4:** manual installation and preflight commands below are historical. Use [KELVIN-UNIFIED.md](KELVIN-UNIFIED.md) for the current one-bundle build and app-managed setup. Do not migrate or reauthenticate OpenClaw to connect the unified app.
+
 ## Scope
 
 This additive update uses the existing Grok Bots-inspired WKWebView screen and the existing private HTTPS owner pairing. It adds an opt-in `openclaw` backend to `AgentsUI/server.py`; the original `openmaus` backend stays the default and unchanged in behavior. It does not install OpenMausBot, launch a new model runtime, change OAuth, bind Telegram, migrate memory, change the iOS Bundle ID, modify CI or replace other UI. It is a source checkpoint for chat-only agents, NOT the full engineering workflow or a macOS build.

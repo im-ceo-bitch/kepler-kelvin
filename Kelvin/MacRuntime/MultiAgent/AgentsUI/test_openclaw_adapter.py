@@ -8,6 +8,7 @@ class Fake:
         self.cfg={'agents':{'ownership':'explicit','entries':{'main':{'name':'Kelvin','model':'google/other'}},'defaults':{'systemAgent':{'agentId':'main'}}},'bindings':[{'agentId':'main','match':{'channel':'telegram'}}]}
         self.calls=[]; self.hash='revision'; self.status='timeout'; self.auth_bad=False; self.fail_patch=False; self.fail_send=False
     def auth(self,agent): return 'openai:other' if self.auth_bad and agent!='main' else 'openai:existing'
+    def models(self,agent): return self.rpc("models.list")
     def rpc(self,m,p=None):
         self.calls.append((m,copy.deepcopy(p))); p=p or {}
         if m=='config.get': return {'config':copy.deepcopy(self.cfg),'hash':self.hash}
@@ -16,8 +17,8 @@ class Fake:
             assert p['baseHash']==self.hash
             self.cfg['agents']['entries'].update(json.loads(p['raw'])['agents']['entries']); return {'ok':True}
         if m=='agents.list': return {'agents':[{'id':x} for x in self.cfg['agents']['entries']]}
-        if m=='models.list': return {'models':[{'id':'gpt-6.2','provider':'openai'},{'id':'openai/gpt-5.6'},{'id':'openai/gpt-codex'},{'id':'google/gemini'},{'id':'openai/gpt-audio'}]}
-        if m=='chat.history': return {'messages':[{'role':'user','content':'Hello','id':'1'},{'role':'assistant','content':[{'type':'text','text':'Hi'},{'type':'thinking','text':'private'}],'id':'2'},{'role':'tool','content':'secret'}]}
+        if m=='models.list': return {'models':[{'id':'gpt-6.2','provider':'openai','available':True},{'id':'openai/gpt-5.6','available':True},{'id':'openai/gpt-codex'},{'id':'google/gemini'},{'id':'openai/gpt-audio'}]}
+        if m=='chat.history': return {'messages':[{'role':'user','content':'Hello','id':'1'},{'role':'assistant','provider':'openai','model':'gpt-6.2','content':[{'type':'text','text':'Hi'},{'type':'thinking','text':'private'}],'id':'2'},{'role':'tool','content':'secret'}]}
         if m=='chat.send':
             if self.fail_send: raise t.SafeError('timeout')
             return {'runId':p['idempotencyKey']}
@@ -64,5 +65,32 @@ class Tests(unittest.TestCase):
     def test_no_raw_rpc(self): self.assertRaises(t.SafeError,self.s.run,'config.get',{})
     def test_oauth_only(self):
         self.assertRaises(t.SafeError,a.profile_id,[{'provider':'openai','id':'openai:key','type':'api_key'}]); self.assertEqual(a.profile_id([{'provider':'openai','id':'openai:existing','type':'oauth'}]),'openai:existing')
+
+    def test_online_auth_only(self):
+        from unittest.mock import patch
+        cli=object.__new__(a.CLI)
+        with patch.object(cli,'call',return_value={'auth':{'oauth':{'profiles':[{'provider':'anthropic','type':'oauth','status':'ok'},{'provider':'openai','type':'oauth','status':'expiring','profileId':'openai:existing'}]}}}) as call:
+            self.assertEqual(cli.auth('main'),'openai:existing'); self.assertEqual(call.call_args.args[0],['models','status','--agent','main','--json'])
+    def test_unavailable_catalog_not_startup_failure(self):
+        from unittest.mock import patch
+        with patch.object(self.fake,'models',return_value={'models':[{'key':'openai/gpt-6.1-sol','provider':'openai','available':False}]}):
+            data=self.s.run('models',{}); self.assertEqual(data['models'][0]['snapshot']['state'],'unavailable'); self.assertTrue(data['notice']); self.assertEqual(self.s.run('roster',{})['backend'],'openclaw')
+            self.assertRaises(t.SafeError,self.create)
+        self.assertFalse(any(m=='config.patch' for m,_ in self.fake.calls))
+    def test_legacy_owner_read_only(self):
+        del self.fake.cfg['agents']['ownership']; self.assertEqual(self.s.owner(),'main'); self.assertEqual(self.s.run('roster',{})['backend'],'openclaw'); self.assertFalse(any(m=='config.patch' for m,_ in self.fake.calls))
+    def test_unverified_history_withheld(self):
+        from unittest.mock import patch
+        row=self.create(); actual=self.fake.rpc
+        def rpc(method,params=None):
+            if method=='chat.history': return {'messages':[{'role':'assistant','provider':'google','model':'gemini','content':'secret wrong response','id':'x'}]}
+            return actual(method,params)
+        with patch.object(self.fake,'rpc',side_effect=rpc):
+            self.assertNotIn('secret wrong response',json.dumps(self.s.run('history',self.target(row))))
+            self.send(row); self.fake.status='ok'; self.assertEqual(self.s.run('roster',{})['bots'][0]['lastStatus'],'unverified')
+    def test_exact_actual_model_required(self):
+        self.assertTrue(a.confirmed_reply({'role':'assistant','provider':'openai','model':'gpt-6.2'},'openai/gpt-6.2'))
+        self.assertFalse(a.confirmed_reply({'role':'assistant','provider':'openai','model':'gpt-5.6'},'openai/gpt-6.2'))
+        self.assertFalse(a.confirmed_reply({'role':'assistant','content':'READY'},'openai/gpt-6.2'))
 
 if __name__=='__main__': unittest.main()

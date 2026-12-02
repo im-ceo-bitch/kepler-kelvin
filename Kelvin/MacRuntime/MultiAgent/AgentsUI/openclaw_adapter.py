@@ -28,6 +28,11 @@ def profile_id(data):
     require(row.get('provider')=='openai' and row.get('type',row.get('credentialType'))=='oauth' and isinstance(value,str) and re.fullmatch(r'openai:[A-Za-z0-9_.@:+-]{1,180}',value),'Existing OAuth not verified; no API-key fallback')
     return value
 
+def confirmed_reply(message,model):
+    if not isinstance(message,dict) or message.get('role')!='assistant': return False
+    provider=message.get('provider'); actual=message.get('model')
+    return provider=='openai' and actual in (model,model.split('/',1)[1])
+
 class CLI:
     def __init__(self, executable=None):
         self.exe=executable or shutil.which('openclaw')
@@ -44,8 +49,18 @@ class CLI:
     def rpc(self,method,params=None):
         require(method in RPC,'RPC not allowed')
         return self.call(['gateway','call',method,'--params',json.dumps(params or {},ensure_ascii=False),'--json','--timeout','15000'])
+    def status(self,agent):
+        return self.call(['models','status','--agent',agent,'--json'],timeout=45)
     def auth(self,agent):
-        return profile_id(self.call(['models','auth','list','--provider','openai','--agent',agent,'--json']))
+        data=self.status(agent)
+        rows=data.get('auth',{}).get('oauth',{}).get('profiles') if isinstance(data,dict) else None
+        require(isinstance(rows,list),'OpenClaw did not report OAuth status; check existing Dashboard')
+        rows=[r for r in rows if isinstance(r,dict) and r.get('provider')=='openai']
+        ident=profile_id(rows)
+        require(rows[0].get('status') in ('ok','expiring','valid'),'OpenAI OAuth status is not usable; no login or config change performed')
+        return ident
+    def models(self,agent):
+        return self.call(['models','list','--agent',agent,'--provider','openai','--json'],timeout=45)
 
 class Studio:
     def __init__(self,home,cli=None):
@@ -54,35 +69,57 @@ class Studio:
         if not self.path.exists() and not self.path.is_symlink(): return {'agents':{}}
         data=t.read_json(self.path); require(isinstance(data.get('agents'),dict),'Invalid Studio registry'); return data
     def save(self,data): t.atomic_json(self.path,data)
-    def config(self):
+    def config(self,write=False):
         snap=self.cli.rpc('config.get'); config=snap.get('config'); digest=snap.get('hash')
-        require(isinstance(config,dict) and isinstance(digest,str) and digest,'Unknown config revision contract')
-        # Never migrate implicit/single legacy routes in the mobile service. Existing channel ownership must be explicit.
+        require(isinstance(config,dict),'Unknown config contract')
         agents=config.get('agents',{}); entries=agents.get('entries')
-        require(isinstance(entries,dict) and entries and agents.get('ownership')=='explicit','Host needs explicit keyed agent ownership; use OpenClaw operator setup on Mac first. No changes made.')
-        require(config.get('gateway',{}).get('reload',{}).get('mode')!='off','Gateway hot reload disabled; no changes made')
+        if write:
+            require(isinstance(digest,str) and digest,'Unknown config revision contract')
+            require(isinstance(entries,dict) and entries and agents.get('ownership')=='explicit','Existing OpenClaw is not configured for safe scoped specialist registration. Studio is connected; no automatic migration.')
+            require(config.get('gateway',{}).get('reload',{}).get('mode')!='off','Gateway hot reload disabled; no changes made')
+        if not isinstance(entries,dict):
+            old=agents.get('list',[])
+            entries={r['id']:r for r in old if isinstance(r,dict) and isinstance(r.get('id'),str)} if isinstance(old,list) else {}
         return config,entries,digest
-    def catalog(self):
-        data=self.cli.rpc('models.list'); rows=data.get('models')
+    def owner(self,check_auth=True):
+        cfg,entries,_=self.config(); defaults=cfg.get('agents',{}).get('defaults',{}); owner=defaults.get('systemAgent',{}).get('agentId')
+        original=[x for x in entries if not AGENT.fullmatch(x)]
+        if not owner and len(original)==1: owner=original[0]
+        if not owner and not original:
+            listed=self.cli.rpc('agents.list').get('agents',[])
+            original=[x['id'] for x in listed if isinstance(x,dict) and isinstance(x.get('id'),str) and not AGENT.fullmatch(x['id'])]
+            if len(original)==1: owner=original[0]
+        require(owner in original,'Existing OpenClaw owner is ambiguous; no config changes made')
+        if check_auth: self.cli.auth(owner)
+        return owner
+    def model_rows(self,agent=None):
+        data=self.cli.models(agent or self.owner(check_auth=False)); rows=data.get('models')
         require(isinstance(rows,list),'Unknown model catalog contract')
+        return rows
+    def catalog(self):
         result=[]
-        for row in rows:
+        for row in self.model_rows():
             if not isinstance(row,dict): continue
             ident=row.get('key') or row.get('id'); provider=row.get('provider')
             if isinstance(ident,str) and '/' not in ident and provider=='openai': ident='openai/'+ident
-            if model_ok(ident) and row.get('available') is not False: result.append(ident)
-        require(result,'No available GPT model reported by Gateway')
+            if model_ok(ident) and provider in (None,'openai') and row.get('available') is True: result.append(ident)
+        require(result,'OpenClaw reports no available ChatGPT model. Studio remains connected; use the existing Dashboard to inspect availability. No automatic login, probe or fallback.')
         return sorted(set(result))[:80]
-    def owner(self):
-        cfg,entries,_=self.config(); defaults=cfg['agents'].get('defaults',{}); owner=defaults.get('systemAgent',{}).get('agentId')
-        # One original owner must be unambiguous. Never choose a newly created specialist.
-        original=[x for x in entries if not AGENT.fullmatch(x)]
-        if not owner and len(original)==1: owner=original[0]
-        require(owner in original,'Original Kelvin owner is ambiguous; resolve on Mac')
-        self.cli.auth(owner)
-        return owner
     def models(self):
-        self.owner(); return {'models':[{'instanceId':INSTANCE,'displayName':'ChatGPT · Existing OpenClaw','snapshot':{'state':'available','authenticated':True},'models':{'options':[{'id':x} for x in self.catalog()]}}]}
+        providers=[]
+        try:
+            owner=self.owner(check_auth=False)
+            if hasattr(self.cli,'status'):
+                info=self.cli.status(owner)
+                for r in info.get('auth',{}).get('oauth',{}).get('profiles',[]) or []:
+                    if isinstance(r,dict) and r.get('provider') in ('openai','anthropic'):
+                        providers.append({'provider':r['provider'],'type':r.get('type'),'status':r.get('status')})
+        except (t.SafeError,AttributeError,TypeError): pass
+        try:
+            self.owner(); options=self.catalog(); state='available'; notice=''
+        except t.SafeError as e:
+            options=[]; state='unavailable'; notice=str(e)
+        return {'models':[{'instanceId':INSTANCE,'displayName':'ChatGPT · Existing OpenClaw','snapshot':{'state':state,'authenticated':state=='available'},'models':{'options':[{'id':x} for x in options]}}],'notice':notice,'providers':providers}
     def workspace(self,ident):
         require(isinstance(ident,str) and AGENT.fullmatch(ident),'Invalid specialist ID')
         return t.private_dir(t.private_dir(self.home/'studio-workspaces')/ident)
@@ -97,7 +134,7 @@ class Studio:
         soul=t.private_file(self.workspace(row['id'])/'SOUL.md')
         require(soul.stat().st_size<=24001 and soul.read_text()==row['soul']+'\n','Specialist instructions changed outside Studio')
     def patch(self,row,creating=False):
-        before,entries,digest=self.config(); ident=row['id']
+        before,entries,digest=self.config(write=True); ident=row['id']
         require((ident not in entries) if creating else (ident in entries),'Specialist registration conflict')
         update={'agents':{'entries':{ident:self.policy(row)}}}
         params={'raw':json.dumps(update),'baseHash':digest,'note':'Kelvin Studio: scoped specialist only'}
@@ -107,7 +144,8 @@ class Studio:
         require(receipt.get('ok') is True and not receipt.get('restartPending'),'Config application not confirmed; inspect on Mac')
         after_config,after,_=self.config()
         require(all(after.get(k)==v for k,v in entries.items() if k!=ident),'Unexpected unrelated agent configuration change; inspect on Mac')
-        require(all(after_config.get(k)==before.get(k) for k in ('bindings','channels','auth','gateway')),'Unexpected routing/config change; inspect on Mac')
+        require(all(after_config.get(k)==before.get(k) for k in set(before)|set(after_config) if k!='agents'),'Unexpected unrelated config change; inspect on Mac')
+        require(all(after_config['agents'].get(k)==before['agents'].get(k) for k in set(before['agents'])|set(after_config['agents']) if k!='entries'),'Unexpected global agent configuration change; inspect on Mac')
     def row(self,data,ident):
         require(isinstance(ident,str) and AGENT.fullmatch(ident),'Only Studio specialists allowed')
         row=data['agents'].get(ident); require(isinstance(row,dict) and row.get('state')=='ready' and not row.get('archived'),'Specialist unavailable or needs Mac reconciliation'); return row
@@ -134,6 +172,10 @@ class Studio:
         result=self.cli.rpc('agent.wait',{'runId':run,'timeoutMs':1})
         status=result.get('status')
         if status in ('ok','error','aborted','cancelled'):
+            if status=='ok':
+                history=self.cli.rpc('chat.history',{'sessionKey':self.thread(row),'limit':50}).get('messages',[])
+                last=next((m for m in reversed(history) if isinstance(m,dict) and m.get('role')=='assistant'),None) if isinstance(history,list) else None
+                status='ok' if confirmed_reply(last,row['model']) else 'unverified'
             row['run']=None; row['lastStatus']=status; self.save(data)
     def history(self,row):
         data=self.cli.rpc('chat.history',{'sessionKey':self.thread(row),'limit':50}); messages=data.get('messages')
@@ -143,6 +185,8 @@ class Studio:
             if not isinstance(m,dict) or m.get('role') not in ('user','assistant'): continue
             content=m.get('content'); text=content if isinstance(content,str) else '\n'.join(x['text'] for x in content if isinstance(x,dict) and x.get('type')=='text' and isinstance(x.get('text'),str)) if isinstance(content,list) else ''
             if not text.strip(): continue
+            if m['role']=='assistant' and not confirmed_reply(m,row['model']):
+                text='[Response withheld: OpenClaw did not confirm the selected ChatGPT provider/model.]'
             ident=m.get('id') or m.get('messageId') or hashlib.sha256((str(i)+str(m.get('timestamp'))+text).encode()).hexdigest()
             out.append({'id':str(ident),'role':m['role'],'kind':'text','text':text[:64000],'at':m.get('timestamp')})
         return {'messages':out,'hasMore':len(messages)>=50}
@@ -167,7 +211,7 @@ class Studio:
                     bots.append(view)
                 return {'bots':bots,'groups':[],'backend':'openclaw','manager':None}
             if op=='create':
-                self.owner(); model=self.choose(b)
+                self.config(write=True); self.owner(); model=self.choose(b)
                 name=string(b.get('name'),100); title=string(b.get('title'),200); soul=string(b.get('soul'),24000)
                 require(len(data['agents'])<20,'Studio agent limit reached')
                 require(not any(x['name'].casefold()==name.casefold() and not x.get('archived') for x in data['agents'].values()),'Name already exists; inspect pending agent on Mac')
@@ -229,7 +273,7 @@ def main():
         studio=Studio(args.home)
         with t.lock(studio.home,'openclaw-studio.lock'):
             if args.cmd=='preflight':
-                studio.cli.rpc('health'); studio.owner(); print(json.dumps({'ok':True,'models':studio.catalog(),'mode':'chat-only'}))
+                studio.cli.rpc('health'); print(json.dumps({'ok':True,'mode':'chat-only','models':studio.models(),'note':'Connection only; model execution not verified'}))
             elif args.cmd=='pending':
                 print(json.dumps([{'id':r['id'],'state':r['state'],'runPending':bool(r.get('run'))} for r in studio.load()['agents'].values() if r['state']!='ready' or r.get('run')]))
             else:

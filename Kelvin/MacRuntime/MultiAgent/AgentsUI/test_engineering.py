@@ -98,7 +98,7 @@ class EngineeringTests(unittest.TestCase):
         id=self.create(); path=e.job_dir(self.home,id); original=self.fake.rpc; self.fake.status='ok'
         def rpc(method,params=None):
             if method=='models.list': return {'models':[{'id':'openai/gpt-6.2','input':['text','image']}]}
-            if method=='chat.history': return {'messages':[{'role':'assistant','content':json.dumps(CLEAR)}]}
+            if method=='chat.history': return {'messages':[{'role':'assistant','provider':'openai','model':'gpt-6.2','content':json.dumps(CLEAR)}]}
             return original(method,params)
         with patch.object(self.fake,'rpc',side_effect=rpc): self.assertEqual(e.Model(self.s).turn(path,e.state(path),'designer','Analyze',b'jpeg'),CLEAR)
         sent=[p for m,p in self.fake.calls if m=='chat.send'][0]; self.assertIn('studio-engineering-',sent['sessionKey']); self.assertEqual(sent['attachments'][0]['content'],'anBlZw=='); self.assertFalse(sent['deliver']); self.assertIsNone(e.state(path)['activeRun'])

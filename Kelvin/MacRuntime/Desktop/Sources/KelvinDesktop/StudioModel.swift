@@ -10,6 +10,8 @@ import DesktopCore
     @Published private(set) var refreshing=false
     @Published private(set) var controlling=false
     @Published var notice=""
+    @Published private(set) var localStarting=false
+    @Published private(set) var localReady=false
     @Published var webNotice=""
     @Published var webGeneration=UUID()
     @Published var floating=false { didSet { syncPanels() } }
@@ -20,9 +22,29 @@ import DesktopCore
     private var generation=UUID()
     private let presence=PresencePanels()
     init() { if let stored=PairingVault.load() { pairing=stored; transport=Transport(stored) } }
+    func setupLocal(code:String="") async -> Bool {
+        guard !localStarting else { return false }
+        localStarting=true; defer { localStarting=false }
+        let result=await LocalRuntime.run("setup",token:code.isEmpty ? (pairing?.token ?? "") : code)
+        guard result.ok, let origin=result.origin, let token=result.token else { notice=result.error ?? "Local Studio not ready"; return false }
+        if await connect(origin:origin,token:token) {
+            _=await LocalRuntime.run("ack",token:token)
+            localReady=true
+            return true
+        }
+        return false
+    }
+    func startLocalWorker() async {
+        guard !localStarting, online, localReady else { return }
+        localStarting=true; defer { localStarting=false }
+        let result=await LocalRuntime.run("worker")
+        notice=result.ok ? "Local worker ready. Only explicitly authorized workflows can start." : (result.error ?? "Worker unavailable")
+        await refresh()
+    }
     func startPolling() {
         guard polling==nil else { return }
         polling=Task { [weak self] in
+            if let self=self, self.pairing != nil { _ = await self.setupLocal() }
             while !Task.isCancelled {
                 await self?.refresh()
                 try? await Task.sleep(nanoseconds:12_000_000_000)
@@ -37,14 +59,14 @@ import DesktopCore
             let snapshot=try await candidate.call(.snapshot,as:Snapshot.self)
             guard snapshot.backend=="openclaw" else { throw TransportError.backend }
             guard PairingVault.save(value) else { notice="Could not save pairing in Keychain."; return false }
-            generation=UUID(); refreshing=false; pairing=value; transport=candidate; details=nil; hidden=[]; floating=false; webGeneration=UUID(); webNotice=""
+            localReady=false; generation=UUID(); refreshing=false; pairing=value; transport=candidate; details=nil; hidden=[]; floating=false; webGeneration=UUID(); webNotice=""
             apply(snapshot); notice=""; return true
         } catch { notice=error.localizedDescription; return false }
     }
     func forget() {
         guard !controlling else { return }
         guard PairingVault.remove() else { notice="Could not remove pairing from Keychain."; return }
-        generation=UUID(); pairing=nil; transport=nil; online=false; workerWatching=false; refreshing=false; floating=false; bots=[]; jobs=[]; details=nil; hidden=[]; webGeneration=UUID(); webNotice=""; notice="Pairing forgotten on this Mac. Server jobs may still be running."
+        localReady=false; generation=UUID(); pairing=nil; transport=nil; online=false; workerWatching=false; refreshing=false; floating=false; bots=[]; jobs=[]; details=nil; hidden=[]; webGeneration=UUID(); webNotice=""; notice="Pairing forgotten on this Mac. Server jobs may still be running."
     }
     private func apply(_ snapshot:Snapshot) {
         bots=snapshot.bots; jobs=snapshot.jobs; workerWatching=snapshot.workerWatching; online=true; syncPanels()
@@ -69,7 +91,7 @@ import DesktopCore
         do { let result=try await transport.call(.details,id:id,as:JobDetails.self); if current==generation { details=result } }
         catch { notice=error.localizedDescription }
     }
-    func control(_ op:Operation,job:Job) async {
+    func control(_ op:DesktopCore.Operation,job:Job) async {
         guard let transport, online, !controlling, !refreshing,
               (op == .start && job.canStart && workerWatching) || (op == .pause && job.canControl && !job.paused) || (op == .stop && job.canControl) else { return }
         struct Receipt:Decodable { let ok:Bool; let job:Job }

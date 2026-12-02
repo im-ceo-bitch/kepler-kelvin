@@ -30,7 +30,7 @@ public struct Agent: Decodable, Identifiable, Equatable {
         if state != "ready" { return "Needs reconciliation" }
         if let job = engineeringJob { return job.label }
         if busy { return "Working" }
-        switch lastStatus { case "ok": return "Completed"; case "error": return "Failed"; case "aborted", "cancelled": return "Stopped"; default: return "Standby" }
+        switch lastStatus { case "ok": return "Completed"; case "error": return "Failed"; case "unverified": return "Model unverified"; case "aborted", "cancelled": return "Stopped"; default: return "Standby" }
     }
     public var animates: Bool { state == "ready" && busy && !(engineeringJob.map { !$0.working || $0.label.contains("requested") } ?? false) }
 }

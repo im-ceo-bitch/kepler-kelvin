@@ -1,5 +1,7 @@
 # Kelvin Agent Studio — Block 03: macOS desktop presence
 
+> **Unified 0.4:** manual installation and preflight commands below are historical. Use [KELVIN-UNIFIED.md](KELVIN-UNIFIED.md) for the current one-bundle build and app-managed setup. Do not migrate or reauthenticate OpenClaw to connect the unified app.
+
 Cumulative source update: Blocks 01, 02 and 03. This is a separate macOS 14+ SwiftUI/AppKit **Agent Studio client**, built from the same repository, not a port of every iOS page. It preserves the existing iOS `com.kelvin.ac` target, existing Kelvin local console, OpenClaw runtime, ChatGPT authorization, Telegram, backend and CI. The Mac bundle uses `com.kelvin.ac.desktop`. The chat/profile/agent designer surface reuses the actual checked Grok Bots React components in a private WKWebView, now opting into the original desktop two-pane layout using a user-agent marker. It is not a fully SwiftUI reimplementation of that frontend. No upstream demo computer screen is enabled. Engineering, connection state, status menu and floating panels are native. Floating Forma are round SwiftUI approximations using the stored color, not the upstream SDF engine or a claim of exact avatar parity; nonround profile shapes remain in the Grok Bots view. Other iOS features (Vault, live voice, browser, etc.) are not ported in this checkpoint.
 
 ## Safety and compatibility before starting

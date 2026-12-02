@@ -67,9 +67,16 @@ private enum Page:String,CaseIterable,Identifiable {
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
                 Text("Your intelligence, on this Mac.").font(.largeTitle.weight(.semibold))
-                Text("Use the same private Agent Studio service as your iPhone. Kelvin does not install another OpenClaw or request another ChatGPT login.").foregroundStyle(.secondary)
+                Text("Connect the existing OpenClaw. Kelvin includes its own Studio service and Agents interface; it never installs OpenClaw or requests provider login.").foregroundStyle(.secondary)
+                Button(model.localStarting ? "Starting local Studio…" : "Connect to local OpenClaw") {
+                    let submitted=code; code=""
+                    Task { if await model.setupLocal(code:submitted) { onConnected() } }
+                }.buttonStyle(.borderedProminent).disabled(model.localStarting || connecting)
+                Text("Uses the existing private Tailscale route. No new tunnel, provider test or configuration migration.").font(.caption).foregroundStyle(.secondary)
                 if let pair=model.pairing {
                     Label(pair.origin.absoluteString,systemImage:"lock.shield").textSelection(.enabled)
+                    Button("Copy iPhone pairing code") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(pair.token,forType:.string) }
+                    Text("Paste the private code into Kelvin on your iPhone; do not share it.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Floating agents on desktop",isOn:$model.floating)
                     Button("Reveal hidden agents") { model.revealAll() }
                     Button("Forget this Mac’s pairing",role:.destructive) { forget=true }.disabled(model.controlling)
@@ -84,7 +91,7 @@ private enum Page:String,CaseIterable,Identifiable {
                 }
                 Divider()
                 Text("Runtime stays independent").font(.headline)
-                Text("Existing OpenClaw, Telegram and the local engineering worker remain separate. The app never starts, stops or upgrades them automatically. Closing this window does not stop jobs.").foregroundStyle(.secondary)
+                Text("Existing OpenClaw, Telegram and the local engineering worker remain separate. The app starts only its own local Studio service. Existing OpenClaw and Telegram remain independent. Closing this window does not stop jobs.").foregroundStyle(.secondary)
             }.frame(maxWidth:560,alignment:.leading).padding(36).frame(maxWidth:.infinity)
         }.confirmationDialog("Forget pairing on this Mac?",isPresented:$forget) { Button("Forget",role:.destructive) { model.forget(); code="" } } message:{ Text("This does not revoke the server code or stop existing jobs.") }
     }
@@ -93,6 +100,8 @@ private enum Page:String,CaseIterable,Identifiable {
     @ObservedObject var model:StudioModel
     @State private var stopJob:Job?
     @State private var showStop=false
+    @State private var createJob=false
+    @State private var reviewJob:Job?
     var body:some View {
         HSplitView {
             ScrollView {
@@ -101,14 +110,17 @@ private enum Page:String,CaseIterable,Identifiable {
                     Text("Local workflows · Designer → Developer → Review").font(.callout).foregroundStyle(.secondary)
                     Label(model.online ? (model.workerWatching ? "Watch worker running" : "Watch worker not detected") : "Worker status unknown",systemImage:"gearshape.2").font(.caption).foregroundStyle(.secondary)
                     if !model.online { Text("Offline — last known state. Controls disabled.").foregroundStyle(.secondary) }
-                    if model.jobs.isEmpty { Text("No workflows yet. Prepare a job locally using engineering.py.").foregroundStyle(.secondary).padding(.vertical,12) }
+                    if model.online && model.localReady && !model.workerWatching { Button("Start local engineering worker") { Task { await model.startLocalWorker() } }.disabled(model.localStarting) }
+                    if model.localReady { Button("New workflow") { createJob=true }.buttonStyle(.borderedProminent).disabled(!model.online || model.localStarting) }
+                    if model.jobs.isEmpty { Text("No workflows yet. Connect the local Studio to prepare a workflow.").foregroundStyle(.secondary).padding(.vertical,12) }
                     ForEach(model.jobs) { job in
                         VStack(alignment:.leading,spacing:9) {
                             Text(job.goal).font(.headline).lineLimit(3)
                             Text("\(name(job.designer)) → \(name(job.developer))").font(.caption)
                             Text("\(job.label) · \(job.stage) · Round \(job.iteration+1)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             if !job.note.isEmpty { Text(job.note).font(.caption).foregroundStyle(.secondary) }
-                            if job.reviewRequired { Text("Inspect and approve the exact diff locally before build.").font(.caption) }
+                            if job.reviewRequired { Text("Inspect and approve the exact diff locally before build.").font(.caption); if model.localReady { Button("Review patch") { reviewJob=job }.disabled(disabled) } }
+                            if job.paused && model.localReady && !job.stopRequested { Button("Resume") { Task { let r=await LocalRuntime.run("resume",fields:["id":job.id]); model.notice=r.ok ? "Resumed. Start when ready." : (r.error ?? "Resume refused"); await model.refresh() } }.disabled(disabled) }
                             HStack {
                                 Button("Report") { Task { await model.report(job.id) } }.disabled(!model.online || model.controlling)
                                 if job.canStart { Button("Start") { Task { await model.control(.start,job:job) } }.buttonStyle(.borderedProminent).disabled(disabled || !model.workerWatching) }
@@ -141,11 +153,11 @@ private enum Page:String,CaseIterable,Identifiable {
                             }
                         }
                         if let plan=detail.plan { Text("Proposed changes").font(.headline); Text(plan.summary); ForEach(plan.files,id:\.self) { Text($0).font(.caption.monospaced()) } }
-                        Text("Screenshots, source and exact diff stay in the local private job directory. Approve / Resume using the local CLI.").font(.caption).foregroundStyle(.secondary)
+                        Text("Screenshots, source and exact diff stay in the local private job directory. Approve / Resume locally from the workflow controls.").font(.caption).foregroundStyle(.secondary)
                     } else { Text("Select a workflow report to review its observations and proposed changes.").foregroundStyle(.secondary) }
                 }.padding(24).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
             }.frame(minWidth:330)
-        }.confirmationDialog("Request workflow stop?",isPresented:$showStop,titleVisibility:.visible) {
+        }.sheet(isPresented:$createJob) { CreateEngineeringJob(model:model) }.sheet(item:$reviewJob) { job in ReviewEngineeringPatch(model:model,job:job) }.confirmationDialog("Request workflow stop?",isPresented:$showStop,titleVisibility:.visible) {
             Button("Request Stop",role:.destructive) { if let job=stopJob { Task { await model.control(.stop,job:job) } }; stopJob=nil }
             Button("Cancel",role:.cancel) { stopJob=nil }
         } message:{ Text("The worker must process the stop request. Files and logs are retained.") }
