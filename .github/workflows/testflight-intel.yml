@@ -22,7 +22,7 @@ jobs:
     # Only reviewed main; never expose signing secrets to PR code.
     if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main'
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       BUNDLE_ID: com.kelvin.ac
@@ -452,7 +452,7 @@ jobs:
           compression-level: 0
 
       - name: Create signed Release archive
-        timeout-minutes: 15
+        timeout-minutes: 45
         shell: bash
         run: |
           set -euo pipefail
