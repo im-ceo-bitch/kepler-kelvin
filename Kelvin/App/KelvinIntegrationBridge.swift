@@ -619,7 +619,19 @@ import Security
         case .task(let id): selectedTab = .kelvin; bridge.openTask(id)
         }
     }
-    var body: some View {
+    private var sharePresented: Binding<Bool> {
+        Binding<Bool>(get: { bridge.shareText != nil }, set: { presented in
+            if !presented { bridge.shareText = nil }
+        })
+    }
+
+    @ViewBuilder private var shareContent: some View {
+        if let value = bridge.shareText {
+            KelvinShareSheet(text: value)
+        }
+    }
+
+    private var tabContent: some View {
         TabView(selection: Binding(get: { selectedTab }, set: { next in
             guard next != selectedTab else { return }
             if selectedTab == .kelvin && !bridge.canEnterNativeTabs { bridge.rejectTabChange(); return }
@@ -651,6 +663,10 @@ import Security
         .tint(.primary)
         .preferredColorScheme(bridge.ui.appearance == "System" ? nil : bridge.ui.appearance == "Light" ? .light : .dark)
         .sensoryFeedback(.selection, trigger: selectedTab)
+    }
+
+    private var startupContent: some View {
+        tabContent
             .allowsHitTesting(!launchVisible)
             .accessibilityHidden(launchVisible)
             .overlay {
@@ -671,11 +687,19 @@ import Security
             }
             .onChange(of: bridge.ui.appearance) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.appearance") }
             .onChange(of: bridge.ui.accentName) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.accent") }
+    }
+
+    private var serviceContent: some View {
+        startupContent
             .sheet(item: $bridge.panel, onDismiss: { bridge.closeServices() }) { section in
                 KelvinServicePanel(sharedState: bridge.engine, section: section)
             }
             .sheet(item: $bridge.vaultIntent) { intent in if let w = bridge.engine.workspace { VaultIntentSheet(state: bridge.engine, workspace: w, intent: intent) } }
             .fileImporter(isPresented: $bridge.importFile, allowedContentTypes: [.plainText, .pdf, .json, .commaSeparatedText], onCompletion: bridge.selectDocument)
+    }
+
+    private var dialogContent: some View {
+        serviceContent
             .confirmationDialog("Insert extracted document text?", isPresented: $bridge.reviewDocument, titleVisibility: .visible) {
                 Button("Insert for review") { bridge.insertDocument() }; Button("Cancel", role: .cancel) { bridge.discardDocument() }
             } message: { Text("Review the text in the composer before sending. Nothing has been uploaded.") }
@@ -683,7 +707,11 @@ import Security
                 TextField("Title", text: $bridge.renameDraft); Button("Save") { bridge.commitRename() }; Button("Cancel", role: .cancel) {}
             }
             .confirmationDialog("Delete this conversation permanently?", isPresented: $bridge.deleteChat) { Button("Delete", role: .destructive) { bridge.commitDelete() }; Button("Cancel", role: .cancel) {} }
-            .sheet(isPresented: Binding(get: { bridge.shareText != nil }, set: { if !$0 { bridge.shareText = nil } })) { if let value = bridge.shareText { KelvinShareSheet(text: value) } }
+    }
+
+    var body: some View {
+        dialogContent
+            .sheet(isPresented: sharePresented) { shareContent }
             .confirmationDialog("Authorize OpenClaw task?", isPresented: $bridge.remoteConfirmation, titleVisibility: .visible) {
                 Button("Authorize and send") { bridge.authorizeRemote() }
                 Button("Cancel", role: .cancel) { bridge.cancelRemote() }
