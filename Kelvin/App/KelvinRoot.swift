@@ -36,7 +36,7 @@ private enum KelvinAppearance: String, CaseIterable {
 }
 
 enum KelvinHostSection: String, Identifiable {
-    case providers = "Models & providers", connections = "Connections & devices", vault = "Vault", memory = "Manage memory", tasks = "Task tools", account = "Account & privacy", browser = "Browser", projects = "Workspaces", activity = "Activity", conversations = "Manage chats", personality = "Personalization"
+    case providers = "Models & providers", connections = "Connections & devices", vault = "Vault", vaultAccess = "Saved access", memory = "Manage memory", tasks = "Task tools", account = "Account & privacy", browser = "Browser", projects = "Workspaces", activity = "Activity", conversations = "Manage chats", personality = "Personalization"
     var id: String { rawValue }
 }
 
@@ -54,7 +54,7 @@ enum KelvinHostSection: String, Identifiable {
         self.embeddedTab = embeddedTab
         self.openChatSettings = openChatSettings
         let initial: KelvinPage
-        switch section { case .providers, .connections: initial = .connections; case .vault: initial = .vault; case .memory: initial = .memory; case .tasks, .activity: initial = .activity; case .account, .personality: initial = .personal; case .browser: initial = .browser; case .projects: initial = .workspaces; case .conversations: initial = .conversations }
+        switch section { case .providers, .connections: initial = .connections; case .vault, .vaultAccess: initial = .vault; case .memory: initial = .memory; case .tasks, .activity: initial = .activity; case .account, .personality: initial = .personal; case .browser: initial = .browser; case .projects: initial = .workspaces; case .conversations: initial = .conversations }
         self.startPage = initial
         _page = State(initialValue: initial)
         _showAdvanced = State(initialValue: section == .connections)
@@ -385,6 +385,7 @@ enum KelvinHostSection: String, Identifiable {
                 if !started { ProgressView() } else {
                     if section == .tasks { List { LocalTaskSections(state: state).id(state.workspace) } }
                     else if section == .personality { KelvinPersonalityView(state: state) }
+                    else if section == .vaultAccess { credentialManager }
                     else {
                         switch page {
                         case .connections: servicesView
@@ -412,9 +413,8 @@ enum KelvinHostSection: String, Identifiable {
     private var lifecycleView: some View {
         embeddedContent
         .preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
-        .task {
-            guard !started else { return }
-            restoreConfig(); started = state.workspace != nil
+        .task(id: state.workspace) {
+            if !started || configWorkspace != state.workspace { restoreConfig(); started = state.workspace != nil }
         }
         // The upstream chat owns launch and navigation; no legacy launch screen is shown.
         .onChange(of: state.workspace) { _, _ in showLive = false }

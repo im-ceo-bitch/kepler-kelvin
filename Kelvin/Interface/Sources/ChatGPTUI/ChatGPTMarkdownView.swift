@@ -114,6 +114,7 @@
                         }
                     }.accessibilityIdentifier("markdown.list"))
             case .code(let language, let content):
+                if language == "kelvin-card", let card = KelvinResponseCard.parse(content) { return AnyView(KelvinInteractiveResponseCard(card: card).id(content)) }
                 return AnyView(ChatGPTCodeCard(language: language, content: content, theme: theme, onAction: onAction))
             case .table(let header, let rows, let alignments):
                 return AnyView(

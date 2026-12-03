@@ -17,6 +17,7 @@
         @State private var selectedText: ChatMessage?
         @State private var showsTemporarySettings = false
         @State private var showsWorkModels = false
+        @State private var confirmKelvinNewChat = false
         @State private var followsTail = true
         @State private var lastAutoScroll = Date.distantPast
         @State private var keyboardVisible = false
@@ -29,15 +30,21 @@
         private let mediaImageProvider: (ChatMedia) -> Image?
         private let mediaVideoProvider: (ChatMedia) -> AnyView?
         private let hostVoiceAccessory: AnyView?
+        private let hostVoiceCharacter: AnyView?
+        private let hostHome: AnyView?
+        private let hostActive: Bool
         public init(
             state: ChatState, spaceImageProvider: @escaping (SpaceItem) -> Image? = { _ in nil },
             mediaImageProvider: @escaping (ChatMedia) -> Image? = { _ in nil },
             mediaVideoProvider: @escaping (ChatMedia) -> AnyView? = { _ in nil },
             imagesArtwork: @escaping (ImageTemplate) -> AnyView? = { _ in nil },
-            hostVoiceAccessory: AnyView? = nil
+            hostVoiceAccessory: AnyView? = nil, hostVoiceCharacter: AnyView? = nil, hostHome: AnyView? = nil, hostActive: Bool = true
         ) {
             self.state = state
             self.hostVoiceAccessory = hostVoiceAccessory
+            self.hostVoiceCharacter = hostVoiceCharacter
+            self.hostHome = hostHome
+            self.hostActive = hostActive
             self.imagesArtwork = imagesArtwork
             self.spaceImageProvider = spaceImageProvider
             self.mediaImageProvider = mediaImageProvider
@@ -49,11 +56,14 @@
             mediaImageProvider: @escaping (ChatMedia) -> Image? = { _ in nil },
             mediaVideoProvider: @escaping (ChatMedia) -> AnyView? = { _ in nil },
             imagesArtwork: @escaping (ImageTemplate) -> AnyView? = { _ in nil },
-            hostVoiceAccessory: AnyView? = nil,
+            hostVoiceAccessory: AnyView? = nil, hostVoiceCharacter: AnyView? = nil, hostHome: AnyView? = nil, hostActive: Bool = true,
             @ViewBuilder cameraPreview: () -> CameraPreview
         ) {
             self.state = state
             self.hostVoiceAccessory = hostVoiceAccessory
+            self.hostVoiceCharacter = hostVoiceCharacter
+            self.hostHome = hostHome
+            self.hostActive = hostActive
             self.imagesArtwork = imagesArtwork
             self.spaceImageProvider = spaceImageProvider
             self.mediaImageProvider = mediaImageProvider
@@ -154,7 +164,7 @@
                 }.background(ChatDesign.canvas)
             }
             .fullScreenCover(isPresented: Binding(get: { state.showsVoice }, set: { state.setVoice($0) })) {
-                VoicePresentationView(state: state, cameraPreview: cameraPreview, hostAccessory: hostVoiceAccessory)
+                VoicePresentationView(state: state, cameraPreview: cameraPreview, hostAccessory: hostVoiceAccessory, hostCharacter: hostVoiceCharacter)
             }
             .sheet(
                 item: Binding(get: { attachmentPicker.map(AttachmentRoute.init) }, set: { attachmentPicker = $0?.id })
@@ -179,7 +189,15 @@
                 }.presentationDetents([.medium, .large]).preferredColorScheme(.dark)
             }
             .onChange(of: state.hostNotice) { _, value in
-                if let value { localNotice = value; state.hostNotice = nil }
+                if hostActive, let value { localNotice = value; state.hostNotice = nil }
+            }
+            .confirmationDialog("Start a new chat?", isPresented: $confirmKelvinNewChat, titleVisibility: .visible) {
+                Button("New chat", role: .destructive) { state.newChat() }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("The current unsent draft will be cleared and any active response will stop. Saved conversations remain in history.") }
+            .onChange(of: hostActive) { _, active in
+                if !active { composerFocused = false }
+                else if let value = state.hostNotice { localNotice = value; state.hostNotice = nil }
             }
             .alert(state.hostBrand ?? "UI demo", isPresented: Binding(get: { localNotice != nil }, set: { if !$0 { localNotice = nil } }))
             {
@@ -217,6 +235,10 @@
                                 Text("Your tasks").font(.headline)
                                 ForEach(state.hostTasks) { task in Button { state.onAction(.openHostTask(task.id)) } label: { HStack { Image(systemName: "checklist"); VStack(alignment: .leading) { Text(task.title).font(.body); Text(task.detail).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary) }.padding(14).background(ChatDesign.raised, in: RoundedRectangle(cornerRadius: 16)) }.buttonStyle(.plain) }
                             }.padding(.horizontal, 20) }.scrollIndicators(.hidden)
+                        } else if state.page == .chat, state.hostBrand == "Kelvin", let hostHome, !state.temporaryChat, !state.camera.isPresented {
+                            ScrollView { hostHome.padding(.horizontal, 16).padding(.vertical, 12) }
+                                .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+                                .defaultScrollAnchor(.center, for: .alignment)
                         } else { home.frame(maxWidth: .infinity, maxHeight: .infinity) }
                     } else {
                         conversation
@@ -229,7 +251,8 @@
                         } else {
                             composer.padding(.horizontal, 12)
                         }
-                    }.padding(.bottom, 0)
+                    }.padding(.bottom, state.hostBrand == "Kelvin" ? 8 : 0)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: state.composerMode == .dictating)
                 } else if state.page == .about {
                     AboutSettingsView(state: state.settings, onBack: { state.goBack() })
                 } else if state.page == .workTask {
@@ -354,8 +377,42 @@
                 } label: {
                     DrawerGlyph()
                 }.accessibilityLabel("Open sidebar").accessibilityIdentifier("sidebarButton")
-                Spacer()
-                if state.messages.isEmpty {
+                Spacer(minLength: 6)
+                if state.hostBrand == "Kelvin" && state.page == .chat && !state.temporaryChat {
+                    Menu {
+                        Section("Start a new chat with a model") {
+                            ForEach(state.hostModelOptions, id: \.self) { model in
+                                Button { if model != state.model { state.selectModel(model) } } label: {
+                                    if model == state.model { Label(model, systemImage: "checkmark") } else { Text(model) }
+                                }.disabled(!state.draft.isEmpty || !state.attachments.isEmpty || !state.media.isEmpty || state.composerMode != .idle)
+                            }
+                        }
+                        Button("Models & providers", systemImage: "brain") { state.onAction(.hostServices) }
+                        Button("Work", systemImage: "briefcase") { state.open(.work) }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text("kelvin.").font(.system(size: 19, weight: .semibold)).tracking(-0.6)
+                            Text(state.model).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }.frame(maxWidth: 140).padding(.horizontal, 13).frame(height: 44)
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                    }.accessibilityLabel("Kelvin model: \(state.model)")
+                    Spacer(minLength: 6)
+                    Button {
+                        if !state.draft.isEmpty || !state.attachments.isEmpty || !state.media.isEmpty || state.composerMode != .idle { confirmKelvinNewChat = true }
+                        else { state.newChat() }
+                    } label: { GlassCircle(symbol: "square.and.pencil") }.accessibilityLabel("New chat")
+                    Menu {
+                        Button("Temporary chat", systemImage: "clock") { state.temporaryChat.toggle() }
+                        if !state.messages.isEmpty {
+                            Button("Rename", systemImage: "pencil") { state.onAction(.conversationCommand("rename")) }
+                            Button("Share", systemImage: "square.and.arrow.up") { state.onAction(.conversationCommand("share")) }
+                            Button("Pin / unpin", systemImage: "pin") { state.onAction(.conversationCommand("pin")) }
+                            Button("Archive", systemImage: "archivebox") { state.onAction(.conversationCommand("archive")) }
+                            Button("Delete", systemImage: "trash", role: .destructive) { state.onAction(.conversationCommand("delete")) }
+                        }
+                        Button("Work", systemImage: "briefcase") { state.open(.work) }
+                    } label: { GlassCircle(symbol: "ellipsis") }.accessibilityLabel("Conversation options")
+                } else if state.messages.isEmpty {
                     if !state.temporaryChat {
                         HStack(spacing: 0) {
                             ForEach([ChatPage.chat, .work], id: \.self) { tab in
@@ -645,7 +702,7 @@
                     } action: { _, nearEnd in
                         if userScrolling || nearEnd { followsTail = nearEnd }
                     }
-                    .onAppear { followsTail = true; proxy.scrollTo("bottom", anchor: .bottom) }
+                    .onAppear { if followsTail { proxy.scrollTo("bottom", anchor: .bottom) } }
                     .onChange(of: state.messages.first?.id) { _, _ in
                         followsTail = true; proxy.scrollTo("bottom", anchor: .bottom)
                     }
@@ -663,7 +720,7 @@
             }
         }
         private var compactComposer: Bool {
-            !state.messages.isEmpty && !composerFocused && state.editingMessageID == nil
+            state.hostBrand != "Kelvin" && !state.messages.isEmpty && !composerFocused && state.editingMessageID == nil
                 && state.composerMode != .dictating && state.attachments.isEmpty && state.media.isEmpty
                 && state.draft.isEmpty
         }
@@ -826,7 +883,7 @@
                         Text("Listening…").font(.system(size: 14)).foregroundStyle(.secondary)
                         Spacer()
                         Button {
-                            state.finishDictation(transcript: "This is a sample voice message.")
+                            if state.hostBrand == nil { state.finishDictation(transcript: "This is a sample voice message.") } else { state.finishDictation() }
                         } label: {
                             KelvinCupertinoIcon(symbol: "checkmark", size: 19, weight: .semibold).frame(
                                 width: 32, height: 32
@@ -878,8 +935,12 @@
                                 } else {
                                     VoiceBars()
                                 }
-                            }.frame(width: 32, height: 32).foregroundStyle(.white).background(
-                                state.temporaryChat && !state.canSend ? Color.gray : state.accentColor, in: Circle())
+                            }.frame(width: 36, height: 36)
+                                .foregroundStyle(state.hostBrand == "Kelvin" ? ChatDesign.canvas : Color.white)
+                                .background(state.temporaryChat && !state.canSend ? Color.gray : (state.hostBrand == "Kelvin" ? Color.primary : state.accentColor), in: Circle())
+                                .contentTransition(.symbolEffect(.replace))
+                                .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: state.canSend)
+                                .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: state.composerMode == .responding)
                         }.disabled(state.temporaryChat && !state.canSend && state.composerMode != .responding).padding(
                             .leading, 10
                         ).accessibilityLabel(
@@ -889,8 +950,8 @@
                         ).accessibilityIdentifier("composerPrimaryButton")
                     }
                 }
-            }.padding(12).frame(minHeight: 92).background(ChatDesign.surface, in: RoundedRectangle(cornerRadius: 28))
-                .overlay { RoundedRectangle(cornerRadius: 28).stroke(.white.opacity(0.10), lineWidth: 1) }
+            }.padding(12).frame(minHeight: 92)
+                .modifier(KelvinComposerSurface(enabled: state.hostBrand == "Kelvin"))
                 .buttonStyle(.plain)
         }
         private var attachmentMenu: some View {
@@ -1102,6 +1163,10 @@
                                 KelvinNativeLabel(title: "Agents", symbol: "person.2").font(.system(size: 17, weight: .medium))
                                     .frame(maxWidth: .infinity, alignment: .leading).frame(height: 48).contentShape(Rectangle())
                             }.accessibilityIdentifier("kelvin.agents")
+                            Button { state.onAction(.hostCommand("Monitor")) } label: {
+                                KelvinNativeLabel(title: "Monitor", symbol: "desktopcomputer").font(.system(size: 17, weight: .medium))
+                                    .frame(maxWidth: .infinity, alignment: .leading).frame(height: 48).contentShape(Rectangle())
+                            }.accessibilityIdentifier("kelvin.monitor")
                         }
                         if state.explore.isExpanded {
                             ForEach(
@@ -1289,4 +1354,12 @@
         }
     }
 
+    private struct KelvinComposerSurface: ViewModifier {
+        let enabled: Bool
+        func body(content: Content) -> some View {
+            if enabled { content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 32, style: .continuous)) }
+            else { content.background(ChatDesign.surface, in: RoundedRectangle(cornerRadius: 28))
+                .overlay { RoundedRectangle(cornerRadius: 28).stroke(.white.opacity(0.10), lineWidth: 1) } }
+        }
+    }
 #endif

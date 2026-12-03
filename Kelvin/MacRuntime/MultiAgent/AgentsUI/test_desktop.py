@@ -28,7 +28,7 @@ class DesktopHTTP(unittest.TestCase):
             c.request('POST',path,json.dumps({'op':op,'body':body or {}}),headers); r=c.getresponse(); return r.status,json.loads(r.read())
         finally: c.close()
     def test_snapshot_redacts_prompts_and_thread(self):
-        code,data=self.post(); self.assertEqual(code,200); self.assertEqual(data['backend'],'openclaw'); self.assertFalse(data['workerWatching']); self.assertEqual(data['bots'][0]['name'],'Designer'); self.assertNotIn('soul',data['bots'][0]); self.assertNotIn('threadId',data['bots'][0]); self.assertNotIn(self.token,json.dumps(data))
+        code,data=self.post(); self.assertEqual(code,200); self.assertEqual(data['backend'],'openclaw'); self.assertEqual(data['monitorVersion'],1); self.assertFalse(data['workerWatching']); self.assertEqual(data['bots'][0]['name'],'Designer'); self.assertNotIn('soul',data['bots'][0]); self.assertNotIn('threadId',data['bots'][0]); self.assertNotIn(self.token,json.dumps(data))
     def test_bad_bearer_denied(self):
         self.assertEqual(self.post(token='b'*64)[0],403); self.studio.assert_not_called()
     def test_wrong_origin_denied(self):

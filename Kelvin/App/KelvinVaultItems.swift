@@ -23,6 +23,7 @@ import UIKit
     @State private var adding = false
     @State private var filter: VaultItem.Kind?
     @State private var unlocked = false
+    @State private var unlocking = false
     @State private var search = ""
     @State private var documents: [VaultDocumentSummary] = []
     @State private var documentFilter = false
@@ -34,26 +35,33 @@ import UIKit
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if !unlocked {
-                VStack(alignment: .center, spacing: 16) {
-                    Image(systemName: "lock.shield").font(.system(size: 46, weight: .light))
-                    Text("Your Vault is locked").font(.title2.weight(.semibold))
-                    Text("Only you can unlock your private items.").foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    KelvinPrimaryButton(title: "Unlock Vault") { Task { do { try await AppleVault.authorizeManagement(); guard scenePhase == .active, state.workspace == workspace else { return }; unlocked = true; await reload(); if unlocked { applyRequest() } } catch { notice = "Authentication was not completed." } } }
-                }.frame(maxWidth: .infinity).padding(.vertical, 32).kelvinCard()
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack { Text("Private space").font(.caption.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 7).background(.white.opacity(0.12), in: Capsule()); Spacer(); Image(systemName: "lock.shield").font(.title2) }
+                    Text("Your privacy.").font(.largeTitle.weight(.semibold)).tracking(-1).padding(.top, 18)
+                    Text("Your Vault is locked").font(.subheadline).foregroundStyle(.white.opacity(0.72))
+                    Button { unlock() } label: { HStack(spacing: 10) { if unlocking { ProgressView().tint(.black) }; Text("Unlock Vault").font(.headline); Image(systemName: "lock") }.foregroundStyle(.black).padding(.horizontal, 20).frame(minHeight: 46).background(.white, in: Capsule()) }.buttonStyle(.plain).disabled(unlocking)
+                }.foregroundStyle(.white).padding(22).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(red: 0.105, green: 0.105, blue: 0.115), in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
+                    ForEach(VaultItem.Kind.allCases, id: \.self) { k in
+                        Button { unlock(preferred: k) } label: { VStack(alignment: .leading, spacing: 16) { Image(systemName: symbol(k)).font(.title2); Text(label(k)).font(.headline); Text("Protected").font(.caption).foregroundStyle(.secondary) }.frame(minHeight: 90, alignment: .leading).kelvinCard() }.buttonStyle(.plain).disabled(unlocking)
+                    }
+                    Button { unlock(documents: true) } label: { VStack(alignment: .leading, spacing: 16) { Image(systemName: "folder").font(.title2); Text("Documents").font(.headline); Text("Protected").font(.caption).foregroundStyle(.secondary) }.frame(minHeight: 90, alignment: .leading).kelvinCard() }.buttonStyle(.plain).disabled(unlocking)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack { Image(systemName: "shield.checkered").font(.title2); Spacer(); Label("On device", systemImage: "lock.fill").font(.caption) }
                     Text("Only yours.").font(.title2.weight(.semibold)); Text("Private items are stored on this device.").font(.subheadline).foregroundStyle(.secondary)
                     HStack { VStack(alignment: .leading) { Text("\(items.count + documents.count)").font(.title.weight(.semibold)); Text("Items").font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Lock") { lockVault() }.kelvinGlass() }
-                }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 24))
+                }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius))
                 LazyVGrid(columns:[GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     ForEach(VaultItem.Kind.allCases, id: \.self) { k in
                         Button { documentFilter = false; filter = filter == k ? nil : k } label: {
-                            VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: symbol(k)).font(.title2); Spacer(); Text("\(items.filter { $0.kind == k }.count)").font(.headline) }; Text(label(k)).font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(!documentFilter && filter == k ? Color.primary : Color.clear, lineWidth: 1) }
+                            VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: symbol(k)).font(.title2); Spacer(); Text("\(items.filter { $0.kind == k }.count)").font(.headline) }; Text(label(k)).font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(!documentFilter && filter == k ? Color.primary : Color.clear, lineWidth: 1) }
                         }.buttonStyle(.plain)
                     }
                     Button { filter = nil; documentFilter.toggle() } label: {
-                        VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: "folder").font(.title2); Spacer(); Text("\(documents.count)").font(.headline) }; Text("Documents").font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(documentFilter ? Color.primary : Color.clear, lineWidth: 1) }
+                        VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: "folder").font(.title2); Spacer(); Text("\(documents.count)").font(.headline) }; Text("Documents").font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(documentFilter ? Color.primary : Color.clear, lineWidth: 1) }
                     }.buttonStyle(.plain)
                 }
                 HStack { Text(documentFilter ? "Documents" : filter.map(label) ?? "Recent items").font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else { title = ""; username = ""; secret = ""; adding = true } }.disabled(busy) }
@@ -119,6 +127,20 @@ import UIKit
             Button("Cancel",role:.cancel) { deleting = nil }
         }
     }
+    private func unlock(preferred: VaultItem.Kind? = nil, documents showDocuments: Bool = false) {
+        guard !unlocking, !unlocked else { return }
+        unlocking = true; notice = ""; let attempt = UUID(); generation = attempt
+        Task {
+            defer { if generation == attempt { unlocking = false } }
+            do {
+                try await AppleVault.authorizeManagement()
+                guard generation == attempt, scenePhase == .active, state.workspace == workspace else { return }
+                unlocked = true; filter = preferred; documentFilter = showDocuments
+                await reload()
+                if unlocked, generation == attempt { applyRequest() }
+            } catch { if generation == attempt { notice = "Authentication was not completed." } }
+        }
+    }
     private func applyRequest() {
         switch request {
         case .savePassword: kind = .password; filter = .password; adding = true
@@ -129,7 +151,7 @@ import UIKit
         }
     }
     private func reload() async { do { items = try await state.listVaultItems(workspace:workspace); documents = try state.listVaultDocuments(workspace: workspace); if !unlocked { items = []; documents = [] } } catch { notice = "Vault unavailable" } }
-    private func lockVault() { unlocked = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
+    private func lockVault() { unlocked = false; unlocking = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
     private func hide() { generation = UUID(); timer?.cancel(); timer = nil; revealed = nil; revealID = nil }
     private func perform(_ operation:@escaping @MainActor () async throws -> Void) { busy = true; Task { defer {busy = false}; do {try await operation(); notice = ""; await reload()} catch {notice = "Operation not authorized or unavailable"} } }
     private func openDocument(_ document: VaultDocumentSummary) {

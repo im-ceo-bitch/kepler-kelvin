@@ -40,7 +40,7 @@ def snapshot(origin,token):
         c.request('POST','/api/desktop',json.dumps({'op':'desktop-snapshot','body':{}}),{'Authorization':'Bearer '+token,'Origin':origin,'Content-Type':'application/json'})
         r=c.getresponse(); raw=r.read(4_000_001)
         if r.status!=200 or len(raw)>4_000_000: return False
-        d=json.loads(raw); return d.get('backend')=='openclaw' and d.get('unifiedVersion')==VERSION
+        d=json.loads(raw); return d.get('backend')=='openclaw' and d.get('unifiedVersion')==VERSION and d.get('monitorVersion')==1
     except (OSError,ValueError,http.client.HTTPException): return False
     finally: c.close()
 

@@ -123,9 +123,15 @@ class Owner:
         b=self.thread(bot,thread); sel=self.validate_model(instance,model)
         t.require(all(sel.get(k)==b.get('modelSelection',{}).get(k) for k in ('instanceId','model')),'Thread must use the specialist default model')
         return self.call('/api/bots/'+bot+'/tasks/'+thread,'PATCH',{'modelSelection':sel,'requireAvailableModel':True,'resetApprovalToAsk':True})
-    def profile(self,bot,title,soul):
-        self.bot(bot)
-        return summary_bot(obj(self.call('/api/bots/'+bot,'PATCH',{'title':text(title,200,'title',line=True),'soul':text(soul,24000,'instructions')}),'bot'))
+    def profile(self,bot,title,soul,name=None):
+        current=self.bot(bot)
+        changes={'title':text(title,200,'title',line=True),'soul':text(soul,24000,'instructions')}
+        if name is not None:
+            name=text(name,100,'name',line=True)
+            t.require(name.casefold()!='kelvin','Kelvin name reserved for manager')
+            t.require(not any(x.get('id')!=bot and str(x.get('name','')).casefold()==name.casefold() for x in rows(self.roster(),'bots')),'Agent name already exists')
+            if current.get('name')!=name: changes['name']=name
+        return summary_bot(obj(self.call('/api/bots/'+bot,'PATCH',changes),'bot'))
     def archive(self,bot,hidden):
         t.checked_id(bot); t.require(bot!=self.manager(),'Revoke external binding explicitly first')
         return summary_bot(obj(self.call('/api/bots/'+bot,'PATCH',{'hidden':hidden}),'bot'))

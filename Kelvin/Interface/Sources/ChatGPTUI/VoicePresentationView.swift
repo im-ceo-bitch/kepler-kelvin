@@ -5,6 +5,7 @@
         @Bindable var state: ChatState
         var cameraPreview: AnyView
         var hostAccessory: AnyView? = nil
+        var hostCharacter: AnyView? = nil
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @FocusState private var composerFocused: Bool
         @State private var attachmentsPresented = false
@@ -157,8 +158,8 @@
                 ).position(x: geometry.size.width / 2, y: frame.centerY)
             }
         }
-        private func orb(size: CGFloat, phase: Double = 0) -> some View {
-            VoiceOrb(
+        @ViewBuilder private func orb(size: CGFloat, phase: Double = 0) -> some View {
+            if let hostCharacter, !state.voice.isChoosing { hostCharacter.frame(width: size, height: size) } else { VoiceOrb(
                 size: size,
                 tint: state.voice.variant == .classic
                     ? Color(red: 0.0, green: 0.57, blue: 1) : Color(red: 0.20, green: 0.38, blue: 0.97),
@@ -172,6 +173,7 @@
                     state.voice.next(value.translation.width < 0 ? 1 : -1)
                     state.onAction(.selectVoice(state.voice.selectedID))
                 })
+            }
         }
         private func profileDescription(nameSize: CGFloat, detailSize: CGFloat) -> some View {
             VStack(spacing: 4) {

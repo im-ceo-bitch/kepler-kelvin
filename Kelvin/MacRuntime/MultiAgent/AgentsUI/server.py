@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Owner-authorized, loopback-only Kelvin Agents UI facade. No generic upstream proxy."""
-import argparse, fcntl, hashlib, hmac, json, mimetypes, os, re, secrets, stat, sys, threading, time
+import argparse, fcntl, hashlib, hmac, json, mimetypes, os, re, secrets, stat, sys, threading, time, shutil, subprocess, platform, math
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -20,7 +20,8 @@ def roster(o):
     bots=[]
     for b in m.rows(data,'bots'):
         if b.get('hidden'): continue
-        item=select(b,('id','name','title','description','modelSelection','busy','unread','color','mascotBodyColor','chiefOfStaff','threadId','mainThreadId','approvalMode','computer','browser'))
+        item=select(b,('id','name','title','description','soul','modelSelection','busy','unread','color','mascotBodyColor','chiefOfStaff','threadId','mainThreadId','approvalMode','computer','browser'))
+        if not isinstance(item.get('soul'),str): item.pop('soul',None)
         item['appearance']=appearance(o.home).get(b.get('id'),{})
         item['manager']=b.get('id')==manager or (b.get('chiefOfStaff') is True and str(b.get('name','')).casefold()=='kelvin')
         item['tasks']=[select(x,('threadId','title','busy','modelSelection')) for x in b.get('tasks',[]) if isinstance(x,dict) and x.get('archivedAt') is None]
@@ -45,12 +46,24 @@ def run(o,op,b):
     if op=='roster': return roster(o)
     if op=='models': return {'models':o.models()}
     if op=='history': return history(o,b)
-    if op=='create': return o.create(b['name'],b['title'],b['instance'],b['model'],b['soul'])
+    if op=='create':
+        # Validate appearance before creating, then attach it only to the confirmed new ID.
+        custom='shape' in b or 'color' in b
+        if custom:
+            shape=b.get('shape'); color=b.get('color')
+            t.require(shape in SHAPES and isinstance(color,str) and re.fullmatch(r'#[a-fA-F0-9]{6}',color),'Invalid avatar')
+        result=o.create(b['name'],b['title'],b['instance'],b['model'],b['soul'])
+        if custom:
+            try:
+                ident=t.checked_id(result['bot']['id']); data=appearance(o.home); data[ident]={'shape':shape,'color':color}; t.atomic_json(o.home/'agents-ui-appearance.json',data)
+            except (OSError,KeyError,ValueError,t.SafeError):
+                raise t.SafeError('Agent created; appearance not saved. Inspect roster and use Manage, do not create again') from None
+        return result
     if op=='model': return o.set_model(b['id'],b['instance'],b['model'])
     if op=='appearance':
         o.bot(b['id']); shape=b['shape']; color=b['color']; t.require(shape in SHAPES and isinstance(color,str) and re.fullmatch(r'#[a-fA-F0-9]{6}',color),'Invalid avatar')
         data=appearance(o.home); data[b['id']]={'shape':shape,'color':color}; t.atomic_json(o.home/'agents-ui-appearance.json',data); return {'ok':True}
-    if op=='profile': return o.profile(b['id'],b['title'],b['soul'])
+    if op=='profile': return o.profile(b['id'],b['title'],b['soul'],name=b.get('name'))
     if op=='archive': return o.archive(b['id'],True)
     if op=='skills': return o.skills(b['id'])
     if op=='skill-toggle':
@@ -93,10 +106,82 @@ def worker_watching(home):
         return False
     finally: os.close(fd)
 
+# Fixed local commands only; no remote argument interpolation, process arguments, or secrets.
+def monitor_command(*args):
+    try:
+        return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=5, env={'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LC_ALL':'C'}).decode('utf-8',errors='replace')[:250000]
+    except (OSError, subprocess.SubprocessError): return ''
+
+def monitor_snapshot(home, backend, command=monitor_command, system=None):
+    if (system or platform.system()) != 'Darwin': raise t.SafeError('Mac telemetry requires macOS')
+    def integer(text):
+        try: return max(0,int(text.strip()))
+        except (ValueError,TypeError): return None
+    def finite(text):
+        try:
+            n=float(text); return n if math.isfinite(n) and n>=0 else None
+        except (ValueError,TypeError): return None
+    def number(pattern,text):
+        match=re.search(pattern,text); return finite(match.group(1)) if match else None
+    total=integer(command('/usr/sbin/sysctl','-n','hw.memsize'))
+    vm=command('/usr/bin/vm_stat'); page=number(r'page size of (\d+) bytes',vm)
+    free=number(r'Pages free:\s*(\d+)',vm); spec=number(r'Pages speculative:\s*(\d+)',vm)
+    used=max(0,min(total,total-int(page*(free+spec)))) if total and page and free is not None and spec is not None else None
+    swap=command('/usr/sbin/sysctl','-n','vm.swapusage'); match=re.search(r'used\s*=\s*([\d.]+)([KMGTP])',swap)
+    swap_value=finite(match.group(1)) if match else None
+    swap_bytes=int(swap_value*1024**('KMGTP'.index(match.group(2))+1)) if swap_value is not None else None
+    boot=number(r'sec\s*=\s*(\d+)',command('/usr/sbin/sysctl','-n','kern.boottime'))
+    stamp=time.time(); uptime=int(stamp-boot) if boot is not None and 0<boot<=stamp else None
+    top=command('/usr/bin/top','-l','2','-s','1','-n','0'); idle=re.findall(r'([\d.]+)% idle',top)
+    idle_value=finite(idle[-1]) if len(idle)>=2 else None
+    cpu=round(100-idle_value,1) if idle_value is not None and idle_value<=100 else None
+    disk=None
+    try:
+        d=shutil.disk_usage(str(home)); disk={'total':d.total,'free':d.free,'used':d.used}
+    except OSError: pass
+    procs=[]
+    for line in command('/bin/ps','-axo','pid=,pcpu=,rss=,comm=').splitlines():
+        parts=line.strip().split(None,3)
+        if len(parts)!=4: continue
+        pid=integer(parts[0]); pcpu=finite(parts[1]); rss=integer(parts[2]); name=parts[3].rsplit('/',1)[-1][:80]
+        if pid is None or pcpu is None or rss is None or not name: continue
+        procs.append({'pid':pid,'cpu':pcpu,'rss':rss*1024,'name':name})
+    procs=sorted(procs,key=lambda p:(p['cpu'],p['rss']),reverse=True)[:20]
+    network=[]; seen=set(); columns=None
+    for line in command('/usr/sbin/netstat','-ibn').splitlines():
+        words=line.split()
+        if not words: continue
+        if words[0]=='Name':
+            columns=words; continue
+        if not columns or 'Ibytes' not in columns or 'Obytes' not in columns or len(words)<len(columns)-1: continue
+        if not words[2].startswith('<Link#'): continue
+        name=words[0].rstrip('*')
+        if name in seen or not re.fullmatch(r'[A-Za-z0-9]+',name): continue
+        # A link row can have a blank Address (e.g. lo0). Numeric fields are right-aligned.
+        rx=integer(words[columns.index('Ibytes')-len(columns)]); tx=integer(words[columns.index('Obytes')-len(columns)])
+        if rx is None or tx is None: continue
+        seen.add(name); network.append({'name':name,'received':rx,'sent':tx})
+    worker=None
+    try: worker=worker_watching(home)
+    except (OSError,t.SafeError): pass
+    model=command('/usr/sbin/sysctl','-n','hw.model').strip()[:80]
+    return {'version':1,'sampledAt':time.time(),'model':model or None,'cpu':cpu,'memoryTotal':total,'memoryOccupied':used,'swapUsed':swap_bytes,'uptime':uptime,'disk':disk,'processes':procs,'network':network[:32],'backend':backend,'workerWatching':worker}
+
+
 def serve(home,dist,port,backend="openmaus"):
     config_path=home/'agents-ui-pair.json'; dist=dist.resolve()
     t.require((dist/'index.html').is_file(),'Build the UI first')
     sessions={}; guard=threading.Lock(); slots=threading.BoundedSemaphore(4); writes=threading.Lock()
+    monitor_lock=threading.Lock(); monitor_cache=None
+    def monitor():
+        nonlocal monitor_cache
+        if not monitor_lock.acquire(blocking=False): raise t.SafeError('Monitor sampling in progress; refresh later')
+        try:
+            if monitor_cache is None or time.monotonic()-monitor_cache[0]>=15:
+                value=monitor_snapshot(home,backend)
+                monitor_cache=(time.monotonic(),value)
+            return monitor_cache[1]
+        finally: monitor_lock.release()
     def config(): return t.read_json(config_path)
     class Handler(BaseHTTPRequestHandler):
         def setup(self): super().setup(); self.connection.settimeout(15)
@@ -132,11 +217,12 @@ def serve(home,dist,port,backend="openmaus"):
             except (OSError,KeyError,t.SafeError): self.reply(404,{'error':'Agents UI unavailable'})
         def do_POST(self):
             desktop=self.path=='/api/desktop'
-            if self.path!='/api/agents' and not (desktop and backend=='openclaw'): return self.reply(404,{'error':'Not found'})
+            native=self.path=='/api/native-agents'
+            if not native and self.path!='/api/agents' and not (desktop and backend=='openclaw'): return self.reply(404,{'error':'Not found'})
             if not slots.acquire(blocking=False): return self.reply(429,{'error':'Busy; refresh later'})
             try:
                 conf=config()
-                if desktop:
+                if desktop or native:
                     raw=self.headers.get('Authorization','').removeprefix('Bearer ')
                     ok=bool(TOKEN.fullmatch(raw) and hmac.compare_digest(hashlib.sha256(raw.encode()).hexdigest(),conf['digest']))
                 else: ok,_=self.session(conf)
@@ -145,13 +231,20 @@ def serve(home,dist,port,backend="openmaus"):
                 t.require(0<size<=MAX_BODY and not self.headers.get('Transfer-Encoding') and self.headers.get('Content-Type')=='application/json','Invalid request')
                 obj=json.loads(self.rfile.read(size)); t.require(isinstance(obj,dict) and set(obj)=={'op','body'} and isinstance(obj['body'],dict),'Invalid request')
                 op=obj['op']
+                t.require(isinstance(op,str),'Invalid operation')
+                if native:
+                    t.require(op in {'roster','models','history','create','model','profile','appearance','archive','skills','skill-toggle','memory','memory-write','group-create','group-members','send','stop','respond','engineering-list','engineering-details','engineering-start','engineering-pause','engineering-stop','monitor-snapshot'},'Native operation denied')
+                if op=='monitor-snapshot':
+                    t.require(native and not obj['body'],'Monitor requires native pairing and empty body')
                 if desktop:
                     allowed={'desktop-snapshot','engineering-details','engineering-start','engineering-pause','engineering-stop'}
                     t.require(isinstance(op,str) and op in allowed,'Desktop operation denied')
                     t.require(set(obj['body'])==(set() if op=='desktop-snapshot' else {'id'}),'Invalid desktop request')
-                read=op in ('desktop-snapshot','roster','models','history','skills','memory','engineering-list','engineering-details')
+                read=op in ('monitor-snapshot','desktop-snapshot','roster','models','history','skills','memory','engineering-list','engineering-details')
                 def invoke():
                     t.require(config()==conf,'Pairing revoked')
+                    if op=='monitor-snapshot':
+                        result=monitor(); t.require(config()==conf,'Pairing revoked'); return result
                     if backend=='openclaw':
                         from openclaw_adapter import Studio
                         if desktop and op=='desktop-snapshot':
@@ -159,7 +252,7 @@ def serve(home,dist,port,backend="openmaus"):
                             data=Studio(home).run('roster',{})
                             # Native presence never needs prompts, thread IDs or chat transcripts.
                             bots=[select(b,('id','name','title','appearance','busy','state','lastStatus','engineeringJob','modelSelection')) for b in data['bots']]
-                            return {'bots':bots,'jobs':eng.list_jobs(home)['jobs'],'backend':'openclaw','workerWatching':worker_watching(home),'unifiedVersion':1}
+                            return {'bots':bots,'jobs':eng.list_jobs(home)['jobs'],'backend':'openclaw','workerWatching':worker_watching(home),'unifiedVersion':1,'monitorVersion':1}
                         if op in ('engineering-list','engineering-details','engineering-start','engineering-pause','engineering-stop'):
                             import engineering as eng
                             if op=='engineering-list': return eng.list_jobs(home)

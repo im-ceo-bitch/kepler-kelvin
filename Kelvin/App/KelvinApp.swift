@@ -240,6 +240,15 @@ struct ArchiveDocument: FileDocument {
         guard var c=URLComponents(string:raw),c.scheme=="https",let host=c.host,host.hasSuffix(".ts.net"),c.user==nil,c.password==nil,c.query==nil,c.fragment==nil,c.path.isEmpty || c.path=="/",c.port==nil || c.port==443 else { throw KelvinError.invalidInput }
         c.path="/v1/kelvin/command"; guard let url=c.url else { throw KelvinError.invalidInput };return url
     }
+    /// Native specialist requests are explicit owner actions, subject to the same secret boundary as the main chat.
+    func validateAgentOutbound(_ texts: [String], workspace expected: UUID, pairing: String) async throws {
+        guard workspace == expected else { throw KelvinError.wrongWorkspace }
+        guard !texts.isEmpty else { return }
+        let protected = try await vault.protectedValues()
+        guard workspace == expected else { throw KelvinError.wrongWorkspace }
+        try TrustEngine.rejectSecrets(texts, protectedValues: protected + [pairing])
+        guard !texts.contains(where: { VaultIntent.detect($0) != nil }) else { throw KelvinError.denied }
+    }
     func pairMac(origin:String,token:String) async {
         guard let w=workspace else{return};do { _=try Self.macURL(origin);try await AppleVault.authorizeManagement();guard workspace==w else{throw KelvinError.wrongWorkspace};try vault.setMacPair(token,workspace:w);UserDefaults.standard.set(origin,forKey:"kelvin.mac.origin.\(w.uuidString)");status="Mac pairing saved; send /mac /runtime to verify connection." } catch {status=error.localizedDescription}
     }

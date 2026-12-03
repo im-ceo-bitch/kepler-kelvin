@@ -6,7 +6,6 @@ import PDFKit
 import UniformTypeIdentifiers
 import PhotosUI
 import AVFoundation
-import WebKit
 import Security
 
 /// The upstream ChatGPTUI owns presentation. This adapter is the sole route to the existing Kelvin engine.
@@ -15,7 +14,11 @@ import Security
     let engine = AppState()
     let audio = VoiceInput()
     @Published var panel: KelvinHostSection?
-    @Published var showAgents = false
+    @Published var nativeRoute: KelvinNativeRoute?
+    @Published var dashboardNotice: String?
+    var chatIsVisible = true
+    private var panelWorkspace: UUID?
+    private var panelConversation: UUID?
     @Published var vaultIntent: VaultIntent?
     @Published var importFile = false
     @Published var reviewDocument = false
@@ -69,7 +72,7 @@ import Security
     init() {
         ui.hostBrand = "Kelvin"
         ui.appearance = UserDefaults.standard.string(forKey: "kelvin.ui.appearance") ?? "System"
-        ui.accentName = UserDefaults.standard.string(forKey: "kelvin.ui.accent") ?? "Lime"
+        ui.accentName = UserDefaults.standard.string(forKey: "kelvin.ui.accent") ?? "Black"
         ui.webSearch = false
         ui.hostCommands = [
             .chat: [], .work: ["Task tools", "Activity", "Vault"], .workTask: ["Task tools", "Activity"],
@@ -205,7 +208,7 @@ import Security
     private func messages(_ row: Conversation?) -> [ChatMessage] {
         (row?.messages ?? []).map { .init(id: $0.id, role: $0.role == .user ? .user : .assistant, text: $0.text) }
     }
-    private func notice(_ text: String) { ui.hostNotice = text }
+    private func notice(_ text: String) { if chatIsVisible { ui.hostNotice = text } else { dashboardNotice = text } }
     private func open(_ url: URL) { if ["https", "http"].contains(url.scheme?.lowercased() ?? "") { UIApplication.shared.open(url) } }
     private func cancel() {
         generation = UUID(); operation?.cancel(); operation = nil
@@ -219,9 +222,26 @@ import Security
         guard engine.conversations.contains(where: { $0.id == id }), !engine.runningIDs.contains(id) else { notice("This conversation is busy or unavailable."); return }
         cancel(); resetAudio(); ui.newChat(); engine.conversation = id; ui.messages = messages(current); refreshModel()
     }
-    var canEnterNativeTabs: Bool { ready && !contextChanging && operation == nil && engine.activeCount == 0 && !engine.busy && ui.draft.isEmpty && ui.attachments.isEmpty && ui.media.isEmpty && !ui.showsVoice && ui.composerMode != .dictating }
-    func rejectTabChange() { notice("Finish the active request or save the draft before opening Kelvin services.") }
-    func closeServices() { ui.appearance = UserDefaults.standard.string(forKey: "kelvin.ui.appearance") ?? "System"; audio.language = UserDefaults.standard.string(forKey: "kelvin.voice.language") ?? audio.language; refreshHistory(); refreshMemory(); refreshModel(); refreshRemote(); refreshProjects(); ui.messages = messages(current) }
+    // Selecting a tab is presentation only; never discard the draft or interrupt a running request.
+    var canEnterNativeTabs: Bool { !contextChanging && !ui.showsVoice && ui.composerMode != .dictating && ui.editingMessageID == nil && !ui.camera.isPresented && !ui.photoPicker.isPresented }
+    func rejectTabChange() { notice("Close the active voice, camera or editing session before switching tabs.") }
+    func closeServices() {
+        ui.appearance = UserDefaults.standard.string(forKey: "kelvin.ui.appearance") ?? "System"
+        audio.language = UserDefaults.standard.string(forKey: "kelvin.voice.language") ?? audio.language
+        let changed = panelWorkspace != engine.workspace || panelConversation != engine.conversation
+        let selected = engine.conversation
+        refreshHistory(); refreshMemory(); refreshModel(); refreshRemote(); refreshProjects()
+        if changed {
+            if let selected { selectChat(selected) }
+            else { ui.newChat() }
+        }
+        panelWorkspace = nil; panelConversation = nil
+    }
+    func requestNativeRoute(_ route: KelvinNativeRoute) {
+        guard canEnterNativeTabs else { rejectTabChange(); return }
+        ui.showsDrawer = false; ui.showsAttachmentMenu = false
+        nativeRoute = route
+    }
     private func refreshProjects() {
         ui.hostWorkspaceName = engine.workspaces.first(where: { $0.id == engine.workspace })?.name ?? ""
         ui.projects.hostRows = engine.workspaces.map { .init(id: $0.id, name: $0.name, selected: $0.id == engine.workspace) }
@@ -243,9 +263,11 @@ import Security
             else { notice(engine.status.isEmpty ? "Workspace creation failed." : engine.status) }
         }
     }
-    private func showPanel(_ section: KelvinHostSection) {
+    func showPanel(_ section: KelvinHostSection) {
         guard ready, !contextChanging, operation == nil, engine.activeCount == 0 else { notice("Finish or stop active chat requests first."); return }
-        if section == .projects && (!ui.draft.isEmpty || !ui.attachments.isEmpty || !ui.media.isEmpty) { notice("Send or clear the current draft before switching workspaces."); return }
+        if [.projects, .account, .connections, .providers, .activity, .conversations].contains(section) && (!ui.draft.isEmpty || !ui.attachments.isEmpty || !ui.media.isEmpty || ui.editingMessageID != nil) { notice("Send or clear the current draft before opening controls that may change your conversation or workspace."); return }
+        guard !ui.showsVoice, ui.composerMode != .dictating else { rejectTabChange(); return }
+        panelWorkspace = engine.workspace; panelConversation = engine.conversation
         resetAudio(); stopLive(); panel = section
     }
     private func conversationAction(_ action: String) {
@@ -447,8 +469,9 @@ import Security
             ui.workTask.update(messages: [.init(id: id, role: .user, text: local.skill.title)] + (local.result.map { [WorkTaskMessage(role: .assistant, text: $0)] } ?? []), status: phase, questions: [], traceItems: [.init(text: local.skill.detail), .init(text: local.phase.rawValue + " · attempt \(local.attempt)/3")])
         } else { selectedWorkTask = nil; if ui.page == .workTask { ui.open(.work) } }
     }
-    private func openTask(_ id: UUID) {
-        guard ui.hostTasks.contains(where: { $0.id == id }) else { return }; selectedWorkTask = id
+    func openTask(_ id: UUID) {
+        refreshTasks()
+        guard ui.hostTasks.contains(where: { $0.id == id }) else { notice("This task is no longer available in the current workspace."); return }; selectedWorkTask = id
         ui.workTask = .init(taskID: id, title: ui.hostTasks.first(where: { $0.id == id })?.title ?? "Work")
         ui.workTask.onAction = { [weak self] action in self?.handleWork(action) }; refreshTasks(); ui.open(.workTask)
     }
@@ -518,17 +541,15 @@ import Security
             Task { await engine.branchChat(row, through: message); ui.messages = messages(current); refreshHistory() }
         case .hostServices: showPanel(.providers)
         case .hostCommand(let value):
-            if value == "Agents" {
-                guard ready, !contextChanging, engine.workspace != nil else { notice("Select a workspace first."); return }
-                guard operation == nil, !ui.showsVoice, ui.composerMode != .dictating, panel == nil else { notice("Finish the current interaction first."); return }
-                ui.showsDrawer = false
-                showAgents = true
-            } else if let section = KelvinHostSection(rawValue: value) { showPanel(section) }
+            if value == "Agents" { requestNativeRoute(.agents) }
+            else if value == "Monitor" { requestNativeRoute(.monitor) }
+            else if value == "Vault" { requestNativeRoute(.vault) }
+            else if let section = KelvinHostSection(rawValue: value) { showPanel(section) }
         case .requestFileImport: if ready, !contextChanging, operation == nil { importFile = true }
         case .conversationCommand(let value): conversationAction(value)
         case .openHostTask(let id): openTask(id)
         case .selectModel(let value):
-            guard let w = engine.workspace, operation == nil, !engine.busy else { refreshModel(); return }
+            guard let w = engine.workspace, operation == nil, !engine.busy, ui.draft.isEmpty, ui.attachments.isEmpty, ui.media.isEmpty, ui.editingMessageID == nil else { refreshModel(); notice("Finish the current draft or request before changing models."); return }
             let (config, _, _, sub) = settings
             if value == "Kelvin Basic" || value == config.model {
                 let defaults = UserDefaults.standard
@@ -572,43 +593,64 @@ import Security
 @MainActor struct KelvinInterfaceHost: View {
     @StateObject private var bridge = KelvinIntegrationBridge()
     @Environment(\.scenePhase) private var phase
-    private enum NativeTab: String, Hashable { case kelvin, tasks, vault, services, you }
-    @State private var selectedTab: NativeTab = .kelvin
+    @State private var selectedTab: KelvinNativeTab = .kelvin
+    @State private var taskSection: KelvinTaskSection = .overview
+    @State private var serviceSection: KelvinServiceSection = .overview
+    private func navigate(_ route: KelvinNativeRoute) {
+        guard bridge.canEnterNativeTabs else { bridge.rejectTabChange(); return }
+        bridge.ui.showsDrawer = false; bridge.ui.showsAttachmentMenu = false
+        switch route {
+        case .chat: selectedTab = .kelvin; bridge.ui.open(.chat)
+        case .tasks: taskSection = .overview; selectedTab = .tasks
+        case .agents: taskSection = .agents; selectedTab = .tasks
+        case .scheduled: taskSection = .scheduled; selectedTab = .tasks
+        case .vault: selectedTab = .vault
+        case .services: serviceSection = .overview; selectedTab = .services
+        case .monitor: serviceSection = .monitor; selectedTab = .services
+        case .connections: serviceSection = .connections; selectedTab = .services
+        case .you: selectedTab = .you
+        case .settings: selectedTab = .kelvin; bridge.ui.open(.settings)
+        case .plugins: selectedTab = .kelvin; bridge.ui.open(.plugins)
+        case .projects: selectedTab = .kelvin; bridge.ui.open(.projects)
+        case .scheduledDetail: selectedTab = .kelvin; bridge.ui.open(.scheduled)
+        case .task(let id): selectedTab = .kelvin; bridge.openTask(id)
+        }
+    }
     var body: some View {
         TabView(selection: Binding(get: { selectedTab }, set: { next in
             guard next != selectedTab else { return }
-            if selectedTab == .kelvin && next != .kelvin && !bridge.canEnterNativeTabs { bridge.rejectTabChange(); return }
-            if selectedTab != .kelvin && bridge.engine.busy { return }
+            if selectedTab == .kelvin && !bridge.canEnterNativeTabs { bridge.rejectTabChange(); return }
+            bridge.ui.showsDrawer = false; bridge.ui.showsAttachmentMenu = false
+            bridge.chatIsVisible = next == .kelvin
             selectedTab = next
-            if next == .kelvin { Task { @MainActor in await Task.yield(); bridge.closeServices() } }
         })) {
-            ChatGPTView(state: bridge.ui, hostVoiceAccessory: AnyView(KelvinLiveAccessory(bridge: bridge))) {
+            ChatGPTView(state: bridge.ui, hostVoiceAccessory: AnyView(KelvinLiveAccessory(bridge: bridge)), hostVoiceCharacter: AnyView(KelvinVoiceCharacter(bridge: bridge, audio: bridge.audio)),
+                        hostHome: AnyView(KelvinNativeHome(state: bridge.engine, active: selectedTab == .kelvin, navigate: navigate, startVoice: { bridge.ui.setVoice(true) })), hostActive: selectedTab == .kelvin) {
                 KelvinHostCameraPreview(bridge: bridge)
             }
             .toolbarVisibility(bridge.ui.showsDrawer ? .hidden : .visible, for: .tabBar)
-            .tabItem { Label("Kelvin", systemImage: "waveform") }.tag(NativeTab.kelvin)
-            Group { if selectedTab == .tasks { KelvinServicePanel(sharedState: bridge.engine, section: .activity, embeddedTab: true) } else { Color.clear } }
-                .tabItem { Label("Tasks", systemImage: "checklist") }.tag(NativeTab.tasks)
-            Group { if selectedTab == .vault { KelvinServicePanel(sharedState: bridge.engine, section: .vault, embeddedTab: true) } else { Color.clear } }
-                .tabItem { Label("Vault", systemImage: "lock.shield") }.tag(NativeTab.vault)
-            Group { if selectedTab == .services { KelvinServicePanel(sharedState: bridge.engine, section: .connections, embeddedTab: true) } else { Color.clear } }
-                .tabItem { Label("Services", systemImage: "square.grid.2x2") }.tag(NativeTab.services)
-            Group { if selectedTab == .you {
-                KelvinServicePanel(sharedState: bridge.engine, section: .account, embeddedTab: true, openChatSettings: {
-                    selectedTab = .kelvin; bridge.closeServices(); bridge.ui.open(.settings)
-                })
-            } else { Color.clear } }
-                .tabItem { Label("You", systemImage: "person.crop.circle") }.tag(NativeTab.you)
+            .tabItem { Label("Kelvin", systemImage: "waveform") }.tag(KelvinNativeTab.kelvin)
+            KelvinNativeTasks(state: bridge.engine, selection: $taskSection, active: selectedTab == .tasks, navigate: navigate, panel: bridge.showPanel)
+                .tabItem { Label("Tasks", systemImage: "checklist") }.tag(KelvinNativeTab.tasks)
+            // Vault is intentionally destroyed when leaving the tab: secrets and authorization must not persist off-screen.
+            Group { if selectedTab == .vault { KelvinNativeVault(state: bridge.engine, navigate: navigate, panel: bridge.showPanel) } else { Color.clear } }
+                .tabItem { Label("Vault", systemImage: "lock.shield") }.tag(KelvinNativeTab.vault)
+            KelvinNativeServices(state: bridge.engine, selection: $serviceSection, active: selectedTab == .services, navigate: navigate, panel: bridge.showPanel)
+                .tabItem { Label("Services", systemImage: "square.grid.2x2") }.tag(KelvinNativeTab.services)
+            KelvinNativeYou(state: bridge.engine, ui: bridge.ui, active: selectedTab == .you, navigate: navigate, panel: bridge.showPanel)
+                .tabItem { Label("You", systemImage: "person.crop.circle") }.tag(KelvinNativeTab.you)
         }
-        .tint(bridge.ui.accentColor)
+        .onChange(of: selectedTab) { _, tab in bridge.chatIsVisible = tab == .kelvin }
+        .alert("Kelvin", isPresented: Binding(get: { bridge.dashboardNotice != nil }, set: { if !$0 { bridge.dashboardNotice = nil } })) {
+            Button("OK") { bridge.dashboardNotice = nil }
+        } message: { Text(bridge.dashboardNotice ?? "") }
+        .onChange(of: bridge.nativeRoute) { _, route in if let route { navigate(route); bridge.nativeRoute = nil } }
+        .tint(.primary)
         .preferredColorScheme(bridge.ui.appearance == "System" ? nil : bridge.ui.appearance == "Light" ? .light : .dark)
         .sensoryFeedback(.selection, trigger: selectedTab)
             .task { await bridge.start() }
             .onChange(of: bridge.ui.appearance) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.appearance") }
             .onChange(of: bridge.ui.accentName) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.accent") }
-            .fullScreenCover(isPresented: $bridge.showAgents) {
-                if let workspace = bridge.engine.workspace { KelvinAgentsHost(workspace: workspace) }
-            }
             .sheet(item: $bridge.panel, onDismiss: { bridge.closeServices() }) { section in
                 KelvinServicePanel(sharedState: bridge.engine, section: section)
             }
@@ -640,6 +682,19 @@ import Security
     var body: some View {
         if let image = bridge.cameraFrame { Image(uiImage: image).resizable().scaledToFill().clipped() }
         else { ZStack { Color.black; Text("No active camera feed").font(.caption).foregroundStyle(.white) } }
+    }
+}
+@MainActor private struct KelvinVoiceCharacter: View {
+    @ObservedObject var bridge: KelvinIntegrationBridge
+    @ObservedObject var audio: VoiceInput
+    private var expression: FormaExpression {
+        if bridge.liveIsActive { return FormaExpression(rawValue: bridge.live.presence.pose.rawValue) ?? .idle }
+        if audio.speaking { return .speaking }; if audio.recording { return .listening }
+        if bridge.ui.composerMode == .responding || bridge.engine.busy { return .thinking }
+        return .idle
+    }
+    var body: some View {
+        KelvinPresence(expression: expression, audioLevel: CGFloat(bridge.liveIsActive ? bridge.live.presence.audioLevel : audio.amplitude)).environment(\.colorScheme, .dark)
     }
 }
 @MainActor private struct KelvinLiveAccessory: View {
@@ -695,7 +750,7 @@ import Security
 }
 
 // Block 03: isolated, owner-paired Agents UI. Never uses or discloses provider/Vault/OpenClaw credentials.
-private struct KelvinAgentsConnection: Equatable {
+struct KelvinAgentsConnection: Equatable {
     let origin: URL
     let token: String
     static func validated(_ origin: String, _ token: String) -> Self? {
@@ -712,7 +767,7 @@ private struct KelvinAgentsConnection: Equatable {
         url.scheme == "https" && url.host?.lowercased() == origin.host?.lowercased() && (url.port ?? 443) == (origin.port ?? 443) && url.user == nil && url.password == nil
     }
 }
-private enum KelvinAgentsKeychain {
+enum KelvinAgentsKeychain {
     static func query(_ workspace: UUID) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.kelvin.ac.agents-ui", kSecAttrAccount as String: workspace.uuidString]
     }
@@ -737,99 +792,457 @@ private enum KelvinAgentsKeychain {
         return result == errSecSuccess || result == errSecItemNotFound
     }
 }
-@MainActor private struct KelvinAgentsHost: View {
-    let workspace: UUID
-    @Environment(\.dismiss) private var dismiss
-    @State private var origin = ""
-    @State private var token = ""
-    @State private var connection: KelvinAgentsConnection?
-    @State private var notice = ""
-    @State private var generation = UUID()
-    var body: some View {
-        NavigationStack {
-            Group {
-                if let connection {
-                    VStack(spacing: 0) {
-                        if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary).padding(8) }
-                        KelvinAgentsWeb(connection: connection, notice: $notice).id(generation)
-                    }
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            Text("Connect your team").font(.largeTitle.bold())
-                            Text("Use the private HTTPS address and dedicated Agents pairing code created on your Mac. This grants owner access to the team. Never use a public shared proxy or a provider API key.").foregroundStyle(.secondary)
-                            TextField("https://your-private-agents-host", text: $origin).textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
-                            SecureField("Agents pairing code", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
-                            Button("Connect") {
-                                guard let value = KelvinAgentsConnection.validated(origin, token.trimmingCharacters(in: .whitespacesAndNewlines)) else { notice = "Enter a valid HTTPS origin and 64-character pairing code."; return }
-                                guard KelvinAgentsKeychain.save(value, workspace) else { notice = "Could not save the pairing securely in Keychain."; return }
-                                connection = value; token = ""; notice = ""; generation = UUID()
-                            }.buttonStyle(.borderedProminent)
-                            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                            Text("The Mac service must be running. Pairing can be revoked locally at any time.").font(.footnote).foregroundStyle(.secondary)
-                        }.padding(24)
-                    }
-                }
+
+// Native Agents: the existing owner-paired API, no embedded browser or provider credentials.
+private final class KelvinAgentsNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+}
+struct KelvinAgentsFailure: LocalizedError {
+    let message: String
+    var denied = false
+    var errorDescription: String? { message }
+}
+@MainActor final class KelvinAgentsAPI {
+    let connection: KelvinAgentsConnection
+    private let session: URLSession
+    init(_ connection: KelvinAgentsConnection) {
+        self.connection = connection
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false; config.urlCache = nil; config.timeoutIntervalForRequest = 45
+        session = URLSession(configuration: config, delegate: KelvinAgentsNoRedirect(), delegateQueue: nil)
+    }
+    deinit { session.invalidateAndCancel() }
+    func call(_ op: String, _ body: [String: Any] = [:]) async throws -> [String: Any] {
+        let url = connection.origin.appendingPathComponent("api").appendingPathComponent("native-agents")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + connection.token, forHTTPHeaderField: "Authorization")
+        request.setValue(String(connection.origin.absoluteString.dropLast()), forHTTPHeaderField: "Origin")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["op": op, "body": body])
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, let final = http.url, connection.permits(final), final.path == "/api/native-agents" else { throw KelvinAgentsFailure(message: "Invalid Agents response.") }
+        guard data.count <= 8_000_000 else { throw KelvinAgentsFailure(message: "Response exceeds the native client limit.") }
+        if http.statusCode == 403 { throw KelvinAgentsFailure(message: "Pairing denied or revoked. Check your Mac.", denied: true) }
+        if http.statusCode == 404 { throw KelvinAgentsFailure(message: "Update and restart the Agents service on Mac for native API support.") }
+        guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw KelvinAgentsFailure(message: "Invalid Agents data.") }
+        guard http.statusCode == 200 else { throw KelvinAgentsFailure(message: String((result["error"] as? String ?? "Agents request failed (\(http.statusCode)).").prefix(500))) }
+        return result
+    }
+}
+private struct KelvinAgentRow: Identifiable, Equatable {
+    let id: String, name: String, title: String, soul: String, shape: String, color: String, thread: String?, instance: String, model: String, state: String, status: String
+    let busy: Bool, manager: Bool, group: Bool
+    let members: [String]
+    let engineeringID: String?
+    init?(_ row: [String: Any], group: Bool = false) {
+        guard let id = row["id"] as? String, !id.isEmpty else { return nil }
+        self.id = id; self.group = group; manager = row["manager"] as? Bool == true
+        name = row["name"] as? String ?? "Agent"; title = row["title"] as? String ?? (group ? "Team conversation" : "")
+        soul = row["soul"] as? String ?? ""
+        let appearance = row["appearance"] as? [String: Any] ?? [:], selection = row["modelSelection"] as? [String: Any] ?? [:]
+        shape = appearance["shape"] as? String ?? "circle"; color = appearance["color"] as? String ?? row["mascotBodyColor"] as? String ?? "#171717"
+        let tasks = row["tasks"] as? [[String: Any]] ?? []
+        thread = row["threadId"] as? String ?? row["mainThreadId"] as? String ?? tasks.first?["threadId"] as? String
+        instance = selection["instanceId"] as? String ?? ""; model = selection["model"] as? String ?? ""
+        state = row["state"] as? String ?? "ready"; status = row["lastStatus"] as? String ?? ""
+        busy = row["busy"] as? Bool == true || row["working"] as? Bool == true || tasks.contains { $0["busy"] as? Bool == true }
+        members = row["memberIds"] as? [String] ?? []
+        engineeringID = (row["engineeringJob"] as? [String: Any])?["id"] as? String
+    }
+    var expression: FormaExpression { if state == "pending" { return .confirmation }; if busy { return .working }; if status == "ok" { return .success }; if ["error", "unverified"].contains(status) { return .error }; return .idle }
+    var label: String { if state == "pending" { return "Needs Mac reconciliation" }; if busy { return "Working" }; if !status.isEmpty { return status }; return "Available" }
+    var target: [String: Any]? { guard let thread, !manager, state != "pending" else { return nil }; return ["id": id, "thread": thread, "group": group] }
+}
+private struct KelvinAgentModel: Identifiable, Hashable {
+    let instance: String, model: String, label: String
+    var id: String { instance + "\u{1f}" + model }
+}
+@MainActor private final class KelvinAgentStore: ObservableObject {
+    @Published var rows: [KelvinAgentRow] = []
+    @Published var models: [KelvinAgentModel] = []
+    @Published var backend = ""
+    @Published var notice = ""
+    @Published var connected = false
+    @Published var mutating = false
+    @Published var hasRoster = false
+    let api: KelvinAgentsAPI
+    private var refreshing = false
+    private let validate: @MainActor ([String]) async throws -> Void
+    init(_ connection: KelvinAgentsConnection, validate: @escaping @MainActor ([String]) async throws -> Void) { api = KelvinAgentsAPI(connection); self.validate = validate }
+    func refresh(force: Bool = false) async {
+        guard !refreshing, force || !mutating else { return }; refreshing = true; defer { refreshing = false }
+        do {
+            let r = try await api.call("roster"); try Task.checkCancellation()
+            let bots = (r["bots"] as? [[String: Any]] ?? []).compactMap { KelvinAgentRow($0) }
+            let groups = (r["groups"] as? [[String: Any]] ?? []).compactMap { KelvinAgentRow($0, group: true) }
+            rows = bots + groups; backend = r["backend"] as? String ?? "openmaus"; hasRoster = true; connected = true
+        } catch is CancellationError {} catch {
+            connected = false; notice = error.localizedDescription
+            if (error as? KelvinAgentsFailure)?.denied == true { rows = []; models = []; hasRoster = false; backend = "" }
+        }
+    }
+    func loadModels() async {
+        do {
+            let r = try await api.call("models")
+            models = (r["models"] as? [[String: Any]] ?? []).flatMap { provider -> [KelvinAgentModel] in
+                guard let instance = provider["instanceId"] as? String, let snap = provider["snapshot"] as? [String: Any], snap["state"] as? String == "available", snap["authenticated"] as? Bool != false else { return [] }
+                let catalog = provider["models"] as? [String: Any] ?? [:]
+                var ids = (catalog["options"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+                if let def = catalog["default"] as? String { ids.insert(def, at: 0) }
+                return Array(Set(ids)).sorted().map { KelvinAgentModel(instance: instance, model: $0, label: (provider["displayName"] as? String ?? instance) + " · " + $0) }
             }
-            .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly) }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if connection != nil {
-                        Menu {
-                            Button("Reconnect", systemImage: "arrow.clockwise") { notice = ""; generation = UUID() }
-                            Button("Forget pairing", systemImage: "link.badge.minus", role: .destructive) {
-                                guard KelvinAgentsKeychain.remove(workspace) else { notice = "Could not remove pairing."; return }
-                                connection = nil; token = ""; notice = ""; generation = UUID()
-                            }
-                        } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Agents connection")
-                    }
-                }
-            }
-        }.onAppear {
-            if connection == nil, let saved = KelvinAgentsKeychain.load(workspace) { origin = saved.origin.absoluteString; connection = saved }
+            if let n = r["notice"] as? String, !n.isEmpty { notice = n }
+        } catch { notice = error.localizedDescription }
+    }
+    @discardableResult func mutate(_ op: String, _ body: [String: Any]) async -> Bool {
+        guard connected, !mutating else { return false }; mutating = true; notice = ""
+        defer { mutating = false }
+        do {
+            while refreshing { try await Task.sleep(for: .milliseconds(50)) }
+            try await validate(["text", "name", "title", "soul"].compactMap { body[$0] as? String })
+            _ = try await api.call(op, body)
+            await refresh(force: true)
+            return true
+        } catch {
+            notice = error.localizedDescription + " · Inspect current state before repeating."
+            await refresh(force: true)
+            return false
         }
     }
 }
-@MainActor private struct KelvinAgentsWeb: UIViewRepresentable {
-    let connection: KelvinAgentsConnection
-    @Binding var notice: String
-    func makeCoordinator() -> Coordinator { Coordinator(connection: connection, notice: $notice) }
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.defaultWebpagePreferences.allowsContentJavaScript = true
-        config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        let web = WKWebView(frame: .zero, configuration: config)
-        web.navigationDelegate = context.coordinator
-        web.scrollView.contentInsetAdjustmentBehavior = .never
-        var request = URLRequest(url: connection.origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
-        request.setValue("Bearer " + connection.token, forHTTPHeaderField: "Authorization")
-        web.load(request)
-        return web
-    }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) { uiView.stopLoading(); uiView.navigationDelegate = nil }
-    @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
-        let connection: KelvinAgentsConnection
-        @Binding var notice: String
-        init(connection: KelvinAgentsConnection, notice: Binding<String>) { self.connection = connection; _notice = notice }
-        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard let url = navigationAction.request.url, connection.permits(url), navigationAction.targetFrame?.isMainFrame == true else { decisionHandler(.cancel); return }
-            // Only the authenticated application document; no arbitrary same-host navigation or external links.
-            guard url.path.isEmpty || url.path == "/", url.query == nil else { decisionHandler(.cancel); return }
-            decisionHandler(.allow)
-        }
-        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-            guard let response = navigationResponse.response as? HTTPURLResponse, let url = response.url,
-                  connection.permits(url), response.statusCode == 200, response.mimeType == "text/html" else {
-                notice = "Agents connection denied or unavailable. Check the private Mac service and pairing code."
-                decisionHandler(.cancel); return
+
+@MainActor struct KelvinNativeAgents: View {
+    let workspace: UUID
+    let active: Bool
+    let engine: AppState
+    @State private var store: KelvinAgentStore?
+    @State private var origin = ""
+    @State private var token = ""
+    @State private var notice = ""
+    @State private var pairing = false
+    @State private var forget = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let store { KelvinAgentRoster(store: store, active: active, disconnect: { forget = true }) }
+            else {
+                Text("Your team").font(.title2.bold())
+                Text("Connect the existing Agents service on your Mac using its dedicated HTTPS origin and pairing code.").font(.subheadline).foregroundStyle(.secondary)
+                KelvinPrimaryButton(title: "Connect team") { pairing = true }
             }
-            decisionHandler(.allow)
+            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
         }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { notice = "Could not connect to the private Agents service. Check HTTPS and Mac connectivity." }
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { notice = "Agents page failed to load. Use Reconnect." }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { notice = "Agents page stopped. Use Reconnect; pending Mac tasks may still be running." }
+        .task(id: workspace) { if let saved = KelvinAgentsKeychain.load(workspace) { origin = saved.origin.absoluteString; store = makeStore(saved) } }
+        .confirmationDialog("Forget this device pairing?", isPresented: $forget) {
+            Button("Forget pairing", role: .destructive) { if KelvinAgentsKeychain.remove(workspace) { store = nil; token = "" } else { notice = "Could not remove pairing." } }
+        }
+        .sheet(isPresented: $pairing) {
+            NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 18) {
+                Text("Connect your team").font(.largeTitle.bold())
+                Text("Use the private Agents HTTPS origin. Never enter a provider API key or your OpenClaw credentials.").foregroundStyle(.secondary)
+                TextField("https://your-private-agents-host", text: $origin).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                SecureField("64-character pairing code", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                KelvinPrimaryButton(title: "Connect") {
+                    guard let c = KelvinAgentsConnection.validated(origin, token.trimmingCharacters(in: .whitespacesAndNewlines)), KelvinAgentsKeychain.save(c, workspace) else { notice = "Invalid pairing or Keychain unavailable."; return }
+                    store = makeStore(c); token = ""; notice = ""; pairing = false
+                }
+                Text(notice).font(.footnote).foregroundStyle(.secondary)
+            }.padding(24) }.toolbar { Button("Close") { token = ""; pairing = false } } }
+        }
     }
+    private func makeStore(_ connection: KelvinAgentsConnection) -> KelvinAgentStore {
+        KelvinAgentStore(connection) { [engine, workspace] texts in
+            try await engine.validateAgentOutbound(texts, workspace: workspace, pairing: connection.token)
+        }
+    }
+}
+@MainActor private struct KelvinAgentRoster: View {
+    @ObservedObject var store: KelvinAgentStore
+    let active: Bool
+    let disconnect: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @State private var gallery = true
+    @State private var filter = "All"
+    @State private var selected: KelvinAgentRow?
+    @State private var creating = false
+    @State private var groupCreate = false
+    @State private var showEngineering = false
+    private var visible: [KelvinAgentRow] { store.rows.filter { !$0.manager && (filter == "All" || (filter == "Working" && $0.busy) || (filter == "Completed" && !$0.busy && $0.status == "ok")) } }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack { Text("My team").font(.title2.bold()); Spacer(); Button { gallery.toggle() } label: { Image(systemName: gallery ? "list.bullet" : "square.grid.2x2").frame(width: 36, height: 36) }.accessibilityLabel("Switch layout")
+                Menu { Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }; Button("Forget pairing", systemImage: "link.badge.minus", role: .destructive, action: disconnect) } label: { Image(systemName: "ellipsis.circle").font(.title2) } }
+            HStack { Circle().fill(store.connected ? KelvinDesign.signal : Color.secondary).frame(width: 7, height: 7); Text(store.connected ? "Connected · " + store.backend : (store.hasRoster ? "Offline · Last received roster" : "Not connected")).font(.caption).foregroundStyle(.secondary); Spacer() }
+            if !store.notice.isEmpty { Text(store.notice).font(.footnote).foregroundStyle(.secondary) }
+            Picker("Filter", selection: $filter) { ForEach(["All", "Working", "Completed"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
+            LazyVGrid(columns: gallery ? [GridItem(.flexible()), GridItem(.flexible())] : [GridItem(.flexible())], spacing: 12) {
+                ForEach(visible) { row in
+                    Button { selected = row } label: {
+                        Group { if gallery { VStack(alignment: .leading, spacing: 12) { avatar(row).frame(maxWidth: .infinity); labels(row) } } else { HStack(spacing: 14) { avatar(row); labels(row); Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary) } } }
+                            .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.cardSurface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius))
+                    }.buttonStyle(.plain)
+                }
+                Button { creating = true } label: { VStack(spacing: 12) { Image(systemName: "plus").font(.title); Text("New agent").font(.subheadline.weight(.medium)) }.frame(maxWidth: .infinity, minHeight: 128).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius)) }.buttonStyle(.plain).disabled(!store.connected)
+            }
+            if store.backend == "openmaus" { Button("New group", systemImage: "person.2.badge.plus") { groupCreate = true }.disabled(!store.connected) }
+            if store.backend == "openclaw" { Button("Engineering jobs", systemImage: "hammer") { showEngineering = true }.disabled(!store.connected) }
+        }
+        .task(id: active && phase == .active && selected == nil && !creating && !groupCreate && !showEngineering) { guard active && phase == .active && selected == nil && !creating && !groupCreate && !showEngineering else { return }; while !Task.isCancelled { await store.refresh(); do { try await Task.sleep(for: .seconds(8)) } catch { return } } }
+        .sheet(item: $selected) { row in KelvinAgentChat(store: store, agentID: row.id, initial: row) }
+        .sheet(isPresented: $creating) { KelvinAgentEditor(store: store, row: nil) }
+        .sheet(isPresented: $groupCreate) { KelvinAgentGroupEditor(store: store, row: nil) }
+        .sheet(isPresented: $showEngineering) { KelvinAgentEngineering(store: store) }
+    }
+    private func avatar(_ row: KelvinAgentRow) -> some View { KelvinPresence(expression: store.connected ? row.expression : .offline, animated: active, bodyColor: KelvinAgentColors.color(row.color), characterShape: row.shape).frame(width: gallery ? 82 : 52, height: gallery ? 82 : 52) }
+    private func labels(_ row: KelvinAgentRow) -> some View { VStack(alignment: .leading, spacing: 5) { Text(row.name).font(.headline).lineLimit(1); Text([row.model, row.title].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2); Label(store.connected ? row.label : "Offline", systemImage: row.busy ? "circle.fill" : "circle").font(.caption2).foregroundStyle(row.busy && store.connected ? KelvinDesign.signal : Color.secondary) } }
+}
+private enum KelvinAgentColors {
+    static func color(_ value: String) -> Color { guard value.count == 7, value.first == "#", let rgb = UInt32(value.dropFirst(), radix: 16) else { return .primary }; return Color(red: Double((rgb >> 16) & 255)/255, green: Double((rgb >> 8) & 255)/255, blue: Double(rgb & 255)/255) }
+}
+
+@MainActor private struct KelvinAgentEditor: View {
+    @ObservedObject var store: KelvinAgentStore
+    let row: KelvinAgentRow?
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var title = ""
+    @State private var soul = ""
+    @State private var shape = "circle"
+    @State private var color = "#171717"
+    @State private var modelID = ""
+    @State private var confirmArchive = false
+    @State private var confirmSession = false
+    @State private var pendingOperation = ""
+    @State private var tools = false
+    private let shapes = ["circle", "blob", "pebble", "squircle", "tablet", "wedge", "hex", "cloud", "teardrop"]
+    private let colors = ["#171717", "#6D7993", "#7F948A", "#AC8797", "#AD987E", "#7195DF", "#9270CF"]
+    private var selectedModel: KelvinAgentModel? { store.models.first { $0.id == modelID } }
+    private var validProfile: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !soul.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.utf8.count <= 100 && title.utf8.count <= 200 && soul.utf8.count <= 24000 }
+    var body: some View {
+        NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 18) {
+            KelvinPresence(expression: .idle, bodyColor: KelvinAgentColors.color(color), characterShape: shape).frame(width: 134, height: 134).frame(maxWidth: .infinity)
+            Text("Appearance").font(.title2.bold())
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 68))], spacing: 9) {
+                ForEach(shapes, id: \.self) { item in Button { shape = item } label: { VStack(spacing: 3) { KelvinPresence(animated: false, bodyColor: KelvinAgentColors.color(color), characterShape: item).frame(width: 45, height: 45); Text(item).font(.caption2) }.frame(maxWidth: .infinity).padding(6).background(shape == item ? KelvinDesign.surface : Color.clear, in: RoundedRectangle(cornerRadius: 16)) }.buttonStyle(.plain) }
+            }
+            HStack { ForEach(colors, id: \.self) { item in Button { color = item } label: { Circle().fill(KelvinAgentColors.color(item)).frame(width: 30, height: 30).overlay { if color == item { Circle().strokeBorder(.white, lineWidth: 3) } }.overlay { Circle().strokeBorder(Color.secondary.opacity(0.3)) } }.buttonStyle(.plain).accessibilityLabel(item) } }
+            Text("Name & role").font(.title2.bold())
+            TextField("Name", text: $name).textFieldStyle(.roundedBorder)
+            TextField("Role", text: $title).textFieldStyle(.roundedBorder)
+            Text("Instructions").font(.headline)
+            TextEditor(text: $soul).frame(minHeight: 130).padding(8).scrollContentBackground(.hidden).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 24))
+            Text("Model").font(.title2.bold())
+            if store.models.isEmpty { Text("No authenticated model reported by the server.").font(.footnote).foregroundStyle(.secondary) }
+            Picker("Model", selection: $modelID) { Text("Select available model").tag(""); ForEach(store.models) { Text($0.label).tag($0.id) } }.pickerStyle(.menu)
+            if store.backend == "openclaw" { Text("Chat-only policy. Tools, skills and elevated execution remain locked. Changing model or instructions starts a new session; previous history stays on Mac.").font(.footnote).foregroundStyle(.secondary) }
+            if let row {
+                KelvinPrimaryButton(title: "Save appearance") { Task { _ = await store.mutate("appearance", ["id": row.id, "shape": shape, "color": color]) } }.disabled(store.mutating || !store.connected)
+                KelvinPrimaryButton(title: "Save role & instructions") { pendingOperation = "profile"; confirmSession = true }.disabled(!validProfile || store.mutating || !store.connected)
+                KelvinPrimaryButton(title: "Save model") { pendingOperation = "model"; confirmSession = true }.disabled(selectedModel == nil || store.mutating || !store.connected)
+                if store.backend != "openclaw" { Button("Skills & memory") { tools = true } }
+                Button("Archive agent", role: .destructive) { confirmArchive = true }.disabled(store.mutating || !store.connected)
+            } else {
+                KelvinPrimaryButton(title: "Create agent") { Task { await create() } }.disabled(!validProfile || selectedModel == nil || store.mutating || !store.connected)
+            }
+            if store.mutating { ProgressView() }; Text(store.notice).font(.footnote).foregroundStyle(.secondary)
+        }.padding(20) }.navigationTitle(row == nil ? "New agent" : "Manage agent").navigationBarTitleDisplayMode(.inline).toolbar { Button("Close") { dismiss() }.disabled(store.mutating) } }
+        .interactiveDismissDisabled(store.mutating)
+        .task { if let row { name = row.name; title = row.title; soul = row.soul; shape = row.shape; color = row.color; modelID = row.instance + "\u{1f}" + row.model }; await store.loadModels() }
+        .confirmationDialog("Apply changes?", isPresented: $confirmSession, titleVisibility: .visible) { Button("Apply") { Task { await update() } } } message: { Text(store.backend == "openclaw" ? "This starts a new session. Existing history remains on Mac." : "Apply changes to this specialist.") }
+        .confirmationDialog("Archive this specialist?", isPresented: $confirmArchive) { Button("Archive", role: .destructive) { if let row { Task { if await store.mutate("archive", ["id": row.id]) { dismiss() } } } } }
+        .sheet(isPresented: $tools) { if let row { KelvinAgentTools(store: store, row: row) } }
+    }
+    private func create() async {
+        guard let model = selectedModel, validProfile else { return }
+        if await store.mutate("create", ["name": name, "title": title, "soul": soul, "instance": model.instance, "model": model.model, "shape": shape, "color": color]) {
+            dismiss()
+        }
+    }
+    private func update() async {
+        guard let row else { return }
+        if pendingOperation == "profile" { _ = await store.mutate("profile", ["id": row.id, "name": name, "title": title, "soul": soul]) }
+        if pendingOperation == "model", let model = selectedModel { _ = await store.mutate("model", ["id": row.id, "instance": model.instance, "model": model.model]) }
+    }
+}
+private struct KelvinAgentTranscript: Identifiable, Equatable {
+    let id: String, text: String, user: Bool, author: String, requestID: String?
+    let pending: Bool
+    init?(_ row: [String: Any]) {
+        guard let id = row["id"] as? String else { return nil }; self.id = id
+        let card = row["card"] as? [String: Any] ?? [:]
+        requestID = card["requestId"] as? String
+        pending = requestID != nil && !["resolved", "answered", "dismissed", "expired", "stopped"].contains { card[$0] as? Bool == true }
+        let role = row["role"] as? String ?? ""
+        user = ["user", "human"].contains(role)
+        author = row["author"] as? String ?? (row["from"] as? [String: Any])?["name"] as? String ?? row["botName"] as? String ?? ""
+        if requestID != nil { text = ["title", "subtitle", "text", "question", "prompt", "description"].compactMap { card[$0] as? String }.first { !$0.isEmpty } ?? "Permission request" }
+        else { guard ["user", "human", "bot", "assistant"].contains(role), let content = row["text"] as? String ?? row["content"] as? String, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }; text = content }
+    }
+}
+@MainActor private struct KelvinAgentChat: View {
+    @ObservedObject var store: KelvinAgentStore
+    let agentID: String
+    let initial: KelvinAgentRow
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+    @StateObject private var audio = VoiceInput()
+    @State private var history: [KelvinAgentTranscript] = []
+    @State private var draft = ""
+    @State private var notice = ""
+    @State private var loadedThread: String?
+    @State private var focused = false
+    @State private var manage = false
+    @State private var voice = false
+    @State private var busy = false
+    @State private var awaiting = false
+    @State private var uncertain = false
+    @State private var hasMore = false
+    @State private var followsTail = true
+    @State private var mentions: Set<String> = []
+    @State private var confirmation: KelvinAgentTranscript?
+    private var row: KelvinAgentRow { store.rows.first { $0.id == agentID } ?? initial }
+    private var available: Bool { store.connected && store.rows.contains { $0.id == agentID } && row.target != nil && loadedThread == row.thread }
+    private var canSend: Bool { available && !busy && !awaiting && !uncertain && !row.busy && !audio.recording && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.utf8.count <= (store.backend == "openclaw" ? 24000 : 8000) && (!row.group || !mentions.intersection(Set(row.members)).isEmpty) }
+    private var expression: FormaExpression { if !store.connected { return .offline }; if audio.recording { return .listening }; if audio.speaking { return .speaking }; if awaiting || row.busy { return .working }; return row.expression }
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    KelvinPresence(expression: expression, audioLevel: CGFloat(audio.amplitude), bodyColor: KelvinAgentColors.color(row.color), characterShape: row.shape).frame(width: 49, height: 49)
+                    VStack(alignment: .leading, spacing: 4) { Text(row.name).font(.headline); Text(store.connected ? row.label : "Offline").font(.caption).foregroundStyle(.secondary) }; Spacer()
+                    if row.busy || awaiting { Button("Stop", systemImage: "stop.circle") { Task { await stop() } }.labelStyle(.iconOnly).disabled(busy || !available) }
+                    Button("Manage", systemImage: "slider.horizontal.3") { manage = true }.labelStyle(.iconOnly).disabled(!store.connected || row.state == "pending")
+                }.padding(.horizontal, 20).padding(.vertical, 8)
+                if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 5) }
+                if voice { voicePanel } else { transcript }
+                if uncertain { Button("Refresh & acknowledge status") { Task { await store.refresh(); await refresh(); if available && !row.busy { uncertain = false; awaiting = false } } }.font(.caption).padding(6) }
+                if !voice { composer }
+            }.background(KelvinDesign.background).navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }; ToolbarItem(placement: .primaryAction) { Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh(); await refresh() } }.labelStyle(.iconOnly) } }
+        }
+        .task(id: phase) { guard phase == .active else { return }; while !Task.isCancelled { await store.refresh(); await refresh(); do { try await Task.sleep(for: .seconds(8)) } catch { return } } }
+        .onDisappear { audio.close() }
+        .onChange(of: phase) { _, p in if p != .active { audio.close() } }
+        .onChange(of: audio.recording) { old, new in if old && !new && !audio.transcript.isEmpty { draft = audio.transcript } }
+        .sheet(isPresented: $manage) { if row.group { KelvinAgentGroupEditor(store: store, row: row) } else { KelvinAgentEditor(store: store, row: row) } }
+        .confirmationDialog("Deny this request?", isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })) { Button("Deny", role: .destructive) { if let item = confirmation, let id = item.requestID, let thread = row.thread { Task { _ = await store.mutate("respond", ["thread": thread, "request": id, "behavior": "deny"]); await refresh() } }; confirmation = nil } }
+    }
+    private var transcript: some View {
+        ScrollViewReader { proxy in ScrollView { LazyVStack(alignment: .leading, spacing: 22) {
+            if hasMore { Text("Recent server history only. Older messages remain on Mac.").font(.caption).foregroundStyle(.secondary) }
+            if history.isEmpty { VStack(spacing: 14) { KelvinPresence(expression: expression, bodyColor: KelvinAgentColors.color(row.color), characterShape: row.shape).frame(width: 100, height: 100); Text(row.name).font(.title.bold()); Text(row.title).foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 45) }
+            ForEach(history) { item in
+                if item.user { Text(item.text).textSelection(.enabled).padding(14).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 24)).frame(maxWidth: .infinity, alignment: .trailing) }
+                else { VStack(alignment: .leading, spacing: 12) {
+                    if !item.author.isEmpty { Text(item.author).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                    ChatGPTMarkdownView(item.text, onAction: markdown)
+                    if item.pending { Text("Review full context on Mac before approving.").font(.caption).foregroundStyle(.secondary); if store.backend != "openclaw" { Button("Deny request", role: .destructive) { confirmation = item } } }
+                    HStack(spacing: 20) { Button("Copy", systemImage: "square.on.square") { UIPasteboard.general.string = item.text }.labelStyle(.iconOnly); Button("Read aloud", systemImage: "speaker.wave.2") { if audio.speaking { audio.close() } else { audio.speak(item.text) } }.labelStyle(.iconOnly) }.font(.subheadline).foregroundStyle(.secondary)
+                } }
+            }
+            if awaiting || row.busy { HStack { ProgressView(); Text("Waiting for the actual agent response…").font(.caption).foregroundStyle(.secondary) } }
+            Color.clear.frame(height: 1).id("tail")
+        }.padding(20) }.scrollDismissesKeyboard(.interactively)
+            .onChange(of: history.last?.id) { _, _ in if followsTail { proxy.scrollTo("tail", anchor: .bottom) } }
+            .simultaneousGesture(DragGesture().onChanged { _ in followsTail = false })
+            .overlay(alignment: .bottomTrailing) { if !followsTail { Button { followsTail = true; proxy.scrollTo("tail", anchor: .bottom) } label: { Image(systemName: "arrow.down.circle.fill").font(.title2).padding(12) }.accessibilityLabel("Latest message") } }
+        }
+    }
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topLeading) { if draft.isEmpty { Text("Message \(row.name)…").foregroundStyle(.secondary).padding(.top, 3).allowsHitTesting(false) }; ComposerTextView(text: $draft, focused: $focused, maximumHeight: 160) }
+            if row.group { ScrollView(.horizontal, showsIndicators: false) { HStack { ForEach(store.rows.filter { row.members.contains($0.id) }) { member in Button { if mentions.contains(member.id) { mentions.remove(member.id) } else { mentions.insert(member.id) } } label: { Label(member.name, systemImage: mentions.contains(member.id) ? "checkmark.circle.fill" : "at").font(.caption).padding(7) }.buttonStyle(.bordered) } } } }
+            HStack { Button("Voice", systemImage: "waveform") { focused = false; voice = true }.labelStyle(.iconOnly); Spacer(); Button("Send", systemImage: "arrow.up.circle.fill") { Task { await send() } }.labelStyle(.iconOnly).font(.system(size: 34)).disabled(!canSend) }
+        }.padding(14).glassEffect(.regular, in: RoundedRectangle(cornerRadius: 32)).padding(.horizontal, 12).padding(.bottom, 8)
+    }
+    private var voicePanel: some View {
+        ScrollView { VStack(spacing: 22) {
+            KelvinPresence(expression: expression, audioLevel: CGFloat(audio.amplitude), bodyColor: KelvinAgentColors.color(row.color), characterShape: row.shape).frame(width: 160, height: 160)
+            Text(audio.recording ? "Listening" : audio.speaking ? "Speaking" : row.busy || awaiting ? "Working" : "Voice").font(.title2.bold())
+            Text("On-device dictation and speech playback. Review text before sending; no live duplex agent transport.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if let error = audio.error { Text(error).font(.caption).foregroundStyle(.secondary) }
+            Text(audio.recording ? audio.transcript : draft).textSelection(.enabled)
+            HStack(spacing: 22) { Button(audio.recording ? "Stop listening" : "Speak", systemImage: audio.recording ? "stop.circle" : "mic.circle") { if audio.recording { audio.stop() } else { Task { await audio.start() } } }.labelStyle(.iconOnly).font(.largeTitle); Button("Send", systemImage: "arrow.up.circle.fill") { Task { await send() } }.labelStyle(.iconOnly).font(.largeTitle).disabled(!canSend); Button("Text", systemImage: "keyboard") { audio.close(); voice = false }.labelStyle(.iconOnly).font(.title) }
+            if let last = history.last(where: { !$0.user && $0.requestID == nil }) { Text(last.text).font(.subheadline).textSelection(.enabled); Button(audio.speaking ? "Stop playback" : "Read response") { if audio.speaking { audio.close() } else { audio.speak(last.text) } } }
+        }.padding(24) }
+    }
+    private func markdown(_ action: MarkdownAction) { switch action { case .copyCode(let text): UIPasteboard.general.string = text; case .openLink(let url): if ["https", "http"].contains(url.scheme?.lowercased() ?? "") { openURL(url) }; default: break } }
+    private func refresh() async {
+        guard !busy else { return }
+        guard store.connected else { if !store.hasRoster { history = []; loadedThread = nil; awaiting = false; audio.close() }; return }
+        guard let target = row.target else { return }
+        let thread = row.thread
+        if loadedThread != thread { history = []; loadedThread = nil; awaiting = false }
+        do { let r = try await store.api.call("history", target); try Task.checkCancellation(); guard row.thread == thread else { return }; history = (r["messages"] as? [[String: Any]] ?? []).compactMap(KelvinAgentTranscript.init); loadedThread = thread; hasMore = r["hasMore"] as? Bool == true; if !row.busy { awaiting = false }; if !uncertain { notice = "" } } catch is CancellationError {} catch {
+            notice = error.localizedDescription
+            if (error as? KelvinAgentsFailure)?.denied == true { history = []; loadedThread = nil; awaiting = false; audio.close(); await store.refresh() }
+        }
+    }
+    private func send() async {
+        guard canSend, var target = row.target else { return }; busy = true; followsTail = true; let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        target["text"] = text; target["sendId"] = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(); if row.group { target["mentions"] = Array(mentions.intersection(Set(row.members))).sorted() }
+        if await store.mutate("send", target) { draft = ""; awaiting = true; notice = "" } else { uncertain = true; notice = "Submission not confirmed. Inspect server history before resending." }
+        busy = false; await refresh()
+    }
+    private func stop() async { guard let target = row.target else { return }; busy = true; if let job = row.engineeringID { _ = await store.mutate("engineering-stop", ["id": job]) } else { _ = await store.mutate("stop", target) }; busy = false; await refresh() }
+}
+
+@MainActor private struct KelvinAgentGroupEditor: View {
+    @ObservedObject var store: KelvinAgentStore
+    let row: KelvinAgentRow?
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var members: Set<String> = []
+    var body: some View { NavigationStack { List {
+        if row == nil { TextField("Group name", text: $name) }
+        Section("Members · 1–4") { ForEach(store.rows.filter { !$0.manager && !$0.group && $0.state != "pending" }) { agent in
+            Button { if members.contains(agent.id) { members.remove(agent.id) } else if members.count < 4 { members.insert(agent.id) } } label: { HStack { Text(agent.name); Spacer(); if members.contains(agent.id) { Image(systemName: "checkmark") } } }
+        } }
+        Text(store.notice).font(.footnote).foregroundStyle(.secondary)
+        Button("Save") { Task { let body: [String: Any] = row.map { ["id": $0.id, "members": Array(members).sorted()] } ?? ["name": name, "members": Array(members).sorted()]; if await store.mutate(row == nil ? "group-create" : "group-members", body) { dismiss() } } }.disabled(members.isEmpty || (row == nil && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || store.mutating)
+    }.navigationTitle("Team conversation").toolbar { Button("Close") { dismiss() } } }.task { if let row { members = Set(row.members); name = row.name } }.interactiveDismissDisabled(store.mutating) }
+}
+@MainActor private struct KelvinAgentTools: View {
+    @ObservedObject var store: KelvinAgentStore
+    let row: KelvinAgentRow
+    @Environment(\.dismiss) private var dismiss
+    @State private var skills: [Skill] = []
+    @State private var memory = ""
+    @State private var hash = ""
+    @State private var notice = ""
+    private struct Skill: Identifiable { let id: String; let enabled: Bool }
+    var body: some View { NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 16) {
+        Text("Skills").font(.title2.bold())
+        Button("Load skills") { Task { await loadSkills() } }
+        ForEach(skills) { skill in Toggle(skill.id, isOn: Binding(get: { skill.enabled }, set: { value in Task { _ = await store.mutate("skill-toggle", ["id": row.id, "name": skill.id, "enabled": value]); await loadSkills() } })).disabled(store.mutating) }
+        Text("Memory").font(.title2.bold())
+        Button("Load memory") { Task { await loadMemory() } }
+        if !hash.isEmpty { TextEditor(text: $memory).frame(minHeight: 160).background(KelvinDesign.surface); Button("Save memory") { Task { if await store.mutate("memory-write", ["id": row.id, "expected": hash, "text": memory]) { await loadMemory() } } }.disabled(store.mutating) }
+        Text(notice.isEmpty ? store.notice : notice).font(.footnote).foregroundStyle(.secondary)
+    }.padding(20) }.navigationTitle("Skills & memory").toolbar { Button("Close") { dismiss() } } }.interactiveDismissDisabled(store.mutating) }
+    private func loadSkills() async { do { let r = try await store.api.call("skills", ["id": row.id]); skills = (r["skills"] as? [[String: Any]] ?? []).compactMap { v in guard let name = v["name"] as? String ?? v["id"] as? String else { return nil }; return Skill(id: name, enabled: v["enabled"] as? Bool == true) }; notice = "" } catch { notice = error.localizedDescription } }
+    private func loadMemory() async { do { let r = try await store.api.call("memory", ["id": row.id]); memory = r["text"] as? String ?? ""; hash = r["hash"] as? String ?? ""; notice = "" } catch { notice = error.localizedDescription } }
+}
+@MainActor private struct KelvinAgentEngineering: View {
+    @ObservedObject var store: KelvinAgentStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var jobs: [Job] = []
+    @State private var details = ""
+    @State private var notice = ""
+    @State private var pending: Job?
+    @State private var operation = ""
+    private struct Job: Identifiable { let id: String, goal: String, status: String, stage: String }
+    var body: some View { NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 16) {
+        Text("Engineering").font(.largeTitle.bold()); Text("Existing Mac workflows. Approval and resume remain on Mac.").font(.subheadline).foregroundStyle(.secondary)
+        ForEach(jobs) { job in VStack(alignment: .leading, spacing: 9) {
+            Text(job.goal).font(.headline); Text(job.status + " · " + job.stage).font(.caption).foregroundStyle(.secondary)
+            HStack { Button("Details") { Task { await inspect(job) } }; Spacer(); if job.status == "ready" { Button("Start") { pending = job; operation = "start" } }; Button("Pause") { pending = job; operation = "pause" }; Button("Stop", role: .destructive) { pending = job; operation = "stop" } }.font(.caption).disabled(store.mutating)
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 28)) }
+        if !details.isEmpty { Text(details).font(.footnote).textSelection(.enabled) }; Text(notice.isEmpty ? store.notice : notice).font(.footnote).foregroundStyle(.secondary)
+    }.padding(20) }.toolbar { Button("Close") { dismiss() }; Button("Refresh") { Task { await refresh() } } } }.task { await refresh() }
+        .confirmationDialog("Confirm workflow operation", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) { Button(operation.capitalized) { if let job = pending { Task { _ = await store.mutate("engineering-" + operation, ["id": job.id]); await refresh() } }; pending = nil } }
+    }
+    private func refresh() async { do { let r = try await store.api.call("engineering-list"); jobs = (r["jobs"] as? [[String: Any]] ?? []).compactMap { v in guard let id = v["id"] as? String else { return nil }; return Job(id: id, goal: v["goal"] as? String ?? id, status: v["status"] as? String ?? "unknown", stage: v["stage"] as? String ?? "") }; notice = "" } catch { notice = error.localizedDescription } }
+    private func inspect(_ job: Job) async { do { let r = try await store.api.call("engineering-details", ["id": job.id]); let data = try JSONSerialization.data(withJSONObject: r, options: [.prettyPrinted, .sortedKeys]); details = String(data: data, encoding: .utf8) ?? "" } catch { notice = error.localizedDescription } }
 }
