@@ -1,3 +1,4 @@
+import SpyderCore
 import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
@@ -301,7 +302,9 @@ struct ArchiveDocument: FileDocument {
                     case .list:
                         let ledger = try await store.learningLedger(workspace:w)
                         let items = ledger.revisions.filter{$0.status == .active}
-                        response = items.isEmpty ? "No activated skills in this workspace. Open Activity to learn one." : items.map{"\($0.plan.name) v\($0.version) · \($0.plan.description)"}.joined(separator:"\n")
+                        let active = items.isEmpty ? "No activated skills in this workspace. Open Activity to learn one." : items.map{"\($0.plan.name) v\($0.version) · \($0.plan.description)"}.joined(separator:"\n")
+                        let drafts = ledger.recoveryDrafts.map { "/learn \($0.name) \($0.description)" }.joined(separator: "\n")
+                        response = drafts.isEmpty ? active : active + "\n\nRecovered skill drafts (inactive; fresh training and approval required):\n" + drafts + "\nUse one command followed by a new sample on a separate line."
                     case .evolution:
                         response = try await store.evolutionReport(workspace:w).summary
                     case .intents:
@@ -656,6 +659,34 @@ struct ArchiveDocument: FileDocument {
     func backupMemory() async { guard let data = await exportMemory() else { return }; do { let id = try await CloudMemoryBackup().upload(data); status = "iCloud backup ID: \(id.uuidString)" } catch { status = error.localizedDescription } }
     func restoreBackup(_ code:String) async { guard let id = UUID(uuidString:code) else { status = "Invalid backup ID"; return }; do { let data = try await CloudMemoryBackup().download(id); await importMemory(data) } catch { status = error.localizedDescription } }
     func deleteBackup(_ code:String) async { guard let id = UUID(uuidString:code) else { status = "Invalid backup ID"; return }; do { try await CloudMemoryBackup().delete(id); status = "iCloud backup deleted" } catch { status = error.localizedDescription } }
+    func exportSpyderVaultEntries() async throws -> [PersonalVaultEntry] {
+        guard let w = workspace else { throw KelvinError.wrongWorkspace }
+        try await AppleVault.authorizeManagement(); try Task.checkCancellation()
+        guard workspace == w else { throw KelvinError.wrongWorkspace }
+        var entries: [PersonalVaultEntry] = []
+        for item in try vault.listItems(workspace: w) where item.kind != .apiKey {
+            let secret = try vault.revealItem(item.id, workspace: w)
+            entries.append(try PersonalVaultEntry(id: item.id, title: item.title, login: item.username, secret: secret))
+        }
+        for summary in try vault.listDocuments(workspace: w) where summary.mediaType == "application/pdf" && summary.byteCount <= 3_000_000 {
+            let document = try vault.revealDocument(summary.id, workspace: w)
+            entries.append(try PersonalVaultEntry(id: document.id, title: document.title, login: "", secret: "", document: document.bytes))
+        }
+        return entries
+    }
+    func exportSpyderMemory() async throws -> Data {
+        guard let store else { throw KelvinError.invalidInput }
+        let data = try await store.exportPersonalMemory()
+        let bundle = try PersonalMemoryBundle.read(data)
+        try TrustEngine.rejectSecrets(bundle.protectedTexts, protectedValues: try await vault.protectedValues())
+        try Task.checkCancellation(); return data
+    }
+    func importSpyderMemory(_ data: Data) async throws {
+        guard let store else { throw KelvinError.invalidInput }
+        let restored = try await store.importPersonalMemory(data, protectedValues: try await vault.protectedValues())
+        workspaces = await store.workspaces()
+        if let first = restored.first { await select(first.id) }
+    }
     func exportMemory() async -> Data? {guard let store, let w = workspace else {return nil}; do {let data = try await store.export(workspace:w); try TrustEngine.rejectSecrets(PortableMemory.texts(try PortableMemory.decode(data)), protectedValues:try await vault.protectedValues()); return data} catch {status = error.localizedDescription; return nil}}
     func importMemory(_ data: Data) async {guard let store else {return}; do {try TrustEngine.rejectSecrets(PortableMemory.texts(try PortableMemory.decode(data)),protectedValues:try await vault.protectedValues()); let w = try await store.importArchive(data); workspaces = await store.workspaces(); await select(w.id)} catch {status = error.localizedDescription}}
 }

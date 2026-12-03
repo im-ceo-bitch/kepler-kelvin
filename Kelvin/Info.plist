@@ -22,7 +22,7 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Камера используется для снимков или живого видеопотока только после вашего явного разрешения в Kelvin Live.</string>
+	<string>Камера используется по вашему разрешению для снимков, Kelvin Live и считывания QR-кода Spyder ID.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Подключение к вашему доверенному Mac для живого диалога.</string>
 	<key>NSContactsUsageDescription</key>

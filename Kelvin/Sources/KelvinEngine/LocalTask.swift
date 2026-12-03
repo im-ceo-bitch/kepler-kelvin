@@ -367,6 +367,10 @@ public struct LearningLedger: Codable, Sendable, Equatable {
     // Optional for compatibility with the previously shipped encrypted ledger.
     public internal(set) var intents: [LearnedIntent]? = nil
     public var learnedIntents: [LearnedIntent] { intents ?? [] }
+    // Restored plans are data only. No execution evidence, revision or intent is restored.
+    // Optional keeps existing encrypted ledgers readable.
+    public internal(set) var recoveredPlans: [LearningPlan]? = nil
+    public var recoveryDrafts: [LearningPlan] { recoveredPlans ?? [] }
     mutating func bindIntent(_ phrase:String, revision:UUID) throws {
         let key = try LearnedIntent.normalize(phrase)
         guard revisions.contains(where:{$0.id == revision && $0.status == .active}) else { throw KelvinError.denied }
@@ -400,6 +404,7 @@ public struct LearningLedger: Codable, Sendable, Equatable {
     }
     init(workspaceID:UUID) { self.workspaceID = workspaceID }
     func validate() throws {
+        try PersonalMemoryBundle.validatePlans(recoveryDrafts)
         guard revisions.count <= 200, completedRuns >= 0, failedRuns >= 0, experiences.count <= 256, Set(experiences.map(\.id)).count == experiences.count, experiences.allSatisfy({ (1...3).contains($0.attempt) && (0...86_400_000).contains($0.durationMilliseconds) && [.succeeded,.failed,.paused,.cancelled,.interrupted].contains($0.outcome) }), Set(revisions.map(\.id)).count == revisions.count else { throw KelvinError.invalidResponse }
         guard learnedIntents.count <= 200, Set(learnedIntents.map(\.phrase)).count == learnedIntents.count,
               learnedIntents.allSatisfy({ item in (try? LearnedIntent.normalize(item.phrase)) == item.phrase && revisions.contains(where:{$0.id == item.revisionID}) }) else { throw KelvinError.invalidResponse }

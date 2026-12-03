@@ -31,6 +31,7 @@ private enum Page:String,CaseIterable,Identifiable {
 @MainActor struct StudioWindow:View {
     @ObservedObject var model:StudioModel
     @State private var page:Page = .agents
+    @State private var showSpyderIdentity = false
     var body:some View {
         VStack(spacing:0) {
             HStack(spacing:18) {
@@ -38,6 +39,7 @@ private enum Page:String,CaseIterable,Identifiable {
                 Picker("Workspace",selection:$page) { ForEach(Page.allCases) { p in Label(p.rawValue,systemImage:p.icon).tag(p) } }.pickerStyle(.segmented).labelsHidden().frame(maxWidth:350)
                 Spacer()
                 Label(model.online ? "Studio online":"Offline",systemImage:model.online ? "circle.fill":"circle.dashed").font(.caption).foregroundStyle(model.online ? Color.green:Color.secondary)
+                Button { showSpyderIdentity = true } label: { Image(systemName: "fingerprint") }.help("Spyder ID")
                 Button { model.floating.toggle() } label: { Image(systemName:model.floating ? "person.crop.circle.fill":"person.crop.circle") }.help("Toggle floating agents").disabled(model.pairing==nil)
                 Button { model.webNotice=""; model.webGeneration=UUID(); Task { await model.refresh() } } label: { Image(systemName:"arrow.clockwise") }.help("Reconnect / refresh").disabled(model.refreshing || model.controlling)
             }.padding(14).background(.bar)
@@ -54,6 +56,7 @@ private enum Page:String,CaseIterable,Identifiable {
                 }
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            .sheet(isPresented: $showSpyderIdentity) { VStack { HStack { Spacer(); Button("Done") { showSpyderIdentity = false } }.padding(); NavigationStack { SpyderPersonalIdentityView() } }.frame(minWidth: 500, minHeight: 440) }
     }
 }
 @MainActor struct Connections:View {

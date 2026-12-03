@@ -309,7 +309,50 @@ public actor MemoryStore {
     public func link(_ link: MemoryLink, workspace: UUID) throws { try check(workspace); try PersonalContextGraph.validate(link, records: state.records, workspace: workspace); guard !(state.links ?? []).contains(where: { $0.id == link.id || ($0.workspaceID == workspace && $0.from == link.from && $0.to == link.to && $0.relation == link.relation) }) else { throw KelvinError.invalidInput }; var n = state; n.links = (n.links ?? []) + [link]; try commit(n) }
     public func unlink(_ id: UUID, workspace: UUID) throws { try check(workspace); var n = state; let old = n.links ?? []; n.links = old.filter { $0.id != id || $0.workspaceID != workspace }; guard old.count != n.links?.count else { throw KelvinError.missingRecord }; try commit(n) }
     public func export(workspace: UUID) throws -> Data { try check(workspace); let w = state.workspaces.first{$0.id == workspace}!; return try JSONEncoder().encode(PortableMemory(archive: MemoryArchive(version: 1, workspace: w, records: records(workspace), conversations: conversations(workspace), links: links(workspace)))) }
-    public func importArchive(_ data: Data) throws -> Workspace { guard data.count <= 50_000_000 else { throw KelvinError.invalidInput }; let a = try PortableMemory.decode(data); guard a.version == 1 else { throw KelvinError.unsupportedVersion }; guard !state.workspaces.contains(where: {$0.id == a.workspace.id}), !a.workspace.name.isEmpty, a.workspace.name.count <= 120, a.records.allSatisfy({$0.workspaceID == a.workspace.id}), a.conversations.allSatisfy({$0.workspaceID == a.workspace.id}), Set(a.records.map(\.id)).count == a.records.count, Set(a.conversations.map(\.id)).count == a.conversations.count, Set(a.records.map(\.id)).isDisjoint(with: state.records.map(\.id)), Set(a.conversations.map(\.id)).isDisjoint(with: state.conversations.map(\.id)) else { throw KelvinError.invalidInput }; for r in a.records { try Self.validate(r) }; guard a.conversations.allSatisfy({!$0.title.isEmpty && $0.title.count <= 200 && Set($0.messages.map(\.id)).count == $0.messages.count && $0.messages.allSatisfy{!$0.text.isEmpty && $0.text.utf8.count <= 200_000}}) else {throw KelvinError.invalidInput}; let importedLinks = a.links ?? []; guard Set(importedLinks.map(\.id)).count == importedLinks.count, Set(importedLinks.map(\.id)).isDisjoint(with: (state.links ?? []).map(\.id)) else { throw KelvinError.invalidInput }; for link in importedLinks { try PersonalContextGraph.validate(link, records: a.records, workspace: a.workspace.id) }; var n = state; n.links = (n.links ?? []) + importedLinks; n.workspaces.append(a.workspace); n.records += a.records.map { var r = $0; r.shareWithModels = false; return r }; n.conversations += a.conversations; try commit(n); return a.workspace }
+    private func addingArchive(_ a: MemoryArchive, to next: State) throws -> State { guard a.version == 1 else { throw KelvinError.unsupportedVersion }; guard !next.workspaces.contains(where: {$0.id == a.workspace.id}), !a.workspace.name.isEmpty, a.workspace.name.count <= 120, a.records.allSatisfy({$0.workspaceID == a.workspace.id}), a.conversations.allSatisfy({$0.workspaceID == a.workspace.id}), Set(a.records.map(\.id)).count == a.records.count, Set(a.conversations.map(\.id)).count == a.conversations.count, Set(a.records.map(\.id)).isDisjoint(with: next.records.map(\.id)), Set(a.conversations.map(\.id)).isDisjoint(with: next.conversations.map(\.id)) else { throw KelvinError.invalidInput }; for r in a.records { try Self.validate(r) }; guard a.conversations.allSatisfy({!$0.title.isEmpty && $0.title.count <= 200 && Set($0.messages.map(\.id)).count == $0.messages.count && $0.messages.allSatisfy{!$0.text.isEmpty && $0.text.utf8.count <= 200_000}}) else {throw KelvinError.invalidInput}; let importedLinks = a.links ?? []; guard Set(importedLinks.map(\.id)).count == importedLinks.count, Set(importedLinks.map(\.id)).isDisjoint(with: (next.links ?? []).map(\.id)) else { throw KelvinError.invalidInput }; for link in importedLinks { try PersonalContextGraph.validate(link, records: a.records, workspace: a.workspace.id) }; var n = next; n.links = (n.links ?? []) + importedLinks; n.workspaces.append(a.workspace); n.records += a.records.map { var r = $0; r.shareWithModels = false; return r }; n.conversations += a.conversations; return n }
+    public func importArchive(_ data: Data) throws -> Workspace {
+        let a = try PortableMemory.decode(data)
+        try commit(addingArchive(a, to: state)); return a.workspace
+    }
+    /// Actor-isolated snapshot; no interleaved workspace modifications during export.
+    public func exportPersonalMemory() throws -> Data {
+        guard !state.workspaces.isEmpty, state.workspaces.count <= 128 else { throw KelvinError.invalidInput }
+        let archives = try state.workspaces.map { w in
+            MemoryArchive(version: 1, workspace: w, records: try records(w.id), conversations: try conversations(w.id), links: try links(w.id))
+        }
+        var drafts: [PersonalMemoryBundle.SkillDrafts] = []
+        for w in state.workspaces {
+            let ledger = try learningLedger(workspace: w.id)
+            let available = ledger.recoveryDrafts + ledger.revisions.filter { $0.status == .active || $0.status == .candidate }.map(\.plan)
+            var seen = Set<String>()
+            let plans = available.filter { seen.insert($0.name + ":" + $0.description).inserted }
+            try PersonalMemoryBundle.validatePlans(plans)
+            if !plans.isEmpty { drafts.append(.init(workspaceID: w.id, plans: plans)) }
+        }
+        let data = try JSONEncoder().encode(PersonalMemoryBundle(archives: archives, skillDrafts: drafts))
+        guard data.count <= PersonalMemoryBundle.maximumBytes else { throw KelvinError.invalidInput }
+        return data
+    }
+    /// Validate every workspace and protected value before a single database commit.
+    /// Never restores runtime execution approvals or overwrites local workspaces.
+    public func importPersonalMemory(_ data: Data, protectedValues: [String]) throws -> [Workspace] {
+        let bundle = try PersonalMemoryBundle.read(data)
+        try TrustEngine.rejectSecrets(bundle.protectedTexts, protectedValues: protectedValues)
+        var next = state
+        for archive in bundle.archives {
+            try Task.checkCancellation(); next = try addingArchive(archive, to: next)
+        }
+        // Imported conversations must not silently become cloud context.
+        let imported = Set(bundle.archives.map { $0.workspace.id })
+        for i in next.conversations.indices where imported.contains(next.conversations[i].workspaceID) { next.conversations[i].localOnly = true }
+        for draft in bundle.skillDrafts ?? [] {
+            var ledger = LearningLedger(workspaceID: draft.workspaceID)
+            ledger.recoveredPlans = draft.plans
+            try putLearningLedger(ledger, in: &next)
+        }
+        try Task.checkCancellation(); try commit(next)
+        return bundle.archives.map(\.workspace)
+    }
 }
 public enum ContextEngine {
     /// Local semantic scoring is optional: absent language/model support falls back to lexical retrieval.

@@ -17,6 +17,37 @@ final class EngineTests:XCTestCase {
     func testWorkspaceIsolation() async throws {let(s,_)=try store();let a=try await s.createWorkspace("A"),b=try await s.createWorkspace("B");let r=MemoryRecord(workspaceID:a.id,category:.business,text:"private");try await s.add(r,workspace:a.id);let rows=try await s.records(b.id);XCTAssertTrue(rows.isEmpty);do{try await s.add(r,workspace:b.id);XCTFail()}catch{XCTAssertEqual(error as? KelvinError,.wrongWorkspace)};do{try await s.delete(r.id,workspace:b.id);XCTFail()}catch{XCTAssertEqual(error as? KelvinError,.missingRecord)}}
     func testPersistenceRevision()async throws{let(s,p)=try store();let w=try await s.createWorkspace("Personal");let r=MemoryRecord(workspaceID:w.id,category:.goals,text:"old");try await s.add(r,workspace:w.id);try await s.edit(r.id,workspace:w.id,text:"new",confirmed:true,share:false);let reopened=try MemoryStore(file:p,cipher:FixtureCipher());let records=try await reopened.records(w.id);XCTAssertEqual(records.first?.text,"new");XCTAssertEqual(records.first?.revisions.first?.text,"old");try await reopened.delete(r.id,workspace:w.id);let remaining=try await reopened.records(w.id);XCTAssertTrue(remaining.isEmpty)}
     func testArchiveImportAndConsentReset()async throws{let(s,_)=try store();let w=try await s.createWorkspace("A");try await s.add(.init(workspaceID:w.id,category:.goals,text:"goal",shareWithModels:true),workspace:w.id);let c=try await s.createConversation(workspace:w.id,title:"Chat");try await s.append(.init(role:.user,text:"hello"),conversation:c.id,workspace:w.id);let data=try await s.export(workspace:w.id);let(t,_)=try store();let restored=try await t.importArchive(data);XCTAssertEqual(restored.id,w.id);let records=try await t.records(w.id);XCTAssertFalse(records[0].shareWithModels);let chats=try await t.conversations(w.id);XCTAssertEqual(chats[0].messages[0].text,"hello");do{_ = try await t.importArchive(data);XCTFail()}catch{}}
+    func testPersonalMemoryBundleAtomicRestore() async throws {
+        let (source, _) = try store(); let a = try await source.createWorkspace("Personal"), b = try await source.createWorkspace("Business")
+        try await source.add(.init(workspaceID: a.id, category: .goals, text: "test goal", shareWithModels: true), workspace: a.id)
+        try await source.add(.init(workspaceID: b.id, category: .business, text: "test project"), workspace: b.id)
+        let data = try await source.exportPersonalMemory()
+        XCTAssertEqual(try PersonalMemoryBundle.decode(data).count, 2)
+        let (target, location) = try store()
+        let legacy = try await source.export(workspace: b.id)
+        _ = try await target.importArchive(legacy)
+        do { _ = try await target.importPersonalMemory(data, protectedValues: []); XCTFail("collision accepted") } catch {}
+        let afterConflict = await target.workspaces(); XCTAssertEqual(afterConflict.map(\.id), [b.id])
+        let (fresh, path) = try store()
+        do { _ = try await fresh.importPersonalMemory(data, protectedValues: ["test project"]); XCTFail("protected value accepted") } catch {}
+        let empty = await fresh.workspaces(); XCTAssertTrue(empty.isEmpty)
+        let restored = try await fresh.importPersonalMemory(data, protectedValues: [])
+        XCTAssertEqual(Set(restored.map(\.id)), Set([a.id, b.id]))
+        let reopened = try MemoryStore(file: path, cipher: FixtureCipher())
+        let records = try await reopened.records(a.id); XCTAssertEqual(records.first?.text, "test goal"); XCTAssertEqual(records.first?.shareWithModels, false)
+        let legacyReopened = try MemoryStore(file: location, cipher: FixtureCipher())
+        let preserved = await legacyReopened.workspaces(); XCTAssertEqual(preserved.map(\.id), [b.id])
+    }
+    func testPersonalMemoryPublicationCannotDiscardRemoteWorkspace() throws {
+        let a = MemoryArchive(version: 1, workspace: Workspace(name: "A"), records: [], conversations: [])
+        let b = MemoryArchive(version: 1, workspace: Workspace(name: "B"), records: [], conversations: [])
+        let full = try JSONEncoder().encode(PersonalMemoryBundle(archives: [a,b]))
+        let partial = try JSONEncoder().encode(PersonalMemoryBundle(archives: [a]))
+        XCTAssertThrowsError(try PersonalMemoryBundle.validateReplacement(previous: full, next: partial))
+        XCTAssertNoThrow(try PersonalMemoryBundle.validateReplacement(previous: partial, next: full))
+        XCTAssertNoThrow(try PersonalMemoryBundle.validateReplacement(previous: full, next: full))
+        XCTAssertThrowsError(try PersonalMemoryBundle.validateReplacement(previous: Data("invalid".utf8), next: full))
+    }
     func testContext() {let a=UUID(),b=UUID();let good=MemoryRecord(workspaceID:a,category:.goals,text:"Swift project",shareWithModels:true);let other=MemoryRecord(workspaceID:b,category:.goals,text:"Swift secret",shareWithModels:true);let unconfirmed=MemoryRecord(workspaceID:a,category:.goals,text:"Swift guess",confirmed:false,shareWithModels:true);let privateRecord=MemoryRecord(workspaceID:a,category:.goals,text:"Swift private");XCTAssertEqual(ContextEngine.select(query:"Swift",workspace:a,records:[good,other,unconfirmed,privateRecord]),[good]);XCTAssertTrue(ContextEngine.select(query:"Swift",workspace:a,records:[good],byteBudget:1).isEmpty)}
     func testThreeProviderContracts()async throws {let w=UUID();let fixtures:[(Provider,String,String,String)]=[(.openAI,"api.openai.com","Authorization",#"{"choices":[{"message":{"content":"OK"}}]}"#),(.anthropic,"api.anthropic.com","x-api-key",#"{"content":[{"type":"text","text":"OK"}]}"#),(.gemini,"generativelanguage.googleapis.com","x-goog-api-key",#"{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}"#)];for(p,host,header,response) in fixtures{let transport=FixtureHTTP(response);let client=ModelClient(transport:transport,broker:FixtureBroker());let result=try await client.complete(config:.init(provider:p,model:"test-model"),workspace:w,messages:[.init(role:.user,text:"hello")],context:[.init(workspaceID:w,category:.goals,text:"hello private")]);XCTAssertEqual(result,"OK");let req=await transport.request;XCTAssertEqual(req?.url?.host,host);XCTAssertNotNil(req?.value(forHTTPHeaderField:header));let body=String(decoding:req!.httpBody!,as:UTF8.self);XCTAssertFalse(body.contains("fixture-key"));XCTAssertFalse(body.contains("hello private"))}}
     func testHTTPFailure()async throws{let t=FixtureHTTP("secret provider error",status:429);let c=ModelClient(transport:t,broker:FixtureBroker());do{_ = try await c.complete(config:.init(provider:.openAI,model:"test"),workspace:UUID(),messages:[.init(role:.user,text:"hello")],context:[]);XCTFail()}catch{XCTAssertEqual(error as? KelvinError,.http(429))}}

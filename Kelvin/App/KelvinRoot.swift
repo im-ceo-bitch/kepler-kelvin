@@ -1,3 +1,4 @@
+import SpyderCore
 import SwiftUI
 import ChatGPTUI
 import UniformTypeIdentifiers
@@ -106,6 +107,7 @@ enum KelvinHostSection: String, Identifiable {
     @State private var confirmRemoteComposer = false
     @State private var showPersonality = false
     @State private var showAbout = false
+    @State private var showSpyderIdentity = false
     @State private var setupManual = false
     @State private var googleProject = ""
     @State private var googleServiceAccount = ""
@@ -1328,6 +1330,10 @@ enum KelvinHostSection: String, Identifiable {
         ScrollView { VStack(alignment: .leading, spacing: 20) {
             KelvinPageTitle(title: "Your Kelvin", subtitle: "Personal Intelligence")
             HStack(spacing: 16) { KelvinPresence(animated: false).frame(width: 70); VStack(alignment: .leading, spacing: 6) { KelvinWordmark(width: 116); Text(workspaceName).font(.subheadline).foregroundStyle(.secondary) }; Spacer() }.kelvinCard()
+            KelvinRow(title: "Spyder ID", subtitle: "Continue with Spyder ID", symbol: "fingerprint") { showSpyderIdentity = true }
+                .sheet(isPresented: $showSpyderIdentity) { NavigationStack { SpyderPersonalIdentityView().navigationTitle("Spyder ID").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showSpyderIdentity = false } } } } }
+            NavigationLink { PersonalStorageView(role: .kelvin, domain: .vault, vaultExporter: { try await state.exportSpyderVaultEntries() }) } label: { Label("Shared Vault · test", systemImage: "lock.shield") }
+            NavigationLink { PersonalStorageView(role: .kelvin, domain: .memory, exporter: { try await state.exportSpyderMemory() }, importer: { data in try await state.importSpyderMemory(data) }, validateReplacement: { previous, next in try PersonalMemoryBundle.validateReplacement(previous: previous, next: next) }) } label: { Label("Spyder Memory Backup · test", systemImage: "externaldrive") }
             KelvinRow(title: "What Kelvin knows", subtitle: "Memory and personal context", symbol: "brain") { setPage(.memory) }
             KelvinRow(title: "Voice & personality", subtitle: "Make Kelvin sound like you want", symbol: "waveform") { showPersonality = true }
             KelvinRow(title: "Workspaces", subtitle: "Keep your worlds separate", symbol: "square.stack") { setPage(.workspaces) }

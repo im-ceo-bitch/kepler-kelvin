@@ -98,6 +98,50 @@ final class LearningTests: XCTestCase {
         let newTask = try await reopened.learnedTask(name:"clean",input:" FINAL ",workspace:w.id)
         let final = try await run(reopened,newTask); XCTAssertEqual(final.result,"final")
     }
+    func testPersonalBackupRestoresSkillsAsInertDrafts() async throws {
+        let url = location(), targetURL = location()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()); try? FileManager.default.removeItem(at: targetURL.deletingLastPathComponent()) }
+        let source = try MemoryStore(file: url, cipher: LearningTestCipher())
+        let w = try await source.createWorkspace("Test")
+        let plan = try LearningPlan(name: "clean", operations: [.trim,.lower])
+        for sample in [" TEST A ", " TEST B "] {
+            _ = try await run(source, LocalTask(workspace: w.id, skill: .learning(plan: plan, input: sample, revision: nil)))
+        }
+        let ledger = try await source.learningLedger(workspace: w.id)
+        let revision = try XCTUnwrap(ledger.revisions.first)
+        try await source.changeLearnedRevision(revision.id, workspace: w.id, activate: true)
+        let conversation = try await source.createConversation(workspace: w.id, title: "Private chat")
+        try await source.append(.init(role: .user, text: "Private fixture"), conversation: conversation.id, workspace: w.id)
+        let bytes = try await source.exportPersonalMemory()
+        let bundle = try PersonalMemoryBundle.read(bytes)
+        XCTAssertEqual(bundle.version, 2)
+        XCTAssertEqual(bundle.skillDrafts?.first?.plans, [plan])
+        XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("TEST A"))
+        let target = try MemoryStore(file: targetURL, cipher: LearningTestCipher())
+        do { _ = try await target.importPersonalMemory(bytes, protectedValues: ["clean"]); XCTFail("protected skill name accepted") } catch {}
+        let empty = await target.workspaces(); XCTAssertTrue(empty.isEmpty)
+        _ = try await target.importPersonalMemory(bytes, protectedValues: [])
+        let restored = try await target.learningLedger(workspace: w.id)
+        XCTAssertEqual(restored.recoveryDrafts, [plan]); XCTAssertTrue(restored.revisions.isEmpty); XCTAssertTrue(restored.learnedIntents.isEmpty)
+        let tasks = try await target.localTasks(workspace: w.id); XCTAssertTrue(tasks.isEmpty)
+        let chats = try await target.conversations(w.id); XCTAssertEqual(chats.first?.localOnly, true)
+        do { _ = try await target.learnedTask(name: "clean", input: "sample", workspace: w.id); XCTFail("restored draft executed") } catch {}
+        let reopened = try MemoryStore(file: targetURL, cipher: LearningTestCipher())
+        let persisted = try await reopened.learningLedger(workspace: w.id); XCTAssertEqual(persisted.recoveryDrafts, [plan])
+        let reexport = try await reopened.exportPersonalMemory(); XCTAssertEqual(try PersonalMemoryBundle.read(reexport).skillDrafts?.first?.plans, [plan])
+    }
+    func testPersonalBackupRejectsInvalidDraftMappings() async throws {
+        let url = location(); defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = try MemoryStore(file: url, cipher: LearningTestCipher())
+        let w = Workspace(name: "Imported")
+        let archive = MemoryArchive(version: 1, workspace: w, records: [], conversations: [])
+        let plan = try LearningPlan(name: "clean", operations: [.trim])
+        for drafts in [[PersonalMemoryBundle.SkillDrafts(workspaceID: UUID(), plans: [plan])], [.init(workspaceID: w.id, plans: [plan, plan])], [.init(workspaceID: w.id, plans: [])]] {
+            let bytes = try JSONEncoder().encode(PersonalMemoryBundle(archives: [archive], skillDrafts: drafts))
+            do { _ = try await store.importPersonalMemory(bytes, protectedValues: []); XCTFail("bad mapping accepted") } catch {}
+            let workspaces = await store.workspaces(); XCTAssertTrue(workspaces.isEmpty)
+        }
+    }
     func testNoAcquisitionFromFailureOrFabricatedSuccess() async throws {
         let url = location(); defer {try? FileManager.default.removeItem(at:url.deletingLastPathComponent())}
         let store = try MemoryStore(file:url,cipher:LearningTestCipher()), w = try await store.createWorkspace("one"), plan = try LearningPlan(name:"x",operations:[.upper])

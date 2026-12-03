@@ -86,6 +86,66 @@ public struct PortableMemory: Codable, Sendable {
     }
 }
 
+/// SPP memory bundle: all structured workspaces, no duplicated Markdown or active runtime credentials.
+/// Supports legacy single-workspace exports. Limits match the SPP2 plaintext bound.
+public struct PersonalMemoryBundle: Codable, Sendable {
+    public struct SkillDrafts: Codable, Sendable {
+        public let workspaceID: UUID
+        public let plans: [LearningPlan]
+        public init(workspaceID: UUID, plans: [LearningPlan]) { self.workspaceID = workspaceID; self.plans = plans }
+    }
+    public let format: String
+    public let version: Int
+    public let archives: [MemoryArchive]
+    public let skillDrafts: [SkillDrafts]?
+    public static let maximumBytes = 8_000_000
+    public init(archives: [MemoryArchive], skillDrafts: [SkillDrafts] = []) {
+        format = "kelvin.personal.memory"; version = skillDrafts.isEmpty ? 1 : 2; self.archives = archives
+        self.skillDrafts = skillDrafts.isEmpty ? nil : skillDrafts
+    }
+    public static func validatePlans(_ plans: [LearningPlan]) throws {
+        guard plans.count <= 200 else { throw KelvinError.budgetExceeded }
+        var keys = Set<String>()
+        for plan in plans {
+            try plan.validate()
+            guard keys.insert(plan.name + ":" + plan.description).inserted else { throw KelvinError.invalidInput }
+        }
+    }
+    public static func read(_ data: Data) throws -> Self {
+        guard data.count <= maximumBytes else { throw KelvinError.invalidInput }
+        let decoder = JSONDecoder()
+        // A declared bundle must decode as such; never fall back to a legacy archive on a malformed bundle.
+        struct Header: Decodable { let format: String? }
+        let bundle: Self
+        if try decoder.decode(Header.self, from: data).format == "kelvin.personal.memory" {
+            bundle = try decoder.decode(Self.self, from: data)
+            guard bundle.version == 1 || bundle.version == 2 else { throw KelvinError.unsupportedVersion }
+            guard (bundle.version == 1 && bundle.skillDrafts == nil) || (bundle.version == 2 && bundle.skillDrafts != nil) else { throw KelvinError.invalidInput }
+        } else { bundle = Self(archives: [try PortableMemory.decode(data)]) }
+        let archives = bundle.archives
+        let workspaces = Set(archives.map { $0.workspace.id })
+        guard !archives.isEmpty, archives.count <= 128, workspaces.count == archives.count else { throw KelvinError.invalidInput }
+        let drafts = bundle.skillDrafts ?? []
+        guard drafts.count <= archives.count, Set(drafts.map(\.workspaceID)).count == drafts.count else { throw KelvinError.invalidInput }
+        for draft in drafts {
+            guard workspaces.contains(draft.workspaceID), !draft.plans.isEmpty else { throw KelvinError.invalidInput }
+            try validatePlans(draft.plans)
+        }
+        return bundle
+    }
+    public static func decode(_ data: Data) throws -> [MemoryArchive] { try read(data).archives }
+    /// Manual publication must not erase an entire remote workspace because this
+    /// device was only partially restored. Intentional remote workspace deletion
+    /// needs a separate, explicitly authorized operation (not supported here).
+    public static func validateReplacement(previous: Data, next: Data) throws {
+        let old = try read(previous), new = try read(next)
+        guard Set(old.archives.map { $0.workspace.id }).isSubset(of: Set(new.archives.map { $0.workspace.id })) else { throw KelvinError.denied }
+    }
+    public var protectedTexts: [String] {
+        archives.flatMap(PortableMemory.texts) + (skillDrafts ?? []).flatMap { $0.plans.map(\.name) }
+    }
+}
+
 /// Explicit commands are deterministic. They never make network requests.
 public enum LocalIntelligence {
     /// A limited, deterministic introduction, not a bundled language model. Never invokes a provider.
