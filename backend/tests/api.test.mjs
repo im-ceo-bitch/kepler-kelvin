@@ -56,3 +56,54 @@ test('official Telegram pairing is scoped, one-use, metadata-only', async () => 
     assert.ok(send.length >= 2);
   } finally { globalThis.fetch = original; }
 });
+test('business pairing grants only account verification, cannot reuse or escalate', async () => {
+  const {db,call,create}=setup(), a=await create(), b=await create();
+  assert.equal((await call('/v1/business/pair','POST')).status,401);
+  const issue=await call('/v1/business/pair','POST',a.sessionToken); assert.equal(issue.status,201);
+  const {code,expiresAt}=await issue.json(); assert.match(code,/^[a-f0-9]{64}$/); assert.ok(expiresAt<=Date.now()+300000);
+  assert.notEqual(db.prepare('SELECT code_hash FROM business_pair_codes').get().code_hash,code);
+  const redeemed=await call('/v1/business/exchange','POST',code); assert.equal(redeemed.status,201);
+  const child=await redeemed.json(); assert.equal(child.accountId,a.accountId); assert.notEqual(child.sessionToken,a.sessionToken);
+  assert.equal((await call('/v1/business/exchange','POST',code)).status,401);
+  assert.notEqual(db.prepare('SELECT token_hash FROM business_sessions').get().token_hash,child.sessionToken);
+  assert.equal((await (await call('/v1/business/session','GET',child.sessionToken)).json()).accountId,a.accountId);
+  for (const [path,method] of [['/v1/account','GET'],['/v1/account','DELETE'],['/v1/session','DELETE'],['/v1/telegram/pair','POST'],['/v1/business/pair','POST']]) assert.equal((await call(path,method,child.sessionToken)).status,401,path);
+  assert.equal((await call('/v1/business/session','GET',b.sessionToken)).status,401);
+  assert.equal((await call('/v1/business/pair','DELETE',b.sessionToken)).status,200);
+  assert.equal((await call('/v1/business/session','GET',child.sessionToken)).status,200);
+  assert.equal((await call('/v1/business/session','DELETE',child.sessionToken)).status,200);
+  assert.equal((await call('/v1/business/session','GET',child.sessionToken)).status,401);
+  assert.equal((await call('/v1/account','GET',a.sessionToken)).status,200);
+});
+test('business code expires and issuing a replacement invalidates the previous code', async () => {
+  const {db,call,create}=setup(), a=await create();
+  const issue=async()=> (await (await call('/v1/business/pair','POST',a.sessionToken)).json()).code;
+  const old=await issue(), next=await issue(); assert.equal((await call('/v1/business/exchange','POST',old)).status,401);
+  db.exec('UPDATE business_pair_codes SET expires_at=0'); assert.equal((await call('/v1/business/exchange','POST',next)).status,401);
+  assert.equal(db.prepare('SELECT count(*) n FROM business_sessions').get().n,0);
+});
+test('revoking business links or parent sessions blocks both outstanding codes and child sessions', async () => {
+  const {db,call,create}=setup(), a=await create();
+  const issue=async()=> (await (await call('/v1/business/pair','POST',a.sessionToken)).json()).code;
+  const exchange=async c=> (await (await call('/v1/business/exchange','POST',c)).json()).sessionToken;
+  const child=await exchange(await issue()), pending=await issue();
+  await call('/v1/business/pair','DELETE',a.sessionToken);
+  assert.equal((await call('/v1/business/session','GET',child)).status,401);
+  assert.equal((await call('/v1/business/exchange','POST',pending)).status,401);
+  assert.equal((await call('/v1/account','GET',a.sessionToken)).status,200);
+  const next=await exchange(await issue()), nextCode=await issue();
+  await call('/v1/session','DELETE',a.sessionToken);
+  assert.equal((await call('/v1/business/session','GET',next)).status,401);
+  assert.equal((await call('/v1/business/exchange','POST',nextCode)).status,401);
+  assert.equal(db.prepare('SELECT count(*) n FROM business_sessions').get().n,0);
+});
+test('business session expires with parent and deletion removes account links', async () => {
+  const {db,call,create}=setup(), a=await create();
+  const {code}=await (await call('/v1/business/pair','POST',a.sessionToken)).json();
+  const child=await (await call('/v1/business/exchange','POST',code)).json();
+  db.exec('UPDATE sessions SET expires_at=0'); assert.equal((await call('/v1/business/session','GET',child.sessionToken)).status,401);
+  db.prepare('UPDATE sessions SET expires_at=?').run(Date.now()+60000);
+  await call('/v1/account','DELETE',a.sessionToken);
+  assert.equal(db.prepare('SELECT count(*) n FROM business_sessions').get().n,0);
+  assert.equal((await call('/v1/business/session','GET',child.sessionToken)).status,401);
+});

@@ -616,6 +616,7 @@ private struct KelvinMacIllustration: View {
     @AppStorage("kelvin.ui.profile.displayName") private var displayName = ""
     @State private var editingProfile = false
     @State private var draftName = ""
+    @State private var businessLink = false
     var body: some View {
         KelvinNativePage(title: "You", navigate: navigate) {
             Button { navigate(.settings) } label: { Image(systemName: "gearshape").frame(width: 36, height: 36) }.accessibilityLabel("Settings")
@@ -650,9 +651,11 @@ private struct KelvinMacIllustration: View {
                 KelvinNativeTile(title: "Appearance", detail: ui.appearance, symbol: "circle.lefthalf.filled") { navigate(.settings) }
                 KelvinNativeTile(title: "Privacy", detail: "Access & data", symbol: "shield.lefthalf.filled") { panel(.account) }
             }
+            KelvinRow(title: "iUmrah Business", subtitle: "Link an independent business session", symbol: "briefcase") { businessLink = true }
             KelvinRow(title: "Account & privacy", subtitle: nativeCopy(locale, "Existing account controls and settings", "Настройки аккаунта и безопасности", "Hisob va xavfsizlik sozlamalari"), symbol: "person.crop.circle") { panel(.account) }
             KelvinRow(title: "Voice", subtitle: "Language & personality", symbol: "waveform") { panel(.personality) }
-        }.sheet(isPresented: $editingProfile) {
+        }.sheet(isPresented: $businessLink) { KelvinBusinessPairSheet(state: state) }
+        .sheet(isPresented: $editingProfile) {
             NavigationStack {
                 Form { Section("Local profile") { TextField("Display name", text: $draftName).textContentType(.name); Text("This changes the name shown on this device only. It does not modify a provider account.").font(.footnote).foregroundStyle(.secondary) } }
                     .navigationTitle("My profile").navigationBarTitleDisplayMode(.inline)
@@ -679,6 +682,48 @@ private struct KelvinMacIllustration: View {
                 KelvinNativeTile(title: "AI Access", detail: "Saved model access", symbol: "key.horizontal") { panel(.vaultAccess) }
                 KelvinNativeTile(title: "Permissions", detail: "Privacy & data", symbol: "shield.lefthalf.filled") { panel(.account) }
             }
+        }
+    }
+}
+
+@MainActor private struct KelvinBusinessPairSheet: View {
+    @ObservedObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var pair: BusinessPairCode?
+    @State private var busy = false
+    @State private var notice = ""
+    @State private var revoke = false
+    @State private var work: Task<Void, Never>?
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("iUmrah Business") {
+                    Text("Link the same Kelvin account using a single-use code valid for up to five minutes. This grants account verification only, not access to personal memory, Vault or runtime tools.")
+                    Button("Create connection code") { run(issue: true) }.disabled(busy)
+                    if let pair {
+                        Text(pair.code).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).privacySensitive()
+                        Text("Expires: \(Date(timeIntervalSince1970: Double(pair.expiresAt)/1000).formatted(date:.omitted,time:.shortened))").font(.caption)
+                        Button("Copy code") { UIPasteboard.general.setItems([["public.utf8-plain-text":pair.code]],options:[.localOnly:true,.expirationDate:Date(timeIntervalSince1970:Double(pair.expiresAt)/1000)]) }
+                    }
+                    Button("Revoke all business links", role: .destructive) { revoke = true }.disabled(busy)
+                    if busy { ProgressView() }; if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+                }
+            }.navigationTitle("Kelvin Account").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
+                .confirmationDialog("Revoke business connections?",isPresented:$revoke) { Button("Revoke",role:.destructive) { run(issue:false) } }
+        }.onDisappear { work?.cancel(); pair = nil }
+        .onChange(of: state.workspace) { _, _ in work?.cancel(); pair = nil; dismiss() }
+        .onChange(of: phase) { _, value in if value == .background { work?.cancel(); pair = nil } }
+    }
+    private func run(issue: Bool) {
+        guard !busy else { return }; busy = true; pair = nil; notice = ""
+        work = Task {
+            defer { busy = false }
+            do {
+                if issue { let value = try await state.businessPairCode(); try Task.checkCancellation(); pair = value }
+                else { try await state.revokeBusinessClients(); try Task.checkCancellation(); notice = "Business access revoked." }
+            } catch is CancellationError {} catch { notice = "Connection unavailable. Verify your provisioned account at api.kelvin.ac and deploy the updated backend." }
         }
     }
 }

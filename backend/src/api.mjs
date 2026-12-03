@@ -72,12 +72,53 @@ export async function handleApi(req, env) {
         env.DB.prepare('INSERT INTO account_audit (id,account_id,action,created_at) VALUES (?,?,?,?)').bind(crypto.randomUUID(), id, 'provisioned', now)]);
       return json({accountId: id, sessionToken: secret, expiresAt: expiry}, 201);
     }
-    if (!['/v1/account', '/v1/session', '/v1/telegram/pair', '/v1/telegram/link'].includes(path)) return json({error: 'not_found'}, 404);
+    // Pair exchange accepts only a one-use code. A scoped business bearer is
+    // never accepted by ordinary personal-account or Telegram endpoints.
+    if (path === '/v1/business/exchange' && req.method === 'POST') {
+      const code = bearer(req); if (!code) return json({error:'unauthorized'},401);
+      const hash = await digest(code), now = Date.now(), secret = token(), child = await digest(secret);
+      // Transactional INSERT SELECT + DELETE. Concurrent exchanges cannot mint two sessions.
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO business_sessions(token_hash,parent_hash,expires_at) SELECT ?,p.parent_hash,MIN(s.expires_at,?) FROM business_pair_codes p JOIN sessions s ON s.token_hash=p.parent_hash WHERE p.code_hash=? AND p.expires_at>? AND s.expires_at>?').bind(child,now+30*86400000,hash,now,now),
+        env.DB.prepare('DELETE FROM business_pair_codes WHERE code_hash=?').bind(hash)
+      ]);
+      const result = await env.DB.prepare('SELECT s.account_id, b.expires_at FROM business_sessions b JOIN sessions s ON b.parent_hash=s.token_hash WHERE b.token_hash=? AND b.expires_at>? AND s.expires_at>?').bind(child,now,now).first();
+      if (!result) return json({error:'unauthorized'},401);
+      return json({accountId:result.account_id,expiresAt:result.expires_at,sessionToken:secret},201);
+    }
+    if (path === '/v1/business/session') {
+      const secret = bearer(req); if (!secret) return json({error:'unauthorized'},401);
+      const hash = await digest(secret), now = Date.now();
+      const child = await env.DB.prepare('SELECT s.account_id,b.expires_at FROM business_sessions b JOIN sessions s ON b.parent_hash=s.token_hash WHERE b.token_hash=? AND b.expires_at>? AND s.expires_at>?').bind(hash,now,now).first();
+      if (!child) return json({error:'unauthorized'},401);
+      if (!(await env.RATE_LIMITER.limit({key:'account:'+child.account_id})).success) return json({error:'rate_limited'},429);
+      if (req.method === 'GET') return json({accountId:child.account_id,expiresAt:child.expires_at});
+      if (req.method === 'DELETE') { await env.DB.prepare('DELETE FROM business_sessions WHERE token_hash=?').bind(hash).run(); return json({revoked:true}); }
+      return json({error:'method_not_allowed'},405);
+    }
+    if (!['/v1/account', '/v1/session', '/v1/telegram/pair', '/v1/telegram/link', '/v1/business/pair'].includes(path)) return json({error: 'not_found'}, 404);
     const secret = bearer(req); if (!secret) return json({error: 'unauthorized'}, 401);
     const hash = await digest(secret);
     const session = await env.DB.prepare('SELECT account_id,expires_at FROM sessions WHERE token_hash=? AND expires_at>?').bind(hash, Date.now()).first();
     if (!session) return json({error: 'unauthorized'}, 401);
     if (!(await env.RATE_LIMITER.limit({key: 'account:' + session.account_id})).success) return json({error: 'rate_limited'}, 429);
+    if (path === '/v1/business/pair') {
+      if (req.method === 'POST') {
+        const code = token(), expiry = Math.min(Date.now()+300000,session.expires_at);
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM business_pair_codes WHERE parent_hash=? OR expires_at<=?').bind(hash,Date.now()),
+          env.DB.prepare('INSERT INTO business_pair_codes(code_hash,parent_hash,expires_at) VALUES(?,?,?)').bind(await digest(code),hash,expiry)
+        ]);
+        return json({code,expiresAt:expiry},201);
+      }
+      if (req.method === 'DELETE') {
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM business_pair_codes WHERE parent_hash IN (SELECT token_hash FROM sessions WHERE account_id=?)').bind(session.account_id),
+          env.DB.prepare('DELETE FROM business_sessions WHERE parent_hash IN (SELECT token_hash FROM sessions WHERE account_id=?)').bind(session.account_id)
+        ]); return json({revoked:true});
+      }
+      return json({error:'method_not_allowed'},405);
+    }
     if (path === '/v1/telegram/pair' || path === '/v1/telegram/link') {
       if (!telegramConfigured(env)) return json({error:'not_configured'},503);
       const account = session.account_id;
@@ -98,12 +139,16 @@ export async function handleApi(req, env) {
     if (path === '/v1/account' && req.method === 'GET') return json({accountId: session.account_id, expiresAt: session.expires_at});
     if (path === '/v1/session' && req.method === 'DELETE') {
       await env.DB.batch([
+        env.DB.prepare('DELETE FROM business_pair_codes WHERE parent_hash=?').bind(hash),
+        env.DB.prepare('DELETE FROM business_sessions WHERE parent_hash=?').bind(hash),
         env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(hash),
         env.DB.prepare('INSERT INTO account_audit (id,account_id,action,created_at) VALUES (?,?,?,?)').bind(crypto.randomUUID(), session.account_id, 'session_revoked', Date.now())]);
       return json({revoked: true});
     }
     if (path === '/v1/account' && req.method === 'DELETE') {
       await env.DB.batch([
+        env.DB.prepare('DELETE FROM business_pair_codes WHERE parent_hash IN (SELECT token_hash FROM sessions WHERE account_id=?)').bind(session.account_id),
+        env.DB.prepare('DELETE FROM business_sessions WHERE parent_hash IN (SELECT token_hash FROM sessions WHERE account_id=?)').bind(session.account_id),
         env.DB.prepare('DELETE FROM sessions WHERE account_id=?').bind(session.account_id),
         env.DB.prepare('DELETE FROM account_audit WHERE account_id=?').bind(session.account_id),
         env.DB.prepare('DELETE FROM telegram_pair_codes WHERE account_id=?').bind(session.account_id),

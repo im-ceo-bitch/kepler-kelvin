@@ -593,6 +593,9 @@ import Security
 @MainActor struct KelvinInterfaceHost: View {
     @StateObject private var bridge = KelvinIntegrationBridge()
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var launchVisible = true
+    @State private var launchCollapsed = false
     @State private var selectedTab: KelvinNativeTab = .kelvin
     @State private var taskSection: KelvinTaskSection = .overview
     @State private var serviceSection: KelvinServiceSection = .overview
@@ -648,7 +651,24 @@ import Security
         .tint(.primary)
         .preferredColorScheme(bridge.ui.appearance == "System" ? nil : bridge.ui.appearance == "Light" ? .light : .dark)
         .sensoryFeedback(.selection, trigger: selectedTab)
-            .task { await bridge.start() }
+            .allowsHitTesting(!launchVisible)
+            .accessibilityHidden(launchVisible)
+            .overlay {
+                if launchVisible { KelvinLaunchMark(collapsed: launchCollapsed).transition(.opacity).zIndex(1) }
+            }
+            .task {
+                let started = Date()
+                await bridge.start()
+                guard launchVisible, !Task.isCancelled else { return }
+                if !reduceMotion {
+                    try? await Task.sleep(for: .seconds(max(0, 0.82 - Date().timeIntervalSince(started))))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: 0.42)) { launchCollapsed = true }
+                    try? await Task.sleep(for: .milliseconds(420))
+                }
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { launchVisible = false }
+            }
             .onChange(of: bridge.ui.appearance) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.appearance") }
             .onChange(of: bridge.ui.accentName) { _, value in UserDefaults.standard.set(value, forKey: "kelvin.ui.accent") }
             .sheet(item: $bridge.panel, onDismiss: { bridge.closeServices() }) { section in

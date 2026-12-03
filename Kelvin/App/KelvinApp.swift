@@ -397,6 +397,19 @@ struct ArchiveDocument: FileDocument {
     func connectCloud(origin:String,token:String) async {
         guard let w = workspace else { return }; do { try await AppleVault.authorizeManagement(); let account = try await AccountClient().account(origin:origin,token:token); try vault.setCloudSession(token,workspace:w,origin:origin); status = "Connected Cloudflare account: \(account.accountId)" } catch { status = error.localizedDescription }
     }
+    func businessPairCode() async throws -> BusinessPairCode {
+        guard let w = workspace else { throw KelvinError.wrongWorkspace }
+        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+        let origin = "https://api.kelvin.ac"
+        let value = try await AccountClient().businessPair(origin:origin,token:vault.cloudSession(workspace:w,origin:origin))
+        guard workspace == w else { throw KelvinError.wrongWorkspace }; return value
+    }
+    func revokeBusinessClients() async throws {
+        guard let w = workspace else { throw KelvinError.wrongWorkspace }
+        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+        let origin = "https://api.kelvin.ac"
+        try await AccountClient().revokeBusiness(origin:origin,token:vault.cloudSession(workspace:w,origin:origin))
+    }
     func checkCloud(origin:String) async { guard let w = workspace else { return }; do { let account = try await AccountClient().account(origin:origin,token:vault.cloudSession(workspace:w,origin:origin)); status = "Verified account: \(account.accountId)" } catch { status = error.localizedDescription } }
     func disconnectCloud(origin:String,delete:Bool) async { guard let w = workspace else { return }; do { try await AppleVault.authorizeManagement(); let token = try vault.cloudSession(workspace:w,origin:origin); if delete { try await AccountClient().delete(origin:origin,token:token) } else { try await AccountClient().revoke(origin:origin,token:token) }; try vault.removeCloudSession(workspace:w,origin:origin); status = delete ? "Cloud account deleted" : "Cloud session revoked" } catch { status = error.localizedDescription } }
     private func refreshLocal(_ w: UUID) async {
