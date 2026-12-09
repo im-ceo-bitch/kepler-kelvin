@@ -1,225 +1,317 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
+import QuartzCore
 
-/// Only the drawer shell owns transient motion. Chat data, focus and scrolling
-/// are not recreated, scaled or moved into a different navigation hierarchy.
-struct KelvinDrawerShell<Sidebar: View, Content: View>: View {
+@MainActor private final class DisplayLinkProxy: NSObject {
+    weak var owner: OverlayDriver?
+    @objc func tick(_ link: CADisplayLink) {
+        if let owner = owner { owner.tick(link) } else { link.invalidate() }
+    }
+}
+
+@MainActor private final class OverlayDriver: ObservableObject {
+    @Published private(set) var progress: Double = 0
+    @Published private(set) var active = false
+    private var link: CADisplayLink?
+    private var proxy: DisplayLinkProxy?
+    private var start = 0.0, target = 0.0, startTime = 0.0, duration = 0.0
+    var dragging = false
+
+    func snap(_ open: Bool) { cancel(); dragging = false; progress = open ? 1 : 0; active = open }
+    func cancel() { link?.invalidate(); link = nil; proxy = nil }
+    func beginDrag() { cancel(); dragging = true; active = true }
+    func drag(_ value: Double) { progress = OverlayMotion.clamp(value) }
+    func animate(to open: Bool, configuration: OverlayConfiguration, reduceMotion: Bool) {
+        let nextTarget = open ? 1.0 : 0.0
+        if link != nil, target == nextTarget, !dragging { return }
+        cancel(); dragging = false
+        target = nextTarget
+        let distance = abs(target - progress)
+        guard distance > 0.0001 else { snap(open); return }
+        active = true
+        start = progress; startTime = CACurrentMediaTime()
+        let requested = open ? configuration.openingDuration : configuration.closingDuration
+        let base = requested.isFinite ? max(0.08, requested) : 0.34
+        duration = reduceMotion ? 0.15 : max(0.10, base * (0.45 + 0.55 * distance))
+        let proxy = DisplayLinkProxy(); proxy.owner = self
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        // Native display cadence on 60 Hz and ProMotion devices; no polling when idle.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
+        self.proxy = proxy; self.link = link
+        link.add(to: .main, forMode: .common)
+    }
+    func tick(_ link: CADisplayLink) {
+        let t = OverlayMotion.clamp((link.targetTimestamp - startTime) / duration)
+        progress = start + (target - start) * OverlayMotion.settle(t)
+        if t >= 1 { snap(target == 1) }
+    }
+}
+
+/// A full-screen, interruptible navigation overlay. Mount once at the app's root.
+/// The content and menu remain mounted; visibility does not recreate their state.
+/// Supply your own scrollable menu and both bottom control groups.
+@MainActor public struct NavigationOverlay<Content: View, Menu: View, ClosedControls: View, OpenControls: View>: View {
+    @Binding private var isPresented: Bool
+    private let configuration: OverlayConfiguration
+    private let content: Content
+    private let menu: Menu
+    private let closedControls: ClosedControls
+    private let openControls: OpenControls
+    @StateObject private var driver = OverlayDriver()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.layoutDirection) private var direction
+    @AccessibilityFocusState private var menuFocused: Bool
+    @State private var dragOrigin: Double? = nil
+    @State private var rejected = false
+    @GestureState private var gestureActive = false
+
+    public init(isPresented: Binding<Bool>, configuration: OverlayConfiguration = .reference,
+                @ViewBuilder content: () -> Content, @ViewBuilder menu: () -> Menu,
+                @ViewBuilder closedControls: () -> ClosedControls,
+                @ViewBuilder openControls: () -> OpenControls) {
+        _isPresented = isPresented; self.configuration = configuration
+        self.content = content(); self.menu = menu()
+        self.closedControls = closedControls(); self.openControls = openControls()
+    }
+
+    public var body: some View {
+        GeometryReader { geometry in
+            let p = driver.progress
+            let f = OverlayMotion.Frame(progress: p)
+            let sign = direction == .leftToRight ? 1.0 : -1.0
+            let motion = !reduceMotion
+            let menuWidth = CGFloat(OverlayLayout.menuWidth(availableWidth: Double(geometry.size.width), configuration: configuration))
+            let dismissWidth = max(0, geometry.size.width - menuWidth)
+            ZStack(alignment: .bottom) {
+                // Do not conditionally insert the underlying content.
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .blur(radius: motion && !reduceTransparency ? max(0, configuration.backgroundBlur) * f.background : 0)
+                    .offset(x: motion ? sign * configuration.backgroundTravel * f.background : 0)
+                    .allowsHitTesting(!driver.active)
+                    .accessibilityHidden(driver.active)
+
+                backdrop(progress: f.background)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+
+                // Independent trailing hit target; never forward a tap to the underlying page.
+                // Placed below the menu and the floating controls so they keep priority.
+                if configuration.tapOutsideToDismiss {
+                    Button {
+                        if driver.dragging { dragOrigin = nil; rejected = true }
+                        isPresented = false
+                        driver.animate(to: false, configuration: configuration, reduceMotion: reduceMotion)
+                    } label: {
+                        Rectangle().fill(Color.clear)
+                            .contentShape(Rectangle())
+                            .frame(width: dismissWidth, height: geometry.size.height)
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .allowsHitTesting(driver.active && p > 0.12)
+                    .accessibilityHidden(!isPresented)
+                    .accessibilityLabel("Close navigation menu")
+                    .accessibilityIdentifier("overlayDismissArea")
+                }
+
+                // Menu and its scroll state persist across transitions.
+                menu
+                    .frame(width: menuWidth, height: geometry.size.height, alignment: .topLeading)
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .opacity(f.menuOpacity)
+                    .blur(radius: motion && !reduceTransparency && p > 0 ? max(0, configuration.menuBlur) * (1 - f.menuFocus) : 0)
+                    .offset(x: motion ? -sign * max(0, configuration.menuTravel) * (1 - f.menuPosition) : 0)
+                    .allowsHitTesting(driver.active && p > 0.74)
+                    .accessibilityHidden(!isPresented)
+                    .accessibilityFocused($menuFocused)
+                    .accessibilityAction(.escape) { isPresented = false }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                closedControls
+                    .opacity(f.originalControls)
+                    .blur(radius: motion && !reduceTransparency ? 7 * (1 - f.originalControls) : 0)
+                    .offset(y: motion ? 6 * (1 - f.originalControls) : 0)
+                    .allowsHitTesting(!driver.active)
+                    .accessibilityHidden(driver.active)
+
+                openControls
+                    .opacity(f.controls)
+                    .blur(radius: motion && !reduceTransparency && p > 0 ? 5 * (1 - f.controls) : 0)
+                    .offset(y: motion ? 9 * (1 - f.controls) : 0)
+                    .allowsHitTesting(driver.active && p > 0.74)
+                    .accessibilityHidden(!isPresented)
+                    .accessibilityAction(.escape) { isPresented = false }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .simultaneousGesture(dragGesture(width: geometry.size.width, sign: sign), including: .all)
+        }
+        .transaction { transaction in
+            // Progress is already animated by the display link. Avoid inherited implicit animations.
+            if driver.active { transaction.animation = nil }
+        }
+        .onAppear { driver.snap(isPresented) }
+        .onDisappear { driver.snap(isPresented) }
+        .onChange(of: isPresented) { _, open in
+            if open { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            if !driver.dragging { driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion) }
+            menuFocused = open
+        }
+        .onChange(of: gestureActive) { _, active in
+            if !active, driver.dragging {
+                // The system may cancel gestures (e.g. an interruption or competing recognizer).
+                dragOrigin = nil; rejected = false
+                driver.animate(to: isPresented, configuration: configuration, reduceMotion: reduceMotion)
+            }
+            if !active { rejected = false }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { dragOrigin = nil; rejected = false; driver.snap(isPresented) }
+        }
+    }
+
+    @ViewBuilder private func backdrop(progress: Double) -> some View {
+        if reduceTransparency {
+            Color(uiColor: .systemBackground).opacity(progress)
+        } else {
+            let tint = OverlayMotion.clamp(configuration.tintStrength)
+            let base = scheme == .dark ? Color.black : Color.white
+            let side = scheme == .dark ? Color(white: 0.13) : Color(white: 0.83)
+            ZStack {
+                base.opacity(0.62 * progress * tint)
+                LinearGradient(colors: [side.opacity(0.70), base.opacity(0.47), base.opacity(0.14)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .opacity(progress * tint)
+            }
+        }
+    }
+
+    private func dragGesture(width: CGFloat, sign: Double) -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .local)
+            .updating($gestureActive) { _, state, _ in state = true }
+            .onChanged { value in
+                guard !rejected else { return }
+                let x = Double(value.translation.width) * sign
+                let y = abs(Double(value.translation.height))
+                if dragOrigin == nil {
+                    guard abs(x) > y * 1.25 else { rejected = true; return }
+                    let start = direction == .leftToRight ? Double(value.startLocation.x) : Double(width - value.startLocation.x)
+                    if !driver.active {
+                        guard configuration.edgeSwipeEnabled, start <= max(0, configuration.edgeWidth), x > 0 else { rejected = true; return }
+                    } else if driver.progress >= 0.999 && x > 0 { rejected = true; return }
+                    dragOrigin = driver.progress
+                    driver.beginDrag()
+                    if driver.progress == 0 { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+                }
+                if let origin = dragOrigin {
+                    driver.drag(OverlayMotion.dragProgress(origin: origin, translation: x, distance: dragDistance(width)))
+                }
+            }
+            .onEnded { value in
+                defer { dragOrigin = nil; rejected = false }
+                guard let origin = dragOrigin, driver.dragging else { return }
+                let projected = OverlayMotion.dragProgress(origin: origin, translation: Double(value.predictedEndTranslation.width) * sign, distance: dragDistance(width))
+                let open = OverlayMotion.destination(progress: driver.progress, predictedProgress: projected, wasOpen: isPresented)
+                if configuration.hapticsEnabled, open != isPresented { UISelectionFeedbackGenerator().selectionChanged() }
+                if open != isPresented { isPresented = open }
+                driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion)
+            }
+    }
+    private func dragDistance(_ width: CGFloat) -> Double {
+        max(1, min(max(1, configuration.dragDistance), Double(width) * 0.75))
+    }
+}
+
+/// Reference-style flat rows. No opaque background or trailing chevron.
+public enum OverlaySidebarRowStyle: Equatable { case primary, secondary }
+
+public struct OverlaySidebarRow: View {
+    let title: String
+    let systemImage: String?
+    let style: OverlaySidebarRowStyle
+    let action: () -> Void
+    @ScaledMetric(relativeTo: .title2) private var primarySize = 23.0
+    @ScaledMetric(relativeTo: .body) private var secondarySize = 17.0
+    public init(_ title: String, systemImage: String? = nil,
+                style: OverlaySidebarRowStyle = .secondary, action: @escaping () -> Void) {
+        self.title = title; self.systemImage = systemImage; self.style = style; self.action = action
+    }
+    public var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: style == .primary ? 16 : 10) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: style == .primary ? primarySize * 0.95 : secondarySize, weight: .medium))
+                        .frame(width: style == .primary ? 26 : 18)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .font(.system(size: style == .primary ? primarySize : secondarySize,
+                                  weight: style == .primary ? .semibold : .regular))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(.primary)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: style == .primary ? 54 : 46, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+public struct OverlaySidebarHeading: View {
+    let title: String
+    @ScaledMetric(relativeTo: .body) private var size = 17.0
+    public init(_ title: String) { self.title = title }
+    public var body: some View {
+        Text(title).font(.system(size: size, weight: .medium))
+            .foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
+            .padding(.top, 35).padding(.bottom, 10)
+    }
+}
+
+/// Optional chrome for the overlay's lower controls. Actual Liquid Glass on iOS 26
+/// when compiled with Xcode 26+, native material on earlier OS versions.
+public struct OverlayGlassCapsule: ViewModifier {
+    public init() {}
+    public func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive())
+        } else { fallback(content) }
+        #else
+        fallback(content)
+        #endif
+    }
+    private func fallback(_ content: Content) -> some View {
+        content.background(.regularMaterial, in: Capsule())
+            .overlay { Capsule().strokeBorder(.primary.opacity(0.10), lineWidth: 0.5) }
+    }
+}
+public extension View {
+    func overlayGlassCapsule() -> some View { modifier(OverlayGlassCapsule()) }
+}
+#endif
+
+// Compatibility for the existing service panel; same motion as the root.
+@MainActor struct KelvinDrawerShell<Sidebar: View, Content: View>: View {
     let isOpen: Bool
     let onRequest: (Bool) -> Void
     let sidebar: Sidebar
     let content: Content
     let gestureEnabled: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var progress: CGFloat = 0
-    @State private var start: CGFloat?
-    @State private var target = false
-    @State private var settling = false
-    @State private var motionID = UUID()
-    @State private var presentation = KelvinDrawerPresentation()
-    @GestureState private var legacyActive = false
-    @State private var legacyRejected = false
-
     var body: some View {
-        GeometryReader { geometry in
-            let width = KelvinDrawerPhysics.width(for: geometry.size.width)
-            let engaged = isOpen || settling || start != nil || progress > 0
-            let surface = ZStack(alignment: .leading) {
-                sidebar
-                    .frame(width: width, height: geometry.size.height)
-                    .allowsHitTesting(isOpen && !settling && start == nil)
-                    .accessibilityHidden(!isOpen || settling)
-                content
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .overlay {
-                        Color.clear.contentShape(Rectangle())
-                            .onTapGesture { request(false, width: width) }
-                            .allowsHitTesting(engaged)
-                            .accessibilityHidden(true)
-                    }
-                    .modifier(KelvinDrawerTransform(progress: progress, width: width, presentation: presentation))
-                    .accessibilityHidden(isOpen)
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
-            .contentShape(Rectangle())
-            .coordinateSpace(name: "kelvin-drawer-root")
-            .background(Color(uiColor: .systemBackground).ignoresSafeArea(.container))
-
-            if #available(iOS 18.0, *) {
-                surface.gesture(KelvinHorizontalPan(enabled: gestureEnabled, canBegin: { dx in
-                    engaged || dx > 0
-                }, onBegin: { begin(width: width) }, onChange: { dx in change(dx, width: width) }, onEnd: { velocity, cancelled in end(velocity: velocity, cancelled: cancelled, width: width) }))
-            } else {
-                surface.simultaneousGesture(legacyGesture(width: width), including: gestureEnabled ? .all : .none)
-            }
-        }
-        .onChange(of: isOpen, initial: true) { _, open in
-            if open != target { settle(open, velocity: 0, width: presentation.width) }
-        }
-        .onChange(of: gestureEnabled) { _, enabled in
-            if !enabled && start != nil { end(velocity: 0, cancelled: true, width: presentation.width) }
-        }
-        .onChange(of: legacyActive) { _, active in
-            if !active {
-                legacyRejected = false
-                if start != nil { end(velocity: 0, cancelled: true, width: presentation.width) }
-            }
-        }
-    }
-
-    private func begin(width: CGFloat) {
-        let current = settling ? (presentation.progress ?? progress) : progress
-        motionID = UUID()
-        presentation.progress = current
-        var tx = Transaction(); tx.disablesAnimations = true
-        withTransaction(tx) {
-            settling = false
-            start = current
-            progress = current
-        }
-    }
-    private func change(_ dx: CGFloat, width: CGFloat) {
-        guard let start else { return }
-        var tx = Transaction(); tx.disablesAnimations = true
-        let next = KelvinDrawerPhysics.progress(start: start, translation: dx, width: width)
-        presentation.progress = next
-        withTransaction(tx) { progress = next }
-    }
-    private func end(velocity: CGFloat, cancelled: Bool, width: CGFloat) {
-        guard start != nil else { return }
-        let open = cancelled ? isOpen : KelvinDrawerPhysics.destination(progress: progress, velocity: velocity, width: width)
-        settle(open, velocity: cancelled ? 0 : velocity, width: width)
-        if open != isOpen { onRequest(open) }
-    }
-    private func request(_ open: Bool, width: CGFloat) {
-        settle(open, velocity: 0, width: width)
-        if open != isOpen { onRequest(open) }
-    }
-    private func settle(_ open: Bool, velocity: CGFloat, width: CGFloat) {
-        let current = settling ? (presentation.progress ?? progress) : progress
-        let destination: CGFloat = open ? 1 : 0
-        let id = UUID(); motionID = id
-        target = open; start = nil
-        if reduceMotion || abs(current - destination) < 0.001 {
-            var tx = Transaction(); tx.disablesAnimations = true
-            presentation.progress = destination
-            withTransaction(tx) { progress = destination; settling = false }
-            return
-        }
-        // When interrupted, retarget from the current rendered position, not
-        // the old destination. UIKit velocity is normalized to spring travel.
-        var tx = Transaction(); tx.disablesAnimations = true
-        presentation.progress = current
-        withTransaction(tx) { progress = current; settling = true }
-        let animation = Animation.interpolatingSpring(mass: 1, stiffness: 340, damping: 34,
-            initialVelocity: KelvinDrawerPhysics.initialVelocity(progress: current, target: destination, velocity: velocity, width: width))
-        withAnimation(animation, completionCriteria: .removed) { progress = destination } completion: {
-            if motionID == id { presentation.progress = destination; settling = false }
-        }
-    }
-    private func legacyGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .named("kelvin-drawer-root"))
-            .updating($legacyActive) { _, active, _ in active = true }
-            .onChanged { value in
-                if start == nil {
-                    guard !legacyRejected else { return }
-                    let dx = value.translation.width, dy = value.translation.height
-                    guard KelvinDrawerPhysics.horizontal(x: dx, y: dy), isOpen || settling || dx > 0 else { legacyRejected = true; return }
-                    begin(width: width)
-                }
-                change(value.translation.width, width: width)
-            }
-            .onEnded { value in
-                let velocity = (value.predictedEndTranslation.width - value.translation.width) / 0.16
-                end(velocity: velocity, cancelled: false, width: width)
-            }
-    }
-}
-
-/// Non-observable presentation sample; no publication or view invalidation per frame.
-private final class KelvinDrawerPresentation {
-    var progress: CGFloat?
-    var width: CGFloat = 1
-}
-
-private struct KelvinDrawerTransform: AnimatableModifier {
-    var progress: CGFloat
-    let width: CGFloat
-    let presentation: KelvinDrawerPresentation
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue; presentation.progress = KelvinDrawerPhysics.clamp(newValue); presentation.width = width }
-    }
-    func body(content: Content) -> some View {
-        let fraction = KelvinDrawerPhysics.clamp(progress)
-        // The rounded background extends to the physical screen; no clip on
-        // text, keyboard, safe areas, or scroll content.
-        content
-            .background {
-                RoundedRectangle(cornerRadius: 30 * fraction, style: .continuous)
-                    .fill(Color(uiColor: .systemBackground))
-                    .ignoresSafeArea(.container)
-                    .shadow(color: .black.opacity(0.12 * fraction), radius: 18 * fraction, x: -4 * fraction)
-            }
-            .overlay { Color.black.opacity(0.045 * fraction).allowsHitTesting(false) }
-            .offset(x: width * fraction)
-            .onAppear { presentation.width = width }
-            .onChange(of: width) { _, value in presentation.width = value }
-    }
-}
-
-@available(iOS 18.0, *)
-private struct KelvinHorizontalPan: UIGestureRecognizerRepresentable {
-    let enabled: Bool
-    let canBegin: (CGFloat) -> Bool
-    let onBegin: () -> Void
-    let onChange: (CGFloat) -> Void
-    let onEnd: (CGFloat, Bool) -> Void
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.maximumNumberOfTouches = 1
-        pan.delegate = context.coordinator
-        context.coordinator.canBegin = canBegin
-        pan.isEnabled = enabled
-        return pan
-    }
-    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        context.coordinator.canBegin = canBegin
-        if recognizer.isEnabled != enabled { recognizer.isEnabled = enabled }
-    }
-    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        // Window coordinates don't move with the translated chat surface.
-        let coordinateView = recognizer.view?.window
-        switch recognizer.state {
-        case .began: onBegin(); onChange(recognizer.translation(in: coordinateView).x)
-        case .changed: onChange(recognizer.translation(in: coordinateView).x)
-        case .ended: onChange(recognizer.translation(in: coordinateView).x); onEnd(recognizer.velocity(in: coordinateView).x, false)
-        case .cancelled, .failed: onEnd(0, true)
-        default: break
-        }
-    }
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var canBegin: (CGFloat) -> Bool = { _ in false }
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-            let v = pan.velocity(in: pan.view?.window)
-            return KelvinDrawerPhysics.horizontal(x: v.x, y: v.y) && canBegin(v.x)
-        }
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            // Keep native text editing/selection gestures and UIControls intact.
-            var view = touch.view
-            while let current = view {
-                if let text = current as? UITextView, text.isEditable || text.isFirstResponder { return false }
-                if current is UITextField || current is UIControl { return false }
-                if current === gestureRecognizer.view { break }
-                view = current.superview
-            }
-            return true
-        }
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            // Vertical scroll must retain its recognizer; our pan rejects it.
-            otherGestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer.view is UIScrollView
-        }
+        var config = OverlayConfiguration.reference
+        let _ = config.edgeSwipeEnabled = gestureEnabled
+        NavigationOverlay(isPresented: Binding(get: { isOpen }, set: onRequest), configuration: config) {
+            content
+        } menu: { sidebar } closedControls: { EmptyView() } openControls: { EmptyView() }
     }
 }

@@ -8,7 +8,7 @@ import PhotosUI
 import AVFoundation
 import Security
 
-/// The upstream ChatGPTUI owns presentation. This adapter is the sole route to the existing Kelvin engine.
+/// Presentation state and rich-response rendering are isolated from the native Wallet-style Kelvin shell.
 @MainActor final class KelvinIntegrationBridge: ObservableObject {
     let ui = ChatState()
     let engine = AppState()
@@ -597,11 +597,51 @@ import Security
     @State private var launchVisible = true
     @State private var launchCollapsed = false
     @State private var selectedTab: KelvinNativeTab = .kelvin
+    @State private var menuPresented = false
+    @State private var settingsPresented = false
+    @State private var historyQuery = ""
+    private var menuAvailable: Bool { !launchVisible && phase == .active && bridge.panel == nil && !settingsPresented && bridge.canEnterNativeTabs }
+    private var menuConfiguration: OverlayConfiguration {
+        var config = OverlayConfiguration.reference
+        config.edgeSwipeEnabled = menuAvailable
+        return config
+    }
+    private func openMenu() { if menuAvailable { menuPresented = true } }
+    private func selectConversation(_ id: UUID?) {
+        guard bridge.canEnterNativeTabs, bridge.ui.composerMode == .idle, bridge.ui.draft.isEmpty, bridge.ui.attachments.isEmpty, bridge.ui.media.isEmpty else {
+            bridge.ui.hostNotice = "Send or clear the current draft and finish the response before switching chats."; return
+        }
+        menuPresented = false; selectedTab = .kelvin
+        if let id { bridge.ui.onAction(.openConversation(id)) } else { bridge.ui.newChat() }
+        bridge.ui.open(.chat)
+    }
+    private var sidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                KelvinWordmark(width: 102).padding(.bottom, 18)
+                OverlaySidebarRow("Kelvin", systemImage: "waveform", style: .primary) { navigate(.chat) }
+                OverlaySidebarRow("Tasks", systemImage: "checklist", style: .primary) { navigate(.tasks) }
+                OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary) { navigate(.vault) }
+                OverlaySidebarRow("Services", systemImage: "square.grid.2x2", style: .primary) { navigate(.services) }
+                OverlaySidebarRow("You", systemImage: "person.crop.circle", style: .primary) { navigate(.you) }
+                OverlaySidebarHeading("Conversations")
+                OverlaySidebarRow("New conversation", systemImage: "square.and.pencil") { selectConversation(nil) }
+                TextField("Search chats", text: $historyQuery).textFieldStyle(.plain).padding(12).background(KelvinDesign.surface, in: Capsule())
+                ForEach((bridge.ui.hostConversations ?? []).filter { historyQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(historyQuery) }) { chat in
+                    OverlaySidebarRow(chat.title, systemImage: chat.pinned ? "pin" : "bubble.left") { selectConversation(chat.id) }
+                }
+                OverlaySidebarRow("Manage chats", systemImage: "tray.full") { menuPresented = false; bridge.showPanel(.conversations) }
+                OverlaySidebarHeading("Kelvin")
+                OverlaySidebarRow("Workspaces", systemImage: "folder") { navigate(.projects) }
+                OverlaySidebarRow("Settings", systemImage: "gearshape") { navigate(.settings) }
+            }.padding(.leading, 27).padding(.trailing, 10).padding(.top, 28).padding(.bottom, 24)
+        }.scrollIndicators(.hidden)
+    }
     @State private var taskSection: KelvinTaskSection = .overview
     @State private var serviceSection: KelvinServiceSection = .overview
     private func navigate(_ route: KelvinNativeRoute) {
         guard bridge.canEnterNativeTabs else { bridge.rejectTabChange(); return }
-        bridge.ui.showsDrawer = false; bridge.ui.showsAttachmentMenu = false
+        menuPresented = false; bridge.ui.showsDrawer = false; bridge.ui.showsAttachmentMenu = false
         switch route {
         case .chat: selectedTab = .kelvin; bridge.ui.open(.chat)
         case .tasks: taskSection = .overview; selectedTab = .tasks
@@ -612,10 +652,10 @@ import Security
         case .monitor: serviceSection = .monitor; selectedTab = .services
         case .connections: serviceSection = .connections; selectedTab = .services
         case .you: selectedTab = .you
-        case .settings: selectedTab = .kelvin; bridge.ui.open(.settings)
-        case .plugins: selectedTab = .kelvin; bridge.ui.open(.plugins)
-        case .projects: selectedTab = .kelvin; bridge.ui.open(.projects)
-        case .scheduledDetail: selectedTab = .kelvin; bridge.ui.open(.scheduled)
+        case .settings: settingsPresented = true
+        case .plugins: serviceSection = .connections; selectedTab = .services; bridge.showPanel(.providers)
+        case .projects: bridge.showPanel(.projects)
+        case .scheduledDetail: taskSection = .scheduled; selectedTab = .tasks; bridge.showPanel(.tasks)
         case .task(let id): selectedTab = .kelvin; bridge.openTask(id)
         }
     }
@@ -635,16 +675,12 @@ import Security
         TabView(selection: Binding(get: { selectedTab }, set: { next in
             guard next != selectedTab else { return }
             if selectedTab == .kelvin && !bridge.canEnterNativeTabs { bridge.rejectTabChange(); return }
-            bridge.ui.showsDrawer = false; bridge.ui.showsAttachmentMenu = false
+            menuPresented = false; bridge.ui.showsDrawer = false; bridge.ui.showsAttachmentMenu = false
             bridge.chatIsVisible = next == .kelvin
             selectedTab = next
         })) {
-            ChatGPTView(state: bridge.ui, hostVoiceAccessory: AnyView(KelvinLiveAccessory(bridge: bridge)), hostVoiceCharacter: AnyView(KelvinVoiceCharacter(bridge: bridge, audio: bridge.audio)),
-                        hostHome: AnyView(KelvinNativeHome(state: bridge.engine, active: selectedTab == .kelvin, navigate: navigate, startVoice: { bridge.ui.setVoice(true) })), hostActive: selectedTab == .kelvin) {
-                KelvinHostCameraPreview(bridge: bridge)
-            }
-            .toolbarVisibility(bridge.ui.showsDrawer ? .hidden : .visible, for: .tabBar)
-            .tabItem { Label("Kelvin", systemImage: "waveform") }.tag(KelvinNativeTab.kelvin)
+            KelvinWalletChat(bridge: bridge, ui: bridge.ui, active: selectedTab == .kelvin, navigate: navigate, newConversation: { selectConversation(nil) })
+                .tabItem { Label("Kelvin", systemImage: "waveform") }.tag(KelvinNativeTab.kelvin)
             KelvinNativeTasks(state: bridge.engine, selection: $taskSection, active: selectedTab == .tasks, navigate: navigate, panel: bridge.showPanel)
                 .tabItem { Label("Tasks", systemImage: "checklist") }.tag(KelvinNativeTab.tasks)
             // Vault is intentionally destroyed when leaving the tab: secrets and authorization must not persist off-screen.
@@ -660,13 +696,21 @@ import Security
             Button("OK") { bridge.dashboardNotice = nil }
         } message: { Text(bridge.dashboardNotice ?? "") }
         .onChange(of: bridge.nativeRoute) { _, route in if let route { navigate(route); bridge.nativeRoute = nil } }
-        .tint(.primary)
+        .tint(KelvinDesign.accent(bridge.ui.accentName))
         .preferredColorScheme(bridge.ui.appearance == "System" ? nil : bridge.ui.appearance == "Light" ? .light : .dark)
         .sensoryFeedback(.selection, trigger: selectedTab)
     }
 
+    private var overlayContent: some View {
+        NavigationOverlay(isPresented: $menuPresented, configuration: menuConfiguration) {
+            tabContent.environment(\.kelvinOpenMenu, { openMenu() })
+        } menu: { sidebar } closedControls: { EmptyView() } openControls: { EmptyView() }
+        .onChange(of: menuAvailable) { _, available in if !available { menuPresented = false } }
+        .onChange(of: selectedTab) { _, _ in menuPresented = false }
+        .onChange(of: bridge.ui.showsDrawer) { _, open in if open { openMenu(); bridge.ui.showsDrawer = false } }
+    }
     private var startupContent: some View {
-        tabContent
+        overlayContent
             .allowsHitTesting(!launchVisible)
             .accessibilityHidden(launchVisible)
             .overlay {
@@ -691,6 +735,8 @@ import Security
 
     private var serviceContent: some View {
         startupContent
+            .sheet(isPresented: $settingsPresented) { KelvinWalletSettings(ui: bridge.ui) }
+            .fullScreenCover(isPresented: Binding(get: { bridge.ui.showsVoice }, set: { bridge.ui.setVoice($0) })) { KelvinWalletVoice(bridge: bridge, ui: bridge.ui, voice: bridge.ui.voice) }
             .sheet(item: $bridge.panel, onDismiss: { bridge.closeServices() }) { section in
                 KelvinServicePanel(sharedState: bridge.engine, section: section)
             }
@@ -711,12 +757,227 @@ import Security
 
     var body: some View {
         dialogContent
+            .tint(KelvinDesign.accent(bridge.ui.accentName))
+            .preferredColorScheme(bridge.ui.appearance == "System" ? nil : bridge.ui.appearance == "Light" ? .light : .dark)
+            .alert("Kelvin", isPresented: Binding(get: { bridge.ui.hostNotice != nil && !bridge.ui.showsVoice }, set: { if !$0 { bridge.ui.hostNotice = nil } })) { Button("OK") { bridge.ui.hostNotice = nil } } message: { Text(bridge.ui.hostNotice ?? "") }
             .sheet(isPresented: sharePresented) { shareContent }
             .confirmationDialog("Authorize OpenClaw task?", isPresented: $bridge.remoteConfirmation, titleVisibility: .visible) {
                 Button("Authorize and send") { bridge.authorizeRemote() }
                 Button("Cancel", role: .cancel) { bridge.cancelRemote() }
             } message: { Text("The dedicated computer agent may execute actions. Only the typed task is sent; external effects must be verified separately.") }
             .onChange(of: phase) { _, value in if value != .active { bridge.suspendAudio() } }
+    }
+}
+
+// Kelvin-owned native shell. No upstream screen, composer, menu or navigation view is mounted.
+@MainActor private struct KelvinWalletChat: View {
+    @ObservedObject var bridge: KelvinIntegrationBridge
+    @Bindable var ui: ChatState
+    let active: Bool
+    let navigate: (KelvinNativeRoute) -> Void
+    let newConversation: () -> Void
+    @Environment(\.kelvinOpenMenu) private var openMenu
+    @FocusState private var composerFocused: Bool
+    private var accent: Color { KelvinDesign.accent(ui.accentName) }
+    var body: some View {
+        NavigationStack {
+            Group {
+                if ui.page == .workTask { taskDetail }
+                else if ui.page == .codex { remoteTask }
+                else { chatContent }
+            }
+            .background(KelvinDesign.background.ignoresSafeArea())
+            .navigationTitle(ui.page == .workTask ? ui.workTask.title : ui.page == .codex ? "Remote task" : "Kelvin")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if ui.page == .workTask || ui.page == .codex { Button { ui.open(.chat) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back") }
+                    else { Button(action: openMenu) { Image(systemName: "line.3.horizontal") }.accessibilityLabel("Open menu") }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("New conversation", systemImage: "square.and.pencil") { newConversation() }
+                        if ui.hostSelectedConversation != nil {
+                            Button("Rename", systemImage: "pencil") { ui.onAction(.conversationCommand("rename")) }
+                            Button("Pin or unpin", systemImage: "pin") { ui.onAction(.conversationCommand("pin")) }
+                            Button("Archive", systemImage: "archivebox") { ui.onAction(.conversationCommand("archive")) }
+                            Button("Share", systemImage: "square.and.arrow.up") { ui.onAction(.conversationCommand("share")) }
+                            Button("Delete", systemImage: "trash", role: .destructive) { ui.onAction(.conversationCommand("delete")) }
+                        }
+                        Button("Settings", systemImage: "gearshape") { navigate(.settings) }
+                    } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Conversation actions")
+                }
+            }
+        }
+    }
+    private var chatContent: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if ui.messages.isEmpty {
+                            KelvinNativeHome(state: bridge.engine, active: active, navigate: navigate, startVoice: { composerFocused = false; ui.setVoice(true) }).padding(.top, 24)
+                        } else {
+                            ForEach(ui.messages) { message in messageRow(message) }
+                        }
+                        Color.clear.frame(height: 1).id("kelvin-end")
+                    }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 12).frame(maxWidth: 720).frame(maxWidth: .infinity)
+                }.scrollDismissesKeyboard(.interactively).defaultScrollAnchor(.bottom)
+                .onChange(of: ui.messages.count) { _, _ in proxy.scrollTo("kelvin-end", anchor: .bottom) }
+            }
+            composer
+        }
+    }
+    @ViewBuilder private func messageRow(_ message: ChatMessage) -> some View {
+        if message.role == .user {
+            HStack { Spacer(minLength: 32); Text(message.text).textSelection(.enabled).padding(15).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous)) }
+                .contextMenu { Button("Copy", systemImage: "doc.on.doc") { ui.copyMessage(message) }; Button("Edit", systemImage: "pencil") { ui.beginEditing(message); composerFocused = true }.disabled(ui.composerMode != .idle) }
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                if message.text.isEmpty && ui.responseID == message.id { ProgressView().accessibilityLabel("Generating response") }
+                else {
+                    KelvinRichResponseView(message.text, theme: responseTheme) { ui.onAction(.markdown($0)) }
+                    HStack(spacing: 18) {
+                        Button { ui.copyMessage(message) } label: { Image(systemName: ui.copiedMessage == message.id ? "checkmark" : "doc.on.doc") }.accessibilityLabel("Copy response")
+                        Button { ui.toggleReadAloud(message.id) } label: { Image(systemName: ui.speakingMessage == message.id && ui.readAloudPlaying ? "stop.circle" : "speaker.wave.2") }.accessibilityLabel("Read aloud")
+                        Button { ui.onAction(.share(message.id)) } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Share response")
+                        Button { ui.retry(message.id) } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Retry").disabled(ui.composerMode != .idle)
+                    }.font(.subheadline).buttonStyle(.plain).foregroundStyle(.secondary).padding(.vertical, 5)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    private var responseTheme: KelvinRichResponseTheme {
+        var theme = KelvinRichResponseTheme(); theme.foreground = KelvinDesign.foreground; theme.link = accent; theme.codeBackground = KelvinDesign.surface; theme.rule = KelvinDesign.line; return theme
+    }
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if ui.editingMessageID != nil { HStack { Text("Editing message").font(.caption); Spacer(); Button("Cancel") { ui.cancelEditing() } } }
+            HStack(spacing: 10) {
+                Menu {
+                    Button("Import document", systemImage: "doc") { ui.onAction(.requestFileImport) }
+                    Button("Models & providers", systemImage: "cpu") { bridge.showPanel(.providers) }
+                } label: { Image(systemName: "plus").frame(width: 30, height: 30) }.buttonBorderShape(.circle).kelvinGlass().accessibilityLabel("Attachments and tools")
+                Menu {
+                    ForEach(ui.hostModelOptions, id: \.self) { model in Button { ui.selectModel(model) } label: { if model == ui.model { Label(model, systemImage: "checkmark") } else { Text(model) } } }
+                } label: { HStack(spacing: 4) { Text(ui.model).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }.font(.caption.weight(.medium)) }
+                Spacer(minLength: 0)
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("Message Kelvin", text: $ui.draft, axis: .vertical).lineLimit(1...6).focused($composerFocused).padding(.vertical, 10).accessibilityLabel("Message Kelvin")
+                if ui.composerMode == .responding {
+                    Button { ui.stop() } label: { Image(systemName: "stop.fill").frame(width: 42, height: 42) }.buttonStyle(.plain).accessibilityLabel("Stop response")
+                } else if ui.composerMode == .dictating {
+                    Button { ui.onAction(.endDictation) } label: { Image(systemName: "checkmark").frame(width: 42, height: 42) }.buttonStyle(.plain).accessibilityLabel("Finish dictation")
+                } else {
+                    Button { ui.beginDictation() } label: { Image(systemName: "mic").frame(width: 36, height: 42) }.buttonStyle(.plain).accessibilityLabel("Dictate")
+                    if ui.canSend {
+                        Button { _ = ui.send(); composerFocused = false } label: { Image(systemName: "arrow.up").font(.headline).frame(width: 44, height: 44).foregroundStyle(KelvinDesign.accentLabel(ui.accentName)).background(accent, in: Circle()) }.buttonStyle(.plain).accessibilityLabel("Send")
+                    } else {
+                        Button { composerFocused = false; ui.setVoice(true) } label: { Image(systemName: "waveform").font(.headline).frame(width: 44, height: 44).foregroundStyle(KelvinDesign.accentLabel(ui.accentName)).background(accent, in: Circle()) }.buttonStyle(.plain).accessibilityLabel("Voice")
+                    }
+                }
+            }.padding(.horizontal, 12).padding(.vertical, 4).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 8).frame(maxWidth: 720).frame(maxWidth: .infinity).background(KelvinDesign.background)
+    }
+    private var taskDetail: some View {
+        ScrollView { VStack(alignment: .leading, spacing: 16) {
+            Text(ui.workTask.status.rawValue).font(.headline)
+            ForEach(ui.workTask.messages) { item in KelvinRichResponseView(item.text, theme: responseTheme) { ui.onAction(.markdown($0)) } }
+            ForEach(ui.workTask.traceItems) { item in Text(item.text).font(.caption).foregroundStyle(.secondary) }
+            Button("Stop task") { ui.workTask.requestStop() }.buttonStyle(KelvinCapsuleAction()).disabled(ui.workTask.stopRequested || ui.workTask.status != .working)
+            Button("Share") { ui.workTask.onAction(.share) }
+            TextField("Follow-up task", text: Binding(get: { ui.workTask.followUpDraft }, set: { ui.workTask.followUpDraft = $0 }), axis: .vertical)
+                .padding(14).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 28))
+            Button("Review follow-up") { _ = ui.workTask.sendFollowUp() }.buttonStyle(KelvinCapsuleAction())
+                .disabled(ui.workTask.status == .working || ui.workTask.followUpDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }.padding(KelvinDesign.pageInset) }
+    }
+    private var remoteTask: some View {
+        VStack(spacing: 16) {
+            TextField("Task instructions", text: Binding(get: { ui.codex.draft }, set: { ui.codex.draft = $0 }), axis: .vertical).padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 28))
+            Button("Review task") { _ = ui.codex.send() }.buttonStyle(KelvinCapsuleAction()).disabled(ui.codex.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Spacer()
+        }.padding(KelvinDesign.pageInset)
+    }
+}
+
+@MainActor private struct KelvinWalletSettings: View {
+    @Bindable var ui: ChatState
+    @Environment(\.dismiss) private var dismiss
+    @State private var accentPicker = false
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Appearance").font(.title2.weight(.bold))
+                    VStack(spacing: 0) {
+                        Picker("Appearance", selection: $ui.appearance) { ForEach(["System", "Light", "Dark"], id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu)
+                        Divider().padding(.vertical, 14)
+                        HStack {
+                            Label("Accent color", systemImage: "paintpalette")
+                            Spacer()
+                            Button { accentPicker = true } label: {
+                                HStack { Circle().fill(KelvinDesign.accent(ui.accentName)).frame(width: 13, height: 13); Text(ui.accentName); Image(systemName: "chevron.up.chevron.down").font(.caption) }
+                            }.buttonStyle(.plain).accessibilityLabel("Accent color, \(ui.accentName)")
+                                .popover(isPresented: $accentPicker, arrowEdge: .top) {
+                                    ScrollView {
+                                        VStack(spacing: 0) {
+                                            ForEach(KelvinDesign.accents.map { $0.0 }, id: \.self) { name in
+                                                Button {
+                                                    ui.accentName = name; UserDefaults.standard.set(name, forKey: "kelvin.ui.accent"); accentPicker = false
+                                                } label: {
+                                                    HStack(spacing: 12) {
+                                                        Image(systemName: "checkmark").opacity(ui.accentName == name ? 1 : 0).frame(width: 20)
+                                                        Circle().fill(KelvinDesign.accent(name)).frame(width: 12, height: 12)
+                                                        Text(name); Spacer()
+                                                    }.frame(minHeight: 38).contentShape(Rectangle())
+                                                }.buttonStyle(.plain).accessibilityAddTraits(ui.accentName == name ? .isSelected : [])
+                                            }
+                                        }.padding(14)
+                                    }.frame(width: 238, height: 450).presentationCompactAdaptation(.popover)
+                                }
+                        }
+                    }.padding(18).modifier(KelvinWalletCardSurface())
+                    KelvinNativeIconSettings().modifier(KelvinWalletCardSurface())
+                    Text("Kelvin").font(.title2.weight(.bold))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Version \(ui.settings.about.version)").font(.body)
+                        Text("Build \(ui.settings.about.build)").font(.caption).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(18).modifier(KelvinWalletCardSurface())
+                }.padding(KelvinDesign.pageInset).frame(maxWidth: 720).frame(maxWidth: .infinity)
+            }.background(KelvinDesign.background.ignoresSafeArea()).navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }.tint(KelvinDesign.accent(ui.accentName)).preferredColorScheme(ui.appearance == "System" ? nil : ui.appearance == "Light" ? .light : .dark)
+    }
+}
+
+@MainActor private struct KelvinWalletVoice: View {
+    @ObservedObject var bridge: KelvinIntegrationBridge
+    @Bindable var ui: ChatState
+    @Bindable var voice: VoicePresentationState
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack { KelvinWordmark(width: 90); Spacer(); KelvinIconButton(symbol: "xmark", label: "End voice session") { ui.setVoice(false) } }.padding(.horizontal, 20)
+            KelvinVoiceCharacter(bridge: bridge, audio: bridge.audio).frame(width: 148, height: 148)
+            KelvinLiveAccessory(bridge: bridge)
+            if voice.showsLiveCamera { KelvinHostCameraPreview(bridge: bridge).frame(height: 120).clipShape(RoundedRectangle(cornerRadius: 28)) }
+            ScrollView { VStack(alignment: .leading, spacing: 12) { ForEach(voice.transcript) { item in Text(item.text).frame(maxWidth: .infinity, alignment: item.role == .user ? .trailing : .leading).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 28)) } }.padding(.horizontal, 20) }
+            if !voice.isActive { Button("Start voice") { ui.startVoice() }.buttonStyle(KelvinCapsuleAction()).padding(.horizontal, 20) }
+            else {
+                HStack {
+                    TextField("Type a message", text: $voice.draft).padding(12).background(KelvinDesign.surface, in: Capsule())
+                    Button { let text = voice.draft.trimmingCharacters(in: .whitespacesAndNewlines); guard !text.isEmpty else { return }; voice.draft = ""; ui.onAction(.voiceText(text)) } label: { Image(systemName: "arrow.up.circle.fill").font(.title) }.disabled(voice.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.padding(.horizontal, 20)
+                HStack(spacing: 18) {
+                    KelvinIconButton(symbol: voice.isMuted ? "mic.slash" : "mic", label: voice.isMuted ? "Unmute" : "Mute") { voice.isMuted.toggle(); ui.onAction(.voiceMuted(voice.isMuted)) }
+                    KelvinIconButton(symbol: voice.showsLiveCamera ? "video.slash" : "video", label: "Camera") { if voice.showsLiveCamera { voice.closeLiveVideo() } else { voice.requestLiveVideo() } }
+                    Menu { ForEach(voice.availableLanguages, id: \.self) { language in Button(language) { voice.language = language; ui.onAction(.voiceLanguage(language)) } } } label: { Image(systemName: "globe").frame(width: 42, height: 42) }.kelvinGlass()
+                    KelvinIconButton(symbol: "xmark", label: "End voice session") { ui.setVoice(false) }
+                }.padding(.bottom, 12)
+            }
+        }.padding(.top, 12).background(KelvinDesign.background.ignoresSafeArea()).tint(KelvinDesign.accent(ui.accentName))
+            .alert("Kelvin", isPresented: Binding(get: { ui.hostNotice != nil }, set: { if !$0 { ui.hostNotice = nil } })) { Button("OK") { ui.hostNotice = nil } } message: { Text(ui.hostNotice ?? "") }
     }
 }
 
@@ -742,7 +1003,7 @@ import Security
         return .idle
     }
     var body: some View {
-        KelvinPresence(expression: expression, audioLevel: CGFloat(bridge.liveIsActive ? bridge.live.presence.audioLevel : audio.amplitude)).environment(\.colorScheme, .dark)
+        KelvinPresence(expression: expression, audioLevel: CGFloat(bridge.liveIsActive ? bridge.live.presence.audioLevel : audio.amplitude))
     }
 }
 @MainActor private struct KelvinLiveAccessory: View {
@@ -1184,7 +1445,7 @@ private struct KelvinAgentTranscript: Identifiable, Equatable {
                 if item.user { Text(item.text).textSelection(.enabled).padding(14).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 24)).frame(maxWidth: .infinity, alignment: .trailing) }
                 else { VStack(alignment: .leading, spacing: 12) {
                     if !item.author.isEmpty { Text(item.author).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
-                    ChatGPTMarkdownView(item.text, onAction: markdown)
+                    KelvinRichResponseView(item.text, onAction: markdown)
                     if item.pending { Text("Review full context on Mac before approving.").font(.caption).foregroundStyle(.secondary); if store.backend != "openclaw" { Button("Deny request", role: .destructive) { confirmation = item } } }
                     HStack(spacing: 20) { Button("Copy", systemImage: "square.on.square") { UIPasteboard.general.string = item.text }.labelStyle(.iconOnly); Button("Read aloud", systemImage: "speaker.wave.2") { if audio.speaking { audio.close() } else { audio.speak(item.text) } }.labelStyle(.iconOnly) }.font(.subheadline).foregroundStyle(.secondary)
                 } }

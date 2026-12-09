@@ -2,7 +2,7 @@
     import SwiftUI
 
     /// SF typography for captured ChatGPT rich text; parser and host actions remain independent.
-    public struct ChatGPTMarkdownTheme {
+    public struct KelvinRichResponseTheme {
         public var bodyFont: Font
         public var headingFonts: [Font]
         public var codeFont: Font
@@ -23,15 +23,15 @@
         }
     }
 
-    public struct ChatGPTMarkdownView: View {
+    public struct KelvinRichResponseView: View {
         @State private var availableWidth: CGFloat = 361
         public let document: MarkdownDocumentModel
-        public var theme: ChatGPTMarkdownTheme
+        public var theme: KelvinRichResponseTheme
         private let onAction: (MarkdownAction) -> Void
         private let imageContent: ((MarkdownImage) -> AnyView)?
         private let unsupportedContent: ((MarkdownUnsupportedKind, String) -> AnyView)?
         public init(
-            document: MarkdownDocumentModel, theme: ChatGPTMarkdownTheme = .init(),
+            document: MarkdownDocumentModel, theme: KelvinRichResponseTheme = .init(),
             imageContent: ((MarkdownImage) -> AnyView)? = nil,
             unsupportedContent: ((MarkdownUnsupportedKind, String) -> AnyView)? = nil,
             onAction: @escaping (MarkdownAction) -> Void = { _ in }
@@ -43,7 +43,7 @@
             self.onAction = onAction
         }
         public init(
-            _ source: String, theme: ChatGPTMarkdownTheme = .init(),
+            _ source: String, theme: KelvinRichResponseTheme = .init(),
             onAction: @escaping (MarkdownAction) -> Void = { _ in }
         ) { self.init(document: .init(source: source), theme: theme, onAction: onAction) }
         public var body: some View {
@@ -115,7 +115,7 @@
                     }.accessibilityIdentifier("markdown.list"))
             case .code(let language, let content):
                 if language == "kelvin-card", let card = KelvinResponseCard.parse(content) { return AnyView(KelvinInteractiveResponseCard(card: card).id(content)) }
-                return AnyView(ChatGPTCodeCard(language: language, content: content, theme: theme, onAction: onAction))
+                return AnyView(KelvinResponseCodeCard(language: language, content: content, theme: theme, onAction: onAction))
             case .table(let header, let rows, let alignments):
                 return AnyView(
                     ScrollView(.horizontal) {
@@ -222,10 +222,10 @@
             return result
         }
     }
-    private struct ChatGPTCodeCard: View {
+    private struct KelvinResponseCodeCard: View {
         let language: String?
         let content: String
-        let theme: ChatGPTMarkdownTheme
+        let theme: KelvinRichResponseTheme
         let onAction: (MarkdownAction) -> Void
         @State private var copied = false
         var body: some View {

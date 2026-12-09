@@ -6,15 +6,60 @@ import Charts
 // Design-only primitives. No provider, credential or persistence access.
 enum KelvinDesign {
     static let pageInset: CGFloat = 20
-    static let radius: CGFloat = 30
-    static let smallRadius: CGFloat = 24
+    static let radius: CGFloat = 28
+    static let smallRadius: CGFloat = 18
     static let target: CGFloat = 44
-    static let foreground = Color.primary
-    static let surface = Color(uiColor: .secondarySystemBackground)
-    static let background = Color(uiColor: .systemBackground)
-    static let line = Color(uiColor: .separator).opacity(0.4)
-    static let cardSurface = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.115, alpha: 1) : .white })
-    static let dashboardBackground = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.065, alpha: 1) : UIColor(white: 0.98, alpha: 1) })
+    static let foreground = adaptive(0x111111, 0xF5F5F5)
+    static let surface = adaptive(0xF4F4F4, 0x232323)
+    static let background = adaptive(0xFFFFFF, 0x101010)
+    static let line = adaptive(0x000000, 0xFFFFFF).opacity(0.10)
+    static let cardSurface = surface
+    static let dashboardBackground = background
+    static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let hex = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        })
+    }
+    static let accents: [(String, UInt32)] = [("Blue", 0x3067EF), ("Cyan", 0x00B2FD), ("Green", 0x03BB9D), ("Lime", 0xB8D811), ("Yellow", 0xFFCB3C), ("Orange", 0xFF7F67), ("Pink", 0xFF49AE), ("Magenta", 0xDE69DA), ("Purple", 0xA15DFF), ("Red", 0xD71920), ("Black", 0x0D0D0D)]
+    static func accent(_ name: String) -> Color {
+        guard name != "Black", let rgb = accents.first(where: { $0.0 == name })?.1 else { return foreground }
+        return adaptive(rgb, rgb)
+    }
+    // Primary capsule uses a high-contrast label, even for bright yellow/lime.
+    static func accentLabel(_ name: String) -> Color {
+        if name == "Black" { return background }
+        guard let rgb = accents.first(where: { $0.0 == name })?.1 else { return background }
+        let channels = [Double((rgb >> 16) & 255), Double((rgb >> 8) & 255), Double(rgb & 255)].map { v -> Double in
+            let c = v / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+        return luminance > 0.179 ? .black : .white
+    }
+}
+
+struct KelvinMenuActionKey: EnvironmentKey { static let defaultValue: () -> Void = {} }
+extension EnvironmentValues {
+    var kelvinOpenMenu: () -> Void {
+        get { self[KelvinMenuActionKey.self] }
+        set { self[KelvinMenuActionKey.self] = newValue }
+    }
+}
+struct KelvinCapsuleAction: ButtonStyle {
+    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.horizontal, 16).frame(minHeight: 52)
+            .foregroundStyle(KelvinDesign.accentLabel(accent)).background(KelvinDesign.accent(accent), in: Capsule())
+            .contentShape(Capsule()).opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.45)
+    }
+}
+struct KelvinWalletCardSurface: ViewModifier {
+    var radius: CGFloat = KelvinDesign.radius
+    func body(content: Content) -> some View {
+        content.background(KelvinDesign.surface, in: ConcentricRectangle(corners: .concentric(minimum: .fixed(radius)), isUniform: true))
+            .containerShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
 }
 
 struct KelvinWordmark: View {
@@ -31,7 +76,7 @@ struct KelvinIconButton: View {
     var prominent = false
     let action: () -> Void
     var body: some View {
-        Button(action: action) { KelvinCupertinoIcon(symbol: symbol, size: 19, weight: .medium).frame(minWidth: 28, minHeight: 28) }
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(minWidth: 28, minHeight: 28) }
             .buttonBorderShape(.circle).controlSize(.large).kelvinGlass(prominent: prominent).accessibilityLabel(label)
     }
 }
@@ -40,7 +85,7 @@ struct KelvinPrimaryButton: View {
     let title: String
     let action: () -> Void
     var body: some View {
-        Button(action: action) { Text(title).font(.headline).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 36) }.controlSize(.large).kelvinGlass(prominent: true)
+        Button(action: action) { Text(title).font(.headline).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(KelvinCapsuleAction())
     }
 }
 
@@ -98,8 +143,7 @@ extension View {
         }
     }
     func kelvinCard() -> some View {
-        self.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+        self.padding(18).frame(maxWidth: .infinity, alignment: .leading).modifier(KelvinWalletCardSurface())
     }
 }
 struct KelvinPageTitle: View {
@@ -200,7 +244,7 @@ private struct KelvinNativeTile: View {
         Button(action: action) {
             KelvinNativeCard(inset: 16) {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack { KelvinCupertinoIcon(symbol: symbol, size: 25, weight: .medium); Spacer(); Image(systemName: "chevron.up.right").font(.caption2.weight(.medium)).foregroundStyle(.tertiary) }
+                    HStack { Image(systemName: symbol).font(.system(size: 25, weight: .medium)); Spacer(); Image(systemName: "chevron.up.right").font(.caption2.weight(.medium)).foregroundStyle(.tertiary) }
                     Spacer(minLength: 12)
                     if let value { Text(value).font(.system(.largeTitle, design: .default, weight: .semibold)).monospacedDigit().contentTransition(.numericText()) }
                     Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
@@ -252,17 +296,10 @@ private struct KelvinNativeSegments<Option: CaseIterable & RawRepresentable & Ha
 
 private struct KelvinNativeMenu: View {
     let navigate: (KelvinNativeRoute) -> Void
+    @Environment(\.kelvinOpenMenu) private var openMenu
     var body: some View {
-        Menu {
-            Button("Kelvin", systemImage: "waveform") { navigate(.chat) }
-            Button("Tasks", systemImage: "checklist") { navigate(.tasks) }
-            Button("Agents", systemImage: "person.2") { navigate(.agents) }
-            Button("Monitor", systemImage: "desktopcomputer") { navigate(.monitor) }
-            Button("Projects", systemImage: "folder") { navigate(.projects) }
-            Button("Vault", systemImage: "lock.shield") { navigate(.vault) }
-            Button("You", systemImage: "person.crop.circle") { navigate(.you) }
-        } label: { KelvinCupertinoIcon(symbol: "line.3.horizontal", size: 20, weight: .medium).frame(width: 36, height: 36) }
-        .accessibilityLabel("Kelvin navigation")
+        Button(action: openMenu) { Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .medium)).frame(width: 36, height: 36) }
+            .accessibilityLabel("Kelvin navigation")
     }
 }
 
@@ -275,7 +312,7 @@ private struct KelvinNativePage<Content: View, Trailing: View>: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { content }
-                    .padding(.horizontal, 17).padding(.top, 8).padding(.bottom, 20)
+                    .padding(.horizontal, KelvinDesign.pageInset).padding(.top, 8).padding(.bottom, 20)
                     .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
             }.scrollIndicators(.hidden).background(KelvinDesign.dashboardBackground.ignoresSafeArea())
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
@@ -516,7 +553,7 @@ private struct KelvinNativeStatus: View {
         Button { if selection != .monitor { selection = .monitor } else { navigate(.agents) } } label: {
             KelvinNativeCard(dark: true, inset: 20) {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack { KelvinNativeStatus(title: status, active: online); Spacer(); KelvinCupertinoIcon(symbol: "laptopcomputer", size: 24) }
+                    HStack { KelvinNativeStatus(title: status, active: online); Spacer(); Image(systemName: "laptopcomputer").font(.system(size: 24, weight: .regular)) }
                     Text("My Mac").font(.title.weight(.semibold)).tracking(-0.7)
                     Text(current?.model ?? "Kelvin local infrastructure").font(.subheadline).foregroundStyle(.secondary)
                     KelvinMacIllustration().frame(height: 106).frame(maxWidth: .infinity).accessibilityHidden(true)
@@ -535,7 +572,7 @@ private struct KelvinNativeStatus: View {
     private func uptime(_ value: Int64?) -> String { guard let value else { return "—" }; return "\(value / 86400)d \((value % 86400) / 3600)h" }
     private func metricCard(_ title: String, _ value: String, _ symbol: String, detail: String, ratio: Double? = nil) -> some View {
         KelvinNativeCard(inset: 16) { VStack(alignment: .leading, spacing: 10) {
-            KelvinCupertinoIcon(symbol: symbol, size: 24)
+            Image(systemName: symbol).font(.system(size: 24, weight: .regular))
             Text(value).font(.title.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.55).lineLimit(1)
             Text(title).font(.headline); Text(detail).font(.caption).foregroundStyle(.secondary)
             if let ratio { ProgressView(value: max(0, min(1, ratio))).tint(.primary) }

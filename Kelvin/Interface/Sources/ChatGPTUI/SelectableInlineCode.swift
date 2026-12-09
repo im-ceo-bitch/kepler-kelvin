@@ -7,7 +7,7 @@
     struct SelectableInlineCode: UIViewRepresentable {
         let content: [MarkdownInline]
         let font: Font
-        let theme: ChatGPTMarkdownTheme
+        let theme: KelvinRichResponseTheme
         let onAction: (MarkdownAction) -> Void
         var alignment: NSTextAlignment = .natural
 

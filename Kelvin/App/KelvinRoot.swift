@@ -63,6 +63,7 @@ enum KelvinHostSection: String, Identifiable {
     @AppStorage("kelvin.understanding.learningEnabled") private var learningEnabled = false
     @AppStorage("kelvin.understanding.semanticEnabled") private var semanticEnabled = false
     @AppStorage("kelvin.ui.appearance") private var appearance = KelvinAppearance.system.rawValue
+    @AppStorage("kelvin.ui.accent") private var accentName = "Black"
     @AppStorage("kelvin.ui.voiceIntroductionSeen.v1") private var introductionSeen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -349,7 +350,7 @@ enum KelvinHostSection: String, Identifiable {
                     }
                 }.tabItem { Label(tab.rawValue, systemImage: tab.icon) }.tag(tab)
             }
-        }.tint(Color.primary)
+        }.tint(KelvinDesign.accent(accentName))
     }
 
     private var launchLayout: some View {
@@ -451,7 +452,7 @@ enum KelvinHostSection: String, Identifiable {
                     .navigationTitle("Kelvin Live")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showLive = false } } }
-            }.tint(Color.primary)
+            }.tint(KelvinDesign.accent(accentName))
         }
         .fullScreenCover(isPresented: $showVoiceInfo, onDismiss: { if firstVoice { introductionSeen = true }; firstVoice = false; setPage(.home) }) { KelvinVoiceView(state: state, config: ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil), routing: routing, basic: firstVoice || effectiveBasic, firstMeeting: firstVoice) }
     }
@@ -1051,7 +1052,7 @@ enum KelvinHostSection: String, Identifiable {
                 if !setupManual && setupBusy { ProgressView() }
                 if !setupManual && !setupNotice.isEmpty { Text(setupNotice).font(.footnote).foregroundStyle(.secondary) }
                 if setupManual {
-                Button { if let target = p.setupURL { openURL(target) } } label: { Label("Open official setup", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity) }.kelvinGlass(prominent: true).tint(Color.primary)
+                Button { if let target = p.setupURL { openURL(target) } } label: { Label("Open official setup", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity) }.kelvinGlass(prominent: true).tint(KelvinDesign.accent(accentName))
                 SecureField("Access key (or use saved access)", text: $setupKey).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(setupBusy).onChange(of: setupKey) { _, _ in setupModels = []; setupModel = "" }
                 Button("Find available models") { let secret = setupKey; setupBusy = true; setupNotice = ""; setupModels = []; setupModel = ""; Task { defer { setupBusy = false }; do { setupModels = try await state.availableModels(p, enteredKey: secret); setupModel = setupModels.first ?? ""; setupNotice = setupModels.isEmpty ? "No compatible text models found." : "Choose a model below." } catch { setupNotice = "Unable to load models. Check your access or try advanced setup." } } }.kelvinGlass().disabled(setupBusy)
                 if !setupModels.isEmpty { Picker("Model", selection: $setupModel) { ForEach(setupModels, id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu) }

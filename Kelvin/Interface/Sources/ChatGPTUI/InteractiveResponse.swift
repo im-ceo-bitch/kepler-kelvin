@@ -61,8 +61,8 @@ struct KelvinInteractiveResponseCard: View {
                 }
             case .bar, .line:
                 Chart(card.items, id: \.label) { item in
-                    if card.kind == .bar { BarMark(x: .value("Label", item.label), y: .value("Value", item.value ?? 0)).foregroundStyle(Color.primary.opacity(selectedLabel == nil || selectedLabel == item.label ? 0.85 : 0.25)) }
-                    else { LineMark(x: .value("Label", item.label), y: .value("Value", item.value ?? 0)).foregroundStyle(Color.primary); PointMark(x: .value("Label", item.label), y: .value("Value", item.value ?? 0)).foregroundStyle(Color.primary) }
+                    if card.kind == .bar { BarMark(x: .value("Label", item.label), y: .value("Value", item.value ?? 0)).foregroundStyle(Color.accentColor.opacity(selectedLabel == nil || selectedLabel == item.label ? 0.85 : 0.25)) }
+                    else { LineMark(x: .value("Label", item.label), y: .value("Value", item.value ?? 0)).foregroundStyle(Color.accentColor); PointMark(x: .value("Label", item.label), y: .value("Value", item.value ?? 0)).foregroundStyle(Color.accentColor) }
                 }.chartXSelection(value: $selectedLabel).frame(height: 170)
                 if let item = card.items.first(where: { $0.label == selectedLabel }) { Text(item.label + ": " + display(item)).font(.subheadline.monospacedDigit()) }
                 DisclosureGroup("Values") { ForEach(card.items, id: \.label) { item in HStack { Text(item.label); Spacer(); Text(display(item)).monospacedDigit() }.font(.caption) } }
