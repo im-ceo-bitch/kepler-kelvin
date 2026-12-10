@@ -102,7 +102,33 @@ enum KelvinAttachments {
     static func write(_ data: Data, item: KelvinAttachment, account: String) throws { guard data.count == item.byteCount, kelvinDigest(data) == item.sha256 else { throw KelvinError.invalidResponse }; let url = path(item, account: account); var folder = url.deletingLastPathComponent(); try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); var values = URLResourceValues(); values.isExcludedFromBackup = true; try folder.setResourceValues(values); try data.write(to: url, options: [.atomic,.completeFileProtection]) }
     static func recordID(_ item: KelvinAttachment, account: String) -> CKRecord.ID { CKRecord.ID(recordName: account + "-" + item.id.uuidString) }
     static var container: CKContainer { CKContainer(identifier: "iCloud.com.kelvin.ac") }
-    static func upload(_ item: KelvinAttachment, account: String) async throws { guard try await container.accountStatus() == .available else { throw KelvinError.noCredential }; let db = container.privateCloudDatabase; let id = recordID(item, account: account); let record: CKRecord; do { record = try await db.record(for: id); if record["sha256"] as? String == item.sha256 { return }; throw KelvinError.invalidResponse } catch let error as CKError where error.code == .unknownItem { record = CKRecord(recordType: "KelvinAttachment", recordID: id) }; let url = path(item, account: account); guard exists(item, account: account) else { throw KelvinError.missingRecord }; record["sha256"] = item.sha256 as CKRecordValue; record["asset"] = CKAsset(fileURL: url); _ = try await db.save(record) }
+    static func upload(_ item: KelvinAttachment, account: String) async throws {
+        let cloud = container
+        guard try await cloud.accountStatus() == .available else {
+            throw KelvinError.noCredential
+        }
+        let db = cloud.privateCloudDatabase
+        let id = recordID(item, account: account)
+        // Only a missing record permits creation. Never overwrite a conflicting asset.
+        let existing: CKRecord?
+        do {
+            existing = try await db.record(for: id)
+        } catch let error as CKError where error.code == .unknownItem {
+            existing = nil
+        }
+        if let existing {
+            guard existing["sha256"] as? String == item.sha256 else {
+                throw KelvinError.invalidResponse
+            }
+            return
+        }
+        let url = path(item, account: account)
+        guard exists(item, account: account) else { throw KelvinError.missingRecord }
+        let record = CKRecord(recordType: "KelvinAttachment", recordID: id)
+        record["sha256"] = item.sha256 as CKRecordValue
+        record["asset"] = CKAsset(fileURL: url)
+        _ = try await db.save(record)
+    }
     static func download(_ item: KelvinAttachment, account: String) async throws { guard try await container.accountStatus() == .available else { throw KelvinError.noCredential }; let record = try await container.privateCloudDatabase.record(for: recordID(item, account: account)); guard record["sha256"] as? String == item.sha256, let asset = record["asset"] as? CKAsset, let url = asset.fileURL else { throw KelvinError.invalidResponse }; try write(Data(contentsOf: url, options: .mappedIfSafe), item: item, account: account) }
 }
 @MainActor struct KelvinAttachmentRow: View {
