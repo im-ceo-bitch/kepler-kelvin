@@ -317,6 +317,24 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
         return request
     }
     static func execute(_ request: URLRequest, configuration: URLSessionConfiguration = configuration()) async throws -> String {
+        try await retryDNS { try await executeOnce(request, configuration: configuration) }
+    }
+    // Retry only a positively identified DNS failure before any HTTP response.
+    // Keep the original request and request ID. Never replay timeouts or partial streams.
+    static func retryDNS(_ operation: () async throws -> String) async throws -> String {
+        do { return try await operation() }
+        catch let error as PassChatGPTError where error.code == "DNS_LOOKUP_FAILED" {
+            try Task.checkCancellation()
+            try await Task.sleep(nanoseconds: 750_000_000)
+            try Task.checkCancellation()
+            return try await operation()
+        }
+    }
+    static func isPreHTTPDNSFailure(_ error: Error?, status: Int?, received: Int) -> Bool {
+        guard status == nil, received == 0, let network = error as? URLError else { return false }
+        return network.code == .cannotFindHost || network.code == .dnsLookupFailed
+    }
+    private static func executeOnce(_ request: URLRequest, configuration: URLSessionConfiguration) async throws -> String {
         let transport = PassSIWCInferenceTransport()
         return try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
@@ -385,7 +403,13 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
                 }
                 throw failure
             }
-            if let error { throw error }
+            if let error {
+                if Self.isPreHTTPDNSFailure(error, status: status, received: received), let network = error as? URLError {
+                    let host = task.originalRequest?.url?.host == "api.openai.com" ? " · HOST=api.openai.com" : ""
+                    throw PassChatGPTError(code: "DNS_LOOKUP_FAILED", diagnostic: "MODEL_RESPONSE · DNS_LOOKUP_FAILED · URLSession \(network.code.rawValue)" + host)
+                }
+                throw error
+            }
             guard var parser else { throw PassSIWCResponseParser.invalid("NO_HTTP_RESPONSE") }
             continuation.resume(returning:try parser.finish())
         } catch {

@@ -11,7 +11,6 @@
     public var useLiquidGlass = true
     public var showCamera = true
     public var showPhotos = true
-    public var includeVideos = false
     public var showFiles = true
     public var showPlugins = true
     public var showMicrophone = true
@@ -21,10 +20,13 @@
     public var clearOnSend = true
     public var dismissKeyboardOnSend = true
     public var haptics = true
-    /// Host opt-in for private local search; never use a composer for secret entry.
+    public var reportsTransitionFrames = false
     public var privateInput = false
-    /// Host can freeze the submitted draft while keeping Stop available.
     public var inputLocked = false
+    public var microphoneSymbol = "mic"
+    /// Use a discrete system menu for named providers instead of a continuous reasoning slider.
+    public var useSystemModelMenu = false
+    public var sendForeground = Color.white
     public var importLimits = ComposerImportLimits()
     public var response: Double = 0.36
     public var damping: Double = 0.86

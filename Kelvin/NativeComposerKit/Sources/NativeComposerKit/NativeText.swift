@@ -23,6 +23,7 @@
     var privateInput = false
     var keyboardType: UIKeyboardType = .default
     var singleLine = false
+    var locked = false
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
       let v = PlaceholderTextView()
@@ -72,10 +73,12 @@
       v.accessibilityLabel = placeholder
       v.textAlignment = .natural
       v.textColor = .label
-      if focused != v.isFirstResponder {
+      v.isEditable = !locked
+      if (locked && v.isFirstResponder) || focused != v.isFirstResponder {
         DispatchQueue.main.async { [weak v, weak c] in
           guard let v, let c, v.window != nil else { return }
-          if c.parent.focused && !v.isFirstResponder {
+          if c.parent.locked && v.isFirstResponder { v.resignFirstResponder() }
+          else if c.parent.focused && !c.parent.locked && !v.isFirstResponder {
             v.becomeFirstResponder()
           } else if !c.parent.focused && v.isFirstResponder {
             v.resignFirstResponder()

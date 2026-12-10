@@ -1,5 +1,6 @@
 import SwiftUI
 import ChatGPTUI
+import NativeComposerKit
 import UIKit
 import Combine
 import PDFKit
@@ -778,7 +779,10 @@ import Security
     let navigate: (KelvinNativeRoute) -> Void
     let newConversation: () -> Void
     @Environment(\.kelvinOpenMenu) private var openMenu
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
+    @State private var composerKeyboardVisible = false
+    @State private var composerAttachments: [ComposerAttachment] = []
+    @Environment(\.locale) private var locale
     private var accent: Color { KelvinDesign.accent(ui.accentName) }
     var body: some View {
         NavigationStack {
@@ -788,12 +792,13 @@ import Security
                 else { chatContent }
             }
             .background(KelvinDesign.background.ignoresSafeArea())
+            .toolbar(composerFocused || composerKeyboardVisible ? .hidden : .automatic, for: .tabBar)
             .navigationTitle(ui.page == .workTask ? ui.workTask.title : ui.page == .codex ? "Remote task" : "Kelvin")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if ui.page == .workTask || ui.page == .codex { Button { ui.open(.chat) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back") }
-                    else { Button(action: openMenu) { Image(systemName: "line.3.horizontal") }.accessibilityLabel("Open menu") }
+                    else { Button { composerFocused = false; openMenu() } label: { Image(systemName: "line.3.horizontal") }.accessibilityLabel("Open menu") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -805,6 +810,7 @@ import Security
                             Button("Share", systemImage: "square.and.arrow.up") { ui.onAction(.conversationCommand("share")) }
                             Button("Delete", systemImage: "trash", role: .destructive) { ui.onAction(.conversationCommand("delete")) }
                         }
+                        Button("Voice", systemImage: "waveform") { composerFocused = false; ui.setVoice(true) }
                         Button("Settings", systemImage: "gearshape") { navigate(.settings) }
                     } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Conversation actions")
                 }
@@ -812,7 +818,7 @@ import Security
         }
     }
     private var chatContent: some View {
-        VStack(spacing: 0) {
+        NativeComposerHost(focused: composerFocused, keyboardVisibilityChanged: { composerKeyboardVisible = $0 }) {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
@@ -826,8 +832,11 @@ import Security
                 }.scrollDismissesKeyboard(.interactively).defaultScrollAnchor(.bottom)
                 .onChange(of: ui.messages.count) { _, _ in proxy.scrollTo("kelvin-end", anchor: .bottom) }
             }
+        } composer: {
             composer
-        }
+        } bottomBar: { EmptyView() }
+        .onChange(of: active) { _, isActive in if !isActive { composerFocused = false; composerKeyboardVisible = false } }
+        .onDisappear { composerFocused = false; composerKeyboardVisible = false }
     }
     @ViewBuilder private func messageRow(_ message: ChatMessage) -> some View {
         if message.role == .user {
@@ -851,35 +860,47 @@ import Security
     private var responseTheme: KelvinRichResponseTheme {
         var theme = KelvinRichResponseTheme(); theme.foreground = KelvinDesign.foreground; theme.link = accent; theme.codeBackground = KelvinDesign.surface; theme.rule = KelvinDesign.line; return theme
     }
+    private var composerModels: [String] {
+        var values = ui.hostModelOptions
+        if !values.contains(ui.model) { values.append(ui.model) }
+        return values
+    }
+    private var nativeComposerConfiguration: ComposerConfiguration {
+        var c = ComposerConfiguration()
+        c.placeholder = KelvinLanguage.text("Message Kelvin", locale: locale)
+        c.modelPrefix = ""; c.accent = accent; c.sendForeground = KelvinDesign.accentLabel(ui.accentName)
+        c.useLiquidGlass = true
+        c.showCamera = false; c.showPhotos = false; c.showFiles = true; c.showPlugins = true
+        c.showModel = true; c.useSystemModelMenu = true; c.showMicrophone = ui.composerMode != .responding
+        c.builtInRecording = false; c.clearOnSend = false; c.dismissKeyboardOnSend = false
+        c.inputLocked = ui.composerMode == .responding
+        c.microphoneSymbol = ui.composerMode == .dictating ? "checkmark" : "mic"
+        c.fileTitle = KelvinLanguage.text("Import document", locale: locale)
+        c.pluginTitle = KelvinLanguage.text("Models & providers", locale: locale)
+        c.attachmentTitle = KelvinLanguage.text("Attachments and tools", locale: locale)
+        c.voiceTitle = KelvinLanguage.text(ui.composerMode == .dictating ? "Finish dictation" : "Dictate", locale: locale)
+        c.sendTitle = KelvinLanguage.text("Send", locale: locale)
+        c.stopTitle = KelvinLanguage.text("Stop response", locale: locale)
+        c.closeTitle = KelvinLanguage.text("Close", locale: locale)
+        return c
+    }
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if ui.editingMessageID != nil { HStack { Text("Editing message").font(.caption); Spacer(); Button("Cancel") { ui.cancelEditing() } } }
-            HStack(spacing: 10) {
-                Menu {
-                    Button("Import document", systemImage: "doc") { ui.onAction(.requestFileImport) }
-                    Button("Models & providers", systemImage: "cpu") { bridge.showPanel(.providers) }
-                } label: { Image(systemName: "plus").frame(width: 30, height: 30) }.buttonBorderShape(.circle).kelvinGlass().accessibilityLabel("Attachments and tools")
-                Menu {
-                    ForEach(ui.hostModelOptions, id: \.self) { model in Button { ui.selectModel(model) } label: { if model == ui.model { Label(model, systemImage: "checkmark") } else { Text(model) } } }
-                } label: { HStack(spacing: 4) { Text(ui.model).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }.font(.caption.weight(.medium)) }
-                Spacer(minLength: 0)
-            }
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("Message Kelvin", text: $ui.draft, axis: .vertical).lineLimit(1...6).focused($composerFocused).padding(.vertical, 10).accessibilityLabel("Message Kelvin")
-                if ui.composerMode == .responding {
-                    Button { ui.stop() } label: { Image(systemName: "stop.fill").frame(width: 42, height: 42) }.buttonStyle(.plain).accessibilityLabel("Stop response")
-                } else if ui.composerMode == .dictating {
-                    Button { ui.onAction(.endDictation) } label: { Image(systemName: "checkmark").frame(width: 42, height: 42) }.buttonStyle(.plain).accessibilityLabel("Finish dictation")
-                } else {
-                    Button { ui.beginDictation() } label: { Image(systemName: "mic").frame(width: 36, height: 42) }.buttonStyle(.plain).accessibilityLabel("Dictate")
-                    if ui.canSend {
-                        Button { _ = ui.send(); composerFocused = false } label: { Image(systemName: "arrow.up").font(.headline).frame(width: 44, height: 44).foregroundStyle(KelvinDesign.accentLabel(ui.accentName)).background(accent, in: Circle()) }.buttonStyle(.plain).accessibilityLabel("Send")
-                    } else {
-                        Button { composerFocused = false; ui.setVoice(true) } label: { Image(systemName: "waveform").font(.headline).frame(width: 44, height: 44).foregroundStyle(KelvinDesign.accentLabel(ui.accentName)).background(accent, in: Circle()) }.buttonStyle(.plain).accessibilityLabel("Voice")
-                    }
-                }
-            }.padding(.horizontal, 12).padding(.vertical, 4).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 8).frame(maxWidth: 720).frame(maxWidth: .infinity).background(KelvinDesign.background)
+        VStack(alignment: .leading, spacing: 6) {
+            if ui.editingMessageID != nil { HStack { Text("Editing message").font(.caption); Spacer(); Button("Cancel") { ui.cancelEditing(); composerFocused = false } }.padding(.horizontal, KelvinDesign.pageInset) }
+            NativeComposer(text: $ui.draft, attachments: $composerAttachments,
+                model: Binding(get: { composerModels.firstIndex(of: ui.model) ?? 0 }, set: { index in
+                    let values = composerModels
+                    if values.indices.contains(index), values[index] != ui.model { ui.selectModel(values[index]) }
+                }), focused: $composerFocused, models: composerModels,
+                configuration: nativeComposerConfiguration, isGenerating: ui.composerMode == .responding,
+                onSend: { _ in if ui.send() != nil { composerFocused = false } },
+                onVoice: { if ui.composerMode == .dictating { ui.onAction(.endDictation) } else { ui.beginDictation() } },
+                onPlugins: { composerFocused = false; bridge.showPanel(.providers) },
+                onStop: { ui.stop() },
+                onFiles: { composerFocused = false; ui.onAction(.requestFileImport) },
+                canSubmit: { submission in ui.canSend && submission.attachments.isEmpty })
+            .padding(.vertical, 6)
+        }.frame(maxWidth: 720).frame(maxWidth: .infinity)
     }
     private var taskDetail: some View {
         ScrollView { VStack(alignment: .leading, spacing: 16) {

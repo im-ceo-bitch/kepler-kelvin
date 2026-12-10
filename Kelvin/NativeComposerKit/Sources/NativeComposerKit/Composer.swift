@@ -4,7 +4,6 @@
   import PhotosUI
   import UniformTypeIdentifiers
   import AVFoundation
-  import CoreTransferable
 
   public struct NativeComposer: View {
     @Binding var text: String
@@ -13,6 +12,7 @@
     @Binding var focused: Bool
     var models: [String]
     var onSend: (ComposerSubmission) -> Void
+    var onFiles: (() -> Void)?
     var onVoice: () -> Void
     var onPlugins: () -> Void
     var onCamera: () -> Void
@@ -30,6 +30,7 @@
       onSend: @escaping (ComposerSubmission) -> Void, onVoice: @escaping () -> Void = {},
       onPlugins: @escaping () -> Void = {}, onCamera: @escaping () -> Void = {},
       onStop: @escaping () -> Void = {},
+      onFiles: (() -> Void)? = nil,
       onVoiceRecording: @escaping (URL) -> Void = { try? FileManager.default.removeItem(at: $0) },
       canSubmit: @escaping (ComposerSubmission) -> Bool = { _ in true }
     ) {
@@ -41,6 +42,7 @@
       self.configuration = configuration
       self.isGenerating = isGenerating
       self.onSend = onSend
+      self.onFiles = onFiles
       self.onVoice = onVoice
       self.onPlugins = onPlugins
       self.onCamera = onCamera
@@ -53,7 +55,7 @@
         text: $text, attachments: $attachments, model: $model, focused: $focused, models: models,
         configuration: configuration, isGenerating: isGenerating, portal: portal ?? localPortal,
         hosted: portal != nil, onSend: onSend, onVoice: onVoice, onPlugins: onPlugins,
-        onCamera: onCamera, onStop: onStop, onVoiceRecording: onVoiceRecording, canSubmit: canSubmit
+        onCamera: onCamera, onStop: onStop, onFiles: onFiles, onVoiceRecording: onVoiceRecording, canSubmit: canSubmit
       )
     }
   }
@@ -72,6 +74,7 @@
     let onPlugins: () -> Void
     let onCamera: () -> Void
     let onStop: () -> Void
+    let onFiles: (() -> Void)?
     let onVoiceRecording: (URL) -> Void
     let canSubmit: (ComposerSubmission) -> Bool
     @StateObject private var recorder = ComposerRecorder()
@@ -116,19 +119,61 @@
       configuration.showCamera || configuration.showPhotos || configuration.showFiles
         || configuration.showPlugins
     }
-    // Separate result-builder and modifier types for the Apple SDK compiler.
-    var body: some View { lifecycleSurface }
-    private var morphSurface: some View {
+    var body: some View {
       ComposerMorph(
         width: Double(availableWidth), expansion: expanded ? 1 : 0, textHeight: Double(textHeight),
         attachmentHeight: attachmentHeight, sendVisibility: ready || isGenerating ? 1 : 0,
         showMicrophone: configuration.showMicrophone, recordingVisibility: recorder.active ? 1 : 0
       ) { g, progress, sendProgress in
-        surfaceLayers(g, progress: progress, sendProgress: sendProgress)
+        ZStack(alignment: .topLeading) {
+          ZStack(alignment: .topLeading) { base(g, progress: progress, sendProgress: sendProgress) }
+            .blur(radius: local && !reducedTransparency ? 6 : 0).allowsHitTesting(
+              !local && !recorder.active
+            ).accessibilityHidden(local || recorder.active || portal.panel == .menu)
+          if local {
+            RoundedRectangle(cornerRadius: g.radius).fill(.regularMaterial).mask(
+              LinearGradient(
+                stops: [
+                  .init(color: .clear, location: 0),
+                  .init(color: .black.opacity(0.25), location: 0.25),
+                  .init(color: .black, location: 0.8),
+                ], startPoint: .top, endPoint: .bottom)
+            ).opacity(reducedTransparency ? 0 : 0.8)
+              .frame(
+                width: max(0, availableWidth - CGFloat(2 * g.inset)), height: CGFloat(g.height)
+              ).position(x: availableWidth / 2, y: CGFloat(g.height / 2)).allowsHitTesting(false)
+            if portal.panel == .model {
+              modelSelector.frame(width: max(1, availableWidth - 48)).position(
+                x: availableWidth / 2, y: max(46, CGFloat(g.height) - 43)
+              ).transition(.scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
+            }
+            if portal.panel == .attachments {
+              attachmentPanel.frame(width: max(1, availableWidth - 32)).position(
+                x: availableWidth / 2, y: max(48, CGFloat(g.height) - 51)
+              ).transition(.scale(scale: 0.95, anchor: .bottom).combined(with: .opacity))
+            }
+          }
+          if recorder.active {
+            voiceBar.frame(width: max(1, availableWidth - CGFloat(2 * g.inset) - 8), height: 46)
+              .background(surface, in: Capsule()).position(
+                x: availableWidth / 2, y: CGFloat(g.plus.midY)
+              ).transition(.opacity)
+          }
+          if portal.panel == .menu {
+            Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
+              .accessibilityHidden(true)
+          }
+          if portal.panel == .menu && !hosted {
+            let w = min(CGFloat(260), max(1, availableWidth - 16))
+            let h = CGFloat(portal.menuActions.count) * 58 + 16
+            ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: w).position(
+              x: min(CGFloat(g.inset) + w / 2, availableWidth - w / 2),
+              y: CGFloat(g.plus.midY) - h / 2 + 14
+            ).transition(.scale(scale: 0.16, anchor: .bottomLeading).combined(with: .opacity))
+              .zIndex(10)
+          }
+        }.frame(height: CGFloat(g.height)).frame(maxWidth: .infinity)
       }
-    }
-    private var animatedSurface: some View {
-      morphSurface
       .background {
         GeometryReader { proxy in
           Color.clear.onAppear { availableWidth = proxy.size.width }.onChange(of: proxy.size.width)
@@ -140,12 +185,9 @@
       ).animation(motion, value: portal.panel).animation(motion, value: ready).animation(
         motion, value: isGenerating
       ).animation(motion, value: recorder.active)
-    }
-    private var pickerSurface: some View {
-      animatedSurface
       .photosPicker(
         isPresented: $photoPicker, selection: $photos, maxSelectionCount: max(1, remaining),
-        matching: configuration.includeVideos ? .any(of: [.images, .videos]) : .images
+        matching: .images
       )
       .onChange(of: photoPicker) { _, open in
         if !open && restorePickerFocus {
@@ -182,9 +224,6 @@
       } message: {
         Text(error ?? "")
       }
-    }
-    private var accessibleSurface: some View {
-      pickerSurface
       .accessibilityAction(.escape) {
         if portal.panel != .none {
           portal.dismiss()
@@ -204,9 +243,6 @@
           portal.dismiss()
         }
       }
-    }
-    private var lifecycleSurface: some View {
-      accessibleSurface
       .onAppear {
         recorder.onError = { message in
           error = message
@@ -228,95 +264,13 @@
         }
       }
     }
-    private func surfaceLayers(_ g: ComposerGeometry, progress: Double, sendProgress: Double) -> some View {
-      ZStack(alignment: .topLeading) {
-        baseLayer(g, progress: progress, sendProgress: sendProgress)
-        localPanels(g)
-        recordingLayer(g)
-        menuLayer(g)
-      }
-      .frame(height: CGFloat(g.height))
-      .frame(maxWidth: .infinity)
-    }
-    private func baseLayer(_ g: ComposerGeometry, progress: Double, sendProgress: Double) -> some View {
-      ZStack(alignment: .topLeading) { base(g, progress: progress, sendProgress: sendProgress) }
-        .blur(radius: local && !reducedTransparency ? 6 : 0)
-        .allowsHitTesting(!local && !recorder.active)
-        .accessibilityHidden(local || recorder.active || portal.panel == .menu)
-    }
-    @ViewBuilder private func localPanels(_ g: ComposerGeometry) -> some View {
-      if local {
-        localBackdrop(g)
-        if portal.panel == .model { positionedModelPanel(g) }
-        if portal.panel == .attachments { positionedAttachmentPanel(g) }
-      }
-    }
-    private func localBackdrop(_ g: ComposerGeometry) -> some View {
-      let stops: [Gradient.Stop] = [
-        .init(color: .clear, location: 0),
-        .init(color: .black.opacity(0.25), location: 0.25),
-        .init(color: .black, location: 0.8)
-      ]
-      let width: CGFloat = max(0, availableWidth - 2 * CGFloat(g.inset))
-      let height: CGFloat = CGFloat(g.height)
-      return RoundedRectangle(cornerRadius: CGFloat(g.radius))
-        .fill(.regularMaterial)
-        .mask(LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom))
-        .opacity(reducedTransparency ? 0 : 0.8)
-        .frame(width: width, height: height)
-        .position(x: availableWidth / 2, y: height / 2)
-        .allowsHitTesting(false)
-    }
-    private func positionedModelPanel(_ g: ComposerGeometry) -> some View {
-      let width: CGFloat = max(1, availableWidth - 48)
-      let y: CGFloat = max(46, CGFloat(g.height) - 43)
-      let transition = AnyTransition.scale(scale: 0.92, anchor: .bottom).combined(with: .opacity)
-      return modelSelector.frame(width: width)
-        .position(x: availableWidth / 2, y: y)
-        .transition(transition)
-    }
-    private func positionedAttachmentPanel(_ g: ComposerGeometry) -> some View {
-      let width: CGFloat = max(1, availableWidth - 32)
-      let y: CGFloat = max(48, CGFloat(g.height) - 51)
-      let transition = AnyTransition.scale(scale: 0.95, anchor: .bottom).combined(with: .opacity)
-      return attachmentPanel.frame(width: width)
-        .position(x: availableWidth / 2, y: y)
-        .transition(transition)
-    }
-    @ViewBuilder private func recordingLayer(_ g: ComposerGeometry) -> some View {
-      if recorder.active {
-        let width: CGFloat = max(1, availableWidth - 2 * CGFloat(g.inset) - 8)
-        voiceBar.frame(width: width, height: 46)
-          .background(surface, in: Capsule())
-          .position(x: availableWidth / 2, y: CGFloat(g.plus.midY))
-          .transition(.opacity)
-      }
-    }
-    @ViewBuilder private func menuLayer(_ g: ComposerGeometry) -> some View {
-      if portal.panel == .menu {
-        Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
-          .accessibilityHidden(true)
-        if !hosted { positionedMenu(g) }
-      }
-    }
-    private func positionedMenu(_ g: ComposerGeometry) -> some View {
-      let width: CGFloat = min(260, max(1, availableWidth - 16))
-      let height: CGFloat = CGFloat(portal.menuActions.count) * 58 + 16
-      let x: CGFloat = min(CGFloat(g.inset) + width / 2, availableWidth - width / 2)
-      let y: CGFloat = CGFloat(g.plus.midY) - height / 2 + 14
-      let transition = AnyTransition.scale(scale: 0.16, anchor: .bottomLeading).combined(with: .opacity)
-      return ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: width)
-        .position(x: x, y: y)
-        .transition(transition)
-        .zIndex(10)
-    }
     @ViewBuilder private func base(_ g: ComposerGeometry, progress: Double, sendProgress: Double)
       -> some View
     {
-      RoundedRectangle(cornerRadius: g.radius).fill(surface).overlay {
-        RoundedRectangle(cornerRadius: g.radius).strokeBorder(
-          .primary.opacity(0.06), lineWidth: 0.5)
-      }.frame(width: max(0, availableWidth - CGFloat(2 * g.inset)), height: CGFloat(g.height))
+      // On iOS 26 this is Apple's native glass renderer, not a painted material.
+      Color.clear.frame(width: max(0, availableWidth - CGFloat(2 * g.inset)), height: CGFloat(g.height))
+        .modifier(ComposerGlass(radius: CGFloat(g.radius), enabled: configuration.useLiquidGlass, interactive: true))
+        .allowsHitTesting(false)
         .position(x: availableWidth / 2, y: CGFloat(g.height / 2))
       if !attachments.isEmpty {
         placed(thumbnails(size: thumb, removable: !configuration.inputLocked), g.attachments).transition(.opacity)
@@ -325,49 +279,66 @@
         NativeText(
           text: $text, focused: $focused, height: $textHeight,
           placeholder: configuration.placeholder, expansion: progress,
-          maxHeight: min(240, max(32, configuration.maxTextHeight)), privateInput: configuration.privateInput), g.text
-      ).opacity(recorder.active ? 0 : 1).disabled(configuration.inputLocked)
+          maxHeight: min(240, max(32, configuration.maxTextHeight)), privateInput: configuration.privateInput, locked: configuration.inputLocked), g.text,
+        transitionPart: .text
+      ).opacity(recorder.active ? 0 : 1)
       placed(
         action("plus", title: configuration.attachmentTitle) { toggleMenu() }.anchorPreference(
           key: PlusAnchor.self, value: .bounds
         ) { $0 }, g.plus
       ).opacity(menuAvailable && !recorder.active ? 1 : 0).disabled(
         !menuAvailable || recorder.pending || configuration.inputLocked)
-      placed(
-        Button {
-          toggle(.model)
-        } label: {
-          HStack(spacing: 4) {
-            if !configuration.modelPrefix.isEmpty {
-              Text(configuration.modelPrefix).foregroundStyle(.primary)
-            }
-            Text(modelName).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-          }.font(.system(size: 15)).lineLimit(1).contentShape(Rectangle())
-        }.buttonStyle(.plain), g.model
+      placed(modelControl, g.model
       ).opacity(
         configuration.showModel && !models.isEmpty && !recorder.active
           ? ComposerMotion.phase(progress, from: 0.52, to: 0.96) : 0
-      ).allowsHitTesting(expanded && configuration.showModel && !models.isEmpty)
+      ).allowsHitTesting(expanded && configuration.showModel && !models.isEmpty && !configuration.inputLocked)
         .accessibilityHidden(!expanded || !configuration.showModel || models.isEmpty)
-      placed(action("mic", title: configuration.voiceTitle) { beginVoice() }, g.mic).opacity(
+      placed(action(configuration.microphoneSymbol, title: configuration.voiceTitle) { beginVoice() }, g.mic).opacity(
         configuration.showMicrophone && !recorder.active ? 1 : 0
       ).disabled(!configuration.showMicrophone || recorder.pending || configuration.inputLocked)
       placed(
         Button(action: submitOrStop) {
           Image(systemName: isGenerating ? "stop.fill" : "arrow.up").font(
             .system(size: 18, weight: .semibold)
-          ).foregroundStyle(.white).frame(width: 32, height: 32).background(
+          ).foregroundStyle(configuration.sendForeground).frame(width: 32, height: 32).background(
             configuration.accent, in: Circle()
           ).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(
           isGenerating ? configuration.stopTitle : configuration.sendTitle), g.send
       ).opacity(recorder.active ? 0 : sendProgress).allowsHitTesting(ready || isGenerating)
-        .accessibilityHidden(!ready && !isGenerating).disabled(importing && !isGenerating)
+        .accessibilityHidden(!ready && !isGenerating)
+        .disabled(!isGenerating && (importing || !canSubmit(.init(text: text, attachments: attachments, model: currentModel))))
     }
-    private func placed<V: View>(_ view: V, _ f: ComposerGeometry.Frame) -> some View {
-      view.frame(width: CGFloat(f.width), height: CGFloat(f.height)).position(
-        x: CGFloat(f.midX), y: CGFloat(f.midY))
+    private var modelLabel: some View {
+      HStack(spacing: 4) {
+        if !configuration.modelPrefix.isEmpty { Text(configuration.modelPrefix).foregroundStyle(.primary) }
+        Text(modelName).foregroundStyle(.secondary)
+        if configuration.useSystemModelMenu { Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary) }
+        Spacer(minLength: 0)
+      }.font(.system(size: 15)).lineLimit(1).contentShape(Rectangle())
+    }
+    @ViewBuilder private var modelControl: some View {
+      if configuration.useSystemModelMenu {
+        Menu {
+          ForEach(Array(models.indices), id: \.self) { index in
+            Button { model = index } label: {
+              if index == currentModel { Label(models[index], systemImage: "checkmark") }
+              else { Text(models[index]) }
+            }
+          }
+        } label: { modelLabel }.buttonStyle(.plain).disabled(configuration.inputLocked)
+      } else {
+        Button { toggle(.model) } label: { modelLabel }.buttonStyle(.plain).disabled(configuration.inputLocked)
+      }
+    }
+    private func placed<V: View>(_ view: V, _ f: ComposerGeometry.Frame, transitionPart: ComposerTransitionPart? = nil) -> some View {
+      let sized = view.frame(width: CGFloat(f.width), height: CGFloat(f.height))
+      return Group {
+        if let transitionPart {
+          sized.composerTransitionFrame(transitionPart, enabled: configuration.reportsTransitionFrames && !recorder.active)
+        } else { sized }
+      }.position(x: CGFloat(f.midX), y: CGFloat(f.midY))
     }
     private func action(_ icon: String, title: String, perform: @escaping () -> Void) -> some View {
       Button(action: perform) {
@@ -377,11 +348,11 @@
       }.buttonStyle(.plain).accessibilityLabel(title)
     }
     private func toggle(_ panel: ComposerPanel) {
+      guard !configuration.inputLocked else { return }
       portal.animation = motion
       withAnimation(motion) { portal.panel = portal.panel == panel ? .none : panel }
     }
     private func toggleMenu() {
-      guard !configuration.inputLocked else { return }
       if portal.panel == .menu {
         portal.dismiss()
         return
@@ -417,6 +388,7 @@
             id: "files", icon: "doc", title: configuration.fileTitle,
             run: {
               portal.dismiss()
+              if let onFiles { onFiles(); return }
               guard !importing else { return }
               guard remaining > 0 else {
                 error = "Attachment limit reached"
@@ -442,12 +414,14 @@
     }
     private func submitOrStop() {
       if isGenerating {
+        if configuration.haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
         onStop()
         return
       }
       guard ready, !importing else { return }
       let payload = ComposerSubmission(text: text, attachments: attachments, model: currentModel)
       guard canSubmit(payload) else { return }
+      if configuration.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
       portal.dismiss()
       onSend(payload)
       withAnimation(motion) {
@@ -459,7 +433,6 @@
       }
     }
     private func openCamera() {
-      guard !configuration.inputLocked else { return }
       guard configuration.builtInCamera else {
         onCamera()
         return
@@ -486,6 +459,7 @@
       }
     }
     private func beginVoice() {
+      guard !configuration.inputLocked else { return }
       guard configuration.builtInRecording else {
         onVoice()
         return
@@ -544,6 +518,7 @@
                 }.frame(width: size, height: size).clipped().background(surface).clipShape(
                   RoundedRectangle(cornerRadius: min(18, size / 6)))
               }.buttonStyle(.plain).accessibilityLabel(item.name)
+                .composerTransitionFrame(.attachment(item.id), enabled: configuration.reportsTransitionFrames && size == thumb && portal.panel == .none)
               if removable {
                 Button {
                   withAnimation(motion) { attachments.removeAll { $0.id == item.id } }
@@ -603,13 +578,11 @@
         for (i, item) in selected.enumerated() {
           if Task.isCancelled { return }
           do {
-            if configuration.privateInput && configuration.includeVideos {
-              if let media = try await item.loadTransferable(type: ComposerBoundedMedia.self), !Task.isCancelled {
-                append(media.data, name: "Media-\(i+1).\(media.ext)")
-              } else if !Task.isCancelled { error = "Unable to read media" }
-            } else if let data = try await item.loadTransferable(type: Data.self), !Task.isCancelled {
+            if let data = try await item.loadTransferable(type: Data.self), !Task.isCancelled {
               append(data, name: "Photo-\(i+1)")
-            } else if !Task.isCancelled { error = "Unable to read photo" }
+            } else if !Task.isCancelled {
+              error = "Unable to read photo"
+            }
           } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
       }
@@ -617,9 +590,7 @@
     private func importFiles(_ result: Result<[URL], Error>) {
       guard !importing, !configuration.inputLocked, !configuration.privateInput || scenePhase != .background else { return }
       do {
-        let selected = try result.get()
-        if selected.count > remaining { error = "Attachment limit reached; only the first \(remaining) selected files will be imported" }
-        let urls = Array(selected.prefix(remaining))
+        let urls = Array(try result.get().prefix(remaining))
         importing = true
         let limit = configuration.importLimits.maxItemBytes
         importTask = Task { @MainActor in
@@ -752,25 +723,6 @@
             selection = max(0, selection - 1)
           }
         }.accessibilityAction(.default) { onDone() }
-    }
-  }
-
-  /// Read file representations rather than materializing an unbounded video in memory.
-  private struct ComposerBoundedMedia: Transferable {
-    let data: Data
-    let ext: String
-    static var transferRepresentation: some TransferRepresentation {
-      FileRepresentation(importedContentType: .image) { received in try load(received.file) }
-      FileRepresentation(importedContentType: .movie) { received in try load(received.file) }
-    }
-    private static func load(_ url: URL) throws -> Self {
-      let limit = 10 * 1024 * 1024
-      let attributes = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-      guard attributes.isRegularFile == true, let size = attributes.fileSize, size > 0, size <= limit else { throw CocoaError(.fileReadUnknown) }
-      let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
-      let data = try handle.read(upToCount: limit + 1) ?? Data()
-      guard !data.isEmpty, data.count <= limit else { throw CocoaError(.fileReadUnknown) }
-      return Self(data: data, ext: url.pathExtension.lowercased())
     }
   }
 #endif

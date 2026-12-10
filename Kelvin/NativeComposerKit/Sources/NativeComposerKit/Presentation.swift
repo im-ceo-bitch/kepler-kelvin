@@ -84,20 +84,25 @@
   /// Full-width screen integration. Hosts one composer; outside taps dismiss the active panel.
   public struct NativeComposerHost<Content: View, Composer: View, BottomBar: View>: View {
     @StateObject private var portal = ComposerPresentation()
+    @State private var dockedKeyboard = false
     let focused: Bool
+    let keyboardVisibilityChanged: (Bool) -> Void
     let content: Content
     let composer: Composer
     let bottomBar: BottomBar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public init(
-      focused: Bool, @ViewBuilder content: () -> Content, @ViewBuilder composer: () -> Composer,
+      focused: Bool, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in },
+      @ViewBuilder content: () -> Content, @ViewBuilder composer: () -> Composer,
       @ViewBuilder bottomBar: () -> BottomBar
     ) {
       self.focused = focused
+      self.keyboardVisibilityChanged = keyboardVisibilityChanged
       self.content = content()
       self.composer = composer()
       self.bottomBar = bottomBar()
     }
+    private var hidesBottomBar: Bool { focused || dockedKeyboard }
     public var body: some View {
       content.overlay {
         if portal.panel != .none {
@@ -105,9 +110,9 @@
             .accessibilityHidden(true)
         }
       }.safeAreaInset(edge: .bottom, spacing: 0) {
-        VStack(spacing: focused ? 0 : 8) {
+        VStack(spacing: hidesBottomBar ? 0 : 8) {
           composer.environment(\.composerPortal, portal)
-          if !focused {
+          if !hidesBottomBar {
             bottomBar.overlay {
               if portal.panel != .none {
                 Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
@@ -118,7 +123,7 @@
         }
         .animation(
           reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.86),
-          value: focused)
+          value: hidesBottomBar)
       }.overlayPreferenceValue(PlusAnchor.self) { anchor in
         GeometryReader { proxy in
           if portal.panel == .menu, let anchor {
@@ -132,6 +137,9 @@
               .transition(.scale(scale: 0.16, anchor: .bottomLeading).combined(with: .opacity))
           }
         }.allowsHitTesting(portal.panel == .menu)
+      }.background {
+        ComposerKeyboardObserver { value in dockedKeyboard = value; keyboardVisibilityChanged(value) }
+          .frame(width: 0, height: 0).accessibilityHidden(true)
       }.onChange(of: focused) { _, _ in if portal.panel == .menu { portal.dismiss() } }
     }
   }

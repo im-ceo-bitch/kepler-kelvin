@@ -140,6 +140,24 @@ import FoundationNetworking
         check(PassSIWCDiagnostics.local(.catalog,URLError(.timedOut)).diagnostic=="MODEL_CATALOG · URLSession -1001","network stage")
         check(PassSIWCDiagnostics.local(.identity,PassChatGPTError(code:"INVALID_ID_TOKEN")).diagnostic=="ID_TOKEN · INVALID_ID_TOKEN","signature check stage")
         check(PassSIWCDiagnostics.local(.tokenExchange,exchange).diagnostic==exchange.diagnostic,"preserve original error")
+        check(PassSIWCInferenceTransport.isPreHTTPDNSFailure(URLError(.cannotFindHost), status: nil, received: 0), "DNS -1003")
+        check(PassSIWCInferenceTransport.isPreHTTPDNSFailure(URLError(.dnsLookupFailed), status: nil, received: 0), "DNS lookup")
+        check(!PassSIWCInferenceTransport.isPreHTTPDNSFailure(URLError(.timedOut), status: nil, received: 0), "no timeout replay")
+        check(!PassSIWCInferenceTransport.isPreHTTPDNSFailure(URLError(.cannotFindHost), status: 200, received: 0), "no HTTP replay")
+        check(!PassSIWCInferenceTransport.isPreHTTPDNSFailure(URLError(.cannotFindHost), status: nil, received: 1), "no partial replay")
+        var attempts = 0
+        let recovered = try await PassSIWCInferenceTransport.retryDNS {
+            attempts += 1
+            if attempts == 1 { throw PassChatGPTError(code: "DNS_LOOKUP_FAILED") }
+            return "OK"
+        }
+        check(recovered == "OK" && attempts == 2, "one DNS recovery")
+        attempts = 0
+        do { _ = try await PassSIWCInferenceTransport.retryDNS { attempts += 1; throw PassChatGPTError(code: "DNS_LOOKUP_FAILED") }; preconditionFailure("persistent DNS accepted") }
+        catch let e as PassChatGPTError { check(e.code == "DNS_LOOKUP_FAILED" && attempts == 2, "bounded DNS retry") }
+        attempts = 0
+        do { _ = try await PassSIWCInferenceTransport.retryDNS { attempts += 1; throw PassChatGPTError(code: "NETWORK_FAILURE") }; preconditionFailure("network error accepted") }
+        catch let e as PassChatGPTError { check(e.code == "NETWORK_FAILURE" && attempts == 1, "no ambiguous replay") }
         print("PASS \(n) mobile SIWC contract scenarios")
     }
     static func transportTests(base: String) async throws {

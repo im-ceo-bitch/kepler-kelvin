@@ -1105,3 +1105,5 @@
 "한국어" = "한국어";
 
 "Sign in only on the official OpenAI page." = "Вход выполняется только на официальной странице OpenAI.";
+
+"ChatGPT is signed in, but the network cannot resolve api.openai.com. Try another network and send again. No new sign-in is needed." = "Вход в ChatGPT выполнен, но сеть не может определить адрес api.openai.com. Попробуйте другую сеть и отправьте сообщение снова. Повторный вход не требуется.";

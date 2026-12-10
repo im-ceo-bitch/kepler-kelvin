@@ -1,3 +1,7 @@
+# Обновление 0.3.0 — motion QA candidate
+
+Обратносуместимые добавления: `ComposerConfiguration.reportsTransitionFrames` (по умолчанию false), публичные `ComposerTransitionPart` и `ComposerTransitionFrames` для координации send-перехода с чатом. `NativeComposerHost` дополнительно учитывает docked keyboard в своем UIWindow; позиция Composer по-прежнему управляется safe area iOS. Haptic при принятом send/stop зависит от `configuration.haptics`. 17 pure Swift тестов прошли, iOS UI не проверен. Остальная документация ниже относится к исходному 0.2.0.
+
 # NativeComposerKit 0.2.0 — device QA candidate
 
 Independent Swift Package for iOS 17+, with no third-party dependency. iOS 26 + Xcode 26/Swift 6.2 supports public SwiftUI Liquid Glass; older SDKs/OS versions use system material. No private keyboard APIs, WebView or backend dependency. The component is not certified as 1:1.
@@ -39,7 +43,10 @@ NativeComposerHost(focused: focused) {
 
 ## Honest limitations
 - UI code is parsed targeting iOS, **not typechecked/compiled/ran against Apple SDK in this environment**. No measured frame rate, device hit-testing, actual interrupt/reversal latency or pixel match. The numerical tests exercise geometry/math, not SwiftUI layout or animation.
-- Blur combines uniform source blur and gradient-masked system material, not a true spatially varying Gaussian radius. No blur of Apple's system keyboard, which is outside the app surface. Liquid Glass uses documented public `.glassEffect` only for menu/track on iOS 26; the composer shell intentionally remains a solid surface as in the reference. No claim of identical refraction/morph to ChatGPT.
+- Blur combines uniform source blur and gradient-masked system material, not a true spatially varying Gaussian radius. No blur of Apple's system keyboard, which is outside the app surface. Liquid Glass uses documented public `.glassEffect` for the composer shell and menu/track on iOS 26. No claim of identical refraction/morph to ChatGPT.
 - System photo/file/camera UI differs from the reference's custom UI. Attachment management strip is an approximation; no full-screen preview/editor. Voice retains draft/attachments but no dictation/transcription. Keyboard and safe area coordination must be verified physically. Some labels/errors are still English; very large Dynamic Type and landscape need QA. `NativeComposerHost` is recommended for integration.
 
 See `Docs/Reference-QA.md`. Do not tag 1.0 or replace production UI until actual iPhone comparison and build pass.
+
+### Native glass integration (0.3.1)
+On iOS 26+ with the iOS 26 SDK the composer surface uses Apple's `glassEffect(.regular.interactive(true), in:)`, rather than an opaque custom fill. Reduce Transparency and earlier OS releases retain accessible fallback surfaces. `NativeComposerHost` can report actual docked keyboard visibility; host apps own system tab bar visibility. Optional `onFiles` routes imports to an existing host importer. `useSystemModelMenu` enables discrete model selection. `privateInput` and `inputLocked` retain the earlier Kelvin privacy and request safeguards. iOS visual verification is still required.

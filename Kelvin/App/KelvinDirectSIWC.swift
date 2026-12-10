@@ -126,6 +126,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
 @MainActor struct KelvinVaultChat: View {
     @ObservedObject var state: AppState
     @Binding var focused: Bool
+    let keyboardVisibilityChanged: (Bool) -> Void
     @ObservedObject private var account = PassSIWCAccount.shared
     @AppStorage("kelvin.ui.accent") private var accentName = "Black"
     @Environment(\.scenePhase) private var scenePhase
@@ -140,14 +141,16 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var notice = ""
-    init(state: AppState, focused: Binding<Bool>) { self.state = state; self._focused = focused }
+    init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged }
     private struct Turn: Identifiable { let id = UUID(); let text: String; let user: Bool }
     private var verified: String? { account.status().confirmedModel }
+    private var dnsUnavailable: Bool { notice.contains("DNS_LOOKUP_FAILED") }
     private var canCompose: Bool { state.workspace != nil && selected != nil && selected == verified && !showConnection && job == nil && pending == nil && state.activeCount == 0 }
     private var config: ComposerConfiguration {
         var c = ComposerConfiguration()
         c.placeholder = KelvinLanguage.text("Message Vault", locale: locale)
         c.accent = KelvinDesign.accent(accentName)
+        c.useLiquidGlass = true; c.sendForeground = KelvinDesign.accentLabel(accentName)
         c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
         c.showCamera = false; c.showPhotos = false; c.showFiles = false; c.showPlugins = false
         c.showMicrophone = false; c.showModel = false
@@ -156,7 +159,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         return c
     }
     var body: some View {
-        VStack(spacing: 0) {
+        NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardVisibilityChanged) {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -180,7 +183,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                                         Text(String((selected ?? "").dropFirst(7))).font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                    Image(systemName: dnsUnavailable ? "exclamationmark.circle.fill" : "checkmark.circle.fill").foregroundStyle(dnsUnavailable ? Color.orange : Color.green)
                                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                                 }.padding(14).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 22))
                             }.buttonStyle(.plain).disabled(job != nil || pending != nil)
@@ -196,6 +199,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                         if job != nil { HStack { ProgressView(); Text("Waiting for ChatGPT…").foregroundStyle(.secondary) }.font(.subheadline) }
                         if !notice.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
+                                if dnsUnavailable {
+                                    Text("ChatGPT is signed in, but the network cannot resolve api.openai.com. Try another network and send again. No new sign-in is needed.").font(.subheadline).foregroundStyle(.secondary)
+                                }
                                 Text(notice).font(.caption.monospaced()).textSelection(.enabled)
                                 Button("Copy diagnostics") { UIPasteboard.general.string = notice }.font(.caption)
                             }
@@ -205,16 +211,19 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
                 .onChange(of: turns.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("vault-chat-bottom", anchor: .bottom) } }
             }
+        } composer: {
+            VStack(spacing: 4) {
             if verified == nil { Text("Connect ChatGPT to send messages.").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
             NativeComposer(text: $draft, attachments: $attachments, model: $composerModel, focused: $focused,
                            models: ["ChatGPT"], configuration: config, isGenerating: job != nil,
                            onSend: { submission in review(submission.text) }, onStop: { stop() },
                            canSubmit: { submission in canCompose && submission.attachments.isEmpty && !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 })
-                .padding(.horizontal, 12).padding(.vertical, 8)
-        }
+                .padding(.vertical, 6)
+            }
+        } bottomBar: { EmptyView() }
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
         .task { if selected == nil { selected = verified } }
-        .onDisappear { focused = false; stop(); pending = nil; draft = ""; attachments = [] }
+        .onDisappear { focused = false; keyboardVisibilityChanged(false); stop(); pending = nil; draft = ""; attachments = [] }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { stop(); pending = nil; draft = ""; turns = []; notice = ""; attachments = []; focused = false }
         }
@@ -242,7 +251,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     private func send(_ text: String) {
         guard job == nil, let w = state.workspace, let model = selected, model == verified else { notice = "Check the ChatGPT connection first."; return }
         let id = UUID(); generation = id; notice = ""
-        draft = ""; turns.append(Turn(text: text, user: true))
+        let outgoing = Turn(text: text, user: true)
+        draft = ""; turns.append(outgoing)
         job = Task { @MainActor in
             defer { if generation == id { job = nil } }
             do {
@@ -253,7 +263,12 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             catch {
                 guard generation == id, !Task.isCancelled, state.workspace == w else { return }
                 notice = (error as? KelvinDirectSIWCFailure)?.errorDescription ?? "Request blocked or failed. Check your text and connection."
-                // Preserve the user's draft for explicit retry; never silently resend.
+                // DNS failed before HTTP: return the unsent message to the composer,
+                // rather than duplicating its bubble on an explicit retry.
+                if (error as? KelvinDirectSIWCFailure)?.error.code == "DNS_LOOKUP_FAILED" {
+                    turns.removeAll { $0.id == outgoing.id }
+                }
+                // Preserve the user's draft for explicit retry.
                 draft = text
             }
         }

@@ -709,10 +709,12 @@ private struct KelvinMacIllustration: View {
     @Environment(\.locale) private var locale
     @State private var storagePresented = false
     @State private var chatFocused = false
+    @State private var chatKeyboardVisible = false
     var body: some View {
         NavigationStack {
-            KelvinVaultChat(state: state, focused: $chatFocused)
+            KelvinVaultChat(state: state, focused: $chatFocused, keyboardVisibilityChanged: { chatKeyboardVisible = $0 })
                 .id(state.workspace)
+                .toolbar(chatFocused || chatKeyboardVisible ? .hidden : .automatic, for: .tabBar)
                 .navigationTitle("Vault").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { KelvinNativeMenu(navigate: navigate) }
