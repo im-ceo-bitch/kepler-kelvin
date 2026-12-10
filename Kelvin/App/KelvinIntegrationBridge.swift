@@ -1400,7 +1400,7 @@ private struct KelvinAgentTranscript: Identifiable, Equatable {
     @State private var draft = ""
     @State private var notice = ""
     @State private var loadedThread: String?
-    @State private var focused = false
+    @FocusState private var focused: Bool
     @State private var manage = false
     @State private var voice = false
     @State private var busy = false
@@ -1460,7 +1460,10 @@ private struct KelvinAgentTranscript: Identifiable, Equatable {
     }
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .topLeading) { if draft.isEmpty { Text("Message \(row.name)…").foregroundStyle(.secondary).padding(.top, 3).allowsHitTesting(false) }; ComposerTextView(text: $draft, focused: $focused, maximumHeight: 160) }
+            TextField("Message \(row.name)…", text: $draft, axis: .vertical)
+                .lineLimit(1...6)
+                .focused($focused)
+                .accessibilityLabel("Message \(row.name)")
             if row.group { ScrollView(.horizontal, showsIndicators: false) { HStack { ForEach(store.rows.filter { row.members.contains($0.id) }) { member in Button { if mentions.contains(member.id) { mentions.remove(member.id) } else { mentions.insert(member.id) } } label: { Label(member.name, systemImage: mentions.contains(member.id) ? "checkmark.circle.fill" : "at").font(.caption).padding(7) }.buttonStyle(.bordered) } } } }
             HStack { Button("Voice", systemImage: "waveform") { focused = false; voice = true }.labelStyle(.iconOnly); Spacer(); Button("Send", systemImage: "arrow.up.circle.fill") { Task { await send() } }.labelStyle(.iconOnly).font(.system(size: 34)).disabled(!canSend) }
         }.padding(14).glassEffect(.regular, in: RoundedRectangle(cornerRadius: 32)).padding(.horizontal, 12).padding(.bottom, 8)
