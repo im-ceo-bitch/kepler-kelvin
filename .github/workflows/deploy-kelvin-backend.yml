@@ -1,0 +1,82 @@
+name: Deploy Kelvin Backend
+on:
+  workflow_dispatch:
+    inputs:
+      replace_existing_worker:
+        description: 'Reviewed existing Worker code/routes; replace kelvin-backend with Identity API'
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: kelvin-backend-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main' && inputs.replace_existing_worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate source and migration
+        run: |
+          set -euo pipefail
+          node --check src/index.mjs
+          node --test tests/*.test.mjs
+          python3 -m py_compile deploy.py check_key.py
+      - name: Resolve existing Worker and D1 binding
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          KELVIN_D1_DATABASE_ID: ${{ vars.KELVIN_D1_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_ACCOUNT_ID" && test -n "$CLOUDFLARE_API_TOKEN"
+          python3 deploy.py
+      - name: Build without deployment
+        run: npx --yes wrangler@4.97.0 deploy --config wrangler.generated.json --dry-run --outdir /tmp/kelvin-worker-build
+      - name: Validate secrets, migrate and publish version
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          KELVIN_DATA_KEY: ${{ secrets.KELVIN_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          # Keep the original encryption key permanently. Never regenerate on a deploy.
+          python3 - <<'PY'
+          import os,re
+          for key in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','KELVIN_DATA_KEY'):
+              if not os.environ.get(key): raise SystemExit('Missing repository secret: '+key)
+          if not re.fullmatch(r'[A-Za-z0-9_-]{43}',os.environ['KELVIN_DATA_KEY']): raise SystemExit('KELVIN_DATA_KEY must be 32 random bytes base64url without padding')
+          PY
+          npx --yes wrangler@4.97.0 d1 migrations apply DB --remote --config wrangler.generated.json
+          python3 check_key.py
+          # Version upload does not alter routes/domains. Publish via version deployment.
+          umask 077
+          SECRET_FILE=$(mktemp)
+          export WRANGLER_OUTPUT_FILE_PATH=$(mktemp)
+          trap 'rm -f "$SECRET_FILE" "$WRANGLER_OUTPUT_FILE_PATH"' EXIT
+          python3 - "$SECRET_FILE" <<'PY'
+          import json,os,sys
+          with open(sys.argv[1],'w') as f: json.dump({k:os.environ[k] for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','KELVIN_DATA_KEY')},f)
+          PY
+          npx --yes wrangler@4.97.0 versions upload --config wrangler.generated.json --secrets-file "$SECRET_FILE"
+          VERSION=$(python3 -c 'import json,os; print(next(d["version_id"] for d in map(json.loads,open(os.environ["WRANGLER_OUTPUT_FILE_PATH"])) if d.get("type")=="version-upload" and d.get("worker_name")=="kelvin-backend"))')
+          test -n "$VERSION" || { echo 'Could not parse uploaded version; no traffic changed.'; exit 1; }
+          npx --yes wrangler@4.97.0 versions deploy "$VERSION@100%" --config wrangler.generated.json --yes
+      - name: Verify live domain and D1
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 --retry-all-errors https://api.kelvin.ac/v1/identity/health | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("database") and d.get("google"),d; print("Kelvin Identity is healthy")'
