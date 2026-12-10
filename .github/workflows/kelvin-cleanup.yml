@@ -1,0 +1,816 @@
+name: Kelvin Cleanup
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: kelvin-unpack-main
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.KELVIN_CLEANUP_TOKEN || github.token }}
+      - name: Pack obsolete files into one archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          MANIFEST = """9e76219f4a4180f671d613025bac24f9bf0c311eb960c4deaa8515ff8c2c79f5  .github/workflows/build-macos-intel.yml
+          29bff4093dd61b52748c46e07a50093f0c7b82111669da05c31c3dc475288237  .github/workflows/deploy-kelvin-backend.yml
+          80685b07cb2d490676985cf65e23fd1392fe8b5b59ed3d0df3b22e490d405d5b  Kelvin/App/KelvinBrowser.swift
+          29b842d2514a65e8b23a914b06a3b81fa626d5995bf10e8cd77667e4d9c76ebb  Kelvin/App/KelvinForma.swift
+          ee14c3731cdc8e9b05b325aa3b6a7b668d788f7786de66d2d41f482b8228137e  Kelvin/App/KelvinIntegrationBridge.swift
+          67907598e15edf866571e7dd0e26fbe8251e11d35e968957888fb55d1893e30c  Kelvin/App/KelvinLiveAcceptance.swift
+          b2e51d00ec63766d2b8222cdbc3f2bf29ab4b45c3bba1de2cc5744d9f7784129  Kelvin/App/KelvinLocalTasks.swift
+          b909adc5fa9b402c33025247e65cbf95d0b4aa0e93e548a540cb216cfe969ac9  Kelvin/App/KelvinMessage.swift
+          d11f33f670dba1f5e2011d4eaecc553f907fe4d2fb462cc188a79177046d850d  Kelvin/App/KelvinMessageLayout.swift
+          ccaff67e3654c7335f475f22435dba30a30aaa9d6c18be89f6e1d59ca619aa58  Kelvin/App/KelvinStore.swift
+          e00d6c6602a9e45d63d6ad657aaf2a0cc0a3e673a39e52cf883c298c64740a8a  Kelvin/App/KelvinVoice.swift
+          96b68ae64a012be433b2411162d95c16895b6d125527c861bbcfacd278b2fd80  Kelvin/App/SpyderPersonalIdentityView.swift
+          1ddb8056cfd0c9d4bc1873fc51ec43f8c7785e4c81d8c016c77d9426ec0dbbbe  Kelvin/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          852920cb36e95beb53771138a4b8195a16fcce1cc31250632f246081cc638f9a  Kelvin/Assets.xcassets/AppIcon.appiconset/Contents.json
+          a3393322cd7b4c1e0aa93bebe09abaa91ad891290d1225b0b5d10b5c6f216025  Kelvin/Assets.xcassets/Contents.json
+          4c637b15ab2f1f2cb5c34624616ad49f58f4ec71b8f4626a2f4fcf8113dc520a  Kelvin/Assets.xcassets/KelvinBlack.appiconset/Black.png
+          69b25e1c291eb9097a37244aec194b55f891d04b399b48e2b69467eebc44e1df  Kelvin/Assets.xcassets/KelvinBlack.appiconset/Contents.json
+          b7b393037d4b8e943f58e438ea32e8afba07359e286ba6929df2c185de0dd3ed  Kelvin/Backend/migrations/0001_accounts.sql
+          28a061f5ade060a7f2068298375594887696f5a9a35ffd1cd539bcaca783dbe6  Kelvin/Backend/migrations/0002_audit.sql
+          decfa41dc7cf40a3e0253ced5e1725c0a9c27e69a9d4880b08154bc58305f80e  Kelvin/Backend/worker.mjs
+          b4de65789afb207eb0f1e36d15cdb0c8297c50ae85e94f74e429e6e4b641cd18  Kelvin/Backend/worker.test.mjs
+          6ddcc543287cda2b5c731d5b937e6739b1933e816ec731af9bc5ad3cdc5db432  Kelvin/Backend/wrangler.toml
+          866c952ef84ba587f896e092410802544da6c95138dc0a5e7b66da01357b8e7b  Kelvin/Build/cupertino-symbols.json
+          eedf99a5813f1305ca5544700a61ecc872d11b05292853d9e49f9967048efbe2  Kelvin/Build/ensure-llama-framework.sh
+          51296f8c3321fa6324607d6573bfb0b9b4613b65414d4b4f32d04d8766577f71  Kelvin/Build/prepare-cupertino-icons.py
+          56335cb11654cf3730159a393d26b7e68285ccbd9700a894f3fdeab1d295bf59  Kelvin/Build/render-cupertino.swift
+          92ce6cecfb5454810ab253262d139ee2df318ee690617d9e8871320314754d03  Kelvin/Core/CloudAccount.swift
+          0003ab107d3f9ead44a66f02a78a622693296912d0bd110a4b562b02cedcd5f4  Kelvin/Core/CloudMemory.swift
+          234cd9c5dc59ec7b751fa6f2fe6aaa3ca250095c12fc6105d5a84ee1bcfa8578  Kelvin/Core/LocalExecution.swift
+          29a5c2e2d2b6318e0fa093100dedb1af0de509e79c8b4c7633fa62557ebf18bd  Kelvin/Core/Secrets.swift
+          d7981eed0a6596a24b3199560304bde3a1034db51d27d73c76ec81a86122e4fd  Kelvin/Core/Stream.swift
+          4f601e3070e0cbbac0443dca7b613eacc872ba2f67d89dd0cb1fcdac7a2377f1  Kelvin/Core/upstream-lock.json
+          76d2d3074e528ac870fb3bf32c0a07c579bb20db66d6eaf8292ab415e97adff5  Kelvin/Core/upstream.mjs
+          8ab1752085a7f2cd3137a0600eb96c1eacc154bb4d264e7552df820662e6f2a1  Kelvin/Core/upstream.test.mjs
+          a2e209d81a549d4bc6b6d6e4235917a12a412b71f7628636b05c1bb06ed57604  Kelvin/Design/KelvinDesign.swift
+          9f9343d3055675e10099a5dfdd0a93b560e8edd563ea13e04c97e4e8ea226fbc  Kelvin/Features/AccountView.swift
+          7473a4033b69938352f7e327e1c8d3c61a3937377262930805c59a63ea911c4b  Kelvin/Features/CloudMemoryView.swift
+          c24c19a0b451f1bbb3376adaa544cff954717c34e6c36f757fb61c0ac5f7b33e  Kelvin/Features/Editors.swift
+          4873c6007992e1579b07f57b60be3857ed3e43b07130fb1b1075f677750c9f0f  Kelvin/Features/ExecutionViews.swift
+          fcb5cb6350ad347ea693962671d633225888f1be16765a7c4ae43520c17aa4f5  Kelvin/Features/RootView.swift
+          47053465986aee0a7471e8b74fe6b4cab6346128a2f5fdd24ad17cdac9921a66  Kelvin/Features/VoiceSession.swift
+          e57d8c2261032c7decae5ae59f76beab3b6610376304b1a7146a6b6fe05d3fed  Kelvin/Interface/CHANGELOG.md
+          680eb4adefe8a5eb2e5212fe8b31acc307edc55fa26c63bea926932440245c16  Kelvin/Interface/CONTRIBUTING.md
+          13298cc81441bb10c17aa27a00412056bc371277e8a6e4a71f46a92f7e3fa62b  Kelvin/Interface/Examples/ChatGPTUIDemo/ChatGPTUIDemo.xcodeproj/project.pbxproj
+          7f3b00b5c3fdb45242d7b87e1e5c4e25d1fa8129a16c94295ecc4e8ea2235c5f  Kelvin/Interface/Examples/ChatGPTUIDemo/ChatGPTUIDemo.xcodeproj/project.xcworkspace/contents.xcworkspacedata
+          2d701286ecceb009af333c529127971fa2ead6ee4c94e1735521531a238d0537  Kelvin/Interface/Examples/ChatGPTUIDemo/ChatGPTUIDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          616595aacbfeec3bde13da4ac97d80f25737ea7c8fb42ccd0a9e848e4dcf428f  Kelvin/Interface/Examples/ChatGPTUIDemo/ChatGPTUIDemo.xcodeproj/xcshareddata/xcschemes/ChatGPTUIDemo.xcscheme
+          89d4e4635629c95ad76ad80eceab6b22f30e47e72f00bf0c2ec86e471401dd08  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/ChatGPTDemoApp.swift
+          b6d7be5ff6bdc307cfd5ea060b9f233dc8d0f1a3955db3e55165d1a9bf71ff7e  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/DemoFixtures.swift
+          32073807b2be0396e6fc7a82cdd4118fb13d7478b9f9afac3b195cb24675bba6  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/DemoScreenPreviews.swift
+          a3393322cd7b4c1e0aa93bebe09abaa91ad891290d1225b0b5d10b5c6f216025  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/Contents.json
+          d3e3677e93f5fed8d82954f88a63587f02bfa631ad7d61fe9b093e515daf53a1  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-aerial.imageset/Contents.json
+          fbddd0053b4b03e63629178050425e00b60078d173b12ba6f800c8d85450d34e  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-aerial.imageset/aerial.png
+          88bcf17ea5597c73b93426ef69b42ef81e908a5e82bb86facb191941001a9e85  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-caricature.imageset/Contents.json
+          64de4f5b085dd4b71645dbd5d186d0b78ee5044acd47b31ef383359a94cb9608  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-caricature.imageset/caricature.png
+          488d4a7dfda0be20d5be2fe79ee29246a86718841c429c726e78f104814d2d68  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-flashback.imageset/Contents.json
+          9062af010386010136cbe4a96f2a36eb16991b3cd67f7db10a6336f8d1ea77bc  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-flashback.imageset/flashback.png
+          cdf8aa28f8ab89a7f793a8db8bf5f92a4e418064ae45627269f40ed2b7d1c7d1  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-illustration.imageset/Contents.json
+          86776c61c4cc91431efff4f8d884db9b44586e79de10ddc0fb57855a5b94e2f9  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-illustration.imageset/illustration.png
+          540ee14f15266c97cbf7eb91b53cf57eeaed3030dd23676adf893a1e2a983971  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-interior.imageset/Contents.json
+          4086e741d281e040db93c514f4ba10f855c1aafc6e2a0f3c7c2eff4d36ea6cbe  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-interior.imageset/interior.png
+          3b91f0eab2eec388c3a9d77251ddc9fe618d9a4bdd8f9494b54aa9f4baa1acdd  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-poster.imageset/Contents.json
+          3f7c6366a62e78da978aaee78e2fcf921258aa7711b055fd581b46b6eee24d6c  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-poster.imageset/poster.png
+          4edefcdce09c01d6a540164ad254123910a849063e472db5a92013ec86c125a0  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-tin.imageset/Contents.json
+          d1ae35ee408034d4deb700a9f176e3f90ee9521c96cd66529631eacb534c99fe  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/GalleryAssets.xcassets/gallery-tin.imageset/tin.png
+          f0b2fbdacb411df79823b2c47a41cd83b4cfe3262c0975db8c4809c8ac550cd6  Kelvin/Interface/Examples/ChatGPTUIDemo/Demo/Info.plist
+          2a9e874f5bd4d982a3e6400e2cd056826c01014e8a79fe5577d1dc0e6e0f8047  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/AccessibilityAuditBaseline.txt
+          e6c3c5b86d4069552f7f394078b994ae2dec0b385d31d7542c8f970237db48ce  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/AccessibilityAuditUITests.swift
+          cbd0a557d2283a41d98a8548595589e4dcae88dfd242c4c64a6e07132513a0ac  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/ChatUITests.swift
+          b27e03221d60e8ff7280abbe1c57a4f56601eed61c46c7fe64fa03f16869c734  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/CodexUITests.swift
+          ac5fc445d6971f62dc0ac92b44e76eced1f77caec8ccc3afad84c0a6c8242c63  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/DotUITests.swift
+          85cff309b30160d81b7fc21998cd5a14db939f1f5f702284960b56bf7704c33c  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/ExploreUITests.swift
+          b80b74ee3bd26327e04d9aa71bbfa681c0be1975ca7393989399c9832ec52afb  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/FeatureWorkspaceUITests.swift
+          e87fdb325260aeef07cc3e6ef42d0701d8d528147b80d20af8680662b1f3a2fe  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/ImagesWorkUITests.swift
+          02e663376c9ad593a8b9ed3ed2eba8bb4ff515053d30371c06780b5833504018  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/MarkdownUITests.swift
+          0303e29053245a2487096260736ec4f1af314b25cdb53a136ad9c6ba9643720b  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/MediaUITests.swift
+          e1232501d97b23914d587158264b788c1e850cd9c4a4b6491ec28e33973f9023  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/MemoryUITests.swift
+          909b3d3f85fea1a3ef7ca3c4d3f709cac49a3735269141054b349f05545c3649  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/PluginsUITests.swift
+          aa1f35309bdce589b9941f5b2c93fac1e863ef1d9b07f96452b8c2aceb3fe89e  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/SearchScheduledUITests.swift
+          ab8716f261911ee8957ef830a065d167811251ac24751d7f13d0e6ddcb045a4c  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/SettingsUITests.swift
+          c714fe73489664dad1e4d614fbd83ee47d024fb69e26db1931490ca3a6c23ab6  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/SpaceUITests.swift
+          76a6fb60a82f4ca9435e8861a521d4e8118f4c9685387058ee2b07e9dac61cb9  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/UITestSupport.swift
+          6b4a5085aa248fd17dd297bb9ae673eda175d5e77d7a0204f06e09fc01b3b818  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/VoiceUITests.swift
+          fd9ac94acd442580e0639359f0f83167da495b7edbe1a1833d6d23bbcb9c7aec  Kelvin/Interface/Examples/ChatGPTUIDemo/DemoUITests/WidgetUITests.swift
+          46c411576f65d727434a3d50bed442151dba06e20277583ad1a0618e12651924  Kelvin/Interface/Examples/ChatGPTUIDemo/Shared/DemoScreen.swift
+          31f47c4b5ce59d7d8b9077aac03d63242fe1e9560d12ea609d52e4505f20d4e1  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/ScreenSnapshotTests.swift
+          d8a22f2320b23614e5a69c7c6b0da19c4e7404681336715e4d0ea07889fa098a  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/SnapshotSupport.swift
+          3c3d6d839daf62c007333f6c5b6901d89ebd35a5e95c53aa3ee84f758a48e2b5  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.attachmentMenu-dark.png
+          734877b45dd7514279a6a3f5eb3522b3dcca30b35efd6edce54e4d056f8cb521  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.attachmentMenu-light.png
+          c6da34e76476b4e47a8e84ad633189a2f9e091d773e940700c0c88913f5d8078  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.camera-dark.png
+          8086cab82a3c5c75209f9e1de8458b59ec3698c5552dba9e319d6975b5e3d4cf  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.camera-light.png
+          5be6c4b87e99f6134c546689ea7d481b2a2dc613774670249cf0a13da35c8a02  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatConversation-dark.png
+          d4ad9128d30ec15ac0ab555e4dcb936c4124441db793551d4455a7d9074e456a  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatConversation-light.png
+          174cc509386a612436f3dc87518a4c870a4a9478026b9f084765bf4a1321a80f  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatDictation-dark.png
+          85d4d17ffaa826745b41be3ccb3feec8d40acac79e5a9519f4a6f0fea3f47527  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatDictation-light.png
+          6f21ef78eab3471ee7782d8a81c9b7a55ad9e58b379aaa0e49ae2266d6b08c27  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatHome-dark.png
+          a21ebb82e29f44c37888d49dde3e7a679e3538e3d004ae097fbf68ee88461514  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatHome-light.png
+          7ba50b7d206bb3a9ef23cd44cc59e40df5beb5d6aa0625e0e3dcdacfb3f6beec  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatLongDraft-dark.png
+          06e78ef06dbbb1edceed177b5c9017dcbc18b29f7a38f0d673c7c518deb95c6e  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatLongDraft-light.png
+          adef6d5bf96ec1424b3294262681d15b639e4c00f1773c167e141fea728018b3  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatTemporary-dark.png
+          73f3b1cbba6f6b480e2288ece870906831b29cdec2ab7c126c138f55cdc9b6d7  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatTemporary-light.png
+          f8a48dc1695fea971bd9cf3ef287b9718b3a695c47f460246b451b98884e5d38  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatTyped-dark.png
+          70fc8a17498549658070f7d85e7aa9dbb5d2dfb90c3dbc599f8aa2caa9d5baf5  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.chatTyped-light.png
+          69fedfe747db64a4ac6d708ebee170ae24b19e65ff92462090ca2402b4b5df58  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.codex-dark.png
+          6dab3fc124f4c870af7bd81331d50777c79c2bda45a06d1de21390fd3983ea2c  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.codex-light.png
+          c382a68bf1972d2ec8a8c2da9b029aa95c09da4490f1aa39471631496ebbce79  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.customize-dark.png
+          a88b546f57def9f8e9a4424a4d9255f757ac4fa4590ad3fed72303f563952e41  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.customize-light.png
+          0cf80cc06a735ddc0e09092233fcfb1dab159326c0723d81635fe9c841b5f98e  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.dot-dark.png
+          eb405de5e8ff4a39f4e8a1a6df4f96607ccca8d35a2d3e6b1f6493d72307e5cd  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.dot-light.png
+          cdb55a8770693e900fee20a626e0eaaddf06bb727c1d250048ee04d77f086b4f  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.dotCallSummary-dark.png
+          038773fcfc5b9863093c5fddb7ac786110c622afd75d804c1c0f080a1a783fab  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.dotCallSummary-light.png
+          d95516ec4c17578a3f17b2dd0199800bcb7cee789c2a328da335a4d9b54abf3f  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.dotConnected-dark.png
+          52fcf01ee599f25d4a117b946a9a8903511ce5e16edd8b9c3de90ffa21b067a8  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.dotConnected-light.png
+          e30cb007bf360f181eb28bfc67eb3a89a34be54a909c8d85c81f26ce1303d3f8  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.dotFailedCall-dark.png
+          7d4627290b32a871f9a2784af6811cdac979da86d03b37259d8a940a4a36df5f  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.dotFailedCall-light.png
+          2fb15164c87cb2d65a84d826315aebc22efcd47f8096882b7701875c54856c05  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.drawer-dark.png
+          1019b475c64a0691a1c2aae8ab56716c73c358af45bc0f67c0e839d136816fbc  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.drawer-light.png
+          29cba62ee3b388dd33051ab171e37cfd99baaca3d68352f3b81e5ad082c6910e  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.drawerExplore-dark.png
+          58d779fd4b7112a4d4635e2bf175b17351cf5583b58fe863c212a0be399e1d41  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.drawerExplore-light.png
+          da02ce6a9f3646bbb77e897b8e39e5acb45a1859ecbd90596b69ab95e099aaf2  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.finances-dark.png
+          7dbd299a6d452b415ee918e516b262d565ba33ce9e821c0bc26f4d679a86a66c  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.finances-light.png
+          1d879c1e398b1a81c40ac0e2d0616dd1baace4e37835a81c7c80026dc346c01d  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.financesEmpty-dark.png
+          54316c6750874a938b283a932f54f937253dfb80780f805745aeae93325f07b0  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.financesEmpty-light.png
+          401b9f6d1f4f624cf101927edee4057e1fc59fa2d08660097aea336399be946c  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.health-dark.png
+          bbfae102c4aa6e1c877f0999aaa03c02b87288115f7ac29d0efb95d14bba8aa8  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.health-light.png
+          d7059c373c1ff8f575a8b2451de547967003e61f4ba1428dd9a3282328bf1198  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.healthEmpty-dark.png
+          f546d4d4e4e9fe63e158db8ec9ff49ae1d88b373ef6146efeb34540af8f2324f  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.healthEmpty-light.png
+          f3963fb4784aefd46ca57e951f0b774593a3acf36fc3b690b236af697b1dfad1  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.images-dark.png
+          cc31ac9a13507107b0a41575bc8f31197d82af3ebc7559105f568fff660ac065  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.images-light.png
+          c7bf6b5b47100844c88610588ad5d8497d202fc42c0c7bd2ade06d0b7293e55d  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.markdown-dark.png
+          863b572a2e22ad629c576fb60c46deac07d489816a05216e292f13674286ffe8  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.markdown-light.png
+          1b41af32b23e0d420409316c878928daec09699ae85c3e57509bc065dcd8da53  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.markdownInlineCode-dark.png
+          a2de3a6cb3723e5c215f3ccd9882bc6146f35ad5d970de928e298bf70a2f0647  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.markdownInlineCode-light.png
+          748be922fc592d4b00089192287f0b290bf32cd6653f8c864ff983776fe98112  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.markdownTableCode-dark.png
+          432f2989e518c378cb3e9d4fec9fc64995fe1b6d2ac608c00697f628e8bfbd74  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.markdownTableCode-light.png
+          444ed793b73269e8e420c70bea205327a17fb85310741f0504a2ddb3dbb563d6  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.mediaViewer-dark.png
+          444ed793b73269e8e420c70bea205327a17fb85310741f0504a2ddb3dbb563d6  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.mediaViewer-light.png
+          772d12ac47eef79aa5ee30ad96fe7dd56d1059139d84b99b2f01f73f592535e9  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.memory-dark.png
+          1ecd534d2e3938610759ada1f4c78489bb2e11e77ea882c999671a9317d3cc1c  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.memory-light.png
+          72fc8e7eaed809b5783748efb5cf74af577ce9fcdd6aa512455eac9918181b01  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.personality-dark.png
+          3a807e8d53d607c825a10e4ef12e5c431f4e5c77214af84989828c117438b8aa  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.personality-light.png
+          adb7999293d324c5137e496213daa226d942500911b6a37d2deccea7d84314f7  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.photoPicker-dark.png
+          fab5f92aedc03e890eb6aa86b5c4363cb91ecdf0f1e393a4135c3fa626322f6a  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.photoPicker-light.png
+          808a7389fe1fa5078475c446535a6a8adb33a5da846a13c98d6e802703c1e752  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.plugins-dark.png
+          20e8d881fe73a20741ee62dfe935a74ba0c6d541f81553d9b02c65e3e68944ca  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.plugins-light.png
+          2b0ce7627d60ef44593448ebfa771355b6ac9a70ac0910d7435bfb38761b753d  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.projects-dark.png
+          592d01019a341c002153364442451d4161f615e3d32d37c38dfc03a21550c1b2  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.projects-light.png
+          4484ddf1a3aa251e5552fd889f30321dcb98e2dc97de182382f77e0091eb1963  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.scheduled-dark.png
+          099aada59572cc89f34919040eacf660ede5f4caca1802dcffe917c4c4ea22a1  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.scheduled-light.png
+          283a81934ffef8fa86be8afcafc5729c22ddeca8d32ed538c2c11dde2920ff9d  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.settings-dark.png
+          c723f9f9c141c0534ccb24a24e6e03c9960c45ff00557a37edbe32cde531f132  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.settings-light.png
+          ba47f48a4378afef7c181fb0a735e4ad8dc7062ca85e19a2d13848dcaa933e46  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.settingsAbout-dark.png
+          25abe3fb197f2ae7310d825d1c5af7f181063a5bc8d87aaaa206c8687c66dd99  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.settingsAbout-light.png
+          6d7b1d725bfd54a448079ec34238c55bd1fca32141f13e7711b93f66c95e3da7  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.settingsGeneral-dark.png
+          e98b007d2df5fc724392031ee73f93d8ee8b72fccb18a9101b09367420ee0b5b  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.settingsGeneral-light.png
+          08750d3475e10b60120655f2596047be9175c9e27d785265255cbf52cf315906  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.sites-dark.png
+          6ff394ec763d34b6e34197508e1c6087a396dd1bd9aba78e9d26185957348b27  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.sites-light.png
+          7e29388ef8e834cc77d973f15f6fefa2e6d32779481dde7f69c65a45c513e3d2  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.space-dark.png
+          c510022675bfac161f42484c023ca901c710ca6df15292dc51e57f9ca2361eaa  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.space-light.png
+          d9cf93dbad8c42f45d369a906b18faa00cac402ce787d4976d5154957bc9e1e3  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.voiceChooser-dark.png
+          d9cf93dbad8c42f45d369a906b18faa00cac402ce787d4976d5154957bc9e1e3  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.voiceChooser-light.png
+          b56b69de67e093dc26b92d095c3e5e0c4014c2f76b9a2451dc98b95ace5fe41d  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.voiceClassic-dark.png
+          b56b69de67e093dc26b92d095c3e5e0c4014c2f76b9a2451dc98b95ace5fe41d  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.voiceClassic-light.png
+          fe6e4465644bb34600c51821dbe8307ce46c7b47439eb925fa5ed816ed3ffc83  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.workHome-dark.png
+          0b81764ffb820f27ac30d43212c641792b06732d7c72e12d889b8fb29f22b7f3  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.workHome-light.png
+          007aa64b284d7ce112bc57b5d329b1cc352a087205ded8127622b626a7049f57  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.workTask-dark.png
+          4ed267a5ab9f0eba8080eca9ba7687a1df8f9ff26085c358b11753a9425dc888  Kelvin/Interface/Examples/ChatGPTUIDemo/SnapshotTests/__Snapshots__/ScreenSnapshotTests/screen.workTask-light.png
+          34d11e8bb8309ceb80bbc999d0a533ac86cbf89f8fc176df94718d7cc05f0073  Kelvin/Interface/Examples/ChatGPTUIDemo/WidgetDemo/ChatGPTDemoWidgets.swift
+          6c7a1d2d5f8a3d02f2a6785ddae58d758455c7b585c2053cd25bc6b357b8b590  Kelvin/Interface/Examples/ChatGPTUIDemo/WidgetDemo/Info.plist
+          ac03f3a4500fe5546e5c0c671e70122f6af77bebad0c3b1b47f3a79f43e388a8  Kelvin/Interface/Examples/ChatGPTUIDemo/project.yml
+          ce0ccc2a1e2a7ae0d69cbaaa25fc3f55a9b627180feb72d0897d060e3b524daa  Kelvin/Interface/LICENSE
+          6fcbc477e93a3d5e80a6dadcd3fb2debea0650634dcdedad237a73297639a18d  Kelvin/Interface/Package.resolved
+          5a94d4254e28844b50ba998bfe6063c5dfb4d7caf69f0a15ea11e8886d22baf1  Kelvin/Interface/Package.swift
+          8e72d78fadc4760f65a4c6e4a2e4f403564967f25e2397ae883c561362a4a5cc  Kelvin/Interface/README.md
+          9664f951a787c04c4a8fa7242e1cac9f7839ea018890c0249c50e4a3f5a8c309  Kelvin/Interface/RELEASING.md
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/AboutSettingsView.swift
+          8da38ddb0094d44dde3a3e95bf10eaca712c2185dc626a7946fda547d0fa3842  Kelvin/Interface/Sources/ChatGPTUI/AdditionalDestinations.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/CameraPanel.swift
+          e8cdbabd4ae37516369c369604e04c0310d42c9208864ad103285d2dfd72e09e  Kelvin/Interface/Sources/ChatGPTUI/CameraState.swift
+          cf12b6458363ccddc464c54e120bd550efdacac93c5878a5bc7263bc0a96d8a8  Kelvin/Interface/Sources/ChatGPTUI/ChatCopySymbol.swift
+          0c415d7797a616fa078d66263f39c32cfb5253afefb289d7a2959f1085196c3f  Kelvin/Interface/Sources/ChatGPTUI/ChatGPTMarkdownView.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/ChatGPTView.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/ChatMediaViews.swift
+          0d4e734dc513bcea2d13de7672b5d788ca8ba02bf01034a9664d6f013a33527d  Kelvin/Interface/Sources/ChatGPTUI/ChatState.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/CodexConnectionView.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/CodexDestinationView.swift
+          aa79b6ea5d6fda4d0de721baa89e9ab7a7775bf6796e34dc3fa059458b7c51fe  Kelvin/Interface/Sources/ChatGPTUI/CodexPresentationState.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/ComposerTextView.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/Design.swift
+          6b07c05d97cca54008f3d1e84672a6eebe603fd095cfece79ee95ceff2ac78ed  Kelvin/Interface/Sources/ChatGPTUI/DictationWaveformGeometry.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/DotCallView.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/DotComputerView.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/DotDestinationView.swift
+          829da943c2e45766eb84b3a79660b7198c480ec513934dccf598748213ca4029  Kelvin/Interface/Sources/ChatGPTUI/DotPresentationState.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/DotSelectableMessageText.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/DotSystemCallPreview.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/ExploreDestinations.swift
+          aa558292a13dd0a22a307b5f53d1c61cd95eaa5007fa181e019dce3a2cf1923c  Kelvin/Interface/Sources/ChatGPTUI/ExplorePresentationState.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/FeatureWorkspaceFinanceSheets.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/FeatureWorkspaceFinanceView.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/FeatureWorkspaceHealthView.swift
+          bee020a993ac8be0aee705f1a5848c886170897132e4fe1c4a4b5afb2aada028  Kelvin/Interface/Sources/ChatGPTUI/FeatureWorkspacePresentationData.swift
+          4e843705dd23db51b80dd64b7af20a86d460f7aed60b262c31d6c41c3fac3357  Kelvin/Interface/Sources/ChatGPTUI/FeatureWorkspaceState.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/FeedbackView.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/ImagesDestinationView.swift
+          683f0a31bfbb70dc5640957fc4fac40a67653aa91a0a023be7e60949cce86144  Kelvin/Interface/Sources/ChatGPTUI/ImagesPresentationState.swift
+          8af633a23778114d949e44bea5fa31a25b2c8b3027b7e097f3071b880b135bf7  Kelvin/Interface/Sources/ChatGPTUI/InteractiveResponse.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/KelvinCupertinoIcon.swift
+          7bcaf7758f5765981bfcf07fdf63d10a49346b9c6b7a562f564f7781cb0c73d1  Kelvin/Interface/Sources/ChatGPTUI/KelvinNativeIconSettings.swift
+          e19ecb7da6bbd7529240f0fd9719b41cddce5cd98c6f669b8b36a3ae0a7b0d08  Kelvin/Interface/Sources/ChatGPTUI/MarkdownDocumentModel.swift
+          26e993aaba28bd8ad6eab4b7645870bf3cee97addbcffc0ee3047ebe51f08db8  Kelvin/Interface/Sources/ChatGPTUI/MediaPresentation.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/MediaViewer.swift
+          6bb1c3b52b28c04a33ce01ef1947abdcbd8381332fadd5913847f63c7b772111  Kelvin/Interface/Sources/ChatGPTUI/MemoryPluginsDestinations.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/NativeDrawerPhysics.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/NativeDrawerShell.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/NativeModelPicker.swift
+          86db0ed4d8a60d2c9611ec30147aa326cec480fae6b329aa545aad9ddfa0df70  Kelvin/Interface/Sources/ChatGPTUI/PhotoPickerPresentation.swift
+          4e3771a3a7c8c89a4e08e9cdeb7b7a53345fa1bae79f2987bacc81c165b0a624  Kelvin/Interface/Sources/ChatGPTUI/PluginsDestination.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/ProjectsDestinationView.swift
+          28b4b338c92579d0794ff9283053591aa41e183130028786a24a5ba3dd4a1a56  Kelvin/Interface/Sources/ChatGPTUI/ProjectsPresentationState.swift
+          6726639a28f768b3edabe3d6e32992a26ffaae9f4b4e15f544b7b15b468f01db  Kelvin/Interface/Sources/ChatGPTUI/PythonCodePresentation.swift
+          c22e885f33b821bddb24cf007145e5540655b6c0f403e49e6c76a93c28e6d9a9  Kelvin/Interface/Sources/ChatGPTUI/Resources/Swift-CMark-COPYING.txt
+          167beb36f181bd163c93c6feb45c68e5f9462fe1af55b278f7bfd1df20e673a3  Kelvin/Interface/Sources/ChatGPTUI/Resources/Swift-Markdown-LICENSE.txt
+          d462e80fc15f80676f29ec0fc5b659b043fed7e3afaff1482c45dc23ecdde056  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/ChatGPTKnot.imageset/Contents.json
+          a595df6b423920c67a7f8f73c063e4bfb72d415948097b6cac063a2366bb5186  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/ChatGPTKnot.imageset/chatgpt_logo.svg
+          10e3b5dc202f1cd9fad1f688c8fc9fe9e9669bf3f8295e67d216b10fd99b6f49  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/Contents.json
+          cea0f1564170f37ab30b9f8e9ba41936bce62882b2d1d6ab6591237dfbdfded2  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/KelvinBrandMark.imageset/Contents.json
+          c9a0e6f832a7fe54d5c5d806a7abbdca1eccf928b154430690781b89e0c30d79  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/KelvinBrandMark.imageset/dark.png
+          f8ce9c636e1dc9fe623b660e59f34afe4d2f814d0144297acb5d52599f390fbe  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/KelvinBrandMark.imageset/light.png
+          ef333f11a6bd4ae5226522445a6fcdc809cd1043bfdb399d80adebea1871d710  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/KelvinIconBlackPreview.imageset/Contents.json
+          383fe5a738dab17986ab37fd8c50d6b6bd3d604a7f87935e597cca7249d41548  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/KelvinIconBlackPreview.imageset/preview.png
+          ef333f11a6bd4ae5226522445a6fcdc809cd1043bfdb399d80adebea1871d710  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/KelvinIconWhitePreview.imageset/Contents.json
+          0f5b472b97a5ca31d5ab70e6f75dbcc19e9d241483b8e9c402698ef8b7bbb60a  Kelvin/Interface/Sources/ChatGPTUI/Resources/UIAssets.xcassets/KelvinIconWhitePreview.imageset/preview.png
+          57eabb277cc1722f687f6d5845c9be1b01d1cdfc608cc408744c354fa54c8b9a  Kelvin/Interface/Sources/ChatGPTUI/SelectableInlineCode.swift
+          2e2d8645b48b15bde56f294ecabae0877e9deec0238a4bc249db412eac714645  Kelvin/Interface/Sources/ChatGPTUI/SettingsPresentationState.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/SettingsViews.swift
+          f7849c0c6cf51ee3df0f2f3a514e16f650358d2f872c777362b30ef7aea5b288  Kelvin/Interface/Sources/ChatGPTUI/SpacePresentationState.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/SpaceView.swift
+          b8c1c64f6a5f87e6efd5e1a3034985d42ebead529fbc793d1e5b78422ea90c6c  Kelvin/Interface/Sources/ChatGPTUI/VideoCardPresentation.swift
+          cb811bed9e42613f3f04e2b49c9816c0bed73c290b466ade72c5fbee8ce94f8b  Kelvin/Interface/Sources/ChatGPTUI/VoiceCloudField.swift
+          82b3b285ae628d6f845b00acd87637fe94695035ba9a929a76fe5a8bf255df96  Kelvin/Interface/Sources/ChatGPTUI/VoiceOrbCollapse.swift
+          89fcf5848ca8590aa9061304dba134627c38641b55cf5256edb9f04a077a2872  Kelvin/Interface/Sources/ChatGPTUI/VoicePresentationState.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/VoicePresentationView.swift
+          2e9f60f690801dfbed3b2a4c081627820b21f8fc0f226a15e6a50cc07ca730f3  Kelvin/Interface/Sources/ChatGPTUI/WorkTaskPresentationState.swift
+          f316f06a9bb8f90c20417acdcecd4b6a76e89772cb0d074135d45a186d453616  Kelvin/Interface/Sources/ChatGPTUI/WorkTaskView.swift
+          d462e80fc15f80676f29ec0fc5b659b043fed7e3afaff1482c45dc23ecdde056  Kelvin/Interface/Sources/ChatGPTWidgets/Resources/WidgetAssets.xcassets/ChatGPTKnot.imageset/Contents.json
+          a595df6b423920c67a7f8f73c063e4bfb72d415948097b6cac063a2366bb5186  Kelvin/Interface/Sources/ChatGPTWidgets/Resources/WidgetAssets.xcassets/ChatGPTKnot.imageset/chatgpt_logo.svg
+          0923c2b7452f813fb95ebca6e5cfd1046a0aec84406cc618f6b33c8af87fe9da  Kelvin/Interface/Sources/ChatGPTWidgets/WidgetPresentation.swift
+          47d3c82a230793e79c4f5bb59b099bac0c66847200fd4dc2e3ebc93428cd8686  Kelvin/Interface/Sources/ChatGPTWidgets/WidgetViews.swift
+          61831d1743337fdeec02fe12ee0862dc801cf1e14682d5db6f64d39b7ad2bdee  Kelvin/Interface/THIRD_PARTY_NOTICES.md
+          2c0aed5d828fafc64e8964ecfb68d64c60b5fa1b83a8f8601dc8e07a831ffb94  Kelvin/Interface/Tests/ChatGPTUITests/AdditionalDestinationStateTests.swift
+          8948d5e630cff0c0c44ad162ff5bde1572df3555ed4214127c83ae86d4309349  Kelvin/Interface/Tests/ChatGPTUITests/ChatMediaStateTests.swift
+          0e0c812bd43e77319c01d447b0770ab0334147725b2fc0855af0a26f77af78ad  Kelvin/Interface/Tests/ChatGPTUITests/ChatStateTests.swift
+          a1c8783403a1f8cb1ca10d2256bd9d3222fdf98d3f26dc87dbf170a2d5da74aa  Kelvin/Interface/Tests/ChatGPTUITests/CodexPresentationStateTests.swift
+          0180d858a4cb206e5fb65e3096d89d63a4fffb395e2e6f5046a3a22990c77bf9  Kelvin/Interface/Tests/ChatGPTUITests/DictationWaveformGeometryTests.swift
+          cab352172a005f08881d444e654efd3758f210daf229a9da65ff8b2f1e551173  Kelvin/Interface/Tests/ChatGPTUITests/DotPresentationStateTests.swift
+          1bfa1af6b1ec18848cb0e7293e7cc4050d51562b4e0753083acba3990a902a2d  Kelvin/Interface/Tests/ChatGPTUITests/ExplorePresentationTests.swift
+          bc7abb8723c599a9cb3a9197a9669b0bda73066a45f24ddfe57d7a152a238cda  Kelvin/Interface/Tests/ChatGPTUITests/FeatureWorkspaceStateTests.swift
+          7a1c667ccbe84d3279d6da51f303628214c00a7273aa8c55f084d37da5d7adbd  Kelvin/Interface/Tests/ChatGPTUITests/ImagesPresentationTests.swift
+          30d185c990e5812cc2a213252fc48d0a945334cbcd21ef4be63d4f624801e94a  Kelvin/Interface/Tests/ChatGPTUITests/InteractiveResponseTests.swift
+          f5e2a828b265e6ad561091973b395b95c6b428f3b54e354d3fe89a03d8cc5a2c  Kelvin/Interface/Tests/ChatGPTUITests/MarkdownDocumentModelTests.swift
+          f2e8f2c22ea394d797e8dba9640373016210d325054decbf8fecc5b6021eaff2  Kelvin/Interface/Tests/ChatGPTUITests/MarkdownTests.swift
+          9adb27a3f45f89fdba8ee6e2d1a53d9afad2c2507d768ff480dd6c96350e3167  Kelvin/Interface/Tests/ChatGPTUITests/MediaPresentationTests.swift
+          4432624bd22c51adcc54c387c00f1b19fb304f961e109d3e49f7c1d157e37701  Kelvin/Interface/Tests/ChatGPTUITests/MediaVideoTests.swift
+          84812099a04f40fda658b13d4ba94c66df2c29b6fdc4fe0039d73eaf9cf0f4b4  Kelvin/Interface/Tests/ChatGPTUITests/MemorySummaryStateTests.swift
+          564397105989743cbefc65f4b5db507bf78192fb0df6eb664fd3e19f870e1786  Kelvin/Interface/Tests/ChatGPTUITests/PluginCatalogStateTests.swift
+          95ea2f5a2845ce63690ab70fbb1aabacb0e819677feb21175c7cb1e72a4c6ade  Kelvin/Interface/Tests/ChatGPTUITests/ProjectsPresentationTests.swift
+          c4a9f8ecb6289ccc2b9587808114c55074e5aad9ec445054adc66aada2af3adc  Kelvin/Interface/Tests/ChatGPTUITests/SettingsPresentationTests.swift
+          64d065c75bd92a3976d96883885797fa6f8ab6453f87ece9a1779d4f76fa8998  Kelvin/Interface/Tests/ChatGPTUITests/SpacePresentationStateTests.swift
+          b408afcebb0d210ecdc34396b95caa68098395081751ddfbfb5f9100aab383b6  Kelvin/Interface/Tests/ChatGPTUITests/VoicePresentationStateTests.swift
+          2d99617fa0d82f38880420a89af456a4225a58f512d97dfb93afa6159d681f50  Kelvin/Interface/Tests/ChatGPTUITests/WidgetPresentationTests.swift
+          0eadb28044e601ffccec368945374620065b94b63e88613daab690a2464baadd  Kelvin/Interface/Tests/ChatGPTUITests/WorkTaskPresentationTests.swift
+          05a15908ba0cbc762edd72b5db3b6b6d6402387516f2a1e089be8ece3219878c  Kelvin/Interface/UpstreamMetadata/dot-editorconfig
+          b353a769b9859e45f9f69cd686cc2e8968e0b8351db5aa86b0050513240a30c5  Kelvin/Interface/UpstreamMetadata/dot-git-blame-ignore-revs
+          a66f0553794d11ffe7c3d22fd3682208a516298ae1d79aedced04dac30bced76  Kelvin/Interface/UpstreamMetadata/dot-github/CODEOWNERS
+          5d271d9befa3b3306352c74ac8afe45400948a49941872c9296a314d6c0af694  Kelvin/Interface/UpstreamMetadata/dot-github/CODE_OF_CONDUCT.md
+          8ce4df8c95d078abd92a16768623dfd81a056988296d36fdaaeb8ab4358dedcc  Kelvin/Interface/UpstreamMetadata/dot-github/ISSUE_TEMPLATE/1-ui-mismatch.yml
+          ded951cbf8723206c538402483b09eb25ea4fdb306bd2c379c88d2793250ac59  Kelvin/Interface/UpstreamMetadata/dot-github/ISSUE_TEMPLATE/2-app-update.yml
+          2d10789341c3776dca4bb96c3dcbe1f0bddb663c5e328c414c4b4947d5b69506  Kelvin/Interface/UpstreamMetadata/dot-github/ISSUE_TEMPLATE/3-bug.yml
+          d0db2d82034f16bcfb6512f1f38dd025a261827ce2d2153d0cc3a8a25402263c  Kelvin/Interface/UpstreamMetadata/dot-github/ISSUE_TEMPLATE/config.yml
+          37ddec6e6cd86b6f8e01bf8289c969145ab83ce546ce993307a3ff1a8a506bf7  Kelvin/Interface/UpstreamMetadata/dot-github/SECURITY.md
+          d25f75840afbdd0ce8a437d07f4269ce3a91c084b4f4d39a4c8aec52ac18486b  Kelvin/Interface/UpstreamMetadata/dot-github/dependabot.yml
+          e5f20ed59dd84e1d2d6e5283008417edc10bc17dfadaf94143c5e7e9256ba359  Kelvin/Interface/UpstreamMetadata/dot-github/pull_request_template.md
+          95ad5af44b5b54de69c9c638d26ca6cb5f1afbba0e2dfe72c66583ae30466dc4  Kelvin/Interface/UpstreamMetadata/dot-github/scripts/release-notes.sh
+          0a773ad7765cf9a8411873c445fd392bc3b20a59679133e88027ad753ecf9d15  Kelvin/Interface/UpstreamMetadata/dot-github/workflows/ci.yml
+          011c62ca8b14b35857121edd34c4d7b4c2ecb890aef08e41f2548dd42ef95779  Kelvin/Interface/UpstreamMetadata/dot-github/workflows/release.yml
+          34ec7e91ae47f684f1873e1231b562fda5ec40cacf23c0f39d3791305e8a209a  Kelvin/Interface/UpstreamMetadata/dot-gitignore
+          943a65c70c0fd6df9723e7160788038ec71180cbd550af907dc1447dc950a4cc  Kelvin/Interface/UpstreamMetadata/dot-spi.yml
+          9787035feef27f77dfe627be4351d4ef4479298627c5aeeb7859a1e32a7928a8  Kelvin/Interface/UpstreamMetadata/dot-swift-format
+          81b7d2a8fe346990d0ea361a001333bf7218e3ef3480e8146c391a096539e254  Kelvin/Interface/docs/GALLERY_ARTWORK.md
+          3e5bff74f971ce243e508d203f01abaac2d839ecf48af16e857731545084503a  Kelvin/Interface/docs/INTEGRATION.md
+          05720bb9326bd953bf9a0212c756a85065cc142dcaafc87f342d1da1f3a4b7ed  Kelvin/Interface/docs/README.md
+          c7ae998d6af40dc042ef94fcc04b6cb441ed00a023108ccf113e485dd5c0d881  Kelvin/Interface/docs/REVIEW_GUIDE.md
+          6d0b7f82a44f0a8802e3ae98b31a204f2ca1b9a17f189c7826b5eeeda40e0c36  Kelvin/Interface/docs/TESTING.md
+          f253260701512acfcf9588846277805579854fab6d9d160e76e124482bf192dd  Kelvin/Interface/docs/UPDATING.md
+          1993dd732c575afcd02afb649639b6d33bc65a61378ee905f93692e6909c16cb  Kelvin/Interface/docs/VERSIONING.md
+          7b1d167d51d843230403a3200774ea458b5a1023c093998c6bcbfb898bce3f7f  Kelvin/Interface/docs/features/DOT.md
+          a10a7071cc927ef2c0b56c4fe2ca171936f84719cb5d69f18b06a3ef5177a3ac  Kelvin/Interface/docs/features/EXPLORE.md
+          1c5e557bde571fffaae721f488649de96aa7c5c081b78008baab729f1f99cbf6  Kelvin/Interface/docs/features/MARKDOWN.md
+          54c36365e97af290ca321d43b5c761a6bb0167614ad0279b0f0b3965f1efa657  Kelvin/Interface/docs/features/MEDIA.md
+          a2c942e5d9960c704d395cbab1b3df460ce02f93c07b4c8733c73f2468f845a7  Kelvin/Interface/docs/features/SETTINGS.md
+          942a4c61e336814a0fa3281e69bf94fb97db42e13d06b2b2583001fc9ee432ce  Kelvin/Interface/docs/features/SPACE.md
+          111ca28bd529f25c4635ee975f8cc1630819fce0c959cc42fb4f59d0e1b91ed3  Kelvin/Interface/docs/features/WIDGETS.md
+          2a253537cd27a278509c4bab7a2b875c9b6921ba34275b42ed0c22ce22e53530  Kelvin/Interface/docs/features/WORK_TASK.md
+          fd717444f35b192fcf7546a8829fe045a1ed09702cddb1221183f2321a056b93  Kelvin/Interface/docs/fidelity/ASSET_REFERENCE.md
+          1da8d4bdfa5f98031fec8915980be0fb70bf3883634c2ce2a0a3f01b2ce8c9f4  Kelvin/Interface/docs/fidelity/INTERACTION_COVERAGE.md
+          0ed270c322740d89ad2cbfb8dad38b5ff49717817fec8408e48d295d9a518f63  Kelvin/Interface/docs/fidelity/REFERENCE_COVERAGE.md
+          cc345867dc5057c3867f4391efd890bb213d59fa8e20658efe621db495103282  Kelvin/Interface/docs/fidelity/ROUTE_COVERAGE.md
+          6950eccf253b7f6d6d59cd2bedaebdc2da223e4c1f2bce55e254b7972979f39f  Kelvin/Interface/docs/fidelity/WAVEFORM_REFERENCE.md
+          a7506f8eaeaae786e242c6c401f38842b607cc0a1f0d9b9f300d747a81c02bef  Kelvin/Interface/docs/fidelity/WIDGET_REFERENCE.md
+          9e5f313c146bf809fcb993e970abd16ba10812ec6324449d0fcaef131a32500a  Kelvin/Interface/docs/fidelity/reference-baseline.json
+          5462b3677c7f5c86d5c088601bb80ebbdd654d0fb08fb01267377aa94e6da8cd  Kelvin/Interface/docs/images/banner.png
+          877ce26a0cf541f6bbd543323837185c3c388922ded102cc43ed261f91233e42  Kelvin/MacRuntime/ACCEPTANCE.md
+          9c4d1883e4b4ce8fe3cad648be5c36760e8459dfc3446dcac8a9dfa2f3497982  Kelvin/MacRuntime/Desktop/Info.plist
+          fa3f5c10532b729448c48ffb1c1cecd8deb0e443fa59aabf6cd66805bc72d0ed  Kelvin/MacRuntime/Desktop/Install Kelvin.command
+          a26c19edc1cd5ba9c98582b1c475f522b7beb21428d0db88418e5455acad1d76  Kelvin/MacRuntime/Desktop/Package.swift
+          7933e031050dc8b58ad88b786cdc1d8439c41ef80fa82bd9ca7b069be5c5e1af  Kelvin/MacRuntime/Desktop/Sources/DesktopCore/Protocol.swift
+          0bbe24f24174b37e9ed3a11423716e6cfbec4095dd042bf4c78008b8d2f355ef  Kelvin/MacRuntime/Desktop/Sources/KelvinDesktop/AgentsWeb.swift
+          bb987b30f17bc192971c3dd8bbc1a942cbfbdb7c7f5f94810946b38b54a19f54  Kelvin/MacRuntime/Desktop/Sources/KelvinDesktop/EngineeringLocalViews.swift
+          f5199a8ea5677efd5eba44340d3f8f6238b5a13a9aef9a74dc82ad9c3358a5f8  Kelvin/MacRuntime/Desktop/Sources/KelvinDesktop/KelvinDesktopApp.swift
+          858ba3b75a77b209d52203f7600b57620f50242f31a89c924bfa622c9fe4cfca  Kelvin/MacRuntime/Desktop/Sources/KelvinDesktop/LocalRuntime.swift
+          922bdb76948286bf212553b279b7bf153bbb2d291cb00263099a0c2f85b6567c  Kelvin/MacRuntime/Desktop/Sources/KelvinDesktop/Presence.swift
+          ae00b5915f80ee3d682e40bdee51091f711b6cba6e8462fce9b6a78981936fec  Kelvin/MacRuntime/Desktop/Sources/KelvinDesktop/SpyderPersonalIdentityView.swift
+          53beca032738eedf032bf3571e40b72d9a8f7aa60560c4203ed9eb9f81e886f8  Kelvin/MacRuntime/Desktop/Sources/KelvinDesktop/StudioModel.swift
+          1a9a8e22c23438a17059eb582a2ab5a2d230fac087b3c42f2facf16aaf83fdcc  Kelvin/MacRuntime/Desktop/Sources/KelvinDesktop/Transport.swift
+          0b6c80263f9bd1b9159f4ffd6b0fb79c4c0a05bdd33d1da28856ac5d57ce74ee  Kelvin/MacRuntime/Desktop/Tests/DesktopCoreTests/ProtocolTests.swift
+          a8aa80106b78d7f9ae65521f94463e7fcd027c30e34e36c23ede65b15577e636  Kelvin/MacRuntime/Desktop/build-macos.sh
+          84d7b30d7be6e0edab6625f20f9626c9e6436505aa845e7b8d81c92de656a5e8  Kelvin/MacRuntime/Desktop/local-runtime.py
+          2ea1999337519eb51993170b04187ce0948cd139fd6fec3b8dd58aa91079cf5f  Kelvin/MacRuntime/Desktop/start-worker.py
+          beb8fff8fa4bc48c4933e0b8d4522f0e6ea8cf52b2dcd304f26f4cdd5c5efaa7  Kelvin/MacRuntime/Desktop/test_local_runtime.py
+          1e4e8b9521a94c6dd5e5d36c43f436b9431154d457440355424843bd165bb6f9  Kelvin/MacRuntime/Live/MacLiveAcceptance.swift
+          fbde33b97738a64c21939867ddf8058874fd9e5aeaf990aeabd055e8ffb2ba2a  Kelvin/MacRuntime/Live/build-mac-live.sh
+          f60c34447ce8e3ea968dfdc385a9a0ce131674cd0cbf0382d8a7c498bfa944f7  Kelvin/MacRuntime/Live/direct_entry.py
+          d6af94945ee2733bfc6896539e49d2fba95f501a96cdf0b74ec85c0bdb2fdc54  Kelvin/MacRuntime/Live/direct_protocol_smoke.py
+          6270bc3a1d4eb533e10252a2744ab709aac57e57199a8c45b638e91838a7fe79  Kelvin/MacRuntime/Live/direct_runtime.py
+          bc4b0a05c5db1f0a69c9ab820d2e24bfd9e902df0c0a9e146aabd6ea6750a1fa  Kelvin/MacRuntime/Live/gemini_direct.py
+          723f7aa9bbb8e5355e39423c6707cb5c0618ab47ccbc47b95a42e4cca6c9f4a8  Kelvin/MacRuntime/Live/intel-profile.json
+          b5b3b3e43a418a64170a449d17266442777f0d69005a27bf5a65cf4ca1aa7903  Kelvin/MacRuntime/Live/intel_core_smoke.py
+          b9e39f40bb96ab8c086fc1237ed534b41122826c782572eefa941040cf852bc9  Kelvin/MacRuntime/Live/intel_direct_launch.py
+          8f3536eb664af4d3058e4a17782d4e4c79c79a79663dd17970d8d858e7b784f4  Kelvin/MacRuntime/Live/intel_profile.py
+          7dfa4e2b918962b529344353ccef5ebc604c8897a459e035f40d075c6f59e08e  Kelvin/MacRuntime/Live/intel_profile_builder.py
+          e04c2daf66184a739aa9d1c48b0b9dda585e13f9ed6a2711c1bf36782a39e2f0  Kelvin/MacRuntime/Live/mac_gemini_acceptance.py
+          c3ddce21125b1205ff7dc74ccaa1c0ba757895ae5c63ce985d19bef1c7242211  Kelvin/MacRuntime/Live/preflight-mac.sh
+          59ada982a8910e66bd8064f445b4229bb9a712978c749346f74aabfe6f72cd8d  Kelvin/MacRuntime/Live/relay.py
+          bd0f40b2b19a673ec620c7d3893830dbaf5f966e711d8e3a7725c51bfe86e957  Kelvin/MacRuntime/Live/resource_probe.py
+          6fcc8798e72707319d0f67a16eede20e4f8f97cde149b29885bcc1245e2c7ccb  Kelvin/MacRuntime/Live/stage_upstream.py
+          a9164b99d6574798f8d0e16acf4c3319baab59ab09330d822db3b5aa2fb23b11  Kelvin/MacRuntime/Live/test_direct_runtime.py
+          472d3f34f240bc1bab1581b19e6770337615b79736bc12117ffc810ed1bb29fc  Kelvin/MacRuntime/Live/test_emotion_reuse.py
+          79aa413c4d7cf64787f8c0902d62a1ab82834406c2bd7304a3cb2318b35c61a0  Kelvin/MacRuntime/Live/test_gemini_direct.py
+          2efd978b74bfcf2627c208d8db44b520a3e5217a817dded3a9b0549187248c72  Kelvin/MacRuntime/Live/test_intel_profile.py
+          d10cedf811d78e960f7b8e4613f62c56c41c2336de783ef25a537cebf765cc1a  Kelvin/MacRuntime/Live/test_iphone_pairing.py
+          16a873ad5d89b229046a7feccad7b820e819208ee031d23087a43d927e700521  Kelvin/MacRuntime/Live/test_relay.py
+          bab0df9e934c914b6cc699a8be031b0e8d04311161f0176fd5255b750c787013  Kelvin/MacRuntime/Live/test_stage.py
+          e917ea4fef6051bb028e5bdaa14bbe76dbed4bff5b3379b656ccc09dac8a9a49  Kelvin/MacRuntime/Live/upstream-source.json
+          0d99b64baf1323c3a7f70a28075b14d573df6d773aa2d33d827053cc775062d8  Kelvin/MacRuntime/Live/upstream/LICENSE
+          430805c5befea6d17a7a82eb1b2d47ab49e186906fa84b97a82585cff9dc4de0  Kelvin/MacRuntime/Live/upstream/NOTICE
+          92ae7047fb6dabccf7153204b18e429f6d4afc819b0bdb352383704536307555  Kelvin/MacRuntime/Live/upstream/audio_wire.py
+          4a1bfd5506537ecff14fd7cc996993331a5f6dc7b2e5f9e29cc866db77c93b29  Kelvin/MacRuntime/Live/upstream/emotion-source.json
+          f2b8ea31a9fbb283c8c776b67964cb2efe8fef4b691e10f2c20c01405427ca61  Kelvin/MacRuntime/Live/upstream/emotion_heuristic.py
+          a27a49cef7e44abfe55bdef9e0c96c8edab93cb4e52733f6177facdd31f71bcc  Kelvin/MacRuntime/Live/upstream/emotion_tables.py
+          84fd1abfbc946da492803dd89f7c8fad5596c7b35b501b6b00bfed7434808164  Kelvin/MacRuntime/MERGE-MANIFEST.json
+          45f235bfeabcda6db8432f292f00747b513cc63eb3751caf423c3813e9d5844a  Kelvin/MacRuntime/MultiAgent/AgentsUI/App.tsx
+          b61d0e6f36d923f46b7edb1e78eb1ccf7e8555f5a54887112283c87bfd8f3601  Kelvin/MacRuntime/MultiAgent/AgentsUI/KelvinCharacter.tsx
+          33b77a3fdbed06e2beef2f78c43de72e6906bae431f19bd1b96b030fd41c7f43  Kelvin/MacRuntime/MultiAgent/AgentsUI/engineering.py
+          95c88acc1b95606cf0323ee911ddee95e5fe7af954bf2ada7b6725a1fe10e551  Kelvin/MacRuntime/MultiAgent/AgentsUI/index.html
+          7b54db07e6abd6ba81f7a2baf7f38a44e67bcee6f0298a5ce4da9c9852710777  Kelvin/MacRuntime/MultiAgent/AgentsUI/kelvin.css
+          6986cb1b6247e859dc94ca6d0663fe71b4b57cd90ce75061f787c65fec7f5ae0  Kelvin/MacRuntime/MultiAgent/AgentsUI/openclaw_adapter.py
+          1f7b3058f9bf41becdbd1a50bf8b138c7c9f309b81c9a16bc0d76d88bd226444  Kelvin/MacRuntime/MultiAgent/AgentsUI/prepare.py
+          7c0a2fc356f10be22b1547d5ca4d23790456bb1d0a19e05e9992b3f04fe669d2  Kelvin/MacRuntime/MultiAgent/AgentsUI/server.py
+          a5f01ead7fd1046c7d902fc298938058172d47d66869d9a782d199cf128aa794  Kelvin/MacRuntime/MultiAgent/AgentsUI/test_desktop.py
+          59a00f0e067c74e8cd23579e1fcfc3dfdcbaab83bf79da69a3f6bd78f06f31c6  Kelvin/MacRuntime/MultiAgent/AgentsUI/test_engineering.py
+          75315022916949b7f8728fabd2201c809fb8d763fde4b1000fc89ff3b6397b36  Kelvin/MacRuntime/MultiAgent/AgentsUI/test_openclaw_adapter.py
+          4fd2dcad8c74ede78e3f58d0250039044411f407532b4cd48ca1d350ab03bf7f  Kelvin/MacRuntime/MultiAgent/AgentsUI/test_ui.py
+          3e875133c10d542147c6fa1dca94157cad1c3a2d0833c1d4899eeafd1145b60a  Kelvin/MacRuntime/MultiAgent/AgentsUI/ui-manifest.json
+          817bdfa78149832f5490106dff58648000d043d740504f73901c1dfa8b72fdaf  Kelvin/MacRuntime/MultiAgent/AgentsUI/ui-upstream.tar.gz
+          f42c99487194d1581d7e2cb629f43f1238f356d41a7c2d418502d66db3310cd4  Kelvin/MacRuntime/MultiAgent/make_bundle.py
+          7e345c0169213dd26dc8dbb453c95b0c6607b584cffbcefd2783606c4ef766b5  Kelvin/MacRuntime/MultiAgent/manage.py
+          1f0ac2b405b0f7ed66cdd619378d56c89d57fcec8ec7e09294221c0fe2ecf8b4  Kelvin/MacRuntime/MultiAgent/team.py
+          9f331015ce67015ccf6f3e188f26f16857945ac482e33c1de6accaf3d0082222  Kelvin/MacRuntime/MultiAgent/test_manage.py
+          d23497d30156cfd324c66c657f0c21e141e916edd69d2b1dd290f83f686cf9c2  Kelvin/MacRuntime/MultiAgent/test_team.py
+          eaa9284a5c08fa6dddf9e7bd23962cd241aa29576955c6a0e384c16be93b8fc9  Kelvin/MacRuntime/MultiAgent/test_upstream_external.mjs
+          40e6ca1133b861ce86f0695592d2b2c9f0a8e693279d1d3cc2cd55baa3eed3fd  Kelvin/MacRuntime/MultiAgent/upstream-manifest.json
+          8550596b8e0722e640377d2944bb3073f008b9bf5ed28a8a458679b8d15c4668  Kelvin/MacRuntime/MultiAgent/upstream-source.tar.gz.part01
+          487af42602763fddfa6609746d79382dd950d0abb431dbef1ce85da96e270a84  Kelvin/MacRuntime/MultiAgent/upstream-source.tar.gz.part02
+          2686f933a30a6b0d9c08a6854cbc3f1e7518fa0a3358e3c0f43436183134af5e  Kelvin/MacRuntime/Native/ComputerControl.swift
+          84d1a3f24460c9bc7a442047bf3caa8cb493539d32d803b163e0605aa3f981ef  Kelvin/MacRuntime/Native/InstantLearning.swift
+          7bc2403de1ddcce59ab0fe68511541bb031eeb9ddd0e347216cab07ebd1a5647  Kelvin/MacRuntime/Native/LocalChatBridge.swift
+          460e523770a10b4df04bf167c59ec7e253af0554a3c58a6822ae9d54c9733d36  Kelvin/MacRuntime/Native/LocalConsole.swift
+          a9d96489dfbb1d4ccd6d055411341ce5f80899bc00f6af65db48d402254bb164  Kelvin/MacRuntime/Native/build-console.sh
+          c3baae8b19357f2ff71f7c5bf1976db363d81bf13f374e225e2847d74982e88b  Kelvin/MacRuntime/Native/build.sh
+          f7bf5bc2b15de04ec839c9dc215d507af7491d05f28e9d214fbf4df074ebeb2c  Kelvin/MacRuntime/OpenClaw/kelvin-local/SKILL.md
+          4a40ac3082967eda83e33d117d57830cb3755d4802c08ce993c4cbd40d6cbbf8  Kelvin/MacRuntime/OpenClaw/kelvin-team/SKILL.md
+          dd5338f8f5a2abc19afab81c253815197e55d5b9113acb7a11479665edf25723  Kelvin/MacRuntime/README.md
+          63398841387dd48c7ccc8fe63e1f89498a54d408f85a15dd373ecddba246b6a4  Kelvin/MacRuntime/REMAINING.md
+          a019f541cea89fb4556c205ecede1fe3c172c3b8f00df124da59fce5fea07a6e  Kelvin/MacRuntime/adaptive_learning.py
+          061e6b21413147bf0e56b70f26c07e07fb76828e577b5d324075df2b78dc5c59  Kelvin/MacRuntime/asc.py
+          60725a6be53357b18682110d8fb99967f81cdf91c68bd4588e740d1ae30a0953  Kelvin/MacRuntime/autonomy.py
+          21101ba98b79d377575502ac346f418c05b7b0bb52bdbd6fc098d7753a202db1  Kelvin/MacRuntime/bridge.py
+          fe9bb752514e5da44619331216404b952b466230ac12d1919e8db15d91d6c1a9  Kelvin/MacRuntime/chatgpt_account.py
+          92777603cbc766d1194ce73ff1eb504ff85ca3fea791c3f1d0bf5de77f007fc5  Kelvin/MacRuntime/install.py
+          26afeb463ccf3d57e60ef8408c1c781467483275bfd0aa98f1da9b70874dfea8  Kelvin/MacRuntime/install_bridge.py
+          d3c9017e74ae2c25c5c9c6f0b9cfba74daf82484d5dda5627a2938540027ce91  Kelvin/MacRuntime/install_chatgpt_update.py
+          2d2244c2a618c42d96e53bee8677d9aa2ebaa969b0ba26528b3ee52c92cca969  Kelvin/MacRuntime/intelligence.py
+          e550bdc36765dbb285fbb6ff78c61260d273943024bef69ede6aac15eaf45444  Kelvin/MacRuntime/kelvin_runtime.py
+          3567850c3bec110496e43137f5e365301201011edf5b0e0f802d8f82e519a829  Kelvin/MacRuntime/learning.py
+          d759cf0c941c6e78cc204dcb96ab8eb511beecfe83a6d209f35e219bf8657a70  Kelvin/MacRuntime/requirements-telegram.txt
+          bac7a70f0ac900a7033465ad9880099c508ef5d20ab80e6b2fbd909ca8d9fd8e  Kelvin/MacRuntime/telegram_account.py
+          6d9c7aa0a46ae9aa6a023fe9ab8a44224dcf6e422d94d932c7e255d5aaa00565  Kelvin/MacRuntime/tests/test_adaptive_learning.py
+          21fb6dff82d10010558cb3b20feafc7df4b2b0870ec99002bf1177a84c05b9b7  Kelvin/MacRuntime/tests/test_autonomy.py
+          742376411730f8e780c2937aba9c9fb0e49a7b3b6bb1f8617511c7325b40c3d3  Kelvin/MacRuntime/tests/test_chatgpt_account.py
+          a6b67f76ac91c8eef9465d188ab5af1ba5d7466eaff7258dae66ab8a7706056c  Kelvin/MacRuntime/tests/test_learning.py
+          56e626597d87021c44ad244e43db237fddbaf477f33774b53319359b8ae323cb  Kelvin/MacRuntime/tests/test_remaining.py
+          64a0d1c4ff9885313c7000e1a29c3ae9e7a537ba731c1b5f0f401fb122a196ac  Kelvin/MacRuntime/tests/test_runtime.py
+          468c1f57c071e956a678ab9fc16ce5c29c24b4fd314ab7f41634db16af1f32fb  Kelvin/MacRuntime/verify-mac.sh
+          d4b37d9d4ed68bb240b7c9de5620e154b0334ca478054c54217f49819b30dbae  Kelvin/NativeLlama/Package.swift
+          8c3807a3f4952865e5785be4ce22af95cc44e39e8e192cf3f21fe41f058ee4cf  Kelvin/NativeLlama/Sources/KelvinLlama/LlamaInference.swift
+          20fb0e9d1b34015db336444582a089e0119cece416c0de0117755accd3b33cbd  Kelvin/Sources/KelvinEngine/AccountClient.swift
+          c4f0c9d8b560502784f93a86f25484bbe9c914f7b5b858009c6d2f9796bb76d8  Kelvin/Sources/KelvinEngine/BrowserAddress.swift
+          007850d9d1d4042a5e401bab18d2ef028bab9c0987d172608f68ffb3dae4c7c1  Kelvin/Sources/KelvinEngine/CloudMemoryBackup.swift
+          d42da60ef0893c49465fd7806fd5f99ac9675e05d7269cb2c2dbcf02282991a7  Kelvin/Sources/KelvinEngine/Domain.swift
+          ed1bba2fef5e1ea4c42034b0aaefef235b8a7641090fd2bc67353422f10c1508  Kelvin/Sources/KelvinEngine/FoundationIntelligence.swift
+          ab4b436e04ef40f2e94304cba819392c7e53cf2e6187983abe10a9e1360d681a  Kelvin/Sources/KelvinEngine/GatewayContract.swift
+          4a22bc2609417317ccf20032cc7ffd2615c24304166d6497b3c3c76c357359ce  Kelvin/Sources/KelvinEngine/LocalTask.swift
+          49f3b3cfb8e6a31f05ae7859ae7e063e4ede2c0614463f1c8c4d1c93af0f76be  Kelvin/Sources/KelvinEngine/Models.swift
+          71383be1593cdc04153cde30bdde3db68be9e94010ca16b59e4e9c8dfa66a236  Kelvin/Sources/KelvinEngine/NativeInference.swift
+          ca72f4cf7ac9809d215acbbb3464985db390a6e0c620af506382d45d3186888e  Kelvin/Sources/KelvinEngine/NekoAppleVoice.swift
+          aa8c42839e74a2ce8bb8307339e811a17785c26b65ea5f89b72cd778756318a9  Kelvin/Sources/KelvinEngine/NekoLocalConnection.swift
+          2f3ea7ce2634a4f1dae691f1803c9d7a2e91a34ce53b0815d9e406b14f1f0a14  Kelvin/Sources/KelvinEngine/NekoPresence.swift
+          59ae6dccefe6c75ec60638dc20867dfd0fd64a4611ae62f14d1d2b744ae81ddc  Kelvin/Sources/KelvinEngine/NekoWire.swift
+          5c4ea5c82831164e5c24d22e833b4f691b4ad2f1a2cd28522840312cc1cad7b1  Kelvin/Sources/KelvinEngine/ProviderStream.swift
+          5d57b121d1ea8f0e941c9402783f44fcbd4e033cecb8d284fa1672e6e8d0c6ce  Kelvin/Sources/KelvinEngine/RemoteRun.swift
+          2a9f7532480a047564196e61bda06e25514fab9ed20cc890167f781ec7fde7e8  Kelvin/Sources/KelvinEngine/UnderstandingIntegration.swift
+          85ec0055e737e9e652e65fc36ca1c87be30f08551373e5f42e664922f0bc3cc6  Kelvin/SpyderCore/Package.swift
+          06be3750aae94aa62087d908070f1de5d6bfc63be6d2f8603d96b721bf883f3b  Kelvin/SpyderCore/Sources/SpyderCore/DeviceRegistry.swift
+          a5c133451a8b51e52cb1e68730599bcdf1245e8f2b35a6e96bafb9a252cd156f  Kelvin/SpyderCore/Sources/SpyderCore/DeviceRevocation.swift
+          ec368534690cd68d3d7db70670d74f89c2d85fd9b863508116824a224dc36c01  Kelvin/SpyderCore/Sources/SpyderCore/Identity.swift
+          0fa8bf56a607f56b4d6d9d8d04bb471e10f41d89612b11496659e2dc8fb14350  Kelvin/SpyderCore/Sources/SpyderCore/LocalIdentityStore.swift
+          dffb5f849eec715282df9f2881a2ba4ffd1e163172aa02b768a651d66a3cdab2  Kelvin/SpyderCore/Sources/SpyderCore/Pairing.swift
+          a700856d818434717018c3b4cc237aa8c72bdf565233ec8694b0c494969f8f64  Kelvin/SpyderCore/Sources/SpyderCore/PairingTransport.swift
+          7760887f7cbb4d687eda5276c77aa484c471f6329c185c4a7ff6f06090e8822e  Kelvin/SpyderCore/Sources/SpyderCore/PersonalStorage.swift
+          6958f5e0e4ac68ac3157cc2be624bf4acd98094694cbe7a16bad8f93566919cb  Kelvin/SpyderCore/Sources/SpyderCore/PersonalStorageCheckpoint.swift
+          d64440a0f81caf3ebc43d61a49f39784bf9c1f1e948b00ad951bc46e3ee1a84b  Kelvin/SpyderCore/Sources/SpyderCore/PersonalStorageView.swift
+          cbb328817b28f0ac0a8058c7e2d144f862da6b91758d3c38589c88796f4e6cfe  Kelvin/SpyderCore/Tests/SpyderCoreTests/IdentityTests.swift
+          bbde89bc34fc813ce4229db0d72bc28bbff280f827e46f5434487015d653aa63  Kelvin/SpyderCore/Tests/SpyderCoreTests/PairingTests.swift
+          cc813f1ef68049283be1b12470ae13be44839c826b10cbd095cf1eeffc647a60  Kelvin/SpyderCore/Tests/SpyderCoreTests/PersonalStorageTests.swift
+          7358a7b77ee05a3e624a4755db476e9a37b3c3b47b53e56105501f7e18813d17  Kelvin/Tests/KelvinEngineTests/ConversationManagementTests.swift
+          ad05790b96fe28bca5612d1612e951ca9bf3ad1d97182f6627a24d30b0702906  Kelvin/Tests/KelvinEngineTests/EncryptedMemoryDatabaseTests.swift
+          2b0e7b1efbb0b957e6025fbca47b78a48db465c90962c7556e3521fe69fef075  Kelvin/Tests/KelvinEngineTests/EngineTests.swift
+          ebce1263c4ea9054a72a15ccd27e1b5cd5c7e446488fb302bd1de0912672325a  Kelvin/Tests/KelvinEngineTests/ExperienceTests.swift
+          9377ce97980ec6402fca9a599df0a09156607b43c7c3330108a97ac731bfb846  Kelvin/Tests/KelvinEngineTests/FoundationTests.swift
+          7768c220f9dfadeb3e7e1c8257142aa7fe02096047f05a02989395a9124522e7  Kelvin/Tests/KelvinEngineTests/LearningTests.swift
+          e368af1cd0a49dd9481923e8f10573f18990b35c8dc8f14efdc69720437454f5  Kelvin/Tests/KelvinEngineTests/LocalTaskTests.swift
+          3a18b6eef3d81e142f5a068b258e0e7d99993e52bd160fa1ea41744b73d64f26  Kelvin/Tests/KelvinEngineTests/NekoLiveTests.swift
+          e69495df71e7cddd1aeb305a85d1e947c4a6cac586d649fe70ff1a6d0ac34936  Kelvin/Tests/KelvinEngineTests/NekoWireTests.swift
+          3a7071bad04c89294c17565226aa6cdebb6c5e82806ac2737e3b0175c7f397da  Kelvin/Tests/KelvinEngineTests/RemoteRunTests.swift
+          ff277a3c81a8fabc0b5f5e219c0e538b284c41db5c897ae9181c3c68a8e84a53  Kelvin/Tests/KelvinEngineTests/UnderstandingIntegrationTests.swift
+          6f94f12ff202ff1fb7b34b3308d8e6871d14fac56c9badf4d9d5b07fe8c1c5fa  Kelvin/Understanding/Package.swift
+          b26a0d586a819b80cdd7b90c5401da1f5f21188c6b5a4020df163a374a762ad2  Kelvin/Understanding/Sources/KelvinUnderstanding/AppleCloudTransport.swift
+          893f86a21c26bc2c49b58829babb44ee7db60f123168b6b7d0b1a1b71f531ad8  Kelvin/Understanding/Sources/KelvinUnderstanding/ContextGraph.swift
+          3f41f8a58abf991205f2bbad229f7964bae87a91ecbe4326744b34e5c38f089e  Kelvin/Understanding/Sources/KelvinUnderstanding/ConversationBridge.swift
+          0af1d8a9ce97e87bbb7f75c9289ac33fadef753cccf70ea1addbd035faead0c6  Kelvin/Understanding/Sources/KelvinUnderstanding/Discovery.swift
+          0cfb730f46570b6a0f0c92aa5146393a793adfef19a6dbfdc2c739c71298e3d7  Kelvin/Understanding/Sources/KelvinUnderstanding/GroundedLearning.swift
+          b8deb9449e8faf3fba25cf9da4ce560543f634351c044ffb2568e83b73c4b04d  Kelvin/Understanding/Sources/KelvinUnderstanding/Memory.swift
+          7daadb2204ef92dacfb55dad039649abae1770760c30e504187169234c121ed5  Kelvin/Understanding/Sources/KelvinUnderstanding/Session.swift
+          e5bd4d4f3aba6b1b826671e8325e1fa2745006f489a06abd9d1c391c733f6da0  Kelvin/Understanding/Sources/KelvinUnderstanding/SnapshotSync.swift
+          d040b503643f74b68ff49abef4ea18cab6f1c11efe662514a79a8b165ba4dbe6  Kelvin/Understanding/Tests/KelvinUnderstandingTests/ContinuousTests.swift
+          add3b4003ec769a8991d0cbf3de0019522222cea78866ef35920216c2fc599d7  Kelvin/Understanding/Tests/KelvinUnderstandingTests/GroundedBridgeTests.swift
+          75c9454a44ffd229935d6a05dcc68035a6599747b43375a326d22b3f34acf46c  Kelvin/Understanding/Tests/KelvinUnderstandingTests/PersonalizationMatrixTests.swift
+          1c8670fb18f51592a5357fd4fb882d23bfab1f0299ca2729f8b4b1a3e5f202f6  Kelvin/Understanding/Tests/KelvinUnderstandingTests/SyncTests.swift
+          d0e59a77678c43136133409fb8cbcb6d82d0ca6a0c46a8868ba97e5d73c8b165  Kelvin/Understanding/Tests/KelvinUnderstandingTests/UnderstandingTests.swift
+          30f7b07a7f34ff0bc3f7331279b2a2919aaaaf1eb591039aa90e12588e8d12b2  backend/.gitignore
+          b7b393037d4b8e943f58e438ea32e8afba07359e286ba6929df2c185de0dd3ed  backend/migrations/0001_accounts.sql
+          28a061f5ade060a7f2068298375594887696f5a9a35ffd1cd539bcaca783dbe6  backend/migrations/0002_audit.sql
+          32471a8ab0cea167186739b70f013d2a331669373b1f81b1b0d899e780d8e6e9  backend/migrations/0003_control_plane.sql
+          f9471d931d942f8980d132fa66b24aa93a19f8c9e17cc4bc05561d1394c0977d  backend/migrations/0004_telegram_links.sql
+          3e96afddc15286af2308bc3d2a1bb2152ed88b6171dc94b7eafd2f3ef7fc476b  backend/migrations/0005_business_link.sql
+          1bb565de69fb3f4e568d545dd26b2dffde4ca7d7a335b7333ecb693ca252f98a  backend/package-lock.json
+          c9457b4a0a7ae9e6fc01d63fb0a8bd9a33314b091e77434ddaf09777d58be81b  backend/package.json
+          251f1e9267c4b38ad0a62de3a866edd0228e46354316c65c3ffca511207d1e26  backend/scripts/cf-audit.sh
+          49e21aa415f465add03faa649774ca4cc2f7fc379442a335eccae06b5957e8ed  backend/scripts/prepare-config.mjs
+          0d0739aa1931bf1e3c891666e9a4dee4b6e89cf079069def718c7f9a4cc984b4  backend/src/api.mjs
+          124dce6f0e8c554c93acdee5077cda829de1ad28ed57a8def567feb02725dd4a  backend/src/index.mjs
+          16d50e5c2ad29266830973fe0a7657544a77fabb8dbca83670bc4660a0d9df09  backend/tests/api.test.mjs
+          583e60ac8d124837da009fdeb29310c94361a23b9686d5bab6aef5b38d060b2e  backend/tests/site.test.mjs
+          96a5998d1053ea638d3010b5c7f6fec72eb4b8f4a9d9e3bf0f34ea6f983b319a  backend/website/README.md
+          42d1492415c10706c26a5b80315ef1f6e9a9caff5ba9d56dfbe4180fa506cac9  backend/website/build.mjs
+          d0e5b3d94cf4ef156a8aec12f4ab6fc602ed33d729ba13b6e5c53eef751993d6  backend/website/src/engine.js
+          13e1858bb945c88d88628f9b7ff2544e961bef68bffc808c231c389b106d4150  backend/website/src/index.html
+          1aa71a824695d54fd4489aaedcc0c6a610509e66486e7dac5173500ab92b205f  backend/website/src/style.css
+          249c07710722145643fafb989c04f2bf53fe23664f4d610fdc907dbde87ad67d  backend/website/tests/browser.py
+          4e8eebd3b829ebf11643ee22856dc10126c1682687ef5b355037df23b8cda1bf  backend/wrangler.jsonc
+          420479d83993e5f118621b0273feab8cbfda8be9702ca309bc2a4885794160f5  docs/KELVIN-AUTONOMY-INTEGRATION.md
+          46b0a1fbc4a7019c19f6d3f32e428fe06c5569c87aa5c97469e71f9606bf2efb  docs/KELVIN_WALLET_NATIVE_EXPERIENCE.md
+          50a121fcc8975412b00df40577e0c414e4f504035df33e0d3d3f0edf850f0d41  docs/SPYDER_PERSONAL_PROTOCOL_BLOCK01.md
+          f8cc3d95a6f16e8d164f066951dae40a81100013ea29d2d438261ec7015f38dd  docs/SPYDER_PERSONAL_PROTOCOL_BLOCK02.md
+          5a751311057a577c029e9d4384eafa7811a8941715a8ff83cd1bf90de789a292  docs/SPYDER_PERSONAL_PROTOCOL_BLOCK03.md
+          27ba5bbc1bc659fe0200f92f23ea002f866da5c0876571df1eda1c2c155d516a  docs/SPYDER_PERSONAL_PROTOCOL_FINAL_CANDIDATE.md
+          b3962d8d0d6fce8832dca60e41d6dba0017782e21f96b4b659c8b1c75f6d2c8c  docs/api-roadmap.md
+          dbe96fb3e4735afaeb06cdd8e7e3a83df906a2cac3475c3d175e5aea915ac447  docs/apple-release.md
+          d9a1757f15d67fa052142fe251ffd5021bd167bd4258e5730b9de326d76ddf81  docs/architecture.md
+          09f9bbb96065fcfb8c22bd053e27c9153738a58783b17631fd52d147fc29afe7  docs/backend.md
+          7bf98ac40b8a7be9a3b49fce3b42ca3d1796e8c89285cc70f8ea8b6dfcaee7cd  docs/block-02-acceptance.md
+          17b1b9cdc34304067037567adc94e3ad7338320dda550cdc932578d0c482e5cb  docs/block-03-acceptance.md
+          13eb93bfbe9d98dcf88ec549bafe6e299854eb49804d414b0678997dced1cef0  docs/chatgpt-accounts/README.md
+          8d5104fc6a828a1508047ff56d6d4c61199b90f78e9625b7c8096c3dcfac642f  docs/chatgpt-accounts/manifest.json
+          7848369786b0b74a43c0fd6a1ab1f0c6d43ca3cefda5772a56ae36bc455c87d4  docs/checks/backend-local.txt
+          fd70b1397ea8450e8778a88f6cd4c13c3b0c35de41491d7042e3ee6d6de4bab5  docs/checks/independence-local.txt
+          9a9d15d754ea6ebc2ef214c3c2c8f59ecd1642904a7838a12c28a68b15d3e124  docs/checks/intelligence-core-local.txt
+          28aaa0c5e581950236cb1882492bebdf76afaad0838d914bec2ef9686e5efc31  docs/checks/plists.txt
+          0ef78ca76ed08b86b7898a4c5a04bce9c02e4af125baa2b36cfbfc2707d21954  docs/checks/swift-core.txt
+          cfada8faee04a5605e4d7077fea19ef90d61d54e0b19d6d234141908b3ab78c0  docs/checks/verify-release-source-membership.py
+          716806aace6b72f4f146a39b1149c57cbfd4097ea67eaf7f8ad0de2fc4f10973  docs/deploy-cloudflare.yml
+          dc1d3649fa54ed223f10f0f39b496b29ea3562398d1e598b3780829a576599b4  docs/design-block-01-build-003.md
+          612e774e8dee4a369b60d0d03c1e7940e53d41024b60fbd12968c328d207da20  docs/design-block-01.md
+          f7773599d631d4917b33c94dbc65f41c89463e8820fff8c0164cdde1209082c9  docs/design-tests/main.swift
+          5624a15d494ef969767998fd730ebb47ac64cce76ea1d5208d60cb60ba1eb433  docs/evolution/ACCEPTANCE-V2.md
+          f91635240d016447f716a7076d084b743c9555c49560d4dc315972ba48963530  docs/evolution/RECONCILIATION.md
+          74710ca90e58329440efce91e596c8fcbbf7728ad42ef17d8d974f0e0992c941  docs/evolution/RELEASE.md
+          4a43d4047f1b10af416083de89455285f3d918744a26f14f18c5a7061b8196b5  docs/evolution/check-merge.py
+          a7eacd70f5002689150b9b0581f1d8372ebfdf0d48ebb7cc5f45bdc9b6948927  docs/evolution/evidence-v2/app-syntax.log
+          5f50780b87834434b7f86dfa7f9f3b595f4ac3bcea9659e2685f1369c8004e9b  docs/evolution/evidence-v2/backend.log
+          c67c4a19cd9823fd2291596a433ad508cea37705e9ecaabc4f05a035f9347f99  docs/evolution/evidence-v2/core-checks.log
+          e1ffee29fca8bf4cc0c3eeeb0a52692be99152be0d56fdd1049a2658c24c1e15  docs/evolution/evidence-v2/engine-debug.log
+          e5474a095d0e912d5732421f1c7cf9d1ab2c03f53a3f253829d08c5ab7c27087  docs/evolution/evidence-v2/engine-release.log
+          6e0fb930a707ded1703c9fae32af1a6a311cc090bb986fb4f9bbb7c9f32f5b1e  docs/evolution/evidence-v2/merge-gate.log
+          f1689e1e907b5f79ff1c2e452d669a374aea81f82af7cbb8727313293b3ba2be  docs/evolution/evidence-v2/packaging-simulated.log
+          42a47fd2517696a6dde040089f4fcb825e35f05dff85f54b5325540b7e7b13b0  docs/evolution/evidence-v2/understanding-debug.log
+          85e879dc10155ded9e0d3fc74e68882b7074f01c5d833b8b8aed76ed2959dc77  docs/evolution/evidence-v2/unpack.log
+          2d9948fdcae9a13c21f16ed137dc101b95db72a937b7b17c5933af052a744d3d  docs/evolution/evidence/app-syntax.log
+          85a44e352225eb2d70ebdddc974cf71cb2d77568514f12aad25820adbea47c58  docs/evolution/evidence/backend.log
+          c67c4a19cd9823fd2291596a433ad508cea37705e9ecaabc4f05a035f9347f99  docs/evolution/evidence/core-checks.log
+          2a979774bd80baa7890b10e329083d997d2bf85ef5faac347e5eb1f05b199926  docs/evolution/evidence/engine-debug.log
+          080ab21b16c30449d13ee5b25ecb70af20f9096965cc0fdc74b8935d1b971cbf  docs/evolution/evidence/engine-release.log
+          429d8c45cd14f63aebeeb4fa67b7d833f66ad4dfb15434698bf47dc92dd725a9  docs/evolution/evidence/packaging-simulated.log
+          0ac0af3dbe581bab6f919e899a953fd0e850787f8e6a28201bb28c9343426e2a  docs/evolution/evidence/understanding-debug.log
+          cbd828f83a389fcdc811fa160a2418ac266dc9e83585831fbcf9d0e3c4343f0b  docs/evolution/evidence/unpack.log
+          edb12388641ce17c4ce7630db63b497034fb388f7c9be2e707d1d27929d9f2fe  docs/evolution/merge-manifest.json
+          82b811756fc5499ed2d44370897844957f8c95eb1e48a5eb9b12af502cef2791  docs/evolution/reconciliation-debug.log
+          739ed95074101fef50c21c6d08f17751a02d44f4f538c74b41a5fd15d9bf1bb2  docs/evolution/reconciliation-release-incomplete.log
+          b7fcf53b4c372153379586c8ed525449ebe647115d6ba81b3905c16466f89987  docs/foundation-2026-11-30.md
+          420b696e153c8777e36742285b81b1a2f63a274fe5c3731f27fa330b34f448b2  docs/foundation-acceptance.md
+          65669286e8254d2f9095b9e837de1c11d631a31a36790c74476385d92ea28509  docs/foundation-checkpoint.md
+          2c0a4b938a3c5c370907a88855e9d5f59a626570c7f89c43c6faf4c06916e6d6  docs/foundation-checks-workflow.yml
+          d93b049750f0db6aa8ecd25338bb535c06c414fc2474907354fda082c5d5e6b5  docs/foundation-intelligence-integration.md
+          bd875beccdf214228740b9e84780a84b47216f0e2e4b1c904d9b71e1d18c5600  docs/foundation-release-candidate.md
+          9a357ae4c94becef115a647a1ebbc06945e6b470919e50238dc06c1a5e2da73b  docs/foundation-rework-acceptance.md
+          575538921a4fda7b4dbe60bf91a9eba99be37c46893c34c3740742507b2fb021  docs/instant-learning/BLOCK-01.md
+          feaf3fa09f239b0fe88b9ea6b24b51b4742a160c1c9c9dbf76230555051de6d6  docs/instant-learning/BLOCK-02.md
+          d3750191b0958a981e1700fc5107b93492f4ad442626dc8cd257cb1cd0d7fe3f  docs/instant-learning/base-manifest.json
+          5978ce49c48ccaa9b76f7ef3cf605c5f54b4d394b13b4ee72f5f896362fed592  docs/instant-learning/block01-manifest.json
+          e63dd1d691368a591e59b3be1309c9fd0ec057a1da349a445f9eb9ff22fac2aa  docs/instant-learning/check-base.py
+          dd0a01f9c69babb6f75468d017183dd82619d392e668860e93460548ac000484  docs/instant-learning/fixture.html
+          c3c488af53af48061ebface5268ca627b7e896424534906fe8ef9ea575be0aa9  docs/instant-learning/python-tests.txt
+          16eb3cc55daf907a45ef44b17d66f15508309e3cb519faa1dc741f76f303fde2  docs/integration/002-integration-report.md
+          109043272c0a6ec0d6cba61ba6a14f51e2eef4ae2fd477b86cba42ca90aa6851  docs/integration/003-native-experience-report.md
+          f38d89d021796cd68f85a36f0dac377eb9372f41ea34057e118f9553446889f3  docs/integration/003-upstream-file-map.json
+          4128e111d145a15907cfdacadcbc3be1090e2fd81a144474592bd74721e16548  docs/integration/chatgpt-ui-integration.md
+          f320b0f5f24da892b2856e46b82f8ba756034c32b90c7fa7fe1d1e2a3c9a6274  docs/integration/upstream-file-map.json
+          baea1862bb5cecb74280e8dca11833679e4b52c7ebd20dd45dabf03f591eb4c3  docs/intelligence-checkpoint.md
+          d3bec78f4f907041a591808bbe432913c8f5f30806d69468dac0d3bc36357f70  docs/iumrah-business-account-and-launch.md
+          24ddb8a036cca6f06c80ffe30fe9cf7331517803366654008c9999d047e4336c  docs/kelvin-direct-siwc.md
+          b3cff5c6f59312bd564b38db3f6496371e9078a64d5a17535f11df52c5220271  docs/kelvin-localization-04.md
+          3ab2cfca53bb5e96e8d0bab80517f72d0b2115f8fb5def7e777373427ee510cf  docs/kelvin-mac-autonomy-ci.yml
+          81f3b7f26b44250a8cd1c530d90a05a0a08f161be10088c4471f079819ef9dfd  docs/kelvin-native-glass-08.md
+          054d50713e84df1eebe55a32d84b9d3e04b658b2d0f58999a960657d9e49bfe7  docs/kelvin-siwc-browser-05.md
+          84d0cce7985cce2115e73429addc75231e5148167faeab37e1ea57c43e1408b4  docs/kelvin-siwc-network-07.md
+          fdd834416cb690311137cc783696126a653432eac4a6b66f47016db4aeeb20cb  docs/kelvin-vault-chat-03.md
+          8c0b776438e4dc23cb73b9f6c9131c47ac8e538926c251753a1612fc34243110  docs/learning/RELEASE.md
+          b78473338ff44fe085850b4d92488a68d4fb08c08d48ee5d9fce830c5d928a88  docs/learning/evidence/app-syntax.log
+          c67c4a19cd9823fd2291596a433ad508cea37705e9ecaabc4f05a035f9347f99  docs/learning/evidence/core-checks.log
+          d2ca69d71204a36233e7ee5aaaed378f0c52f56900afd8bd7ae088462c25d9e4  docs/learning/evidence/engine-debug.log
+          e879bd769850b32eb719d6adfbbcd9f1823ad2bf7ee56fedd0be7d79e47e3592  docs/learning/evidence/engine-release.log
+          aa85461104b3afe1e8499a9a16ec8daaf65d35ec41b94f9da3cae043076d2dde  docs/learning/evidence/understanding-debug.log
+          91a671d11db364441e6cf544dc2e1eb2a55577e8dce17a67cd003fd7663d0806  docs/licenses/Kelvin-Characters-MIT.txt
+          dc8a180e56aabb705b03011b1f622cd54d6da0e87eaafeba734a763e4c62e6bf  docs/live-intelligence/BLOCK-01-ARCHITECTURE-AUDIT.md
+          218c01ab5aab5dd0453ef0edc08e2fd9ee920c53bf0ee3b89f6574f91b376ca9  docs/live-intelligence/BLOCK-01-CHECKPOINT.md
+          d33a0d81a20e4c998261fed40c3ba3fc1f7c8c380f2119d32aa3630c66ababd0  docs/live-intelligence/BLOCK-01-DIRECT.md
+          9819de645d64553bb46d309ba08056eb8e751c7fad0862d2c71b69ca7300c45a  docs/live-intelligence/BLOCK-01-GEMINI-ACCEPTANCE.md
+          e7e4cb76274f3d5cd7ac604ed26bb6946e3130f60ee3729c56f1ba2b6ddefd2c  docs/live-intelligence/BLOCK-01-INTEL.md
+          f5b6a17cb8ae10285512c9250a8914e8760b8aa21aa7b3715b4ef0480b36fbea  docs/live-intelligence/BLOCK-01-STATUS.md
+          d3b25b6c17e0545d59b92cac26ff9b1a99b39a013a12bbb0c1f9e163157e782b  docs/live-intelligence/IOS-LIVE.md
+          74f4cb788bc173bec388779925481cd89c35db3f23e0b3550f60833e011c425e  docs/master-architecture.md
+          8dd709eb0b7f218a69c19fba249bd1ee5552a496c453693af9cc018f3aedf218  docs/multi-agent/BLOCK-01.md
+          20098f6d8797c77794cf2db08fa895b08bfb04ddd58cbaaa716b8d7a6f930557  docs/multi-agent/BLOCK-02.md
+          be629894ddc5cc35dc994ae52bd5ec68c5f6dd4ba1ecd71e9be0d5f82585959a  docs/multi-agent/BLOCK-03.md
+          54645d5b17e5795ba3e9ee6bef999e8b233efaf121a73f664bb05d2f48cf75fe  docs/multi-agent/CHECKS-02.txt
+          036bbf5b9e390f566a981187c1cb4efe932fd87f71238fbe87a70802185a9211  docs/multi-agent/CHECKS-03.txt
+          02bb74ae688152fcf7908f9e48da7b55d2cde35580858c51f6fbd638227e7f3d  docs/multi-agent/CHECKS.txt
+          714b844ebad42444f647cba4e5e500f6d3639cb6115a0cd048cc06498a6d1438  docs/multi-agent/KELVIN-UNIFIED.md
+          941555f5700ad5f59164a36a91cadcb3b4ee2c4198014a968d296c891a9315cb  docs/multi-agent/OPENCLAW-STUDIO-01.md
+          c31fc30b9514ca624a4d647ce78326d0a4316c48bf79582f62dc6de2b8406707  docs/multi-agent/OPENCLAW-STUDIO-02.md
+          abab7dffd22ba22bf4acc572f824cd7fec8e7994815408d15bf4766ca864f52e  docs/multi-agent/OPENCLAW-STUDIO-03.md
+          d84d74013a6ff13341d99a58a7ce9f7183242b9d89fe1225168e12b87eb50092  docs/multi-agent/SPLIT-UPDATE.md
+          3d81211a89f36033dfe83c3cbd827678e46a855c3b7ae729acc86ef4e51ddf31  docs/native-experience-004.md
+          28e8e30fe47b598ab27005a3af3f4bc74c32cf0a1b7290b2390805a6e895394e  docs/native-experience-3-block-01.md
+          e0197b4a3973114429144e1badb50e303c00ee92c511bdef1f4486b2f3418a97  docs/native-experience-3-block-02.md
+          b72686d92a04f4830ed911fd4cf36c0e1c0559dce3aa270c58c02de93ba6ef6d  docs/native-experience-3-block-03.md
+          4ca3974f3889a1ecab6f7ec2d2b8fba4cb7f1080e301da58ce864c126c0a1735  docs/native-experience-review.md
+          65d5bcc1f6df59ada6c172d57ca8a230176e9ee790bca0532d2d8e86fe0a459c  docs/openclaw-integration.md
+          8c5a0bc97dce38333962ec612c4b93c2c34fa7ee018f48dc805ddef715beca31  docs/openclaw-monitor-workflow.yml.example
+          18490033699ee6ba6bd4eaf18bc14fb123ac9fb835da7676f8a823a9e0a467f4  docs/rollback.md
+          38a2cd889c4780df74de0b70bcf4dc9ea403e98727dd484cc861b9e1b8b26210  docs/testing.md
+          27e36b6f462b7ee4c7f4db7d0b2d6b3c0c4029ff11779f7ae218f69d46b01ce9  docs/understanding/RELEASE.md
+          d7dfd3c7a0583d9b09e82c96da520616915c1caa74b9f0dabb16dc97cc3b4712  docs/understanding/acceptance/backend-regression.log
+          b331c119e057186ca9323aedf66760adbf120b90b2134bf5581c89bb484fcd7e  docs/understanding/acceptance/engine-debug.log
+          ec08840555a8042cbe3154e342fa533637640d3e23a802481df2316a0cd8b0e7  docs/understanding/acceptance/engine-release.log
+          c67c4a19cd9823fd2291596a433ad508cea37705e9ecaabc4f05a035f9347f99  docs/understanding/acceptance/legacy-checks.log
+          720e1b70fb6c7388d08867bb1acbbadee47190d8cd3a26a1bea8ef886f2ebdc0  docs/understanding/acceptance/understanding-debug.log
+          eee5ed2f26071d5ddfbb10754856576b91300a37eb8062ddceefa0d7230b3e83  docs/understanding/acceptance/understanding-release.log
+          b993aeece9e7a431e93a1846ab57c0700195a10a1737eaa38e6513a63e4a35ea  docs/understanding/runtime-checks/KelvinDrawerPhysicsTests.swift
+          0a59b46ac62c17069b7e7217905a4e396fdd90700c3e51aad4c933ec14d6c15f  docs/understanding/runtime-checks/LIPO-FIX.md
+          91174d4562ae853afaae8b7d7ea03b4c207c40f0df9c6d73247b8ef3eea053e0  docs/understanding/runtime-checks/NATIVE-MOTION.md
+          f5f75622f918520c51ca0c124893b49c2d39762dce3ac76355b4385bc4cd699b  docs/understanding/runtime-checks/PHASE-INVOCATION-FIX.md
+          3f9286e981c124eb61c1453005693237b71ae8993d76cbf5ecf320c31b79011f  docs/understanding/runtime-checks/RELEASE.md
+          3b4a57aa6f5b319e193f42d2ad6124445d65abe946360e33a8e8646fa21c5dc5  docs/understanding/runtime-checks/test-packaging.py
+          35371707889738f7791d9da891e0691b8fa7c10d3e60971211800c07f5bcbe8d  docs/understanding/runtime-checks/test-results.txt
+          5ba8baff5a655323005f7d858499407812ac20fee5971e2c4e1d1b83b990e619  docs/understanding/standalone-v1/ACCEPTANCE.md
+          027ef02dfdb8cba41be8c38a1f160c4a9d659c00815b4e1c402f0f7f0436a3b2  docs/understanding/standalone-v1/INTEGRATION.md
+          d0295d8b0215d95983ee63557c33b3ef45b624644c0f36fba9a3b627546c66ac  docs/understanding/standalone-v1/README.md
+          eb9fe405b65bcda75635327f6ca704543098f4e7d882bf5d2541a6fca34725d6  docs/understanding/standalone-v1/evidence/environment.txt
+          78b77624597441b6de1be7dbee5fd53d646af123635854e711a2e6bdeb156c44  docs/understanding/standalone-v1/evidence/release-build.log
+          20d0dc6f7ec085bcfcb8d7499944d3d5fd5084b759d87acf52633e16832bd168  docs/understanding/standalone-v1/evidence/tests-final.log
+          a0fcaab831059458b4d24c8a66e287e8e1d62729d53b493fa01427e42444ba90  docs/understanding/standalone-v1/evidence/tests-release.log
+          0a100ae121f3b7650c2284bad12a8db9aba891b23fac1dde661ac24ea9995750  docs/understanding/standalone-v2/ACCEPTANCE.md
+          4b667267edb773ac906ea02b41e67af10a77e5ed21e4570bcdb9ba75609d79fa  docs/understanding/standalone-v2/INTEGRATION.md
+          68aeddc18ce8c4b47eb547f97480cb3ac0d3fbc7b4215bc40b6a689e6d6ceb09  docs/understanding/standalone-v2/README.md
+          50ea50773ba3939fd12e96221c6a3d51ed358da2838fc6266003a3dbf0908fc6  docs/understanding/standalone-v2/evidence/coverage-v2.txt
+          e5d7b7d98720a99afc93e84d12d3b08c50bf2df9e5784ea77c444e66c84d555c  docs/understanding/standalone-v2/evidence/environment.txt
+          424c26a493257c36f7d89aa02896c5687e2a067e4b27537bfcb770a346669ac2  docs/understanding/standalone-v2/evidence/tests-v2-coverage.log
+          06a35c49d2cffa3623e428da982e21db1fac53c4bb7c6fd3427239c1ed23ec63  docs/understanding/standalone-v2/evidence/tests-v2-release.log
+          17b97b8149261585f50fb656f523cfce4d24c7d6ace0d990c41321c31160daaa  docs/understanding/standalone-v2/evidence/tests-v2.log
+          080c36112dcc0ac8b8eb71e20054824e97b21efa0296be00604eaad7a5ac0f3a  docs/unified-intelligence-merge.md"""
+          KEEP_PATHS = """.github/workflows/testflight-intel.yml
+          .github/workflows/testflight.yml
+          .github/workflows/unpack-kelvin.yml
+          .gitignore
+          Kelvin.xcodeproj/project.pbxproj
+          Kelvin.xcodeproj/xcshareddata/xcschemes/Kelvin.xcscheme
+          Kelvin/App/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark.png
+          Kelvin/App/Assets.xcassets/AppIcon.appiconset/AppIcon-Light.png
+          Kelvin/App/Assets.xcassets/AppIcon.appiconset/AppIcon-Tinted.png
+          Kelvin/App/Assets.xcassets/AppIcon.appiconset/Contents.json
+          Kelvin/App/Assets.xcassets/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinBlack.appiconset/Black.png
+          Kelvin/App/Assets.xcassets/KelvinBlack.appiconset/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinLetter0.imageset/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinLetter0.imageset/dark.png
+          Kelvin/App/Assets.xcassets/KelvinLetter0.imageset/light.png
+          Kelvin/App/Assets.xcassets/KelvinLetter1.imageset/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinLetter1.imageset/dark.png
+          Kelvin/App/Assets.xcassets/KelvinLetter1.imageset/light.png
+          Kelvin/App/Assets.xcassets/KelvinLetter2.imageset/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinLetter2.imageset/dark.png
+          Kelvin/App/Assets.xcassets/KelvinLetter2.imageset/light.png
+          Kelvin/App/Assets.xcassets/KelvinLetter3.imageset/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinLetter3.imageset/dark.png
+          Kelvin/App/Assets.xcassets/KelvinLetter3.imageset/light.png
+          Kelvin/App/Assets.xcassets/KelvinLetter4.imageset/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinLetter4.imageset/dark.png
+          Kelvin/App/Assets.xcassets/KelvinLetter4.imageset/light.png
+          Kelvin/App/Assets.xcassets/KelvinLetter5.imageset/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinLetter5.imageset/dark.png
+          Kelvin/App/Assets.xcassets/KelvinLetter5.imageset/light.png
+          Kelvin/App/Assets.xcassets/KelvinLetter6.imageset/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinLetter6.imageset/dark.png
+          Kelvin/App/Assets.xcassets/KelvinLetter6.imageset/light.png
+          Kelvin/App/Assets.xcassets/KelvinWordmark.imageset/Contents.json
+          Kelvin/App/Assets.xcassets/KelvinWordmark.imageset/dark.png
+          Kelvin/App/Assets.xcassets/KelvinWordmark.imageset/light.png
+          Kelvin/App/Assets.xcassets/PassChatGPTMark.imageset/Contents.json
+          Kelvin/App/Assets.xcassets/PassChatGPTMark.imageset/mark-1x.png
+          Kelvin/App/Assets.xcassets/PassChatGPTMark.imageset/mark-2x.png
+          Kelvin/App/Assets.xcassets/PassChatGPTMark.imageset/mark-3x.png
+          Kelvin/App/KelvinApp.swift
+          Kelvin/App/KelvinDesign.swift
+          Kelvin/App/KelvinDirectSIWC.swift
+          Kelvin/App/KelvinDrawerPhysics.swift
+          Kelvin/App/KelvinDrawerShell.swift
+          Kelvin/App/KelvinLaunchMark.swift
+          Kelvin/App/KelvinRoot.swift
+          Kelvin/App/KelvinVaultItems.swift
+          Kelvin/App/PassSIWC.swift
+          Kelvin/App/PassSIWCContract.swift
+          Kelvin/App/SpyderPassChatGPTClient.swift
+          Kelvin/App/en.lproj/InfoPlist.strings
+          Kelvin/App/en.lproj/Localizable.strings
+          Kelvin/App/ru.lproj/InfoPlist.strings
+          Kelvin/App/ru.lproj/Localizable.strings
+          Kelvin/Core/Domain.swift
+          Kelvin/Core/ExecutionDomain.swift
+          Kelvin/Core/MemoryPackage.swift
+          Kelvin/Core/Provider.swift
+          Kelvin/Info.plist
+          Kelvin/KelvinCloud.entitlements
+          Kelvin/NativeComposerKit/Docs/Reference-QA.md
+          Kelvin/NativeComposerKit/Package.swift
+          Kelvin/NativeComposerKit/README.md
+          Kelvin/NativeComposerKit/Sources/NativeComposerKit/Composer.swift
+          Kelvin/NativeComposerKit/Sources/NativeComposerKit/Configuration.swift
+          Kelvin/NativeComposerKit/Sources/NativeComposerKit/KeyboardObserver.swift
+          Kelvin/NativeComposerKit/Sources/NativeComposerKit/Motion.swift
+          Kelvin/NativeComposerKit/Sources/NativeComposerKit/NativeText.swift
+          Kelvin/NativeComposerKit/Sources/NativeComposerKit/Presentation.swift
+          Kelvin/NativeComposerKit/Sources/NativeComposerKit/PrivateField.swift
+          Kelvin/NativeComposerKit/Sources/NativeComposerKit/TransitionFrames.swift
+          Kelvin/NativeComposerKit/Sources/NativeComposerKit/Voice.swift
+          Kelvin/NativeComposerKit/Tests/NativeComposerKitTests/MotionTests.swift
+          Kelvin/Package.swift
+          Kelvin/PrivacyInfo.xcprivacy
+          Kelvin/RichResponses/LICENSE
+          Kelvin/RichResponses/Package.swift
+          Kelvin/RichResponses/Sources/KelvinRichResponses/ChatGPTMarkdownView.swift
+          Kelvin/RichResponses/Sources/KelvinRichResponses/InteractiveResponse.swift
+          Kelvin/RichResponses/Sources/KelvinRichResponses/MarkdownDocumentModel.swift
+          Kelvin/RichResponses/Sources/KelvinRichResponses/PythonCodePresentation.swift
+          Kelvin/RichResponses/Sources/KelvinRichResponses/Resources/Swift-CMark-COPYING.txt
+          Kelvin/RichResponses/Sources/KelvinRichResponses/Resources/Swift-Markdown-LICENSE.txt
+          Kelvin/RichResponses/Sources/KelvinRichResponses/SelectableInlineCode.swift
+          Kelvin/RichResponses/THIRD_PARTY_NOTICES.md
+          Kelvin/Sources/CSQLite/module.modulemap
+          Kelvin/Sources/CSQLite/shim.h
+          Kelvin/Sources/KelvinEngine/AppleVault.swift
+          Kelvin/Sources/KelvinEngine/EncryptedMemoryDatabase.swift
+          Kelvin/Sources/KelvinEngine/Store.swift
+          Kelvin/Sources/KelvinEngine/VaultItem.swift
+          KelvinTests/CleanMemoryChecks.swift
+          KelvinTests/CoreChecks.swift
+          KelvinTests/DirectSIWCContractDriver.swift
+          KelvinTests/test_direct_siwc.py
+          README.md
+          ci/ExportOptions-AppStore.plist
+          ci/verify-orientations.py
+          ci/verify-release.py"""
+          from pathlib import Path
+          import hashlib, os, subprocess, zipfile
+
+          def git(*args):
+              return subprocess.check_output(['git', *args])
+
+          OLD = dict((line.split('  ', 1)[1], line.split('  ', 1)[0]) for line in MANIFEST.splitlines())
+          KEEP = set(KEEP_PATHS.splitlines())
+          assert not set(OLD) & KEEP
+          archive = Path('KELVIN-DELETE-ME.zip')
+          tracked = set(os.fsdecode(x) for x in git('ls-files','-z').split(b'\0') if x)
+          missing = KEEP - tracked
+          if missing:
+              raise SystemExit('Clean 09 files missing; nothing changed: ' + ', '.join(sorted(missing)))
+          if archive.exists() or str(archive) in tracked:
+              raise SystemExit('KELVIN-DELETE-ME.zip already exists. Do not overwrite it.')
+          present = sorted(set(OLD) & tracked)
+          if not present:
+              print('All listed obsolete files are already removed.')
+              raise SystemExit(0)
+          # Verify every obsolete file before changing anything. No wildcard deletion.
+          blobs = {}
+          for p in present:
+              b = git('show', 'HEAD:' + p)
+              if hashlib.sha256(b).hexdigest() != OLD[p]:
+                  raise SystemExit('Obsolete path changed since review; nothing changed: ' + p)
+              blobs[p] = b
+          with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+              for p in present:
+                  z.writestr(p, blobs[p])
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None and set(z.namelist()) == set(present)
+              assert all(hashlib.sha256(z.read(p)).hexdigest() == OLD[p] for p in present)
+          if archive.stat().st_size >= 100 * 1024 * 1024:
+              archive.unlink()
+              raise SystemExit('Archive exceeds GitHub file limit; nothing deleted.')
+          # git rm refuses to overwrite local edits; the workflow uses a fresh checkout.
+          subprocess.run(['git','--literal-pathspecs','rm','--',*present],check=True,stdout=subprocess.DEVNULL)
+          subprocess.run(['git','add','-f','--',str(archive)],check=True)
+          # Confirm staged change is exclusively the approved removals and one archive.
+          changed = set(os.fsdecode(x) for x in git('diff','--cached','--name-only','-z').split(b'\0') if x)
+          assert changed == set(present) | {str(archive)}, changed.symmetric_difference(set(present) | {str(archive)})
+          assert not changed & KEEP
+          print(f'Packed {len(present)} old files into {archive} ({archive.stat().st_size:,} bytes).')
+          print(f'All {len(KEEP)} required files remain untouched.')
+          unknown = tracked - set(OLD) - KEEP - {'.github/workflows/kelvin-cleanup.yml'}
+          if unknown:
+              print('Additional files preserved: ' + ', '.join(sorted(unknown)))
+          PYTHON
+      - name: Commit and push the archive and exact removals
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Kelvin: collect obsolete Clean 09 files in KELVIN-DELETE-ME.zip'
+          git push origin HEAD:refs/heads/main
+          echo 'Delete KELVIN-DELETE-ME.zip from the repository root to finish cleanup.' >> "$GITHUB_STEP_SUMMARY"
