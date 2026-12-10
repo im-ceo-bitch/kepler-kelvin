@@ -787,6 +787,26 @@ extension AppState {
     }
     private func chatGPTReply(_ text: String, model: String, workspace w: UUID, requestID: UUID) async throws -> String {
         guard text.utf8.count <= 4000 else { throw KelvinError.invalidInput }
+        if model.hasPrefix("direct/") {
+            let slug = String(model.dropFirst("direct/".count))
+            guard PassChatGPTStatus.validModel(slug), workspace == w else { throw KelvinError.wrongWorkspace }
+            let protected = try await vault.protectedValues()
+            try TrustEngine.rejectSecrets([text], protectedValues: protected)
+            let account = PassSIWCAccount.shared
+            do {
+                // A new process or expired verification requires a fresh real test; never switch models.
+                if account.status().confirmedModel != slug {
+                    let verified = try await account.verify(preferred: slug)
+                    guard verified == slug else { throw PassChatGPTError(code: "MODEL_UNAVAILABLE") }
+                }
+                try Task.checkCancellation(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+                let result = try await account.ask(model: slug, prompt: text, operation: requestID)
+                try Task.checkCancellation(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+                guard result.operation == requestID.uuidString.lowercased(), result.confirmedModel == slug, let reply = result.reply, !reply.isEmpty else { throw PassChatGPTError(code: "INVALID_MODEL_RESPONSE") }
+                try TrustEngine.rejectSecrets([reply], protectedValues: try await vault.protectedValues())
+                return reply
+            } catch let error as PassChatGPTError { throw KelvinDirectSIWCFailure(error: error) }
+        }
         do {
             var result = try await chatGPTRequest("ask",model:model,prompt:text,operationID:requestID,for:w)
             for _ in 0..<110 {

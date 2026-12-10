@@ -237,7 +237,7 @@ enum KelvinHostSection: String, Identifiable {
     }
     private func restoreConfig() {
         configWorkspace = state.workspace
-        subscriptionModel = state.workspace.flatMap { UserDefaults.standard.string(forKey: "kelvin.chatgpt.model.\($0.uuidString)") }.flatMap { $0.range(of:"^openai/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",options:.regularExpression) != nil ? $0 : nil }; chatGPTGeneration = UUID(); chatGPTJob?.cancel(); chatGPTJob = nil; chatGPTStatus = .initial; chatGPTChoice = ""
+        subscriptionModel = state.workspace.flatMap { UserDefaults.standard.string(forKey: "kelvin.chatgpt.model.\($0.uuidString)") }.flatMap { $0.range(of:"^(direct/)?openai/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",options:.regularExpression) != nil ? $0 : nil }; chatGPTGeneration = UUID(); chatGPTJob?.cancel(); chatGPTJob = nil; chatGPTStatus = .initial; chatGPTChoice = ""
         let config = state.workspace.flatMap { id in configs[id] ?? UserDefaults.standard.data(forKey:"kelvin.config.\(id.uuidString)").flatMap { try? JSONDecoder().decode(ModelConfig.self,from:$0) } }
         basicMode = config == nil || (state.workspace.map { UserDefaults.standard.bool(forKey: "kelvin.basic.\($0.uuidString)") } ?? true); chatDrafts = [:]; homeDraft = ""
         provider = config?.provider ?? .gemini; model = config?.model ?? ""; endpoint = config?.endpoint ?? ""
@@ -625,7 +625,7 @@ enum KelvinHostSection: String, Identifiable {
                             Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                         }.kelvinCard()
                     }.buttonStyle(.plain).disabled(!ready)
-                    Label(effectiveBasic ? "Kelvin Basic · on this device" : subscriptionModel != nil ? "ChatGPT · subscription on Mac" : "Your connected intelligence", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
+                    Label(effectiveBasic ? "Kelvin Basic · on this device" : subscriptionModel != nil ? (subscriptionModel?.hasPrefix("direct/") == true ? "ChatGPT · direct on iPhone" : "ChatGPT · subscription on Mac") : "Your connected intelligence", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
                     if subscriptionModel != nil { Text("Text only · no automatic provider fallback").font(.footnote).foregroundStyle(.secondary) }
                     if effectiveBasic { Button("Explore more intelligence") { setPage(.connections) }.font(.footnote).kelvinGlass() }
                 }.padding(28).frame(maxWidth: .infinity).padding(.top, 40)
@@ -897,7 +897,14 @@ enum KelvinHostSection: String, Identifiable {
                     }.kelvinCard()
                 }
                 Text("AI Models").font(.title3.weight(.semibold))
-                chatGPTCard
+                KelvinDirectSIWCCard(workspace: state.workspace, selectedModel: subscriptionModel, enabled: ready && state.activeCount == 0 && chatGPTJob == nil, select: { model in
+                    guard let w = state.workspace else { return }
+                    let route = "direct/" + model
+                    subscriptionModel = route
+                    UserDefaults.standard.set(route, forKey: "kelvin.chatgpt.model.\(w.uuidString)")
+                    newConversation(); showTextHome = true
+                })
+                DisclosureGroup("ChatGPT via OpenClaw · Mac") { chatGPTCard }
                 ForEach(Provider.directCatalog.filter { $0 != .openAI }, id: \.self) { p in
                     Button { clearSetup(); setupProvider = p } label: {
                         HStack(spacing: 12) {
@@ -1041,7 +1048,7 @@ enum KelvinHostSection: String, Identifiable {
                         KelvinPrimaryButton(title: "Kelvin, help me connect") { showGoogleSetup = true }.disabled(setupBusy)
                     }
                     Button("Connect manually") { setupManual = true }.kelvinGlass().disabled(setupBusy)
-                    if p == .openAI || p == .anthropic { Text("Use developer access for now. Linking an existing chat subscription requires a compatible, authenticated computer runtime.").font(.footnote).foregroundStyle(.secondary) }
+                    if p == .openAI || p == .anthropic { Text("For ChatGPT plan access, use the direct ChatGPT connection in Services. Other subscription routes may require a computer runtime.").font(.footnote).foregroundStyle(.secondary) }
                 }
                 if showGoogleSetup && p == .gemini {
                     Text("Choose an existing Google Cloud project and a dedicated Gemini service account. Kelvin will create one Gemini-only authorization key. No billing or IAM changes.").font(.subheadline).foregroundStyle(.secondary)
