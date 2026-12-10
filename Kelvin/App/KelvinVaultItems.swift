@@ -521,7 +521,7 @@ enum SecureScreenshot {
             }
             if !notice.isEmpty { Section { Text(LocalizedStringKey(notice)).foregroundStyle(.secondary) } }
             Section { Text("Documents and provider sessions are excluded. Keep the recovery code offline. Sync requires a supported device with Secure Enclave and an available Kelvin backend.").font(.footnote).foregroundStyle(.secondary) }
-        }.navigationTitle("Encrypted Vault").privacySensitive()
+        }.kelvinSettingsList().kelvinSettingsPage("Encrypted Vault").privacySensitive()
         .onChange(of: phase) { _, value in if value == .background { clear(); task?.cancel() } }
         .onDisappear { clear(); task?.cancel() }
     }

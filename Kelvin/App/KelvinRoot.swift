@@ -5,6 +5,7 @@ import KelvinRichResponses
 import UniformTypeIdentifiers
 import CryptoKit
 import PhotosUI
+import UserNotifications
 
 @MainActor struct KelvinInterfaceHost: View {
     private enum Page: Hashable { case chat, vault, you }
@@ -325,68 +326,89 @@ struct KelvinAnswer: View {
 @MainActor private struct KelvinSimpleSettings: View {
     @ObservedObject var state: AppState
     @ObservedObject var identity: KelvinIdentity
+    @ObservedObject private var account = PassSIWCAccount.shared
     @State private var spyderAccountSheet = false
     @State private var conflictDialog = false
     @State private var logoutDialog = false
     @State private var deleteAccountDialog = false
     @State private var vaultProtectionChanging = false
     @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.defaultCode
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
-    @AppStorage("kelvin.ui.appearance") private var appearance = "System"
     @AppStorage("kelvin.context.memory") private var useMemory = false
     @AppStorage("kelvin.context.history") private var useHistory = false
     @Environment(\.locale) private var locale
-    @State private var contextName = ""
-    @State private var creating = false
+    @State private var query = ""
     private var contextTitle: String? { state.workspaces.first { $0.id == state.workspace }?.name }
+    private var personalContext: Workspace? { state.workspaces.first { $0.name.caseInsensitiveCompare("Personal") == .orderedSame } }
+    private func matches(_ title: String) -> Bool { query.isEmpty || KelvinLanguage.text(title, locale: locale).localizedCaseInsensitiveContains(query) || title.localizedCaseInsensitiveContains(query) }
+    @ViewBuilder private func link<Destination: View>(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, @ViewBuilder destination: () -> Destination) -> some View {
+        if matches(title) {
+            NavigationLink { destination() } label: { KelvinSettingsRow(title: title, symbol: symbol, value: value, color: color) }
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        }
+    }
     var body: some View {
         List {
-            Section {
-                VStack(spacing: 8) {
-                    Image(systemName: "person.crop.circle.fill").font(.system(size: 58, weight: .light)).foregroundStyle(KelvinDesign.accent(accent))
-                    Text("Kelvin ID").font(.title2.weight(.semibold))
-                    Text(state.session.account.email ?? state.session.account.provider.capitalized).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Text(LocalizedStringKey(state.cloudStatus)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                }.frame(maxWidth: .infinity).padding(.vertical, 16)
-            }.listRowBackground(Color.clear).listRowSeparator(.hidden)
-            Section("Account") {
-                NavigationLink { accountPage } label: { KelvinSettingsRow(title: "Account details", symbol: "person.crop.circle") }
-                NavigationLink { cloudPage } label: { KelvinSettingsRow(title: "Kelvin Cloud", symbol: "icloud") }
-                NavigationLink { privacyPage } label: { KelvinSettingsRow(title: "Privacy", symbol: "lock.shield") }
+            if query.isEmpty {
+                Section {
+                    VStack(spacing: 5) {
+                        Image(systemName: "person.crop.circle.fill").font(.system(size: 58)).foregroundStyle(Color.gray)
+                        Text("Kelvin ID").font(.title3.weight(.semibold))
+                        Text(state.session.account.email ?? state.session.account.provider.capitalized).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }.frame(maxWidth: .infinity).padding(.vertical, 4)
+                }.listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
-            Section("Intelligence") {
-                NavigationLink { KelvinMemoryPage(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Memory", symbol: "brain") }
-                NavigationLink { contextPage } label: { KelvinSettingsRow(title: "Contexts", symbol: "square.stack", value: contextTitle) }
-                NavigationLink { connectionPage } label: { KelvinSettingsRow(title: "Connection", symbol: "link", value: "ChatGPT") }
+            if matches("My profile") { KelvinSettingsGroup { link("My profile", "person.crop.circle.fill", .red) { accountPage } } }
+            if ["Kelvin Cloud", "Devices", "Privacy"].contains(where: matches) {
+                KelvinSettingsGroup {
+                    link("Kelvin Cloud", "icloud.fill", .cyan) { cloudPage }
+                    link("Devices", "iphone.and.arrow.forward", .orange) { KelvinAccountSessionsPage(token: state.session.token) }
+                    link("Privacy", "lock.shield.fill", .gray) { privacyPage }
+                }
             }
-            Section("Personalization") {
-                KelvinChoiceField(title: "Language", symbol: "globe", selection: $language, options: [("ru", "Русский"), ("en", "English")])
-                KelvinChoiceField(title: "Appearance", symbol: "circle.lefthalf.filled", selection: $appearance, options: [("System", "System"), ("Light", "Light"), ("Dark", "Dark")])
-                KelvinAccentField(selection: $accent)
-            }.disabled(state.busy)
-        }.listStyle(.insetGrouped).scrollIndicators(.hidden)
-        .onChange(of: language) { _, _ in if !state.busy { state.scheduleCloudSync() } }
-        .onChange(of: appearance) { _, _ in if !state.busy { state.scheduleCloudSync() } }
-        .onChange(of: accent) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+            if ["Memory", "Contexts", "Connections"].contains(where: matches) {
+                KelvinSettingsGroup {
+                    link("Memory", "brain", .green) { KelvinMemoryPage(state: state, context: personalContext, personal: true) }
+                    link("Contexts", "square.stack.fill", .blue, value: contextTitle) { KelvinContextsPage(state: state) }
+                    link("Connections", "link", .purple, value: account.connected ? "ChatGPT" : nil) { connectionPage }
+                }
+            }
+            if ["Notifications and sounds", "Appearance", "Language"].contains(where: matches) {
+                KelvinSettingsGroup {
+                    link("Notifications and sounds", "bell.fill", .red) { KelvinNotificationsPage() }
+                    link("Appearance", "circle.lefthalf.filled", .cyan) { KelvinAppearancePage(state: state) }
+                    link("Language", "globe", .purple, value: language == "ru" ? "Русский" : "English") { languagePage }
+                }
+            }
+            if ["Help", "About Kelvin"].contains(where: matches) {
+                KelvinSettingsGroup {
+                    link("Help", "questionmark.circle.fill", .orange) { helpPage }
+                    link("About Kelvin", "info.circle.fill", .cyan) { aboutPage }
+                }
+            }
+        }.kelvinSettingsList().searchable(text: $query, prompt: Text("Search settings"))
     }
     private var accountPage: some View {
         List {
-            Section("Kelvin ID") {
-                Text(state.session.account.email ?? state.session.account.provider.capitalized).textSelection(.enabled)
-                Button { spyderAccountSheet = true } label: { Label("Spyder ID", systemImage: "fingerprint") }
-                NavigationLink { KelvinAccountSessionsPage(token: state.session.token) } label: { KelvinSettingsRow(title: "Active sessions", symbol: "iphone.and.arrow.forward") }
+            Section {
+                KelvinSettingsHeader(symbol: "person.crop.circle.fill", color: .red, title: "Kelvin ID", detail: state.session.account.email ?? state.session.account.provider.capitalized)
+            }
+            Section {
+                LabeledContent("Account", value: state.session.account.email ?? state.session.account.id).textSelection(.enabled)
+                LabeledContent("Sign-in method", value: state.session.account.provider.capitalized)
+                Button { spyderAccountSheet = true } label: { KelvinSettingsRow(title: "Spyder ID", symbol: "fingerprint", color: .gray) }
+                NavigationLink { KelvinAccountSessionsPage(token: state.session.token) } label: { KelvinSettingsRow(title: "Active sessions", symbol: "iphone.and.arrow.forward", color: .orange) }
                 if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red) }
             }
             Section {
                 Button("Sign out", role: .destructive) { logoutDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
                 Button("Delete Kelvin Cloud account", role: .destructive) { deleteAccountDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
-                .confirmationDialog("Delete Kelvin Cloud account?", isPresented: $deleteAccountDialog, titleVisibility: .visible) {
-                            Button("Permanently delete Kelvin account", role: .destructive) { Task { await state.deleteCloudAccount(identity: identity) } }
-                            Button("Cancel", role: .cancel) {}
-                        } message: { Text("Deletes Kelvin cloud chats, memory, encrypted vault, profile and sessions. Local account data on this device is removed where possible. Spyder ID, blockchain records and independent iCloud files are not deleted. Sign in within the last five minutes to proceed.") }
             }
-        }.listStyle(.insetGrouped).navigationTitle("Account details").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
+        }.kelvinSettingsList().kelvinSettingsPage("My profile")
         .sheet(isPresented: $spyderAccountSheet) { KelvinSpyderSheet(identity: identity, linking: true) }
+        .confirmationDialog("Delete Kelvin Cloud account?", isPresented: $deleteAccountDialog, titleVisibility: .visible) {
+            Button("Permanently delete Kelvin account", role: .destructive) { Task { await state.deleteCloudAccount(identity: identity) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Deletes Kelvin cloud chats, memory, encrypted vault, profile and sessions. Local account data on this device is removed where possible. Spyder ID, blockchain records and independent iCloud files are not deleted. Sign in within the last five minutes to proceed.") }
         .confirmationDialog("Sign out?", isPresented: $logoutDialog, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await state.syncCloud(); await identity.logout() } }.disabled(state.busy || state.vaultCloudBusy || identity.working)
             Button("Cancel", role: .cancel) {}
@@ -394,19 +416,20 @@ struct KelvinAnswer: View {
     }
     private var cloudPage: some View {
         List {
-            Section("Kelvin Cloud") {
-                Text(LocalizedStringKey(state.cloudStatus)).foregroundStyle(.secondary)
+            Section { KelvinSettingsHeader(symbol: "icloud.fill", color: .cyan, title: "Kelvin Cloud", detail: state.cloudStatus) }
+            Section {
+                KelvinSettingsRow(title: "Chat history", symbol: "bubble.left.and.bubble.right.fill", color: .blue)
+                KelvinSettingsRow(title: "Memory", symbol: "brain", color: .green)
+                KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple)
+                KelvinSettingsRow(title: "Personalization", symbol: "paintpalette.fill", color: .cyan)
                 Button("Sync now") { Task { await state.syncCloud() } }.disabled(state.busy)
                 if state.cloudConflict { Button("Resolve sync conflict") { conflictDialog = true } }
+            } footer: { Text("Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud.") }
+            Section {
+                NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) }
+                Text(LocalizedStringKey(state.vaultCloudStatus)).font(.footnote).foregroundStyle(.secondary)
             }
-            Section("Secure Vault Cloud") {
-                NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud") }
-                Text(LocalizedStringKey(state.vaultCloudStatus)).font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Storage") {
-                Text("Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud.").font(.subheadline).foregroundStyle(.secondary)
-            }
-        }.listStyle(.insetGrouped).navigationTitle("Kelvin Cloud").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
+        }.kelvinSettingsList().kelvinSettingsPage("Kelvin Cloud")
         .confirmationDialog("Choose which copy to keep. The other text copy will be replaced.", isPresented: $conflictDialog, titleVisibility: .visible) {
             Button("Keep cloud copy", role: .destructive) { Task { await state.resolveCloud(useRemote: true) } }
             Button("Keep this device's copy", role: .destructive) { Task { await state.resolveCloud(useRemote: false) } }
@@ -415,14 +438,9 @@ struct KelvinAnswer: View {
     }
     private var privacyPage: some View {
         List {
+            Section { KelvinSettingsHeader(symbol: "lock.shield.fill", color: .gray, title: "Your data under your control", detail: "Manage access to personal information.") }
             Section {
-                Toggle("Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
-                Toggle("Share recent chat history", isOn: $useHistory).disabled(state.busy)
-            } header: { Text("Memory and context") } footer: {
-                Text("Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault secrets are excluded from memory and ChatGPT.")
-            }
-            Section {
-                Toggle("Face ID for Vault", isOn: Binding(get: { state.vaultFaceIDEnabled }, set: { value in
+                KelvinSettingsToggle(title: "Face ID for Vault", isOn: Binding(get: { state.vaultFaceIDEnabled }, set: { value in
                     vaultProtectionChanging = true
                     Task { @MainActor in
                         defer { vaultProtectionChanging = false }
@@ -430,59 +448,419 @@ struct KelvinAnswer: View {
                     }
                 })).disabled(vaultProtectionChanging || state.busy)
             } header: { Text("Vault protection") } footer: { Text("Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled.") }
-            Section("Secure Vault Cloud") {
-                NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud") }
+            Section {
+                KelvinSettingsToggle(title: "Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
+                KelvinSettingsToggle(title: "Share recent chat history", isOn: $useHistory).disabled(state.busy)
+            } header: { Text("Memory and context") } footer: { Text("Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault secrets are excluded from memory and ChatGPT.") }
+            Section {
+                NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) }
+                NavigationLink { accountPage } label: { KelvinSettingsRow(title: "Account details", symbol: "person.crop.circle.fill", color: .red) }
             }
-        }.listStyle(.insetGrouped).navigationTitle("Privacy").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
+        }.kelvinSettingsList().kelvinSettingsPage("Privacy")
         .onChange(of: useMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
         .onChange(of: useHistory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
     }
-    private var contextPage: some View {
-        List {
-            Section("Contexts") {
-                ForEach(state.workspaces) { workspace in
-                    Button { Task { await state.select(workspace.id) } } label: {
-                        HStack {
-                            Text(workspace.name).foregroundStyle(.primary)
-                            Spacer()
-                            if workspace.id == state.workspace { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
-                        }.frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(state.busy).accessibilityAddTraits(workspace.id == state.workspace ? .isSelected : [])
-                }
-                Button { creating = true } label: { Label("New context", systemImage: "plus") }.disabled(state.busy)
-            }
-        }.listStyle(.insetGrouped).navigationTitle("Contexts").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
-        .alert("New context", isPresented: $creating) {
-            TextField("Name", text: $contextName)
-            Button("Cancel", role: .cancel) { contextName = "" }
-            Button("Create") { let name = contextName; contextName = ""; Task { await state.addWorkspace(name) } }
-        }
-    }
     private var connectionPage: some View {
-        ScrollView {
-            KelvinDirectSIWCCard(workspace: state.workspace, selectedModel: nil, enabled: !state.busy, select: { _ in }, autoSelect: false).padding(KelvinDesign.pageInset)
-        }.navigationTitle("ChatGPT").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
+        List {
+            Section("Artificial intelligence") {
+                NavigationLink {
+                    ScrollView { KelvinDirectSIWCCard(workspace: state.workspace, selectedModel: nil, enabled: !state.busy, select: { _ in }, autoSelect: false).padding(16) }.kelvinSettingsPage("ChatGPT")
+                } label: { KelvinSettingsRow(title: "ChatGPT", symbol: "sparkles", value: KelvinLanguage.text(account.connected ? "Account saved · test required" : "Not connected", locale: locale), color: .gray) }
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("Connections")
+    }
+    private var languagePage: some View {
+        List {
+            Section {
+                ForEach(["ru", "en"], id: \.self) { code in
+                    Button { language = code; state.scheduleCloudSync() } label: {
+                        HStack { Text(code == "ru" ? "Русский" : "English").foregroundStyle(.primary); Spacer(); if language == code { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) } }.frame(minHeight: 52).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(state.busy).accessibilityAddTraits(language == code ? .isSelected : [])
+                }
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("Language")
+    }
+    private var helpPage: some View {
+        List {
+            Section { KelvinSettingsHeader(symbol: "questionmark.circle.fill", color: .orange, title: "Help", detail: "Manage your Kelvin account and data.") }
+            Section {
+                NavigationLink { cloudPage } label: { KelvinSettingsRow(title: "Kelvin Cloud", symbol: "icloud.fill", color: .cyan) }
+                NavigationLink { privacyPage } label: { KelvinSettingsRow(title: "Privacy", symbol: "lock.shield.fill", color: .gray) }
+                NavigationLink { connectionPage } label: { KelvinSettingsRow(title: "Connections", symbol: "link", color: .purple) }
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("Help")
+    }
+    private var aboutPage: some View {
+        List {
+            Section { KelvinSettingsHeader(symbol: "waveform", color: .gray, title: "Kelvin", detail: "Personal intelligence") }
+            Section {
+                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("About Kelvin")
     }
 }
 
-@MainActor private struct KelvinMemoryPage: View {
+// The overview is a projection of real memory records, not a second database or an AI guess.
+private extension MemoryCategory {
+    var settingsTitle: String {
+        switch self {
+        case .identity: return "About you"
+        case .personality: return "Personality"
+        case .preferences: return "Preferences"
+        case .routine: return "Routine"
+        case .environment: return "Environment"
+        case .relationships: return "Relationships"
+        case .goals: return "Goals"
+        case .business: return "Business"
+        case .projects: return "Projects"
+        case .decisions: return "Decisions"
+        case .episodic: return "Experiences"
+        case .conversation: return "Conversation notes"
+        case .procedural: return "Procedures"
+        case .skills: return "Skills"
+        case .automations: return "Automations"
+        case .research: return "Research"
+        case .task: return "Tasks"
+        }
+    }
+}
+@MainActor private struct KelvinContextsPage: View {
     @ObservedObject var state: AppState
-    @State private var editing = false
-    @State private var id: UUID?
-    @State private var draft = ""
-    @State private var share = false
-    @State private var error = ""
-    @State private var saving = false
-    @State private var deleting: MemoryRecord?
     var body: some View {
         List {
-            if state.memories.isEmpty { Text("No memories yet.").foregroundStyle(.secondary) }
-            ForEach(state.memories) { record in
-                Button { id = record.id; draft = record.text; share = record.confirmed && record.shareWithModels; error = ""; editing = true } label: { VStack(alignment: .leading, spacing: 5) { Text(record.text).lineLimit(5); Text(record.confirmed && record.shareWithModels ? LocalizedStringKey("Approved for ChatGPT") : LocalizedStringKey("Not shared with ChatGPT")).font(.caption).foregroundStyle(.secondary) } }.buttonStyle(.plain).disabled(state.busy).swipeActions { Button("Delete", role: .destructive) { deleting = record }.disabled(state.busy) }
+            Section {
+                KelvinSettingsHeader(symbol: "square.stack.fill", color: .blue, title: "Contexts", detail: "Organize knowledge by personal and work topics.")
             }
-        }.navigationTitle("Memory").toolbar { ToolbarItem(placement: .topBarTrailing) { Button { id = nil; draft = ""; share = false; error = ""; editing = true } label: { Image(systemName: "plus") }.disabled(state.workspace == nil || state.busy) } }
-        .confirmationDialog("Delete memory?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) { Button("Delete", role: .destructive) { if let record = deleting { Task { await state.deleteMemory(record.id) } }; deleting = nil } }
-        .sheet(isPresented: $editing) { NavigationStack { Form { Section("Memory") { TextEditor(text: $draft).frame(minHeight: 140); Toggle("Allow use in ChatGPT", isOn: $share) }; if !error.isEmpty { Text(error).foregroundStyle(.red) } }.navigationTitle("Memory").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false }.disabled(saving) }; ToolbarItem(placement: .confirmationAction) { Button("Save") { saving = true; Task { defer { saving = false }; do { try await state.saveMemory(id: id, text: draft, share: share); editing = false } catch { self.error = error.localizedDescription } } }.disabled(saving || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } } }.interactiveDismissDisabled(saving) }
+            Section {
+                ForEach(state.workspaces) { context in
+                    NavigationLink { KelvinMemoryPage(state: state, context: context, personal: false) } label: {
+                        HStack(spacing: 14) {
+                            KelvinSettingsIcon(symbol: context.name.caseInsensitiveCompare("Personal") == .orderedSame ? "person.fill" : "folder.fill", color: context.name.caseInsensitiveCompare("Personal") == .orderedSame ? .blue : .orange)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(context.name).foregroundStyle(.primary)
+                                if context.id == state.workspace { Text("Active context").font(.caption).foregroundStyle(.secondary) }
+                            }
+                            Spacer()
+                        }.frame(minHeight: 52)
+                    }.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                }
+                NavigationLink { KelvinNewContextPage(state: state) } label: { Label("New context", systemImage: "plus.circle.fill") }.disabled(state.busy)
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("Contexts")
+    }
+}
+@MainActor private struct KelvinNewContextPage: View {
+    @ObservedObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var saving = false
+    var body: some View {
+        List {
+            Section { TextField("Name", text: $name) }
+            Section { Button("Create") {
+                saving = true
+                Task { @MainActor in
+                    defer { saving = false }
+                    let before = Set(state.workspaces.map(\.id))
+                    await state.addWorkspace(name.trimmingCharacters(in: .whitespacesAndNewlines))
+                    if state.workspaces.contains(where: { !before.contains($0.id) }) { dismiss() }
+                }
+            }.disabled(state.busy || saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 120) }
+        }.kelvinSettingsList().kelvinSettingsPage("New context")
+    }
+}
+@MainActor private struct KelvinMemoryPage: View {
+    @ObservedObject var state: AppState
+    let context: Workspace?
+    let personal: Bool
+    @AppStorage("kelvin.context.memory") private var useMemory = false
+    @State private var records: [MemoryRecord] = []
+    @State private var loadedContext: UUID?
+    @State private var loading = true
+    @State private var notice = ""
+    private var visibleRecords: [MemoryRecord] { loadedContext == context?.id ? records : [] }
+    var body: some View {
+        List {
+            Section {
+                KelvinSettingsHeader(symbol: personal ? "brain" : "square.stack.fill", color: personal ? .green : .blue, title: personal ? "Kelvin Memory" : "Context overview", detail: personal ? "Read and manage what Kelvin knows about you." : "Review knowledge saved in this context.")
+            }
+            if let context {
+                Section {
+                    LabeledContent("Context", value: context.name)
+                    if personal { KelvinSettingsToggle(title: "Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy) }
+                    else if state.workspace != context.id {
+                        Button("Use this context") { Task { await state.select(context.id) } }.disabled(state.busy)
+                    } else { Label("Active context", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                } footer: { Text("Only approved records in the active context can be shared with ChatGPT when enabled.") }
+                if loading { Section { ProgressView().frame(maxWidth: .infinity) } }
+                if !notice.isEmpty { Section { Text(notice).foregroundStyle(.secondary); Button("Refresh") { Task { await reload() } } } }
+                if !loading && notice.isEmpty {
+                    KelvinMemoryOverview(records: visibleRecords, personal: personal)
+                    Section {
+                        NavigationLink { KelvinMemoryEditor(state: state, context: context, original: nil) } label: { KelvinSettingsRow(title: "Add memory", symbol: "plus", color: .green) }.disabled(state.busy)
+                        NavigationLink { KelvinMemoryManagePage(state: state, context: context) } label: { KelvinSettingsRow(title: "Edit overview", symbol: "square.and.pencil", color: .blue) }
+                        NavigationLink { KelvinMemoryHistoryPage(state: state, context: context) } label: { KelvinSettingsRow(title: "Memory history", symbol: "clock.fill", color: .orange) }
+                        if personal { NavigationLink { KelvinContextsPage(state: state) } label: { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple) } }
+                    }
+                }
+            } else { Section { Text("No context available yet.").foregroundStyle(.secondary); NavigationLink { KelvinContextsPage(state: state) } label: { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple) } } }
+        }.kelvinSettingsList().navigationTitle(personal ? Text("Memory") : Text(context?.name ?? KelvinLanguage.text("Context")))
+        .navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
+        .task(id: state.memoryRevision.uuidString + (context?.id.uuidString ?? "")) { await reload() }
+        .onChange(of: useMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+    }
+    private func reload() async {
+        guard let id = context?.id else { loading = false; records = []; loadedContext = nil; return }
+        loading = true; notice = ""
+        do {
+            let result = try await state.memoryRecords(in: id)
+            guard !Task.isCancelled else { return }
+            records = result; loadedContext = id; loading = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            records = []; loadedContext = nil; notice = error.localizedDescription; loading = false
+        }
+    }
+}
+@MainActor private struct KelvinMemoryOverview: View {
+    let records: [MemoryRecord]
+    let personal: Bool
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 16) {
+                if records.isEmpty { Text("No memories yet.").foregroundStyle(.secondary) }
+                ForEach(MemoryCategory.allCases, id: \.self) { category in
+                    let entries = records.filter { $0.category == category }
+                    if !entries.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(LocalizedStringKey(category.settingsTitle)).font(.headline)
+                            ForEach(entries) { entry in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(entry.text).font(.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    if !entry.confirmed { Text("Not confirmed").font(.caption).foregroundStyle(.orange) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let updated = records.map(\.updatedAt).max() {
+                    Divider()
+                    HStack { Text("Last updated"); Spacer(); Text(updated, style: .date) }.font(.caption).foregroundStyle(.secondary)
+                }
+            }.padding(.vertical, 8)
+        } header: { Text(LocalizedStringKey(personal ? "What Kelvin knows about you" : "Saved knowledge")) }
+        footer: { Text("This overview updates from saved memory. It does not include unsaved conversations or Vault secrets.") }
+    }
+}
+@MainActor private struct KelvinMemoryManagePage: View {
+    @ObservedObject var state: AppState
+    let context: Workspace
+    @State private var records: [MemoryRecord] = []
+    @State private var notice = ""
+    @State private var loading = true
+    var body: some View {
+        List {
+            Section {
+                if loading { ProgressView() }
+                if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
+                if !loading && notice.isEmpty && records.isEmpty { Text("No memories yet.").foregroundStyle(.secondary) }
+                ForEach(records) { record in
+                    NavigationLink { KelvinMemoryEditor(state: state, context: context, original: record) } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(LocalizedStringKey(record.category.settingsTitle)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            Text(record.text).foregroundStyle(.primary).lineLimit(4)
+                            Text(LocalizedStringKey(record.confirmed && record.shareWithModels ? "Approved for ChatGPT" : "Not shared with ChatGPT")).font(.caption).foregroundStyle(.secondary)
+                        }.padding(.vertical, 4)
+                    }.disabled(state.busy)
+                }
+                NavigationLink { KelvinMemoryEditor(state: state, context: context, original: nil) } label: { Label("Add memory", systemImage: "plus.circle.fill") }.disabled(state.busy)
+            } footer: { Text("Edit or delete individual memories. Sharing is controlled for each record.") }
+        }.kelvinSettingsList().kelvinSettingsPage("Manage memory")
+        .task(id: state.memoryRevision) {
+            loading = true; notice = ""
+            do { let result = try await state.memoryRecords(in: context.id); guard !Task.isCancelled else { return }; records = result; loading = false }
+            catch { if !Task.isCancelled { records = []; notice = error.localizedDescription; loading = false } }
+        }
+    }
+}
+@MainActor private struct KelvinMemoryEditor: View {
+    @ObservedObject var state: AppState
+    let context: Workspace
+    let original: MemoryRecord?
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: String
+    @State private var share: Bool
+    @State private var category: MemoryCategory
+    @State private var saving = false
+    @State private var deleting = false
+    @State private var notice = ""
+    init(state: AppState, context: Workspace, original: MemoryRecord?) {
+        self.state = state; self.context = context; self.original = original
+        _draft = State(initialValue: original?.text ?? "")
+        _share = State(initialValue: original.map { $0.confirmed && $0.shareWithModels } ?? false)
+        _category = State(initialValue: original?.category ?? .preferences)
+    }
+    var body: some View {
+        List {
+            Section {
+                if original == nil {
+                    NavigationLink { KelvinMemoryCategoryPage(selection: $category) } label: { HStack { Text("Category"); Spacer(); Text(LocalizedStringKey(category.settingsTitle)).foregroundStyle(.secondary) } }
+                } else { LabeledContent { Text(LocalizedStringKey(category.settingsTitle)) } label: { Text("Category") } }
+                TextEditor(text: $draft).frame(minHeight: 180).privacySensitive()
+                KelvinSettingsToggle(title: "Allow use in ChatGPT", isOn: $share)
+            } footer: { Text("Keep passwords, keys and recovery phrases in the Vault, not memory.") }
+            if !notice.isEmpty { Section { Text(notice).foregroundStyle(.red) } }
+            if original != nil { Section { Button("Delete", role: .destructive) { deleting = true } } }
+        }.kelvinSettingsList().kelvinSettingsPage(original == nil ? "Add memory" : "Edit memory")
+        .disabled(saving).navigationBarBackButtonHidden(saving)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(saving || state.busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf8.count > 100_000) } }
+        .confirmationDialog("Delete memory?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                guard let original else { return }; saving = true
+                Task { @MainActor in
+                    defer { saving = false }
+                    do { try await state.deleteMemory(original, in: context.id); dismiss() }
+                    catch { notice = error.localizedDescription }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+    private func save() {
+        saving = true; notice = ""
+        Task { @MainActor in
+            defer { saving = false }
+            do { try await state.saveMemory(in: context.id, original: original, category: category, text: draft, share: share); dismiss() }
+            catch { notice = error.localizedDescription }
+        }
+    }
+}
+private struct KelvinMemoryCategoryPage: View {
+    @Binding var selection: MemoryCategory
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        List(MemoryCategory.allCases, id: \.self) { category in
+            Button { selection = category; dismiss() } label: {
+                HStack { Text(LocalizedStringKey(category.settingsTitle)).foregroundStyle(.primary); Spacer(); if selection == category { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) } }.frame(minHeight: 52).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityAddTraits(selection == category ? .isSelected : [])
+        }.kelvinSettingsList().kelvinSettingsPage("Category")
+    }
+}
+@MainActor private struct KelvinMemoryHistoryPage: View {
+    @ObservedObject var state: AppState
+    let context: Workspace
+    @State private var records: [MemoryRecord] = []
+    @State private var notice = ""
+    @State private var loading = true
+    var body: some View {
+        List {
+            if loading { ProgressView() }
+            if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
+            if !loading && notice.isEmpty && records.allSatisfy({ $0.revisions.isEmpty }) { Text("No previous revisions.").foregroundStyle(.secondary) }
+            ForEach(records.filter { !$0.revisions.isEmpty }) { record in
+                Section(LocalizedStringKey(record.category.settingsTitle)) {
+                    ForEach(record.revisions.indices.reversed(), id: \.self) { index in
+                        let revision = record.revisions[index]
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(revision.date, style: .date).font(.caption).foregroundStyle(.secondary)
+                            Text(revision.text).textSelection(.enabled)
+                        }.padding(.vertical, 4)
+                    }
+                }
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("Memory history")
+        .task(id: state.memoryRevision) {
+            loading = true; notice = ""
+            do { let result = try await state.memoryRecords(in: context.id); guard !Task.isCancelled else { return }; records = result; loading = false }
+            catch { if !Task.isCancelled { records = []; notice = error.localizedDescription; loading = false } }
+        }
+    }
+}
+@MainActor private struct KelvinAppearancePage: View {
+    @ObservedObject var state: AppState
+    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    @AppStorage("kelvin.ui.appearance") private var appearance = "System"
+    var body: some View {
+        List {
+            Section("Appearance") {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(["Light", "Dark", "System"], id: \.self) { item in
+                        Button { appearance = item; state.scheduleCloudSync() } label: {
+                            VStack(spacing: 8) {
+                                KelvinThemePreview(mode: item, accent: accent).overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(appearance == item ? KelvinDesign.accent(accent) : Color.secondary.opacity(0.2), lineWidth: appearance == item ? 2 : 1) }
+                                Text(LocalizedStringKey(item)).font(.caption).foregroundStyle(.primary)
+                                Image(systemName: appearance == item ? "checkmark.circle.fill" : "circle").foregroundStyle(appearance == item ? KelvinDesign.accent(accent) : Color.secondary)
+                            }.frame(maxWidth: .infinity)
+                        }.buttonStyle(.plain).accessibilityAddTraits(appearance == item ? .isSelected : [])
+                    }
+                }.padding(.vertical, 8)
+            }
+            Section("Accent color") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 62), spacing: 12)], spacing: 16) {
+                    ForEach(KelvinDesign.accents, id: \.0) { option in
+                        Button { accent = option.0; state.scheduleCloudSync() } label: {
+                            VStack(spacing: 6) {
+                                Circle().fill(KelvinDesign.accent(option.0)).frame(width: 38, height: 38)
+                                    .overlay { if accent == option.0 { Image(systemName: "checkmark").foregroundStyle(KelvinDesign.accentLabel(option.0)) } }
+                                Text(LocalizedStringKey(option.0)).font(.caption2).foregroundStyle(.primary).lineLimit(1)
+                            }.frame(maxWidth: .infinity, minHeight: 60)
+                        }.buttonStyle(.plain).accessibilityAddTraits(accent == option.0 ? .isSelected : [])
+                    }
+                }.padding(.vertical, 8)
+            }
+            Section("Preview") {
+                HStack { Text("Message Kelvin").foregroundStyle(.secondary); Spacer(); Image(systemName: "arrow.up").font(.headline).foregroundStyle(KelvinDesign.accentLabel(accent)).frame(width: 34, height: 34).background(KelvinDesign.accent(accent), in: Circle()) }
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("Appearance").disabled(state.busy)
+    }
+}
+private struct KelvinThemePreview: View {
+    let mode: String
+    let accent: String
+    @Environment(\.colorScheme) private var scheme
+    private var dark: Bool { mode == "Dark" || (mode == "System" && scheme == .dark) }
+    var body: some View {
+        VStack(spacing: 8) {
+            Capsule().fill(dark ? Color.white.opacity(0.25) : Color.black.opacity(0.12)).frame(width: 28, height: 5)
+            HStack { Spacer(); RoundedRectangle(cornerRadius: 6).fill(KelvinDesign.accent(accent)).frame(width: 30, height: 14) }
+            HStack { RoundedRectangle(cornerRadius: 5).fill(dark ? Color.white.opacity(0.2) : Color.white).frame(width: 42, height: 20); Spacer() }
+            Spacer(minLength: 4)
+            Capsule().fill(dark ? Color.white.opacity(0.2) : Color.white).frame(height: 12)
+        }.padding(8).frame(height: 100).background(dark ? Color(white: 0.12) : Color(white: 0.93), in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
+    }
+}
+@MainActor private struct KelvinNotificationsPage: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+    @State private var status = "Checking…"
+    @State private var sounds = "Checking…"
+    var body: some View {
+        List {
+            Section { KelvinSettingsHeader(symbol: "bell.fill", color: .red, title: "Notifications and sounds", detail: "Manage system notification permissions.") }
+            Section {
+                LabeledContent { Text(LocalizedStringKey(status)) } label: { Text("Notifications") }
+                LabeledContent { Text(LocalizedStringKey(sounds)) } label: { Text("Sounds") }
+                Button("Open iOS Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
+            } footer: { Text("Reminder delivery is not yet implemented. These are the current iOS permissions.") }
+        }.kelvinSettingsList().kelvinSettingsPage("Notifications and sounds")
+        .task { await refresh() }.onChange(of: phase) { _, value in if value == .active { Task { await refresh() } } }
+    }
+    private func refresh() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized: status = "Enabled"
+        case .provisional, .ephemeral: status = "Limited"
+        case .denied: status = "Disabled"
+        case .notDetermined: status = "Not requested"
+        @unknown default: status = "Unknown"
+        }
+        switch settings.soundSetting {
+        case .enabled: sounds = "Enabled"
+        case .disabled: sounds = "Disabled"
+        case .notSupported: sounds = "Not supported"
+        @unknown default: sounds = "Unknown"
+        }
     }
 }
 
@@ -503,19 +881,22 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
         List {
             Section {
                 ForEach(rows) { row in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(row.method.capitalized).font(.headline)
-                        if row.current { Text("This session").font(.caption).foregroundStyle(.secondary) }
-                        if let key = row.device_key { Text(String(key.prefix(12)) + "…").font(.caption.monospaced()) }
-                        if row.issued_at > 0 { Text(Date(timeIntervalSince1970: TimeInterval(row.issued_at)), style: .date).font(.caption) }
-                        if !row.current { Button("Sign out this session", role: .destructive) { selected = row.id; confirmation = true } }
-                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        KelvinSettingsIcon(symbol: "iphone", color: row.current ? .green : .orange, size: 36)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(row.method.capitalized).font(.body.weight(.medium))
+                            if row.current { Text("This session").font(.caption).foregroundStyle(.green) }
+                            if row.issued_at > 0 { Text(Date(timeIntervalSince1970: TimeInterval(row.issued_at)), style: .date).font(.caption).foregroundStyle(.secondary) }
+                            if !row.current { Button("Sign out this session", role: .destructive) { selected = row.id; confirmation = true }.font(.subheadline).buttonStyle(.borderless) }
+                        }
+                        Spacer(minLength: 0)
+                    }.padding(.vertical, 4)
                 }
                 if loading { ProgressView() }
                 if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 Button("Refresh") { Task { await refresh() } }
             } header: { Text("Kelvin sessions") } footer: { Text("Revoking a Kelvin session ends its cloud access. To revoke a Spyder identity device across the ecosystem, use the trusted Spyder application.") }
-        }.disabled(loading).navigationTitle("Active sessions").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
+        }.disabled(loading).kelvinSettingsList().kelvinSettingsPage("Devices")
         .task { await refresh() }
         .confirmationDialog("End this session?", isPresented: $confirmation, titleVisibility: .visible) {
             Button("Sign out session", role: .destructive) { if let selected { Task { await revoke(selected) } } }

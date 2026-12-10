@@ -121,19 +121,67 @@ struct KelvinRow: View {
 
 
 // Shared navigation and selection components for Kelvin's native screens.
+// Settings Design 1.0. Semantic colors are independent of the user's accent.
+struct KelvinSettingsIcon: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 30
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: size * 0.63, weight: .semibold))
+            .symbolRenderingMode(.monochrome).foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(LinearGradient(colors: [color.opacity(0.72), color], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
 struct KelvinSettingsRow: View {
     let title: String
     let symbol: String
     var value: String? = nil
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    var color: Color = .gray
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).font(.body.weight(.medium))
-                .foregroundStyle(KelvinDesign.accent(accent)).frame(width: 28)
-            Text(LocalizedStringKey(title)).foregroundStyle(.primary)
-            Spacer(minLength: 8)
+        HStack(spacing: 14) {
+            KelvinSettingsIcon(symbol: symbol, color: color)
+            Text(LocalizedStringKey(title)).font(.body).foregroundStyle(.primary)
+            Spacer(minLength: 6)
             if let value { Text(value).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
-        }.frame(minHeight: 44).contentShape(Rectangle())
+        }.frame(minHeight: 52).contentShape(Rectangle())
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 44 }
+    }
+}
+struct KelvinSettingsGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View { Section { content } }
+}
+struct KelvinSettingsHeader: View {
+    let symbol: String
+    let color: Color
+    let title: String
+    let detail: String
+    var body: some View {
+        VStack(spacing: 6) {
+            KelvinSettingsIcon(symbol: symbol, color: color, size: 48)
+            Text(LocalizedStringKey(title)).font(.title3.weight(.semibold))
+            Text(LocalizedStringKey(detail)).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }.frame(maxWidth: .infinity).padding(.vertical, 8)
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+    }
+}
+struct KelvinSettingsToggle: View {
+    let title: String
+    @Binding var isOn: Bool
+    var body: some View {
+        Toggle(LocalizedStringKey(title), isOn: $isOn).frame(minHeight: 52)
+            .tint(.green).listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+    }
+}
+extension View {
+    func kelvinSettingsList() -> some View {
+        self.listStyle(.insetGrouped).listSectionSpacing(24).environment(\.defaultMinListRowHeight, 52).scrollIndicators(.hidden)
+    }
+    func kelvinSettingsPage(_ title: String) -> some View {
+        self.navigationTitle(LocalizedStringKey(title)).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
     }
 }
 

@@ -20,6 +20,7 @@ enum KelvinLanguage {
     @Published private(set) var workspace: UUID?
     @Published private(set) var conversations: [Conversation] = []
     @Published private(set) var memories: [MemoryRecord] = []
+    @Published private(set) var memoryRevision = UUID()
     @Published var conversation: UUID?
     @Published var status = ""
     @Published private(set) var busy = false
@@ -75,7 +76,7 @@ enum KelvinLanguage {
         initialRestoreComplete = true; await reloadSelection(store)
     }
     private func reloadSelection(_ store: MemoryStore) async {
-        workspaces = await store.workspaces(); let previous = workspace; let selected = workspace.flatMap { id in workspaces.first { $0.id == id }?.id } ?? workspaces.first?.id
+        workspaces = await store.workspaces(); memoryRevision = UUID(); let previous = workspace; let selected = workspace.flatMap { id in workspaces.first { $0.id == id }?.id } ?? workspaces.first?.id
         guard let selected else { workspace = nil; conversations = []; memories = []; conversation = nil; return }
         do { let chats = try await store.conversations(selected); let records = try await store.records(selected); workspace = selected; conversations = chats; memories = records; if previous != selected { conversation = chats.last(where: {$0.archived != true})?.id } else if let current = conversation, !chats.contains(where: {$0.id == current}) { conversation = nil } } catch { status = error.localizedDescription }
     }
@@ -172,34 +173,51 @@ enum KelvinLanguage {
         } catch { status = KelvinLanguage.text("Unable to open local memory") + ": " + error.localizedDescription }
     }
     func select(_ id: UUID) async {
-        guard !busy, let store else { return }
+        guard !busy, !sessionExpired, let store else { return }
+        busy = true; defer { busy = false }
         do { let chats = try await store.conversations(id); let records = try await store.records(id); workspace = id; conversations = chats; memories = records; conversation = chats.last(where: { $0.archived != true })?.id } catch { status = error.localizedDescription }
     }
     private func refresh(_ id: UUID) async throws {
         guard let store else { throw KelvinError.denied }; let chats = try await store.conversations(id); let records = try await store.records(id)
-        guard workspace == id else { throw KelvinError.wrongWorkspace }; conversations = chats; memories = records; scheduleCloudSync()
+        guard workspace == id else { throw KelvinError.wrongWorkspace }; conversations = chats; memories = records; memoryRevision = UUID(); scheduleCloudSync()
     }
     func addWorkspace(_ name: String) async {
-        guard !busy, initialRestoreComplete, let store else { return }
-        do { let w = try await store.createWorkspace(name); workspaces = await store.workspaces(); await select(w.id); scheduleCloudSync() } catch { status = error.localizedDescription }
+        guard !busy, initialRestoreComplete, !cloudConflict, !sessionExpired, let store else { return }
+        busy = true; defer { busy = false }
+        do { _ = try await store.createWorkspace(name); workspaces = await store.workspaces(); memoryRevision = UUID(); scheduleCloudSync() } catch { status = error.localizedDescription }
     }
     func newChat() { if !busy { conversation = nil; chatResetGeneration = UUID() } }
     func deleteChat(_ id: UUID) async {
         guard !busy, let w = workspace, let store else { return }
         do { try await store.deleteConversation(id, workspace: w); if conversation == id { conversation = nil }; try await refresh(w) } catch { status = error.localizedDescription }
     }
-    func saveMemory(id: UUID?, text: String, share: Bool) async throws {
-        guard !busy, let w = workspace, let store else { throw KelvinError.denied }
+    // Settings can read a context without selecting it or changing the current chat.
+    func memoryRecords(in context: UUID) async throws -> [MemoryRecord] {
+        guard initialRestoreComplete, !sessionExpired, let store, workspaces.contains(where: { $0.id == context }) else { throw KelvinError.denied }
+        return try await store.records(context)
+    }
+    func saveMemory(in context: UUID, original: MemoryRecord?, category: MemoryCategory, text: String, share: Bool) async throws {
+        guard !busy, initialRestoreComplete, !sessionExpired, !cloudConflict, let store, workspaces.contains(where: { $0.id == context }) else { throw KelvinError.denied }
+        busy = true; defer { busy = false }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         try TrustEngine.rejectSecrets([clean], protectedValues: try await vault.protectedValues())
-        guard workspace == w, !busy else { throw KelvinError.wrongWorkspace }
-        if let id { try await store.edit(id, workspace: w, text: clean, confirmed: true, share: share) }
-        else { try await store.add(MemoryRecord(workspaceID: w, category: .preferences, text: clean, shareWithModels: share), workspace: w) }
-        try await refresh(w)
+        guard !sessionExpired, initialRestoreComplete else { throw KelvinError.denied }
+        if let original {
+            guard original.workspaceID == context, try await store.records(context).first(where: { $0.id == original.id }) == original else { throw KelvinError.invalidInput }
+            try await store.edit(original.id, workspace: context, text: clean, confirmed: true, share: share)
+        } else {
+            try await store.add(MemoryRecord(workspaceID: context, category: category, text: clean, shareWithModels: share), workspace: context)
+        }
+        if workspace == context { try await refresh(context) }
+        else { memoryRevision = UUID(); scheduleCloudSync() }
     }
-    func deleteMemory(_ id: UUID) async {
-        guard !busy, let w = workspace, let store else { return }
-        do { try await store.delete(id, workspace: w); try await refresh(w) } catch { status = error.localizedDescription }
+    func deleteMemory(_ original: MemoryRecord, in context: UUID) async throws {
+        guard !busy, initialRestoreComplete, !sessionExpired, !cloudConflict, let store, original.workspaceID == context else { throw KelvinError.denied }
+        busy = true; defer { busy = false }
+        guard try await store.records(context).first(where: { $0.id == original.id }) == original else { throw KelvinError.invalidInput }
+        try await store.delete(original.id, workspace: context)
+        if workspace == context { try await refresh(context) }
+        else { memoryRevision = UUID(); scheduleCloudSync() }
     }
     func reply(_ text: String, model: String, useMemory: Bool, useHistory: Bool) async throws {
         guard !busy, let w = workspace, let store else { throw KelvinError.busy }
