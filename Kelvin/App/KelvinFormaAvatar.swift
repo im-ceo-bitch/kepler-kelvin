@@ -9,6 +9,10 @@ struct KelvinFormaAvatar: View {
     var size: CGFloat = 36
     var active = true
     var interactive = false
+    var preview = ""
+    @AppStorage("kelvin.forma.shape") private var shape = "cercle"
+    @AppStorage("kelvin.forma.expression") private var expression = "neutre"
+    @AppStorage("kelvin.forma.skin") private var skin = "encre"
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -17,20 +21,11 @@ struct KelvinFormaAvatar: View {
 
     private var payload: KelvinFormaPayload {
         let dark = scheme == .dark
-        let rgb = KelvinDesign.accents.first(where: { $0.0 == accent })?.1
-        let color = accent == "Black" || rgb == nil ? (dark ? "#E6E6E6" : "#242424") : String(format: "#%06X", rgb ?? 0x242424)
-        let label: String
-        if accent == "Black" || rgb == nil { label = dark ? "#171717" : "#FFFFFF" }
-        else {
-            let value = rgb ?? 0x242424
-            let channels = [Double((value >> 16) & 255), Double((value >> 8) & 255), Double(value & 255)].map { component -> Double in
-                let v = component / 255
-                return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
-            }
-            label = (0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]) > 0.179 ? "#111111" : "#FFFFFF"
-        }
+        let color = dark ? "#F1EFE9" : "#0A0A0C"
+        let paper = dark ? "#000000" : "#FFFFFF"
         return .init(state: state, size: max(1, Int(size.rounded())), foreground: color,
-                     background: label, paused: !active || scenePhase != .active, reduced: reduced, interactive: interactive)
+                     background: paper, paused: !active || scenePhase != .active, reduced: reduced, interactive: interactive,
+                     shape: shape, expression: expression, skin: skin, preview: preview)
     }
     var body: some View {
         ZStack {
@@ -126,6 +121,42 @@ private enum KelvinFormaResource {
             // loadHTMLString uses about:blank. No link, redirect or external navigation is permitted.
             let allowed = action.request.url?.absoluteString == "about:blank" && action.targetFrame?.isMainFrame == true && !loaded
             decisionHandler(allowed ? .allow : .cancel)
+        }
+    }
+}
+
+// Native configuration UI; preview uses the same original engine as the chat.
+struct KelvinFormaSettings: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("kelvin.forma.shape") private var shape = "cercle"
+    @AppStorage("kelvin.forma.expression") private var expression = "neutre"
+    @AppStorage("kelvin.forma.skin") private var skin = "encre"
+    @State private var preview = "idle"
+    private let shapes = ["cercle", "galet", "squircle", "capsule", "triangle", "hexagone", "nuage", "goutte"]
+    private let expressions = ["neutre", "attentif", "surpris", "excite", "heureux", "hilare", "colere", "triste", "effraye", "mefiant", "confus", "curieux", "fier", "timide", "blase", "somnolent"]
+    private let colors = ["encre", "brun", "rouge", "orange", "ambre", "vert", "turquoise", "bleu", "violet", "rose", "gris", "creme"]
+    private let states = ["idle", "thinking", "wink", "wide", "alert", "notify", "exclaim", "sleep", "egg", "hexagon", "play", "orbit", "burst", "comet"]
+    private let shapeLabels = ["Circle", "Pebble", "Rounded square", "Capsule", "Triangle", "Hexagon", "Cloud", "Drop"]
+    private let expressionLabels = ["Neutral", "Attentive", "Surprised", "Excited", "Happy", "Laughing", "Angry", "Sad", "Afraid", "Suspicious", "Confused", "Curious", "Proud", "Shy", "Bored", "Sleepy"]
+    private let colorLabels = ["Ink", "Brown", "Red", "Orange", "Amber", "Green", "Turquoise", "Blue", "Purple", "Pink", "Gray", "Cream"]
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    KelvinFormaAvatar(state: .idle, size: 240, interactive: true, preview: preview)
+                        .frame(maxWidth: .infinity).listRowBackground(Color.clear)
+                }
+                Section("Character") {
+                    Picker("Shape", selection: $shape) { ForEach(shapes.indices, id: \.self) { i in Text(LocalizedStringKey(shapeLabels[i])).tag(shapes[i]) } }
+                    Picker("Color", selection: $skin) { ForEach(colors.indices, id: \.self) { i in Text(LocalizedStringKey(colorLabels[i])).tag(colors[i]) } }
+                    Picker("Expression", selection: $expression) { ForEach(expressions.indices, id: \.self) { i in Text(LocalizedStringKey(expressionLabels[i])).tag(expressions[i]) } }
+                    Button("Reset to default") { shape = "cercle"; skin = "encre"; expression = "neutre"; preview = "idle" }
+                }
+                Section("Animations") {
+                    Picker("Preview", selection: $preview) { ForEach(states, id: \.self) { value in Text(value.capitalized).tag(value) } }
+                }
+            }.navigationTitle("Kelvin").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 }

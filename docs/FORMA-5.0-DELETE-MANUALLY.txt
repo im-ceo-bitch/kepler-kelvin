@@ -1,0 +1,12 @@
+Obsolete files not used by Forma 5.0. The unpack workflow cannot delete files. After applying the update, remove only these paths if present:
+
+Kelvin/Forma/Build/build-offline.cjs
+Kelvin/Forma/Build/entry.tsx
+Kelvin/Forma/Build/offline-host.js
+Kelvin/Forma/Upstream/LICENSE
+Kelvin/Forma/Upstream/source-lock.json
+Kelvin/Forma/Upstream/src/components/grok-bot/GrokBotAvatarMark.tsx
+Kelvin/Forma/Upstream/src/components/grok-bot/avatarShapeData.ts
+Kelvin/Forma/Upstream/src/lib/grok-bot/avatarShapes.ts
+Kelvin/Forma/Upstream/src/styles/avatar.css
+docs/KELVIN-FORMA-4.1.md

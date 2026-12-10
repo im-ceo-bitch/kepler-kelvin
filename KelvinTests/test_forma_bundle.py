@@ -19,9 +19,9 @@ class FormaBundleTests(unittest.TestCase):
             self.assertTrue((ROOT/name).exists()); self.assertIn(name,project)
         self.assertIn('subdirectory: "KelvinFormaResources"',(ROOT/'Kelvin/App/KelvinFormaAvatar.swift').read_text())
     def test_original_engine_import(self):
-        entry=(ROOT/'Kelvin/Forma/Build/entry.tsx').read_text()
-        self.assertIn("from './src/components/grok-bot/GrokBotAvatarMark'", entry)
-        self.assertIn('shape="circle"',entry)
+        entry=(ROOT/'Kelvin/Forma/Build/host.js').read_text()
+        self.assertIn("require('./bot/engine')", entry)
+        self.assertIn('engine.sample(',entry)
         self.assertNotIn('fetch(', entry)
     def test_shipped_asset_and_provenance(self):
         import json
@@ -35,9 +35,9 @@ class FormaBundleTests(unittest.TestCase):
         js=re.search(r'<script>(.*?)</script>',html,re.S).group(1)
         digest=base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
         self.assertIn("script-src 'sha256-"+digest+"'",html)
-        self.assertIn('function renderAnimatedFrame(',js)
-        self.assertIn('function getBlinkScale(',js)
-        self.assertIn('function stepAimSpring(',js)
+        self.assertIn('class BotEngine',js)
+        self.assertIn('function blinkScale(',js)
+        self.assertIn('function lookTarget(',js)
         self.assertNotIn('<script src=',html)
-        self.assertIn('Copyright (c) 2026 lenML',(resource.parent/'THIRD-PARTY-NOTICES.txt').read_text())
+        self.assertIn('Copyright (c) 2026 Jérémy Perret',(resource.parent/'THIRD-PARTY-NOTICES.txt').read_text())
 if __name__=='__main__': unittest.main()

@@ -12,7 +12,7 @@ import Foundation
         let p = KelvinFormaPayload(state: .alert, size: 38, foreground: "#111111", background: "#FFFFFF", paused: true, reduced: true, interactive: false)
         let json = try JSONEncoder().encode(p)
         let keys = try JSONSerialization.jsonObject(with: json) as! [String: Any]
-        precondition(Set(keys.keys) == Set(["state","size","foreground","background","paused","reduced","interactive"]))
+        precondition(Set(keys.keys) == Set(["state","size","foreground","background","paused","reduced","interactive","shape","expression","skin","preview"]))
         let decoded = try JSONDecoder().decode(KelvinFormaPayload.self, from: json)
         precondition(decoded == p)
         precondition(p.javascript?.hasPrefix("window.kelvinFormaUpdate ? window.kelvinFormaUpdate(") == true)

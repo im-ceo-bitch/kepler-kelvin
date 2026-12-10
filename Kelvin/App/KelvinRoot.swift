@@ -24,7 +24,7 @@ import UserNotifications
     var body: some View {
         NavigationOverlay(isPresented: $menu) {
             TabView(selection: $page) {
-                NavigationStack { KelvinSimpleChat(state: state, focused: $focused, keyboardChanged: { keyboard = $0 }, formaActive: page == .chat && !menu && !launch, openVault: { page = .vault }).navigationTitle("Kelvin").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton }; ToolbarItem(placement: .topBarTrailing) { Button { focused = false; state.newChat() } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat").disabled(state.busy) } } }
+                NavigationStack { KelvinSimpleChat(state: state, focused: $focused, keyboardChanged: { keyboard = $0 }, formaActive: page == .chat && !menu && !launch, openVault: { page = .vault }).navigationTitle("").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton }; ToolbarItem(placement: .topBarTrailing) { Button { focused = false; state.newChat() } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat").disabled(state.busy) } } }
                     .toolbar(keyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin", systemImage: "waveform") }.tag(Page.chat)
                 NavigationStack {
                     ScrollView {
@@ -95,6 +95,7 @@ struct KelvinAnswer: View {
     @State private var attachments: [ComposerAttachment] = []
     @State private var modelIndex = 0
     @State private var connection = false
+    @State private var formaSettings = false
     @State private var pending: String?
     @State private var notice = ""
     @State private var recentReply: UUID?
@@ -116,14 +117,40 @@ struct KelvinAnswer: View {
     private var config: ComposerConfiguration {
         var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text(secretMode ? "Enter protected value" : hasStaged ? "Describe this password" : "Message Kelvin", locale: locale); c.secureEntry = secretMode; c.privateInput = secretMode; c.inlineAttachmentMenu = true; c.dismissKeyboardOnSend = false; c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = hasStaged; c.useStableChatDock = true; c.showFiles = !hasStaged && !secretMode; c.fileTitle = KelvinLanguage.text("Attach file", locale: locale); c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale); c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = false; c.showModel = false; c.clearOnSend = false; c.inputLocked = state.busy || secure.searching || photoJob != nil || state.workspace == nil || state.current?.localOnly == true; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
     }
+    private var headerFormaState: KelvinFormaState {
+        if !notice.isEmpty { return .alert }
+        if hasStaged && job != nil { return .working }
+        if pending != nil || job != nil || state.busy { return .thinking }
+        if let last = state.messages.last, recentReply == last.id {
+            return KelvinFormaState.answer(tone: last.voiceTone, fresh: true)
+        }
+        return .idle
+    }
+    private var formaHeader: some View {
+        VStack(spacing: 0) {
+            KelvinFormaAvatar(state: headerFormaState, size: 88, active: formaActive && !connection && !formaSettings, interactive: true)
+            Button { focused = false; formaSettings = true } label: {
+                Text("Kelvin").font(.headline).padding(.horizontal, 18).padding(.vertical, 8)
+                    .background(.thinMaterial, in: Capsule())
+            }.buttonStyle(.plain).accessibilityLabel("Customize Kelvin")
+            Button { focused = false; connection = true } label: {
+                HStack(spacing: 4) {
+                    if model == nil { Circle().fill(.orange).frame(width: 6, height: 6) }
+                    Text("ChatGPT").font(.caption)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }.foregroundStyle(.secondary).padding(.top, 5).padding(.bottom, 8)
+            }.buttonStyle(.plain).disabled(state.busy || job != nil)
+        }.frame(maxWidth: .infinity).background(.regularMaterial)
+    }
     var body: some View {
         NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardChanged) {
-            ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                formaHeader
+                ScrollViewReader { proxy in
                 ScrollView { LazyVStack(alignment: .leading, spacing: 18) {
                     if state.workspace == nil { Text(LocalizedStringKey(state.cloudStatus)).foregroundStyle(.secondary); Button("Retry sync") { Task { await state.syncCloud() } }.disabled(state.busy) }
                     if state.messages.isEmpty && pending == nil && notice.isEmpty {
                         VStack(spacing: 12) {
-                            KelvinFormaAvatar(state: .idle, size: 128, active: formaActive && !connection, interactive: true)
                             Text("How can I help?").font(.title.weight(.semibold)).multilineTextAlignment(.center)
                         }.frame(maxWidth: .infinity).padding(.vertical, 52)
                     }
@@ -133,13 +160,6 @@ struct KelvinAnswer: View {
                             if message.role == .user { bubble(message.text) }
                             else {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    // Keep a single live renderer in the transcript; historical rows are plain native text.
-                                    if KelvinFormaAvatar.isAvailable && pending == nil && notice.isEmpty && message.id == state.messages.last?.id {
-                                        HStack(spacing: 8) {
-                                            KelvinFormaAvatar(state: KelvinFormaState.answer(tone: message.voiceTone, fresh: recentReply == message.id), active: formaActive && !connection)
-                                            Text("Kelvin").font(.subheadline.weight(.medium))
-                                        }
-                                    }
                                     KelvinAnswer(text: message.text)
                                 }
                             }
@@ -147,17 +167,15 @@ struct KelvinAnswer: View {
                         ForEach(message.attachments ?? []) { item in KelvinAttachmentRow(item: item, account: state.session.account.id) }
                     }
                     SecureVaultResults(state: state, flow: secure)
-                    if hasStaged && job != nil { HStack(spacing: 8) { KelvinFormaAvatar(state: .working, size: 38, active: formaActive); Text("Organizing protected card…") }.foregroundStyle(.secondary) }
+                    if hasStaged && job != nil { HStack(spacing: 8) { Text("Organizing protected card…") }.foregroundStyle(.secondary) }
                     if let pending {
                         bubble(pending)
                         HStack(spacing: 10) {
-                            KelvinFormaAvatar(state: .thinking, size: 38, active: formaActive)
                             Text("Waiting for ChatGPT…")
                         }.foregroundStyle(.secondary)
                     }
                     if !notice.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
-                            if KelvinFormaAvatar.isAvailable { KelvinFormaAvatar(state: .alert, size: 38, active: formaActive) }
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(notice).font(.caption).textSelection(.enabled)
                                 Button("Copy diagnostics") { UIPasteboard.general.string = notice }
@@ -170,6 +188,7 @@ struct KelvinAnswer: View {
                 .onChange(of: secure.results.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: pending) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: state.conversation) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+                }
             }
         } composer: {
             VStack(spacing: 4) {
@@ -196,11 +215,8 @@ struct KelvinAnswer: View {
 
             }
         } bottomBar: { EmptyView() }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                KelvinChatHeader(title: "Kelvin", connected: model != nil) { focused = false; connection = true }
-                    .disabled(state.busy || job != nil)
-            }
+        .sheet(isPresented: $formaSettings) {
+            KelvinFormaSettings()
         }
         .sheet(isPresented: $connection) {
             NavigationStack {

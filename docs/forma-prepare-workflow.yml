@@ -1,42 +1,19 @@
 name: Prepare Kelvin Forma asset
-on:
-  workflow_dispatch:
-    inputs:
-      revision:
-        description: 'Reviewed 40-character Git commit from lenML/gbot-ui'
-        required: true
-        type: string
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
   prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Prepare reviewed avatar only
-        env:
-          FORMA_REVISION: ${{ inputs.revision }}
-        run: |
-          set -euo pipefail
-          corepack enable
-          python3 Kelvin/Forma/Build/prepare.py --revision "$FORMA_REVISION"
-          python3 - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile, ZIP_DEFLATED
-          names = ['forma.html','THIRD-PARTY-NOTICES.txt','provenance.json']
-          with ZipFile('kelvin-update-forma-assets.zip','w',ZIP_DEFLATED) as z:
-              for name in names:
-                  p = Path('Kelvin/Forma/KelvinFormaResources') / name
-                  z.write(p, p.as_posix())
-          PY
+      - run: npm install --global typescript@5.9.3
+      - run: python3 Kelvin/Forma/Build/prepare.py
+      - run: python3 -m unittest discover -s KelvinTests -p test_forma_bundle.py
       - uses: actions/upload-artifact@v4
         with:
           name: kelvin-forma-asset
-          path: kelvin-update-forma-assets.zip
-          if-no-files-found: error
+          path: Kelvin/Forma/KelvinFormaResources/

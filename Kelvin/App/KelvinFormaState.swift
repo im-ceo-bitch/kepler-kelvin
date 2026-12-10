@@ -22,6 +22,10 @@ struct KelvinFormaPayload: Codable, Equatable {
     let paused: Bool
     let reduced: Bool
     let interactive: Bool
+    var shape: String = "cercle"
+    var expression: String = "neutre"
+    var skin: String = "encre"
+    var preview: String = ""
 
     var javascript: String? {
         guard let data = try? JSONEncoder().encode(self), let json = String(data: data, encoding: .utf8) else { return nil }
