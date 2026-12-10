@@ -67,9 +67,9 @@ import CoreGraphics
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                Text(productMode ? (voice.phase == .listening ? "Я здесь." : "Kelvin Live") : "Kelvin Live · Engineering").font(productMode ? .largeTitle.weight(.semibold) : .headline)
+                Text(LocalizedStringKey(productMode ? (voice.phase == .listening ? "Я здесь." : "Kelvin Live") : "Kelvin Live · Engineering")).font(productMode ? .largeTitle.weight(.semibold) : .headline)
                 KelvinPresence(expression: submittingTask && voice.presence.pose == .listening ? .working : (FormaExpression(rawValue:voice.presence.pose.rawValue) ?? .idle), animated: voice.phase == .listening, audioLevel:CGFloat(voice.presence.audioLevel)).frame(width:180,height:180)
-                Text(displayStatus).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(LocalizedStringKey(displayStatus)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if !voice.active {
                     if productMode {
                         Text("Запусти Kelvin Live на Mac, подключи iPhone к той же доверенной сети Wi-Fi и вставь временный код из терминала.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -97,11 +97,11 @@ import CoreGraphics
                     Text(voice.presence.caption).textSelection(.enabled).multilineTextAlignment(.center)
                     if voice.phase == .listening {
                         TextField(productMode ? "Написать вместо речи" : "Non-sensitive message",text:$text).textFieldStyle(.roundedBorder)
-                        Button(productMode ? "Отправить" : "Send text") { voice.sendText(text);text="" }.disabled(text.isEmpty)
+                        Button(LocalizedStringKey(productMode ? "Отправить" : "Send text")) { voice.sendText(text);text="" }.disabled(text.isEmpty)
                         if !voiceOnly && (!productMode || pairedImages) {
                         if liveVisual.isEmpty {
-                            PhotosPicker(selection:$selectedPhoto,matching:.images) { Label(productMode ? "Фото" : "Choose image",systemImage:"photo") }
-                            Button(productMode ? "Включить камеру · кадр каждые 2 сек." : "Share live camera · one frame every 2 seconds") { pendingVisual="camera";visualConfirmation=true }
+                            PhotosPicker(selection:$selectedPhoto,matching:.images) { Label(LocalizedStringKey(productMode ? "Фото" : "Choose image"),systemImage:"photo") }
+                            Button(LocalizedStringKey(productMode ? "Включить камеру · кадр каждые 2 сек." : "Share live camera · one frame every 2 seconds")) { pendingVisual="camera";visualConfirmation=true }
                         } else {
                             Label(productMode ? "Камера активна" : "LIVE · \(liveVisual)",systemImage:"record.circle").foregroundStyle(.red)
                             #if os(iOS)
@@ -109,10 +109,10 @@ import CoreGraphics
                                 Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:140).clipShape(RoundedRectangle(cornerRadius:16)).accessibilityLabel("Последний отправленный кадр камеры")
                             }
                             #endif
-                            Button(productMode ? "Выключить камеру и завершить разговор" : "Stop sharing and end live session",role:.destructive) { clearMedia();voice.stop();consent=false }
+                            Button(LocalizedStringKey(productMode ? "Выключить камеру и завершить разговор" : "Stop sharing and end live session"),role:.destructive) { clearMedia();voice.stop();consent=false }
                         }
                         #if os(iOS)
-                        if liveVisual.isEmpty && UIImagePickerController.isSourceTypeAvailable(.camera) { Button(productMode ? "Сделать снимок" : "Take photo") { camera=true } }
+                        if liveVisual.isEmpty && UIImagePickerController.isSourceTypeAvailable(.camera) { Button(LocalizedStringKey(productMode ? "Сделать снимок" : "Take photo")) { camera=true } }
                         #else
                         if liveVisual.isEmpty {
                             Button("Share selected display · one frame every 2 seconds") { pendingVisual="screen";visualConfirmation=true }
@@ -124,7 +124,7 @@ import CoreGraphics
                     if !voice.presence.userTranscript.isEmpty {
                         Text(voice.presence.userTranscript).font(.caption).textSelection(.enabled)
                         if saveMemory != nil {
-                            Button(productMode ? "Сохранить фразу в память" : "Review transcript for local memory") { memoryDraft=voice.presence.userTranscript;memorySaveReview=true }.disabled(memoryBusy)
+                            Button(LocalizedStringKey(productMode ? "Сохранить фразу в память" : "Review transcript for local memory")) { memoryDraft=voice.presence.userTranscript;memorySaveReview=true }.disabled(memoryBusy)
                         }
                     }
                     if validateMemory != nil && !memoryChoices.isEmpty {
@@ -136,16 +136,16 @@ import CoreGraphics
                     if taskSubmit != nil {
                         Divider()
                         if !voice.presence.userTranscript.isEmpty {
-                            Button(productMode ? "Использовать фразу как поручение" : "Use transcript as task draft") { taskDraft=voice.presence.userTranscript }.disabled(submittingTask)
+                            Button(LocalizedStringKey(productMode ? "Использовать фразу как поручение" : "Use transcript as task draft")) { taskDraft=voice.presence.userTranscript }.disabled(submittingTask)
                         }
                         TextField(productMode ? "Поручение для OpenClaw" : "Separate task for OpenClaw",text:$taskDraft).textFieldStyle(.roundedBorder)
-                        Button(productMode ? "Проверить и подтвердить" : "Review separate task") { taskConfirmation=true }.disabled(taskDraft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || submittingTask)
-                        Text(productMode ? "В OpenClaw отправится только проверенный тобой текст. Разговор продолжится отдельно." : "Only the text you review goes to the existing authorized Gateway; the microphone session is separate.").font(.caption).foregroundStyle(.secondary)
+                        Button(LocalizedStringKey(productMode ? "Проверить и подтвердить" : "Review separate task")) { taskConfirmation=true }.disabled(taskDraft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || submittingTask)
+                        Text(LocalizedStringKey(productMode ? "В OpenClaw отправится только проверенный тобой текст. Разговор продолжится отдельно." : "Only the text you review goes to the existing authorized Gateway; the microphone session is separate.")).font(.caption).foregroundStyle(.secondary)
                         Toggle(productMode ? "Озвучить статус задачи в этой сессии" : "Speak the reviewed task’s status automatically in this session",isOn:$autoShareStatus).font(.caption)
                         if submittingTask { ProgressView(productMode ? "OpenClaw работает · продолжай разговор" : "OpenClaw task tracking · keep talking") }
                         if !taskStatus.isEmpty {
                             Text(taskStatus).font(.caption)
-                            Button(productMode ? "Сообщить статус Kelvin" : "Tell Kelvin this status") { shareTaskStatus=true }.disabled(voice.phase != .listening)
+                            Button(LocalizedStringKey(productMode ? "Сообщить статус Kelvin" : "Tell Kelvin this status")) { shareTaskStatus=true }.disabled(voice.phase != .listening)
                         }
                     }
                     if !productMode { Button("Stop · microphone off",role:.destructive) { stopLive() }.buttonStyle(.borderedProminent) }
@@ -158,8 +158,8 @@ import CoreGraphics
                     #endif
                     HStack { Button("Review image send") { confirmImage=true };Button("Discard",role:.cancel){clearMedia()} }
                 }
-                if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) }
-                Text(productMode ? "Live · Только явно разрешённый контекст. Не произноси секреты." : "Isolated acceptance session. No automatic memory or Vault access. Only individually reviewed context and tasks can be shared. Do not speak sensitive content.").font(.caption).foregroundStyle(.secondary)
+                if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.caption).foregroundStyle(.secondary) }
+                Text(LocalizedStringKey(productMode ? "Live · Только явно разрешённый контекст. Не произноси секреты." : "Isolated acceptance session. No automatic memory or Vault access. Only individually reviewed context and tasks can be shared. Do not speak sensitive content.")).font(.caption).foregroundStyle(.secondary)
             }.padding(24).frame(maxWidth:520).frame(maxWidth:.infinity)
         }
         .safeAreaInset(edge:.bottom) {

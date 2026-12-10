@@ -68,11 +68,11 @@ struct SpyderPersonalIdentityView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(nil)
                     #endif
                     .textFieldStyle(.roundedBorder).privacySensitive()
-                Button(generated.isEmpty ? "Continue with Spyder ID" : "Confirm & create") { enroll() }
+                Button(LocalizedStringKey(generated.isEmpty ? "Continue with Spyder ID" : "Confirm & create")) { enroll() }
                     .buttonStyle(.borderedProminent).disabled(busy || phrase.isEmpty || !testOnly)
                 }
             }
-            if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(.secondary) }
+            if !status.isEmpty { Text(LocalizedStringKey(status)).font(.footnote).foregroundStyle(.secondary) }
             Text("Existing Kelvin memory, accounts and services are not replaced. The recovery phrase is never saved in Kelvin’s local identity credential; no financial signing key is stored here.").font(.footnote).foregroundStyle(.secondary)
         }.padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity) }
         .disabled(busy).privacySensitive()

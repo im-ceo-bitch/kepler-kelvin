@@ -180,7 +180,7 @@ enum KelvinProsody {
                         Spacer(minLength: 12)
                         KelvinPresence(expression: expression, audioLevel: CGFloat(voice.amplitude)).frame(width: min(240, geometry.size.width * 0.64))
                             .animation(.easeInOut(duration: 0.24), value: expression)
-                        HStack(spacing: 7) { Circle().fill(voice.recording || voice.speaking ? KelvinDesign.signal : Color.secondary).frame(width: 7, height: 7); Text(status).font(.subheadline).foregroundStyle(.secondary) }
+                        HStack(spacing: 7) { Circle().fill(voice.recording || voice.speaking ? KelvinDesign.signal : Color.secondary).frame(width: 7, height: 7); Text(LocalizedStringKey(status)).font(.subheadline).foregroundStyle(.secondary) }
                         if captions { Text(voice.recording && !voice.transcript.isEmpty ? voice.transcript : (reply?.role == .assistant ? reply?.text ?? greeting : greeting)).font(.body).multilineTextAlignment(.center).frame(maxWidth: 420).textSelection(.enabled) }
                         if let error = voice.error { Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                         Spacer(minLength: 12)
@@ -208,13 +208,13 @@ enum KelvinProsody {
                             KelvinIconButton(symbol: "xmark", label: "End conversation") { continuous = false; autoSubmit = false; voice.close(); dismiss() }
                         }
                         if active { Button("Stop request") { if let chat { state.stop(chat) }; continuous = false }.kelvinGlass() }
-                        Text(local ? (state.hasConversationalBasic ? "Private conversational intelligence" : "Kelvin Basic · local tools") : "Connected model · Review before sending").font(.caption2).foregroundStyle(.secondary)
+                        Text(LocalizedStringKey(local ? (state.hasConversationalBasic ? "Private conversational intelligence" : "Kelvin Basic · local tools") : "Connected model · Review before sending")).font(.caption2).foregroundStyle(.secondary)
                     }.padding(24).frame(minHeight: max(0, geometry.size.height - 12)).frame(maxWidth: .infinity)
                 }.scrollDismissesKeyboard(.interactively)
             }.navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement: .principal) { KelvinWordmark(width: 84) }
                 ToolbarItem(placement: .topBarLeading) { Menu { ForEach(["ru-RU", "en-US", "uz-UZ", "tr-TR"], id: \.self) { code in Button(code) { continuous = false; autoSubmit = false; voice.close(); voice.language = code; UserDefaults.standard.set(code, forKey: "kelvin.voice.language") } } } label: { Image(systemName: "globe") }.accessibilityLabel("Voice language") }
-                ToolbarItem(placement: .topBarTrailing) { Menu { Toggle("Show captions", isOn: $captions); Toggle("Learn from my messages", isOn: $learningEnabled); if !local && state.expressiveVoiceID != nil { Button(allowExpressive ? "Turn off expressive cloud voice" : "Enable expressive voice for this conversation") { if allowExpressive { allowExpressive = false; voice.close() } else { explainExpressive = true } } } } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Voice preferences") }
+                ToolbarItem(placement: .topBarTrailing) { Menu { Toggle("Show captions", isOn: $captions); Toggle("Learn from my messages", isOn: $learningEnabled); if !local && state.expressiveVoiceID != nil { Button(LocalizedStringKey(allowExpressive ? "Turn off expressive cloud voice" : "Enable expressive voice for this conversation")) { if allowExpressive { allowExpressive = false; voice.close() } else { explainExpressive = true } } } } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Voice preferences") }
             }
         }
         .task {

@@ -592,6 +592,7 @@ import Security
 
 @MainActor struct KelvinInterfaceHost: View {
     @StateObject private var bridge = KelvinIntegrationBridge()
+    @Environment(\.locale) private var appLocale
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var launchVisible = true
@@ -619,21 +620,21 @@ import Security
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 KelvinWordmark(width: 102).padding(.bottom, 18)
-                OverlaySidebarRow("Kelvin", systemImage: "waveform", style: .primary) { navigate(.chat) }
-                OverlaySidebarRow("Tasks", systemImage: "checklist", style: .primary) { navigate(.tasks) }
-                OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary) { navigate(.vault) }
-                OverlaySidebarRow("Services", systemImage: "square.grid.2x2", style: .primary) { navigate(.services) }
-                OverlaySidebarRow("You", systemImage: "person.crop.circle", style: .primary) { navigate(.you) }
-                OverlaySidebarHeading("Conversations")
-                OverlaySidebarRow("New conversation", systemImage: "square.and.pencil") { selectConversation(nil) }
+                OverlaySidebarRow(KelvinLanguage.text("Kelvin", locale: appLocale), systemImage: "waveform", style: .primary) { navigate(.chat) }
+                OverlaySidebarRow(KelvinLanguage.text("Tasks", locale: appLocale), systemImage: "checklist", style: .primary) { navigate(.tasks) }
+                OverlaySidebarRow(KelvinLanguage.text("Vault", locale: appLocale), systemImage: "lock.shield", style: .primary) { navigate(.vault) }
+                OverlaySidebarRow(KelvinLanguage.text("Services", locale: appLocale), systemImage: "square.grid.2x2", style: .primary) { navigate(.services) }
+                OverlaySidebarRow(KelvinLanguage.text("You", locale: appLocale), systemImage: "person.crop.circle", style: .primary) { navigate(.you) }
+                OverlaySidebarHeading(KelvinLanguage.text("Conversations", locale: appLocale))
+                OverlaySidebarRow(KelvinLanguage.text("New conversation", locale: appLocale), systemImage: "square.and.pencil") { selectConversation(nil) }
                 TextField("Search chats", text: $historyQuery).textFieldStyle(.plain).padding(12).background(KelvinDesign.surface, in: Capsule())
                 ForEach((bridge.ui.hostConversations ?? []).filter { historyQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(historyQuery) }) { chat in
                     OverlaySidebarRow(chat.title, systemImage: chat.pinned ? "pin" : "bubble.left") { selectConversation(chat.id) }
                 }
-                OverlaySidebarRow("Manage chats", systemImage: "tray.full") { menuPresented = false; bridge.showPanel(.conversations) }
-                OverlaySidebarHeading("Kelvin")
-                OverlaySidebarRow("Workspaces", systemImage: "folder") { navigate(.projects) }
-                OverlaySidebarRow("Settings", systemImage: "gearshape") { navigate(.settings) }
+                OverlaySidebarRow(KelvinLanguage.text("Manage chats", locale: appLocale), systemImage: "tray.full") { menuPresented = false; bridge.showPanel(.conversations) }
+                OverlaySidebarHeading(KelvinLanguage.text("Kelvin", locale: appLocale))
+                OverlaySidebarRow(KelvinLanguage.text("Workspaces", locale: appLocale), systemImage: "folder") { navigate(.projects) }
+                OverlaySidebarRow(KelvinLanguage.text("Settings", locale: appLocale), systemImage: "gearshape") { navigate(.settings) }
             }.padding(.leading, 27).padding(.trailing, 10).padding(.top, 28).padding(.bottom, 24)
         }.scrollIndicators(.hidden)
     }
@@ -694,7 +695,7 @@ import Security
         .onChange(of: selectedTab) { _, tab in bridge.chatIsVisible = tab == .kelvin }
         .alert("Kelvin", isPresented: Binding(get: { bridge.dashboardNotice != nil }, set: { if !$0 { bridge.dashboardNotice = nil } })) {
             Button("OK") { bridge.dashboardNotice = nil }
-        } message: { Text(bridge.dashboardNotice ?? "") }
+        } message: { Text(LocalizedStringKey(bridge.dashboardNotice ?? "")) }
         .onChange(of: bridge.nativeRoute) { _, route in if let route { navigate(route); bridge.nativeRoute = nil } }
         .tint(KelvinDesign.accent(bridge.ui.accentName))
         .preferredColorScheme(bridge.ui.appearance == "System" ? nil : bridge.ui.appearance == "Light" ? .light : .dark)
@@ -759,7 +760,7 @@ import Security
         dialogContent
             .tint(KelvinDesign.accent(bridge.ui.accentName))
             .preferredColorScheme(bridge.ui.appearance == "System" ? nil : bridge.ui.appearance == "Light" ? .light : .dark)
-            .alert("Kelvin", isPresented: Binding(get: { bridge.ui.hostNotice != nil && !bridge.ui.showsVoice }, set: { if !$0 { bridge.ui.hostNotice = nil } })) { Button("OK") { bridge.ui.hostNotice = nil } } message: { Text(bridge.ui.hostNotice ?? "") }
+            .alert("Kelvin", isPresented: Binding(get: { bridge.ui.hostNotice != nil && !bridge.ui.showsVoice }, set: { if !$0 { bridge.ui.hostNotice = nil } })) { Button("OK") { bridge.ui.hostNotice = nil } } message: { Text(LocalizedStringKey(bridge.ui.hostNotice ?? "")) }
             .sheet(isPresented: sharePresented) { shareContent }
             .confirmationDialog("Authorize OpenClaw task?", isPresented: $bridge.remoteConfirmation, titleVisibility: .visible) {
                 Button("Authorize and send") { bridge.authorizeRemote() }
@@ -882,7 +883,7 @@ import Security
     }
     private var taskDetail: some View {
         ScrollView { VStack(alignment: .leading, spacing: 16) {
-            Text(ui.workTask.status.rawValue).font(.headline)
+            Text(LocalizedStringKey(ui.workTask.status.rawValue)).font(.headline)
             ForEach(ui.workTask.messages) { item in KelvinRichResponseView(item.text, theme: responseTheme) { ui.onAction(.markdown($0)) } }
             ForEach(ui.workTask.traceItems) { item in Text(item.text).font(.caption).foregroundStyle(.secondary) }
             Button("Stop task") { ui.workTask.requestStop() }.buttonStyle(KelvinCapsuleAction()).disabled(ui.workTask.stopRequested || ui.workTask.status != .working)
@@ -906,19 +907,27 @@ import Security
     @Bindable var ui: ChatState
     @Environment(\.dismiss) private var dismiss
     @State private var accentPicker = false
+    @AppStorage(KelvinLanguage.preferenceKey) private var appLanguage = KelvinLanguage.defaultCode
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    Text("Language").font(.title2.weight(.bold))
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker("App language", selection: $appLanguage) {
+                            Text(verbatim: "Русский").tag("ru")
+                            Text(verbatim: "English").tag("en")
+                        }.pickerStyle(.menu)
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(18).modifier(KelvinWalletCardSurface())
                     Text("Appearance").font(.title2.weight(.bold))
                     VStack(spacing: 0) {
-                        Picker("Appearance", selection: $ui.appearance) { ForEach(["System", "Light", "Dark"], id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu)
+                        Picker("Appearance", selection: $ui.appearance) { ForEach(["System", "Light", "Dark"], id: \.self) { Text(LocalizedStringKey($0)).tag($0) } }.pickerStyle(.menu)
                         Divider().padding(.vertical, 14)
                         HStack {
                             Label("Accent color", systemImage: "paintpalette")
                             Spacer()
                             Button { accentPicker = true } label: {
-                                HStack { Circle().fill(KelvinDesign.accent(ui.accentName)).frame(width: 13, height: 13); Text(ui.accentName); Image(systemName: "chevron.up.chevron.down").font(.caption) }
+                                HStack { Circle().fill(KelvinDesign.accent(ui.accentName)).frame(width: 13, height: 13); Text(LocalizedStringKey(ui.accentName)); Image(systemName: "chevron.up.chevron.down").font(.caption) }
                             }.buttonStyle(.plain).accessibilityLabel("Accent color, \(ui.accentName)")
                                 .popover(isPresented: $accentPicker, arrowEdge: .top) {
                                     ScrollView {
@@ -930,7 +939,7 @@ import Security
                                                     HStack(spacing: 12) {
                                                         Image(systemName: "checkmark").opacity(ui.accentName == name ? 1 : 0).frame(width: 20)
                                                         Circle().fill(KelvinDesign.accent(name)).frame(width: 12, height: 12)
-                                                        Text(name); Spacer()
+                                                        Text(LocalizedStringKey(name)); Spacer()
                                                     }.frame(minHeight: 38).contentShape(Rectangle())
                                                 }.buttonStyle(.plain).accessibilityAddTraits(ui.accentName == name ? .isSelected : [])
                                             }
@@ -977,7 +986,7 @@ import Security
                 }.padding(.bottom, 12)
             }
         }.padding(.top, 12).background(KelvinDesign.background.ignoresSafeArea()).tint(KelvinDesign.accent(ui.accentName))
-            .alert("Kelvin", isPresented: Binding(get: { ui.hostNotice != nil }, set: { if !$0 { ui.hostNotice = nil } })) { Button("OK") { ui.hostNotice = nil } } message: { Text(ui.hostNotice ?? "") }
+            .alert("Kelvin", isPresented: Binding(get: { ui.hostNotice != nil }, set: { if !$0 { ui.hostNotice = nil } })) { Button("OK") { ui.hostNotice = nil } } message: { Text(LocalizedStringKey(ui.hostNotice ?? "")) }
     }
 }
 
@@ -1035,7 +1044,7 @@ import Security
                     Button("Share approved memory") { selectedMemory = ""; shareMemory = true }.disabled(bridge.liveMemoryChoices.isEmpty)
                     Button("Send OpenClaw task") { taskDraft = ""; reviewTask = true }.disabled(taskBusy)
                     if bridge.liveCanUseImages { Button("Choose photo") { bridge.livePhotoRequested = true } }
-                } else { Button("Connect Kelvin Live") { setup = true }; if bridge.canEnableExpressive { Button(expressive ? "Turn off expressive voice" : "Enable expressive voice") { if expressive { expressive = false; bridge.allowExpressiveVoice(false) } else { reviewExpressive = true } } } }
+                } else { Button("Connect Kelvin Live") { setup = true }; if bridge.canEnableExpressive { Button(LocalizedStringKey(expressive ? "Turn off expressive voice" : "Enable expressive voice")) { if expressive { expressive = false; bridge.allowExpressiveVoice(false) } else { reviewExpressive = true } } } }
             } label: { Label("Kelvin Live", systemImage: "waveform").font(.caption.weight(.semibold)).padding(8).glassEffect(.regular.interactive(), in: Capsule()) }
         }.padding(.horizontal, 20)
         .sheet(isPresented: $setup, onDismiss: { code = ""; consent = false }) {
@@ -1053,7 +1062,7 @@ import Security
         .confirmationDialog("Send spoken answers to ElevenLabs?", isPresented: $reviewExpressive, titleVisibility: .visible) { Button("Allow for this conversation") { expressive = true; bridge.allowExpressiveVoice(true) }; Button("Cancel", role: .cancel) {} } message: { Text("The existing voice service may consume quota. Private conversations always use native voice.") }
         .alert("Review local memory", isPresented: $reviewMemory) { TextField("Memory", text: $memoryDraft); Button("Save") { let value = memoryDraft; memoryDraft = ""; Task { await bridge.saveLiveMemory(value) } }; Button("Cancel", role: .cancel) { memoryDraft = "" } }
         .alert("Authorize OpenClaw task", isPresented: $reviewTask) { TextField("Task instructions", text: $taskDraft); Button("Authorize and send") { let value = taskDraft; taskDraft = ""; taskBusy = true; Task { await bridge.submitLiveTask(value); taskBusy = false } }; Button("Cancel", role: .cancel) { taskDraft = "" } } message: { Text("The existing agent may execute actions on your computer. Verify its actual result in Activity.") }
-        .alert("Kelvin Live", isPresented: Binding(get: { bridge.liveNotice != nil }, set: { if !$0 { bridge.liveNotice = nil } })) { Button("OK") { bridge.liveNotice = nil } } message: { Text(bridge.liveNotice ?? "") }
+        .alert("Kelvin Live", isPresented: Binding(get: { bridge.liveNotice != nil }, set: { if !$0 { bridge.liveNotice = nil } })) { Button("OK") { bridge.liveNotice = nil } } message: { Text(LocalizedStringKey(bridge.liveNotice ?? "")) }
         .onDisappear { code = ""; consent = false; pendingPhoto = nil; memoryDraft = ""; taskDraft = "" }
     }
 }
@@ -1239,7 +1248,7 @@ private struct KelvinAgentModel: Identifiable, Hashable {
                 Text("Connect the existing Agents service on your Mac using its dedicated HTTPS origin and pairing code.").font(.subheadline).foregroundStyle(.secondary)
                 KelvinPrimaryButton(title: "Connect team") { pairing = true }
             }
-            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+            if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
         }
         .task(id: workspace) { if let saved = KelvinAgentsKeychain.load(workspace) { origin = saved.origin.absoluteString; store = makeStore(saved) } }
         .confirmationDialog("Forget this device pairing?", isPresented: $forget) {
@@ -1255,7 +1264,7 @@ private struct KelvinAgentModel: Identifiable, Hashable {
                     guard let c = KelvinAgentsConnection.validated(origin, token.trimmingCharacters(in: .whitespacesAndNewlines)), KelvinAgentsKeychain.save(c, workspace) else { notice = "Invalid pairing or Keychain unavailable."; return }
                     store = makeStore(c); token = ""; notice = ""; pairing = false
                 }
-                Text(notice).font(.footnote).foregroundStyle(.secondary)
+                Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary)
             }.padding(24) }.toolbar { Button("Close") { token = ""; pairing = false } } }
         }
     }
@@ -1281,9 +1290,9 @@ private struct KelvinAgentModel: Identifiable, Hashable {
         VStack(alignment: .leading, spacing: 14) {
             HStack { Text("My team").font(.title2.bold()); Spacer(); Button { gallery.toggle() } label: { Image(systemName: gallery ? "list.bullet" : "square.grid.2x2").frame(width: 36, height: 36) }.accessibilityLabel("Switch layout")
                 Menu { Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }; Button("Forget pairing", systemImage: "link.badge.minus", role: .destructive, action: disconnect) } label: { Image(systemName: "ellipsis.circle").font(.title2) } }
-            HStack { Circle().fill(store.connected ? KelvinDesign.signal : Color.secondary).frame(width: 7, height: 7); Text(store.connected ? "Connected · " + store.backend : (store.hasRoster ? "Offline · Last received roster" : "Not connected")).font(.caption).foregroundStyle(.secondary); Spacer() }
-            if !store.notice.isEmpty { Text(store.notice).font(.footnote).foregroundStyle(.secondary) }
-            Picker("Filter", selection: $filter) { ForEach(["All", "Working", "Completed"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
+            HStack { Circle().fill(store.connected ? KelvinDesign.signal : Color.secondary).frame(width: 7, height: 7); Text(LocalizedStringKey(store.connected ? "Connected · " + store.backend : (store.hasRoster ? "Offline · Last received roster" : "Not connected"))).font(.caption).foregroundStyle(.secondary); Spacer() }
+            if !store.notice.isEmpty { Text(LocalizedStringKey(store.notice)).font(.footnote).foregroundStyle(.secondary) }
+            Picker("Filter", selection: $filter) { ForEach(["All", "Working", "Completed"], id: \.self) { Text(LocalizedStringKey($0)) } }.pickerStyle(.segmented)
             LazyVGrid(columns: gallery ? [GridItem(.flexible()), GridItem(.flexible())] : [GridItem(.flexible())], spacing: 12) {
                 ForEach(visible) { row in
                     Button { selected = row } label: {
@@ -1303,7 +1312,7 @@ private struct KelvinAgentModel: Identifiable, Hashable {
         .sheet(isPresented: $showEngineering) { KelvinAgentEngineering(store: store) }
     }
     private func avatar(_ row: KelvinAgentRow) -> some View { KelvinPresence(expression: store.connected ? row.expression : .offline, animated: active, bodyColor: KelvinAgentColors.color(row.color), characterShape: row.shape).frame(width: gallery ? 82 : 52, height: gallery ? 82 : 52) }
-    private func labels(_ row: KelvinAgentRow) -> some View { VStack(alignment: .leading, spacing: 5) { Text(row.name).font(.headline).lineLimit(1); Text([row.model, row.title].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2); Label(store.connected ? row.label : "Offline", systemImage: row.busy ? "circle.fill" : "circle").font(.caption2).foregroundStyle(row.busy && store.connected ? KelvinDesign.signal : Color.secondary) } }
+    private func labels(_ row: KelvinAgentRow) -> some View { VStack(alignment: .leading, spacing: 5) { Text(row.name).font(.headline).lineLimit(1); Text([row.model, row.title].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2); Label(LocalizedStringKey(store.connected ? row.label : "Offline", systemImage: row.busy ? "circle.fill" : "circle")).font(.caption2).foregroundStyle(row.busy && store.connected ? KelvinDesign.signal : Color.secondary) } }
 }
 private enum KelvinAgentColors {
     static func color(_ value: String) -> Color { guard value.count == 7, value.first == "#", let rgb = UInt32(value.dropFirst(), radix: 16) else { return .primary }; return Color(red: Double((rgb >> 16) & 255)/255, green: Double((rgb >> 8) & 255)/255, blue: Double(rgb & 255)/255) }
@@ -1353,7 +1362,7 @@ private enum KelvinAgentColors {
             } else {
                 KelvinPrimaryButton(title: "Create agent") { Task { await create() } }.disabled(!validProfile || selectedModel == nil || store.mutating || !store.connected)
             }
-            if store.mutating { ProgressView() }; Text(store.notice).font(.footnote).foregroundStyle(.secondary)
+            if store.mutating { ProgressView() }; Text(LocalizedStringKey(store.notice)).font(.footnote).foregroundStyle(.secondary)
         }.padding(20) }.navigationTitle(row == nil ? "New agent" : "Manage agent").navigationBarTitleDisplayMode(.inline).toolbar { Button("Close") { dismiss() }.disabled(store.mutating) } }
         .interactiveDismissDisabled(store.mutating)
         .task { if let row { name = row.name; title = row.title; soul = row.soul; shape = row.shape; color = row.color; modelID = row.instance + "\u{1f}" + row.model }; await store.loadModels() }
@@ -1423,7 +1432,7 @@ private struct KelvinAgentTranscript: Identifiable, Equatable {
                     if row.busy || awaiting { Button("Stop", systemImage: "stop.circle") { Task { await stop() } }.labelStyle(.iconOnly).disabled(busy || !available) }
                     Button("Manage", systemImage: "slider.horizontal.3") { manage = true }.labelStyle(.iconOnly).disabled(!store.connected || row.state == "pending")
                 }.padding(.horizontal, 20).padding(.vertical, 8)
-                if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 5) }
+                if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 5) }
                 if voice { voicePanel } else { transcript }
                 if uncertain { Button("Refresh & acknowledge status") { Task { await store.refresh(); await refresh(); if available && !row.busy { uncertain = false; awaiting = false } } }.font(.caption).padding(6) }
                 if !voice { composer }
@@ -1471,12 +1480,12 @@ private struct KelvinAgentTranscript: Identifiable, Equatable {
     private var voicePanel: some View {
         ScrollView { VStack(spacing: 22) {
             KelvinPresence(expression: expression, audioLevel: CGFloat(audio.amplitude), bodyColor: KelvinAgentColors.color(row.color), characterShape: row.shape).frame(width: 160, height: 160)
-            Text(audio.recording ? "Listening" : audio.speaking ? "Speaking" : row.busy || awaiting ? "Working" : "Voice").font(.title2.bold())
+            Text(LocalizedStringKey(audio.recording ? "Listening" : audio.speaking ? "Speaking" : row.busy || awaiting ? "Working" : "Voice")).font(.title2.bold())
             Text("On-device dictation and speech playback. Review text before sending; no live duplex agent transport.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             if let error = audio.error { Text(error).font(.caption).foregroundStyle(.secondary) }
             Text(audio.recording ? audio.transcript : draft).textSelection(.enabled)
-            HStack(spacing: 22) { Button(audio.recording ? "Stop listening" : "Speak", systemImage: audio.recording ? "stop.circle" : "mic.circle") { if audio.recording { audio.stop() } else { Task { await audio.start() } } }.labelStyle(.iconOnly).font(.largeTitle); Button("Send", systemImage: "arrow.up.circle.fill") { Task { await send() } }.labelStyle(.iconOnly).font(.largeTitle).disabled(!canSend); Button("Text", systemImage: "keyboard") { audio.close(); voice = false }.labelStyle(.iconOnly).font(.title) }
-            if let last = history.last(where: { !$0.user && $0.requestID == nil }) { Text(last.text).font(.subheadline).textSelection(.enabled); Button(audio.speaking ? "Stop playback" : "Read response") { if audio.speaking { audio.close() } else { audio.speak(last.text) } } }
+            HStack(spacing: 22) { Button(LocalizedStringKey(audio.recording ? "Stop listening" : "Speak"), systemImage: audio.recording ? "stop.circle" : "mic.circle") { if audio.recording { audio.stop() } else { Task { await audio.start() } } }.labelStyle(.iconOnly).font(.largeTitle); Button("Send", systemImage: "arrow.up.circle.fill") { Task { await send() } }.labelStyle(.iconOnly).font(.largeTitle).disabled(!canSend); Button("Text", systemImage: "keyboard") { audio.close(); voice = false }.labelStyle(.iconOnly).font(.title) }
+            if let last = history.last(where: { !$0.user && $0.requestID == nil }) { Text(last.text).font(.subheadline).textSelection(.enabled); Button(LocalizedStringKey(audio.speaking ? "Stop playback" : "Read response")) { if audio.speaking { audio.close() } else { audio.speak(last.text) } } }
         }.padding(24) }
     }
     private func markdown(_ action: MarkdownAction) { switch action { case .copyCode(let text): UIPasteboard.general.string = text; case .openLink(let url): if ["https", "http"].contains(url.scheme?.lowercased() ?? "") { openURL(url) }; default: break } }
@@ -1511,7 +1520,7 @@ private struct KelvinAgentTranscript: Identifiable, Equatable {
         Section("Members · 1–4") { ForEach(store.rows.filter { !$0.manager && !$0.group && $0.state != "pending" }) { agent in
             Button { if members.contains(agent.id) { members.remove(agent.id) } else if members.count < 4 { members.insert(agent.id) } } label: { HStack { Text(agent.name); Spacer(); if members.contains(agent.id) { Image(systemName: "checkmark") } } }
         } }
-        Text(store.notice).font(.footnote).foregroundStyle(.secondary)
+        Text(LocalizedStringKey(store.notice)).font(.footnote).foregroundStyle(.secondary)
         Button("Save") { Task { let body: [String: Any] = row.map { ["id": $0.id, "members": Array(members).sorted()] } ?? ["name": name, "members": Array(members).sorted()]; if await store.mutate(row == nil ? "group-create" : "group-members", body) { dismiss() } } }.disabled(members.isEmpty || (row == nil && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || store.mutating)
     }.navigationTitle("Team conversation").toolbar { Button("Close") { dismiss() } } }.task { if let row { members = Set(row.members); name = row.name } }.interactiveDismissDisabled(store.mutating) }
 }
@@ -1531,7 +1540,7 @@ private struct KelvinAgentTranscript: Identifiable, Equatable {
         Text("Memory").font(.title2.bold())
         Button("Load memory") { Task { await loadMemory() } }
         if !hash.isEmpty { TextEditor(text: $memory).frame(minHeight: 160).background(KelvinDesign.surface); Button("Save memory") { Task { if await store.mutate("memory-write", ["id": row.id, "expected": hash, "text": memory]) { await loadMemory() } } }.disabled(store.mutating) }
-        Text(notice.isEmpty ? store.notice : notice).font(.footnote).foregroundStyle(.secondary)
+        Text(LocalizedStringKey(notice.isEmpty ? store.notice : notice)).font(.footnote).foregroundStyle(.secondary)
     }.padding(20) }.navigationTitle("Skills & memory").toolbar { Button("Close") { dismiss() } } }.interactiveDismissDisabled(store.mutating) }
     private func loadSkills() async { do { let r = try await store.api.call("skills", ["id": row.id]); skills = (r["skills"] as? [[String: Any]] ?? []).compactMap { v in guard let name = v["name"] as? String ?? v["id"] as? String else { return nil }; return Skill(id: name, enabled: v["enabled"] as? Bool == true) }; notice = "" } catch { notice = error.localizedDescription } }
     private func loadMemory() async { do { let r = try await store.api.call("memory", ["id": row.id]); memory = r["text"] as? String ?? ""; hash = r["hash"] as? String ?? ""; notice = "" } catch { notice = error.localizedDescription } }
@@ -1551,7 +1560,7 @@ private struct KelvinAgentTranscript: Identifiable, Equatable {
             Text(job.goal).font(.headline); Text(job.status + " · " + job.stage).font(.caption).foregroundStyle(.secondary)
             HStack { Button("Details") { Task { await inspect(job) } }; Spacer(); if job.status == "ready" { Button("Start") { pending = job; operation = "start" } }; Button("Pause") { pending = job; operation = "pause" }; Button("Stop", role: .destructive) { pending = job; operation = "stop" } }.font(.caption).disabled(store.mutating)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 28)) }
-        if !details.isEmpty { Text(details).font(.footnote).textSelection(.enabled) }; Text(notice.isEmpty ? store.notice : notice).font(.footnote).foregroundStyle(.secondary)
+        if !details.isEmpty { Text(details).font(.footnote).textSelection(.enabled) }; Text(LocalizedStringKey(notice.isEmpty ? store.notice : notice)).font(.footnote).foregroundStyle(.secondary)
     }.padding(20) }.toolbar { Button("Close") { dismiss() }; Button("Refresh") { Task { await refresh() } } } }.task { await refresh() }
         .confirmationDialog("Confirm workflow operation", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) { Button(operation.capitalized) { if let job = pending { Task { _ = await store.mutate("engineering-" + operation, ["id": job.id]); await refresh() } }; pending = nil } }
     }

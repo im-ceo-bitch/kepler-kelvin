@@ -77,7 +77,7 @@ struct KelvinIconButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(minWidth: 28, minHeight: 28) }
-            .buttonBorderShape(.circle).controlSize(.large).kelvinGlass(prominent: prominent).accessibilityLabel(label)
+            .buttonBorderShape(.circle).controlSize(.large).kelvinGlass(prominent: prominent).accessibilityLabel(LocalizedStringKey(label))
     }
 }
 
@@ -85,7 +85,7 @@ struct KelvinPrimaryButton: View {
     let title: String
     let action: () -> Void
     var body: some View {
-        Button(action: action) { Text(title).font(.headline).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(KelvinCapsuleAction())
+        Button(action: action) { Text(LocalizedStringKey(title)).font(.headline).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(KelvinCapsuleAction())
     }
 }
 
@@ -111,7 +111,7 @@ struct KelvinVoiceSurface: View {
             VStack(spacing: 24) {
                 KelvinWordmark()
                 KelvinPresence(expression: expression, audioLevel: audioLevel).frame(maxWidth: 265)
-                Text(status).font(.title2.weight(.medium)).multilineTextAlignment(.center)
+                Text(LocalizedStringKey(status)).font(.title2.weight(.medium)).multilineTextAlignment(.center)
                 if muted { Label("Microphone off", systemImage: "mic.slash").font(.footnote).foregroundStyle(.secondary) }
                 if let transcript, showTranscript {
                     Text(transcript).font(.body).foregroundStyle(.secondary).textSelection(.enabled)
@@ -119,7 +119,7 @@ struct KelvinVoiceSurface: View {
                         .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 16))
                 }
                 if transcript != nil {
-                    Button { showTranscript.toggle() } label: { Label(showTranscript ? "Hide transcript" : "Show transcript", systemImage: "captions.bubble").font(.subheadline) }.frame(minHeight: 44)
+                    Button { showTranscript.toggle() } label: { Label(LocalizedStringKey(showTranscript ? "Hide transcript" : "Show transcript"), systemImage: "captions.bubble").font(.subheadline) }.frame(minHeight: 44)
                 }
                 if let interrupt, expression == .speaking { Button("Interrupt response", action: interrupt).frame(minHeight: 44) }
                 HStack(spacing: 24) {
@@ -149,7 +149,7 @@ extension View {
 struct KelvinPageTitle: View {
     let title: String
     let subtitle: String
-    var body: some View { VStack(alignment: .leading, spacing: 6) { Text(title).font(.system(.largeTitle, design: .default, weight: .semibold)).tracking(-1.5); Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader) }
+    var body: some View { VStack(alignment: .leading, spacing: 6) { Text(LocalizedStringKey(title)).font(.system(.largeTitle, design: .default, weight: .semibold)).tracking(-1.5); Text(LocalizedStringKey(subtitle)).font(.subheadline).foregroundStyle(.secondary) }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader) }
 }
 struct KelvinRow: View {
     let title: String
@@ -159,7 +159,7 @@ struct KelvinRow: View {
     var body: some View {
         Button(action: action) { HStack(spacing: 13) {
             Image(systemName: symbol).font(.title3).frame(width: 42, height: 42).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 13))
-            VStack(alignment: .leading, spacing: 4) { Text(title).font(.body.weight(.medium)); Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+            VStack(alignment: .leading, spacing: 4) { Text(LocalizedStringKey(title)).font(.body.weight(.medium)); Text(LocalizedStringKey(subtitle)).font(.caption).foregroundStyle(.secondary) }
             Spacer(minLength: 6); Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         }.frame(minHeight: 56).contentShape(Rectangle()) }.buttonStyle(.plain)
     }
@@ -199,11 +199,11 @@ struct KelvinRow: View {
             if !voiceOptions.isEmpty { Picker("Voice", selection: $selectedVoice) { ForEach(voiceOptions) { voice in Text(voice.name).tag(voice.id) } }; KelvinPrimaryButton(title: "Save protected voice access") { let key = voiceKey, id = selectedVoice; voiceBusy = true; Task { defer { voiceBusy = false }; do { try await state.saveExpressiveVoice(key: key, id: id); voiceKey = ""; voiceOptions = []; voiceNotice = "Saved locally. Enable expressive voice in a connected conversation." } catch { voiceNotice = "Access was not saved." } } }.disabled(voiceBusy || selectedVoice.isEmpty) }
             if state.expressiveVoiceID != nil { Button("Disconnect expressive voice", role: .destructive) { Task { do { try await state.removeExpressiveVoice(); voiceNotice = "Disconnected." } catch { voiceNotice = "Unable to remove access." } } }.kelvinGlass().disabled(voiceBusy) }
             if voiceBusy { ProgressView() }
-            if !voiceNotice.isEmpty { Text(voiceNotice).font(.footnote).foregroundStyle(.secondary) }
+            if !voiceNotice.isEmpty { Text(LocalizedStringKey(voiceNotice)).font(.footnote).foregroundStyle(.secondary) }
         }.padding(24) }.navigationTitle("Personality").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } } }.onDisappear { preview.close(); voiceKey = "" }.onChange(of: phase) { _, next in if next == .background { voiceKey = ""; preview.close() } }
     }
     private func control(_ title: String, value: Binding<Double>, left: String, right: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) { Text(title).font(.headline); Slider(value: value, in: 0...1); HStack { Text(left); Spacer(); Text(right) }.font(.caption).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 8) { Text(LocalizedStringKey(title)).font(.headline); Slider(value: value, in: 0...1); HStack { Text(LocalizedStringKey(left)); Spacer(); Text(LocalizedStringKey(right)) }.font(.caption).foregroundStyle(.secondary) }
     }
 }
 
@@ -217,7 +217,7 @@ enum KelvinServiceSection: String, CaseIterable, Hashable { case overview = "Ove
 /// Labels remain consistent with the approved design. New explanatory copy supports the
 /// system language, independently of the user's chosen voice language.
 private func nativeCopy(_ locale: Locale, _ en: String, _ ru: String, _ uz: String) -> String {
-    switch locale.language.languageCode?.identifier { case "ru": ru; case "uz": uz; default: en }
+    switch locale.language.languageCode?.identifier { case "ru": ru; default: en }
 }
 
 private struct KelvinNativeCard<Content: View>: View {
@@ -247,8 +247,8 @@ private struct KelvinNativeTile: View {
                     HStack { Image(systemName: symbol).font(.system(size: 25, weight: .medium)); Spacer(); Image(systemName: "chevron.up.right").font(.caption2.weight(.medium)).foregroundStyle(.tertiary) }
                     Spacer(minLength: 12)
                     if let value { Text(value).font(.system(.largeTitle, design: .default, weight: .semibold)).monospacedDigit().contentTransition(.numericText()) }
-                    Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(LocalizedStringKey(title)).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    Text(LocalizedStringKey(detail)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.frame(minHeight: 100, alignment: .leading)
             }
         }.buttonStyle(KelvinCardPressStyle()).accessibilityElement(children: .combine)
@@ -282,7 +282,7 @@ private struct KelvinNativeSegments<Option: CaseIterable & RawRepresentable & Ha
             HStack(spacing: 5) {
                 ForEach(Option.allCases, id: \.self) { option in
                     Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) { selection = option } } label: {
-                        Text(option.rawValue).font(.subheadline.weight(selection == option ? .semibold : .regular))
+                        Text(LocalizedStringKey(option.rawValue)).font(.subheadline.weight(selection == option ? .semibold : .regular))
                             .foregroundStyle(selection == option ? Color.primary : Color.secondary)
                             .padding(.horizontal, 15).frame(minHeight: 44)
                             .background { if selection == option { Capsule().fill(KelvinDesign.cardSurface) } }
@@ -315,7 +315,7 @@ private struct KelvinNativePage<Content: View, Trailing: View>: View {
                     .padding(.horizontal, KelvinDesign.pageInset).padding(.top, 8).padding(.bottom, 20)
                     .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
             }.scrollIndicators(.hidden).background(KelvinDesign.dashboardBackground.ignoresSafeArea())
-                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(LocalizedStringKey(title)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { KelvinNativeMenu(navigate: navigate) }
                     ToolbarItem(placement: .topBarTrailing) { trailing }
@@ -330,7 +330,7 @@ private struct KelvinNativeStatus: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(active ? KelvinDesign.signal : Color.secondary).frame(width: 7, height: 7)
-            Text(title).font(.caption.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            Text(LocalizedStringKey(title)).font(.caption.weight(.medium)).fixedSize(horizontal: false, vertical: true)
         }.padding(.horizontal, 10).padding(.vertical, 7).background(.primary.opacity(0.08), in: Capsule())
     }
 }
@@ -415,8 +415,8 @@ private struct KelvinNativeStatus: View {
             KelvinNativeCard(dark: true, inset: 21) {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack { KelvinNativeStatus(title: activeWork ? "In progress" : "Workspace", active: activeWork); Spacer(); KelvinPresence(expression: activeWork ? .working : .idle, animated: active).frame(width: 56, height: 56) }
-                    Text(title).font(.title.weight(.semibold)).lineLimit(3)
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                    Text(LocalizedStringKey(title)).font(.title.weight(.semibold)).lineLimit(3)
+                    Text(LocalizedStringKey(subtitle)).font(.subheadline).foregroundStyle(.secondary)
                     HStack { Text(nativeCopy(locale, "Open work", "Открыть работу", "Ishni ochish")).font(.footnote.weight(.medium)); Spacer(); Image(systemName: "arrow.up.right") }
                 }.foregroundStyle(.white)
             }
@@ -501,7 +501,7 @@ private struct KelvinNativeStatus: View {
                 KelvinRow(title: "Browser", subtitle: "Web access", symbol: "globe") { panel(.browser) }
                 KelvinRow(title: "Plugins", subtitle: "Available integrations", symbol: "puzzlepiece.extension") { navigate(.plugins) }
             case .models:
-                KelvinNativeCard { VStack(alignment: .leading, spacing: 12) { KelvinPresence(animated: false).frame(width: 62, height: 62); Text("Kelvin Basic").font(.title2.weight(.semibold)); Text(state.hasConversationalBasic ? "Local intelligence available" : "Local model setup required").font(.subheadline).foregroundStyle(.secondary); KelvinPrimaryButton(title: "Manage models") { panel(.providers) } } }
+                KelvinNativeCard { VStack(alignment: .leading, spacing: 12) { KelvinPresence(animated: false).frame(width: 62, height: 62); Text("Kelvin Basic").font(.title2.weight(.semibold)); Text(LocalizedStringKey(state.hasConversationalBasic ? "Local intelligence available" : "Local model setup required")).font(.subheadline).foregroundStyle(.secondary); KelvinPrimaryButton(title: "Manage models") { panel(.providers) } } }
                 KelvinRow(title: "AI providers", subtitle: "Existing models and credentials", symbol: "brain") { panel(.providers) }
             case .skills:
                 KelvinNativeCard { VStack(alignment: .leading, spacing: 14) { Image(systemName: "sparkles").font(.largeTitle); Text("Instant Learning").font(.title2.weight(.semibold)); Text(nativeCopy(locale, "Teach Kelvin and manage existing skills.", "Обучай Kelvin и управляй навыками.", "Kelvin’ga o‘rgating va ko‘nikmalarni boshqaring.")).foregroundStyle(.secondary); KelvinPrimaryButton(title: "Open skill tools") { panel(.tasks) } } }
@@ -566,7 +566,7 @@ private struct KelvinNativeStatus: View {
             }
         }.buttonStyle(KelvinCardPressStyle())
     }
-    private func metric(_ title: String, _ value: String) -> some View { VStack(alignment: .leading, spacing: 5) { Text(value).font(.title2.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1); Text(title).font(.caption).foregroundStyle(.secondary) } }
+    private func metric(_ title: String, _ value: String) -> some View { VStack(alignment: .leading, spacing: 5) { Text(value).font(.title2.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1); Text(LocalizedStringKey(title)).font(.caption).foregroundStyle(.secondary) } }
     private func bytes(_ value: Int64?) -> String { value.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .memory) } ?? "—" }
     private func percent(_ value: Double?) -> String { value.map { String(format: "%.1f%%", $0) } ?? "—" }
     private func uptime(_ value: Int64?) -> String { guard let value else { return "—" }; return "\(value / 86400)d \((value % 86400) / 3600)h" }
@@ -574,7 +574,7 @@ private struct KelvinNativeStatus: View {
         KelvinNativeCard(inset: 16) { VStack(alignment: .leading, spacing: 10) {
             Image(systemName: symbol).font(.system(size: 24, weight: .regular))
             Text(value).font(.title.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.55).lineLimit(1)
-            Text(title).font(.headline); Text(detail).font(.caption).foregroundStyle(.secondary)
+            Text(LocalizedStringKey(title)).font(.headline); Text(LocalizedStringKey(detail)).font(.caption).foregroundStyle(.secondary)
             if let ratio { ProgressView(value: max(0, min(1, ratio))).tint(.primary) }
         }.frame(minHeight: 120, alignment: .leading) }
     }
@@ -591,7 +591,7 @@ private struct KelvinNativeStatus: View {
         case .overview:
             performance
             metricCard("Storage", bytes(current?.disk?.free), "internaldrive", detail: "Free on Studio volume", ratio: current?.disk?.ratio)
-            KelvinNativeCard { VStack(alignment: .leading, spacing: 10) { Text("Runtime").font(.headline); Text(online ? "Studio HTTPS responding" : "Studio status unverified"); Text("Backend: \(current?.backend ?? "—")").foregroundStyle(.secondary); Text(current?.workerWatching.map { $0 ? "Engineering worker lock held" : "Engineering worker not watching" } ?? "Engineering worker status unavailable").font(.caption).foregroundStyle(.secondary); Text("OpenClaw and tunnel health are not inferred from process names.").font(.caption).foregroundStyle(.secondary) } }
+            KelvinNativeCard { VStack(alignment: .leading, spacing: 10) { Text("Runtime").font(.headline); Text(LocalizedStringKey(online ? "Studio HTTPS responding" : "Studio status unverified")); Text("Backend: \(current?.backend ?? "—")").foregroundStyle(.secondary); Text(current?.workerWatching.map { $0 ? "Engineering worker lock held" : "Engineering worker not watching" } ?? "Engineering worker status unavailable").font(.caption).foregroundStyle(.secondary); Text("OpenClaw and tunnel health are not inferred from process names.").font(.caption).foregroundStyle(.secondary) } }
         case .performance:
             performance
             KelvinNativeCard { VStack(alignment: .leading, spacing: 12) {
@@ -678,7 +678,7 @@ private struct KelvinMacIllustration: View {
                         KelvinPresence(expression: state.busy ? .thinking : .idle, animated: active).frame(width: 136, height: 136).frame(maxWidth: .infinity).padding(.vertical, 10)
                         Text("kelvin.").font(.system(.largeTitle, design: .default, weight: .semibold)).tracking(-1.2)
                         Text(nativeCopy(locale, "Your personal intelligence.", "Твой персональный интеллект.", "Shaxsiy intellekting.")).font(.subheadline).foregroundStyle(.secondary)
-                        HStack(spacing: 8) { ForEach(["Voice", "Personality", "Memory"], id: \.self) { Text($0).font(.caption.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 7).background(.white.opacity(0.09), in: Capsule()) } }
+                        HStack(spacing: 8) { ForEach(["Voice", "Personality", "Memory"], id: \.self) { Text(LocalizedStringKey($0)).font(.caption.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 7).background(.white.opacity(0.09), in: Capsule()) } }
                     }.foregroundStyle(.white)
                 }
             }.buttonStyle(KelvinCardPressStyle())
@@ -765,7 +765,7 @@ private struct KelvinMacIllustration: View {
                         Button("Copy code") { UIPasteboard.general.setItems([["public.utf8-plain-text":pair.code]],options:[.localOnly:true,.expirationDate:Date(timeIntervalSince1970:Double(pair.expiresAt)/1000)]) }
                     }
                     Button("Revoke all business links", role: .destructive) { revoke = true }.disabled(busy)
-                    if busy { ProgressView() }; if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+                    if busy { ProgressView() }; if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
                 }
             }.navigationTitle("Kelvin Account").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }

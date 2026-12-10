@@ -343,12 +343,12 @@ enum KelvinHostSection: String, Identifiable {
                         if !regular { ToolbarItem(placement: .topBarLeading) { Button { setDrawer(true) } label: { Image(systemName: "line.3.horizontal") }.accessibilityLabel("Open chats") } }
                         ToolbarItem(placement: .principal) {
                             if tab == .chat { KelvinWordmark(width: 82) }
-                            else { Text(tab.rawValue).font(.headline) }
+                            else { Text(LocalizedStringKey(tab.rawValue)).font(.headline) }
                         }
                         if tab == .chat { ToolbarItem(placement: .topBarTrailing) { Button { showLive = true } label: { Image(systemName: "waveform.circle") }.accessibilityLabel("Kelvin Live").disabled(!ready) } }
                         if tab == .chat { ToolbarItem(placement: .topBarTrailing) { Button(action: newConversation) { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat").disabled(!canChangeContext) } }
                     }
-                }.tabItem { Label(tab.rawValue, systemImage: tab.icon) }.tag(tab)
+                }.tabItem { Label(LocalizedStringKey(tab.rawValue), systemImage: tab.icon) }.tag(tab)
             }
         }.tint(KelvinDesign.accent(accentName))
     }
@@ -404,8 +404,8 @@ enum KelvinHostSection: String, Identifiable {
                         }
                     }
                 }
-                if !state.status.isEmpty { Text(state.status).font(.caption).foregroundStyle(.secondary).padding(8) }
-            }.navigationTitle(embeddedTab && page != startPage ? page.rawValue : section.rawValue).navigationBarTitleDisplayMode(.inline)
+                if !state.status.isEmpty { Text(LocalizedStringKey(state.status)).font(.caption).foregroundStyle(.secondary).padding(8) }
+            }.navigationTitle(LocalizedStringKey(embeddedTab && page != startPage ? page.rawValue : section.rawValue)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if !embeddedTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { rememberConfig(); closePanel() } } }
                     else if page != startPage { ToolbarItem(placement: .topBarLeading) { Button { setPage(startPage) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back") } }
@@ -539,7 +539,7 @@ enum KelvinHostSection: String, Identifiable {
     }
     private var statusBar: some View {
         HStack(alignment: .top) {
-            Text(state.status).font(.footnote).textSelection(.enabled)
+            Text(LocalizedStringKey(state.status)).font(.footnote).textSelection(.enabled)
             Spacer(minLength: 4)
             KelvinIconButton(symbol: "xmark", label: "Dismiss status") { state.status = "" }
         }.padding(.leading, 20).background(KelvinDesign.surface)
@@ -599,7 +599,7 @@ enum KelvinHostSection: String, Identifiable {
 
     private func groupLabel(_ label: String) -> some View { Text(label).font(.caption2.weight(.medium)).tracking(1).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.top, 15).padding(.bottom, 4) }
     private func navLabel(_ title: String, icon: String) -> some View {
-        HStack(spacing: 12) { Image(systemName: icon).frame(width: 23); Text(title).font(.subheadline).lineLimit(2); Spacer(minLength: 0) }
+        HStack(spacing: 12) { Image(systemName: icon).frame(width: 23); Text(LocalizedStringKey(title)).font(.subheadline).lineLimit(2); Spacer(minLength: 0) }
             .padding(.horizontal, 12).padding(.vertical, 9).frame(minHeight: 44).contentShape(Rectangle())
     }
     private func navRow(_ target: KelvinPage) -> some View {
@@ -625,7 +625,7 @@ enum KelvinHostSection: String, Identifiable {
                             Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                         }.kelvinCard()
                     }.buttonStyle(.plain).disabled(!ready)
-                    Label(effectiveBasic ? "Kelvin Basic · on this device" : subscriptionModel != nil ? (subscriptionModel?.hasPrefix("direct/") == true ? "ChatGPT · direct on iPhone" : "ChatGPT · subscription on Mac") : "Your connected intelligence", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
+                    Label(LocalizedStringKey(effectiveBasic ? "Kelvin Basic · on this device" : subscriptionModel != nil ? (subscriptionModel?.hasPrefix("direct/") == true ? "ChatGPT · direct on iPhone" : "ChatGPT · subscription on Mac") : "Your connected intelligence"), systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
                     if subscriptionModel != nil { Text("Text only · no automatic provider fallback").font(.footnote).foregroundStyle(.secondary) }
                     if effectiveBasic { Button("Explore more intelligence") { setPage(.connections) }.font(.footnote).kelvinGlass() }
                 }.padding(28).frame(maxWidth: .infinity).padding(.top, 40)
@@ -734,9 +734,9 @@ enum KelvinHostSection: String, Identifiable {
                         }
                         if state.busy {
                             if !state.currentStream.isEmpty { Text(state.currentStream).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                            HStack(spacing: 12) { KelvinPresence(expression: .thinking).frame(width: 38); Text(state.status).font(.subheadline).foregroundStyle(.secondary); Spacer(); ProgressView() }
+                            HStack(spacing: 12) { KelvinPresence(expression: .thinking).frame(width: 38); Text(LocalizedStringKey(state.status)).font(.subheadline).foregroundStyle(.secondary); Spacer(); ProgressView() }
                         } else if !state.status.isEmpty {
-                            Text(state.status).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                            Text(LocalizedStringKey(state.status)).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                         if state.canRetry {
                             Button("Retry saved request") { state.retry(config:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil),policy:routing,basic:effectiveBasic) }.disabled(!ready || state.activeCount >= 3 || subscriptionModel != nil || (!effectiveBasic && (routing.mode == .manual ? !validModel : (try? routing.candidates(primary:ModelConfig(provider:provider,model:modelID,endpoint:provider == .local ? endpoint : nil))) == nil)))
@@ -771,13 +771,13 @@ enum KelvinHostSection: String, Identifiable {
     }
     @ViewBuilder private func chatActions(_ c: Conversation) -> some View {
         Button("Rename", systemImage: "pencil") { renamingChat = c; renameText = displayTitle(c); showRename = true }
-        Button(c.pinned == true ? "Unpin" : "Pin", systemImage: "pin") { Task { await state.updateChat(c, pinned: c.pinned != true) } }
-        Button(c.archived == true ? "Unarchive" : "Archive", systemImage: "archivebox") { Task { await state.updateChat(c, archived: c.archived != true) } }
+        Button(LocalizedStringKey(c.pinned == true ? "Unpin" : "Pin"), systemImage: "pin") { Task { await state.updateChat(c, pinned: c.pinned != true) } }
+        Button(LocalizedStringKey(c.archived == true ? "Unarchive" : "Archive"), systemImage: "archivebox") { Task { await state.updateChat(c, archived: c.archived != true) } }
         Button("Delete", systemImage: "trash", role: .destructive) { deletingChat = c; showChatDelete = true }.disabled(state.runningIDs.contains(c.id))
     }
     private var infrastructureView: some View {
         List {
-            Section("My iPhone") { LabeledContent("Local model", value: state.localModelInstalled ? "Imported" : "Not installed"); Button("Configure local intelligence") { setPage(.connections) } }
+            Section("My iPhone") { LabeledContent("Local model") { Text(LocalizedStringKey(state.localModelInstalled ? "Imported" : "Not installed")) }; Button("Configure local intelligence") { setPage(.connections) } }
             Section("My computer / VPS") { Button("Configure OpenClaw or local endpoint") { setPage(.connections) }; Text("Remote task execution requires a supported, authorized Gateway connection.").font(.footnote).foregroundStyle(.secondary) }
         }.listStyle(.insetGrouped)
     }
@@ -821,7 +821,7 @@ enum KelvinHostSection: String, Identifiable {
                 ForEach(state.remoteRuns.filter { ![.prepared,.submitting,.running,.stopping,.uncertain].contains($0.phase) }) { run in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(run.prompt).font(.headline)
-                        Text(run.phase.rawValue).font(.caption).foregroundStyle(.secondary)
+                        Text(LocalizedStringKey(run.phase.rawValue)).font(.caption).foregroundStyle(.secondary)
                         if let reply = run.reply { Text(reply).font(.subheadline).textSelection(.enabled) }
                         remoteOutcomeReview(run)
                     }.kelvinCard()
@@ -945,7 +945,7 @@ enum KelvinHostSection: String, Identifiable {
             if chatGPTStatus.verified {
                 LabeledContent("Account", value: chatGPTStatus.account ?? "ChatGPT (plan not reported)").font(.subheadline)
                 LabeledContent("Authentication", value: "Codex OAuth").font(.subheadline)
-                LabeledContent("Billing", value: "Subscription / quota").font(.subheadline)
+                LabeledContent("Billing") { Text("Subscription / quota") }.font(.subheadline)
                 LabeledContent("Runtime", value: "OpenClaw · Mac").font(.subheadline)
                 if let time = chatGPTStatus.verifiedAt, time.isFinite, time > 0 {
                     LabeledContent("Last verified") { Text(Date(timeIntervalSince1970: time), style: .relative) }.font(.caption)
@@ -1057,14 +1057,14 @@ enum KelvinHostSection: String, Identifiable {
                     KelvinPrimaryButton(title: "Continue with Google") { confirmGoogleCreate = true }.disabled(setupBusy || !ProviderAuthorization.validProject(googleProject) || !ProviderAuthorization.validServiceAccount(googleServiceAccount))
                 }
                 if !setupManual && setupBusy { ProgressView() }
-                if !setupManual && !setupNotice.isEmpty { Text(setupNotice).font(.footnote).foregroundStyle(.secondary) }
+                if !setupManual && !setupNotice.isEmpty { Text(LocalizedStringKey(setupNotice)).font(.footnote).foregroundStyle(.secondary) }
                 if setupManual {
                 Button { if let target = p.setupURL { openURL(target) } } label: { Label("Open official setup", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity) }.kelvinGlass(prominent: true).tint(KelvinDesign.accent(accentName))
                 SecureField("Access key (or use saved access)", text: $setupKey).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(setupBusy).onChange(of: setupKey) { _, _ in setupModels = []; setupModel = "" }
                 Button("Find available models") { let secret = setupKey; setupBusy = true; setupNotice = ""; setupModels = []; setupModel = ""; Task { defer { setupBusy = false }; do { setupModels = try await state.availableModels(p, enteredKey: secret); setupModel = setupModels.first ?? ""; setupNotice = setupModels.isEmpty ? "No compatible text models found." : "Choose a model below." } catch { setupNotice = "Unable to load models. Check your access or try advanced setup." } } }.kelvinGlass().disabled(setupBusy)
                 if !setupModels.isEmpty { Picker("Model", selection: $setupModel) { ForEach(setupModels, id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu) }
                 if setupBusy { ProgressView() }
-                if !setupNotice.isEmpty { Text(setupNotice).font(.footnote).foregroundStyle(.secondary) }
+                if !setupNotice.isEmpty { Text(LocalizedStringKey(setupNotice)).font(.footnote).foregroundStyle(.secondary) }
                 KelvinPrimaryButton(title: "Save access & use model") { let secret = setupKey, chosen = setupModel; setupBusy = true; Task { defer { setupBusy = false }; if !secret.isEmpty { guard await state.saveKey(secret, provider:p) else { setupNotice = "Access was not saved. Try again."; return } } else { guard (try? await state.availableModels(p, enteredKey: ""))?.contains(chosen) == true else { setupNotice = "Saved access unavailable. Enter your access key again."; return } }; provider = p; model = chosen; endpoint = ""; routing.mode = .manual; persistRouting(); clearSetup(); chooseExternal() } }.disabled(setupBusy || setupModel.isEmpty)
                 }
                 Label("Access is stored in your device’s Keychain. It is not included in chat prompts. Only the selected provider receives its credential.", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary)
@@ -1104,7 +1104,7 @@ enum KelvinHostSection: String, Identifiable {
                 if provider != .onDevice { Button { vaultProvider = provider; showCredentialManager = true } label: { Label("Manage API key", systemImage: "lock.shield") }.disabled(!canChangeContext) }
             }
             Section("On-device model · Qwen3 ChatML") {
-                LabeledContent("Imported weights",value:state.localModelInstalled ? "Present" : "Not installed")
+                LabeledContent("Imported weights") { Text(LocalizedStringKey(state.localModelInstalled ? "Present" : "Not installed")) }
                 TextField("Trusted GGUF SHA-256",text:$localSHA256).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Import compatible GGUF") { importingLocalModel = true; importing = true }.disabled(!canChangeContext || state.activeCount > 0 || localSHA256.range(of:"^[A-Fa-f0-9]{64}$",options:.regularExpression) == nil)
                 if state.localModelInstalled { Button("Remove local model",role:.destructive) { confirmLocalRemove = true }.disabled(!canChangeContext || state.activeCount > 0) }
@@ -1112,7 +1112,7 @@ enum KelvinHostSection: String, Identifiable {
             }
             Section("Intelligence routing") {
                 Button("Use selected model in new chat") { chooseExternal() }.disabled(!validModel || !ready)
-                Picker("Mode", selection: $routing.mode) { ForEach(IntelligenceMode.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.disabled(!canChangeContext)
+                Picker("Mode", selection: $routing.mode) { ForEach(IntelligenceMode.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) } }.disabled(!canChangeContext)
                 Button("Authorize selected model for automatic routing") {
                     routing.approved.removeAll { $0.provider == provider }
                     routing.approved.append(ModelConfig(provider: provider, model: modelID, endpoint: provider == .local ? endpoint : nil))
@@ -1202,7 +1202,7 @@ enum KelvinHostSection: String, Identifiable {
                 SecureField("Bot access",text:$telegramToken).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
                 KelvinPrimaryButton(title: "Connect my bot") { let token = telegramToken; telegramToken = ""; telegramBusy = true; Task { await state.connectPersonalTelegram(token); telegramBusy = false } }.disabled(telegramBusy || state.telegramRunning || !TelegramBotClient.validToken(telegramToken))
                 if let url = state.telegramPairURL { Button("Open my bot and start") { openURL(url) }.kelvinGlass(prominent:true) }
-                if state.telegramPaired || state.telegramPairURL != nil { Button(state.telegramRunning ? "Pause bot" : state.telegramPaired ? "Start receiving messages" : "Confirm pairing") { if state.telegramRunning { state.pauseTelegram() } else { state.startTelegram() } }.kelvinGlass(); Button("Disconnect",role:.destructive) { Task { await state.disconnectPersonalTelegram() } }.kelvinGlass() }
+                if state.telegramPaired || state.telegramPairURL != nil { Button(LocalizedStringKey(state.telegramRunning ? "Pause bot" : state.telegramPaired ? "Start receiving messages" : "Confirm pairing")) { if state.telegramRunning { state.pauseTelegram() } else { state.startTelegram() } }.kelvinGlass(); Button("Disconnect",role:.destructive) { Task { await state.disconnectPersonalTelegram() } }.kelvinGlass() }
                 if telegramBusy { ProgressView() }
                 Text(state.telegramStatus).font(.footnote).foregroundStyle(.secondary)
                 Text("Telegram is an external messaging service. This device replies only while Kelvin is open, not 24/7 in the background. Never share passwords or documents with the bot.").font(.footnote).foregroundStyle(.secondary)
@@ -1285,7 +1285,7 @@ enum KelvinHostSection: String, Identifiable {
             if !record.confirmed {
                 Label("Candidate · review to confirm", systemImage: "checkmark.bubble").font(.caption).foregroundStyle(.secondary)
             } else {
-                Label(record.shareWithModels ? "Provider sharing allowed" : "Local only", systemImage: record.shareWithModels ? "arrow.up.right" : "lock").font(.caption).foregroundStyle(.secondary)
+                Label(LocalizedStringKey(record.shareWithModels ? "Provider sharing allowed" : "Local only"), systemImage: record.shareWithModels ? "arrow.up.right" : "lock").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -1293,16 +1293,16 @@ enum KelvinHostSection: String, Identifiable {
         NavigationStack {
             Form {
                 Section("Memory") { TextField("What should Kelvin remember?", text: $memoryDraft, axis: .vertical).lineLimit(4...12) }
-                Section("Privacy") { Toggle("Allow relevant memory to be sent to models", isOn: $share); Text(share ? "The selected provider may receive this memory when relevant." : "This memory stays local unless you explicitly allow sharing.").font(.footnote).foregroundStyle(.secondary) }
+                Section("Privacy") { Toggle("Allow relevant memory to be sent to models", isOn: $share); Text(LocalizedStringKey(share ? "The selected provider may receive this memory when relevant." : "This memory stays local unless you explicitly allow sharing.")).font(.footnote).foregroundStyle(.secondary) }
                 if let record = editing {
                     if !record.confirmed, let previousID = record.learningBaseID, let previous = state.memories.first(where: { $0.id == previousID }) {
                         Section("Review correction") { Text("Current confirmed value").font(.caption).foregroundStyle(.secondary); Text(previous.text); Text("Confirming replaces the current value and preserves its revision history.").font(.footnote).foregroundStyle(.secondary) }
                     }
-                    Section("Details") { LabeledContent("Category", value: record.category.rawValue); LabeledContent("Source", value: record.learningKey == nil ? record.source : "Learned from your message"); LabeledContent("Confirmed", value: record.confirmed ? "Yes" : "No"); Text(record.updatedAt, style: .date) }
+                    Section("Details") { LabeledContent("Category") { Text(LocalizedStringKey(record.category.rawValue)) }; LabeledContent("Source", value: record.learningKey == nil ? record.source : "Learned from your message"); LabeledContent("Confirmed") { Text(LocalizedStringKey(record.confirmed ? "Yes" : "No")) }; Text(record.updatedAt, style: .date) }
                     if !record.revisions.isEmpty { Section("Revision history") { ForEach(Array(record.revisions.enumerated()), id: \.offset) { entry in VStack(alignment: .leading) { Text(entry.element.text); Text(entry.element.date, style: .date).font(.caption).foregroundStyle(.secondary) } } } }
-                } else { Section("Category") { Picker("Memory category", selection: $memoryCategory) { ForEach(MemoryCategory.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } } } }
+                } else { Section("Category") { Picker("Memory category", selection: $memoryCategory) { ForEach(MemoryCategory.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) } } } }
             }.navigationTitle(editing == nil ? "Add memory" : "Edit memory").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editor = false } }; ToolbarItem(placement: .confirmationAction) { Button(editing?.confirmed == false ? "Confirm" : "Save", action: saveMemory).disabled(!ready || !canChangeContext || memoryDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editor = false } }; ToolbarItem(placement: .confirmationAction) { Button(LocalizedStringKey(editing?.confirmed == false ? "Confirm" : "Save"), action: saveMemory).disabled(!ready || !canChangeContext || memoryDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } }
         }.preferredColorScheme(KelvinAppearance(rawValue: appearance)?.scheme)
     }
     private func clearMemoryDraft() { editing = nil; memoryDraft = ""; memoryCategory = .preferences; share = false }
@@ -1351,7 +1351,7 @@ enum KelvinHostSection: String, Identifiable {
                     .onChange(of:learningEnabled) { _, enabled in if !enabled { state.cancelSemanticLearning() } }
                 Text("Review memories before sharing them with a connected model. Vault data stays on this device.").font(.footnote).foregroundStyle(.secondary)
             }.kelvinCard()
-            HStack { Label("Appearance", systemImage: "circle.lefthalf.filled"); Spacer(); Picker("Theme", selection: $appearance) { ForEach(KelvinAppearance.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) } }.labelsHidden() }.kelvinCard()
+            HStack { Label("Appearance", systemImage: "circle.lefthalf.filled"); Spacer(); Picker("Theme", selection: $appearance) { ForEach(KelvinAppearance.allCases, id: \.rawValue) { Text(LocalizedStringKey($0.rawValue)).tag($0.rawValue) } }.labelsHidden() }.kelvinCard()
             if let openChatSettings { KelvinRow(title: "Settings", subtitle: "All app settings", symbol: "gearshape") { openChatSettings() } }
             KelvinNativeIconSettings().kelvinCard()
             KelvinRow(title: "About Kelvin", subtitle: "Private Personal Intelligence", symbol: "info.circle") { showAbout = true }

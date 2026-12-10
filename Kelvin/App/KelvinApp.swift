@@ -4,8 +4,19 @@ import UniformTypeIdentifiers
 import UserNotifications
 import Contacts
 
+enum KelvinLanguage {
+    static let preferenceKey = "kelvin.ui.language"
+    static var defaultCode: String { Locale.preferredLanguages.first?.hasPrefix("ru") == true ? "ru" : "en" }
+    static var code: String { UserDefaults.standard.string(forKey: preferenceKey) == "ru" ? "ru" : (UserDefaults.standard.string(forKey: preferenceKey) == "en" ? "en" : defaultCode) }
+    static func text(_ key: String, locale: Locale? = nil) -> String {
+        let language = locale.map { $0.language.languageCode?.identifier == "ru" ? "ru" : "en" } ?? code
+        guard let path = Bundle.main.path(forResource: language, ofType: "lproj"), let bundle = Bundle(path: path) else { return key }
+        return bundle.localizedString(forKey: key, value: key, table: nil)
+    }
+}
 @main struct KelvinApp: App {
-    var body: some Scene { WindowGroup { KelvinInterfaceHost() } }
+    @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.defaultCode
+    var body: some Scene { WindowGroup { KelvinInterfaceHost().environment(\.locale, Locale(identifier: language == "ru" ? "ru" : "en")) } }
 }
 extension UTType { static let kelvinMemory = UTType(exportedAs: "com.kelvin.ac.memory", conformingTo: .json) }
 struct ArchiveDocument: FileDocument {
@@ -572,7 +583,7 @@ struct ArchiveDocument: FileDocument {
     private func notifyLocal(_ id:UUID) async {
         let center = UNUserNotificationCenter.current(), settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
-        let content = UNMutableNotificationContent(); content.title = "Kelvin"; content.body = "A local task has a new result. Open Activity to review."; content.sound = .default
+        let content = UNMutableNotificationContent(); content.title = "Kelvin"; content.body = KelvinLanguage.text("A local task has a new result. Open Activity to review."); content.sound = .default
         try? await center.add(UNNotificationRequest(identifier:id.uuidString,content:content,trigger:nil))
     }
     private func launchLocal(_ queued: LocalTask) {

@@ -24,8 +24,8 @@ import UniformTypeIdentifiers
             Picker("Skill",selection:$kind) { Text("CSV reconciliation").tag(0); Text("GitHub Actions").tag(1); Text("Find contacts").tag(2) }
             if kind == 0 {
                 Text("Select two UTF-8 CSV files with columns id,amount. Both must use the same currency. Files stay in the local encrypted task journal.").font(.footnote).foregroundStyle(.secondary)
-                Button(left.isEmpty ? "Choose first CSV" : "Replace first CSV") { leftFile = true; selecting = true }
-                Button(right.isEmpty ? "Choose second CSV" : "Replace second CSV") { leftFile = false; selecting = true }
+                Button(LocalizedStringKey(left.isEmpty ? "Choose first CSV" : "Replace first CSV")) { leftFile = true; selecting = true }
+                Button(LocalizedStringKey(right.isEmpty ? "Choose second CSV" : "Replace second CSV")) { leftFile = false; selecting = true }
                 Button("Prepare reconciliation") { let skill = LocalSkill.reconcile(left:left,right:right); prepare(skill) }.disabled(left.isEmpty || right.isEmpty || saving)
             } else if kind == 1 {
                 TextField("Repository owner",text:$owner).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -37,7 +37,7 @@ import UniformTypeIdentifiers
                 Button("Prepare workflow check") { prepare(.githubStatus(owner:owner,repository:repo,sha:sha)) }.disabled(owner.isEmpty || repo.isEmpty || sha.isEmpty || saving)
             }
             if kind == 2 { TextField("Contact name",text:$contact); Text("After approval, Kelvin requests Contacts access. Results remain in the local journal.").font(.footnote).foregroundStyle(.secondary); Button("Prepare search") { prepare(.contacts(name:contact)) }.disabled(contact.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || saving) }
-            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+            if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
         }
         .fileImporter(isPresented:$selecting,allowedContentTypes:[.commaSeparatedText,.plainText]) { result in
             do {
@@ -114,7 +114,7 @@ import UniformTypeIdentifiers
             TextField("Skill name (e.g. clean-log)",text:$name).textInputAutocapitalization(.never).autocorrectionDisabled()
             ForEach(operations.indices,id:\.self) { index in
                 Picker("Step \(index+1)",selection:Binding(get:{operations.indices.contains(index) ? operations[index] : .trim},set:{ if operations.indices.contains(index) { operations[index] = $0 } })) {
-                    ForEach(LearningOperation.allCases,id:\.self) { operation in Text(operation.rawValue).tag(operation) }
+                    ForEach(LearningOperation.allCases,id:\.self) { operation in Text(LocalizedStringKey(operation.rawValue)).tag(operation) }
                 }
             }
             HStack {
@@ -131,7 +131,7 @@ import UniformTypeIdentifiers
                 }
                 Button("Prepare reuse with input above") { reuse() }.disabled(saving || selected == nil)
             }
-            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+            if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
         }
     }
     private var versionSection: some View {
@@ -142,7 +142,7 @@ import UniformTypeIdentifiers
                     Text(revision.plan.description).font(.caption).foregroundStyle(.secondary)
                     Text("\(revision.status.rawValue) · \(revision.evidence.count)/2 examples · \(revision.fixtureCount) operation checks · \(revision.replayCount) reuses").font(.caption).foregroundStyle(.secondary)
                     if [.candidate,.retired].contains(revision.status) && revision.evidence.count == 2 {
-                        Button(revision.status == .retired ? "Restore this version" : "Activate verified skill") { activating = true; actionTarget = revision }
+                        Button(LocalizedStringKey(revision.status == .retired ? "Restore this version" : "Activate verified skill")) { activating = true; actionTarget = revision }
                     }
                     if revision.status != .revoked { Button("Revoke version",role:.destructive) { activating = false; actionTarget = revision } }
                 }
@@ -150,7 +150,7 @@ import UniformTypeIdentifiers
             if state.skillLedger?.revisions.isEmpty != false { Text("No acquired skills yet").foregroundStyle(.secondary) }
         }
         .confirmationDialog(activating ? "Activate this version?" : "Revoke this version?",isPresented:Binding(get:{actionTarget != nil},set:{if !$0 { actionTarget = nil }})) {
-            Button(activating ? "Activate" : "Revoke",role:activating ? nil : .destructive) {
+            Button(LocalizedStringKey(activating ? "Activate" : "Revoke"),role:activating ? nil : .destructive) {
                 if let revision = actionTarget, let w = state.workspace { let enable = activating; Task { await state.changeLearned(revision,workspace:w,activate:enable) } }; actionTarget = nil
             }
             Button("Cancel",role:.cancel) { actionTarget = nil }
@@ -191,9 +191,9 @@ import UniformTypeIdentifiers
             TextField("Example 2 expected output",text:$secondExpected,axis:.vertical)
             TextField("Validation input",text:$check,axis:.vertical)
             TextField("Validation expected output",text:$checkExpected,axis:.vertical)
-            Button(searching ? "Searching…" : "Find matching workflows") { search() }.disabled(searching || name.isEmpty)
+            Button(LocalizedStringKey(searching ? "Searching…" : "Find matching workflows")) { search() }.disabled(searching || name.isEmpty)
             if searching { Button("Stop") { worker?.cancel() } }
-            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+            if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
             ForEach(candidates,id:\.description) { plan in
                 Button("Use " + plan.description) {
                     operations = plan.operations; candidates = []; notice = "Workflow selected above. Test it with two fresh approved inputs."

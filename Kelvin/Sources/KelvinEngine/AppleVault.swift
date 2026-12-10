@@ -32,7 +32,7 @@ public final class AppleVault: CredentialBroker, @unchecked Sendable {
     public static func authorizeManagement() async throws {
         let context = LAContext(); context.localizedCancelTitle = "Cancel"
         var error: NSError?; guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { throw KelvinError.denied }
-        guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Authorize Kelvin Vault management") else { throw KelvinError.denied }
+        guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: (UserDefaults.standard.string(forKey: "kelvin.ui.language") ?? (Locale.preferredLanguages.first?.hasPrefix("ru") == true ? "ru" : "en")) == "ru" ? "Подтверди управление сейфом Kelvin" : "Authorize Kelvin Vault management") else { throw KelvinError.denied }
     }
     public func credential(_ ref: CredentialRef) async throws -> String { try readCredential(ref) }
     private func readCredential(_ ref: CredentialRef) throws -> String {lock.lock(); defer{lock.unlock()}; guard let s = String(data:try read(account(ref)),encoding:.utf8) else {throw KelvinError.denied}; return s}

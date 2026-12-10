@@ -35,11 +35,11 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     Text("ChatGPT").font(.title3.weight(.semibold))
                     if status.verified { Label("Verified", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green) }
                     else if busy { Text("Connecting securely…").font(.caption).foregroundStyle(.secondary) }
-                    else { Text(account.connected ? "Account saved · test required" : "Sign in with your ChatGPT account").font(.caption).foregroundStyle(.secondary) }
+                    else { Text(LocalizedStringKey(account.connected ? "Account saved · test required" : "Sign in with your ChatGPT account")).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
             }
-            LabeledContent("Connection", value: "Direct · iPhone / iPad").font(.subheadline)
+            LabeledContent("Connection") { Text("Direct · iPhone / iPad") }.font(.subheadline)
             if let email = account.email { LabeledContent("Account", value: email).font(.subheadline) }
             Text("No Mac, gateway or API key required. Access and limits depend on your ChatGPT plan and eligibility.").font(.caption).foregroundStyle(.secondary)
             if !account.connected {
@@ -55,7 +55,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 Button("Sign in again") { confirmConnect = true }.font(.subheadline).disabled(!enabled || busy)
                 Button("Disconnect direct account", role: .destructive) { confirmDisconnect = true }.font(.subheadline).disabled(!enabled || busy)
             }
-            if busy { HStack { ProgressView(); Text(account.connectionStage).font(.caption.monospaced()) }; Button("Cancel", role: .cancel) { stop() }.kelvinGlass() }
+            if busy { HStack { ProgressView(); Text(LocalizedStringKey(account.connectionStage)).font(.caption.monospaced()) }; Button("Cancel", role: .cancel) { stop() }.kelvinGlass() }
             if !diagnostic.isEmpty {
                 Text(diagnostic).font(.caption.monospaced()).textSelection(.enabled)
                 Button("Copy diagnostics") { UIPasteboard.general.string = diagnostic }.font(.caption).kelvinGlass()
@@ -110,6 +110,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @ObservedObject private var account = PassSIWCAccount.shared
     @AppStorage("kelvin.ui.accent") private var accentName = "Black"
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
     @State private var draft = ""
     @State private var attachments: [ComposerAttachment] = []
     @State private var composerModel = 0
@@ -126,13 +127,13 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     private var canCompose: Bool { state.workspace != nil && selected != nil && selected == verified && !showConnection && job == nil && pending == nil && state.activeCount == 0 }
     private var config: ComposerConfiguration {
         var c = ComposerConfiguration()
-        c.placeholder = "Message Vault"
+        c.placeholder = KelvinLanguage.text("Message Vault", locale: locale)
         c.accent = KelvinDesign.accent(accentName)
         c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
         c.showCamera = false; c.showPhotos = false; c.showFiles = false; c.showPlugins = false
         c.showMicrophone = false; c.showModel = false
         c.privateInput = true; c.clearOnSend = false; c.inputLocked = job != nil || pending != nil
-        c.sendTitle = "Send"; c.stopTitle = "Stop"; c.closeTitle = "Close"
+        c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale)
         return c
     }
     var body: some View {

@@ -44,7 +44,7 @@ import UIKit
                     .background(Color(red: 0.105, green: 0.105, blue: 0.115), in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
                     ForEach(VaultItem.Kind.allCases, id: \.self) { k in
-                        Button { unlock(preferred: k) } label: { VStack(alignment: .leading, spacing: 16) { Image(systemName: symbol(k)).font(.title2); Text(label(k)).font(.headline); Text("Protected").font(.caption).foregroundStyle(.secondary) }.frame(minHeight: 90, alignment: .leading).kelvinCard() }.buttonStyle(.plain).disabled(unlocking)
+                        Button { unlock(preferred: k) } label: { VStack(alignment: .leading, spacing: 16) { Image(systemName: symbol(k)).font(.title2); Text(LocalizedStringKey(label(k))).font(.headline); Text("Protected").font(.caption).foregroundStyle(.secondary) }.frame(minHeight: 90, alignment: .leading).kelvinCard() }.buttonStyle(.plain).disabled(unlocking)
                     }
                     Button { unlock(documents: true) } label: { VStack(alignment: .leading, spacing: 16) { Image(systemName: "folder").font(.title2); Text("Documents").font(.headline); Text("Protected").font(.caption).foregroundStyle(.secondary) }.frame(minHeight: 90, alignment: .leading).kelvinCard() }.buttonStyle(.plain).disabled(unlocking)
                 }
@@ -57,14 +57,14 @@ import UIKit
                 LazyVGrid(columns:[GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     ForEach(VaultItem.Kind.allCases, id: \.self) { k in
                         Button { documentFilter = false; filter = filter == k ? nil : k } label: {
-                            VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: symbol(k)).font(.title2); Spacer(); Text("\(items.filter { $0.kind == k }.count)").font(.headline) }; Text(label(k)).font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(!documentFilter && filter == k ? Color.primary : Color.clear, lineWidth: 1) }
+                            VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: symbol(k)).font(.title2); Spacer(); Text("\(items.filter { $0.kind == k }.count)").font(.headline) }; Text(LocalizedStringKey(label(k))).font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(!documentFilter && filter == k ? Color.primary : Color.clear, lineWidth: 1) }
                         }.buttonStyle(.plain)
                     }
                     Button { filter = nil; documentFilter.toggle() } label: {
                         VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: "folder").font(.title2); Spacer(); Text("\(documents.count)").font(.headline) }; Text("Documents").font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(documentFilter ? Color.primary : Color.clear, lineWidth: 1) }
                     }.buttonStyle(.plain)
                 }
-                HStack { Text(documentFilter ? "Documents" : filter.map(label) ?? "Recent items").font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else { title = ""; username = ""; secret = ""; adding = true } }.disabled(busy) }
+                HStack { Text(LocalizedStringKey(documentFilter ? "Documents" : filter.map(label) ?? "Recent items")).font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else { title = ""; username = ""; secret = ""; adding = true } }.disabled(busy) }
                 TextField("Search Vault", text: $search).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
                 let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }
                 if visible.isEmpty && !documentFilter && documents.isEmpty { Text("No protected items here yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12) }
@@ -75,7 +75,7 @@ import UIKit
                 }
                 ForEach(visible) { item in
                     VStack(alignment:.leading,spacing:12) {
-                        HStack { Image(systemName: symbol(item.kind)).font(.title3).frame(width: 34); VStack(alignment:.leading,spacing:4) { Text(item.title).font(.headline); Text(label(item.kind)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Menu { Button("Delete", role:.destructive) { deleting = item } } label: { Image(systemName:"ellipsis.circle") }.disabled(busy) }
+                        HStack { Image(systemName: symbol(item.kind)).font(.title3).frame(width: 34); VStack(alignment:.leading,spacing:4) { Text(item.title).font(.headline); Text(LocalizedStringKey(label(item.kind))).font(.caption).foregroundStyle(.secondary) }; Spacer(); Menu { Button("Delete", role:.destructive) { deleting = item } } label: { Image(systemName:"ellipsis.circle") }.disabled(busy) }
                         if revealID == item.id, let revealed { Text(revealed).privacySensitive(); Button("Lock item") { hide() }.kelvinGlass() }
                         else { Button("Reveal securely") { reveal(item) }.kelvinGlass().disabled(busy) }
                     }.kelvinCard()
@@ -91,7 +91,7 @@ import UIKit
                     Button { importingDocument = true } label: { Label("Add a document", systemImage: "plus") }.kelvinGlass().disabled(busy)
                 }
             }
-            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+            if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
         }
         .sheet(isPresented: $adding, onDismiss: { secret = ""; username = ""; title = "" }) {
             NavigationStack { Form {
