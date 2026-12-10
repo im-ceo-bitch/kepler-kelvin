@@ -40,6 +40,21 @@ private struct TestCipher: DataCipher { func seal(_ data: Data) throws -> Data {
         let off = try await plan(false,false); precondition(off.memory.isEmpty && off.related.isEmpty && !off.prompt.contains("Blur"))
         let memOnly = try await plan(true,false); precondition(memOnly.related.isEmpty && memOnly.memory.count == 2)
         let histOnly = try await plan(false,true); precondition(histOnly.memory.isEmpty && !histOnly.related.isEmpty)
+        // Regression: a city clarification must retain the unresolved weather request
+        // with both optional account-wide consent switches disabled.
+        let weatherChat = try await store.createConversation(workspace: w.id, title: "Weather")
+        let weatherUser = Message(role: .user, text: "Как сегодня погода и расскажи что-нибудь интересное")
+        let weatherAssistant = Message(role: .assistant, text: "Ты в каком городе?")
+        try await store.appendExchange(user: weatherUser, assistant: weatherAssistant, conversation: weatherChat.id, workspace: w.id)
+        let transcript = try await store.transcript(weatherChat.id, workspace: w.id)
+        let followUp = try await store.globalContext(workspace: w.id, current: weatherChat.id, query: "Ташкент же", history: transcript.messages, useMemory: false, useRelated: false, language: "ru", permits: permits)
+        precondition(followUp.history.map(\.id) == [weatherUser.id, weatherAssistant.id])
+        precondition(followUp.prompt.contains("Как сегодня погода") && followUp.prompt.contains("Ты в каком городе?") && followUp.prompt.contains("Ташкент же"))
+        precondition(followUp.memory.isEmpty && followUp.related.isEmpty && !followUp.prompt.contains("Blur"))
+        let unsafeWorking = Message(role: .user, text: "DEMO-VAULT-SECRET")
+        let protectedWorking = Message(role: .user, text: "PRIVATE_SLOT", protectedAttachmentCount: 1)
+        let filtered = try InfiniteContext.plan(input: "Ташкент же", history: transcript.messages + [unsafeWorking, protectedWorking], memory: [], related: [], language: "ru", permits: permits)
+        precondition(filtered.history.map(\.id) == [weatherUser.id, weatherAssistant.id] && !filtered.prompt.contains("DEMO-VAULT-SECRET") && !filtered.prompt.contains("PRIVATE_SLOT"))
         let long = (0..<80).map { Message(role:.user,text:"Turn \($0) " + String(repeating:"длинная строка ",count:90)) }
         let expanded = try InfiniteContext.plan(input:"Продолжай",history:long,memory:[],related:[],language:"ru",permits:permits)
         precondition(expanded.prompt.utf8.count > 8192 && expanded.prompt.utf8.count <= 32768 && expanded.history.contains{$0.id == long.last!.id})

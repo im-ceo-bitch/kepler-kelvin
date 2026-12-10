@@ -522,3 +522,9 @@
 "Analyze recent imported messages" = "Проанализировать недавние импортированные сообщения";
 "Analyzed messages" = "Проанализировано сообщений";
 "Analysis interrupted. Previously saved suggestions remain available." = "Анализ прерван. Уже сохранённые предложения остаются доступными.";
+
+"Current chat context" = "Контекст текущего чата";
+
+"Always on" = "Всегда включён";
+
+"Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context." = "Безопасные предыдущие сообщения этого чата передаются подключённой модели для понимания уточнений. Другие чаты и подтверждённая память подключаются отдельно и ограничены текущим пространством. Приватные чаты сейфа и защищённые вложения исключены из контекста обычного чата.";

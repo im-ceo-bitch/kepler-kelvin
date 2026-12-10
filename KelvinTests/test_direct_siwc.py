@@ -3,6 +3,31 @@ import importlib.util, json, plistlib, shutil, subprocess, tempfile, unittest, t
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT=Path(__file__).resolve().parents[1]; B=ROOT/'Kelvin/App'
 class MobileSIWC(unittest.TestCase):
+    def test_vault_streaming_view_wiring(self):
+        # Static regression for the Xcode archive failure: declarations must belong to
+        # the consumer view, not the account connection card. Parse-only missed it.
+        source=(B/'KelvinDirectSIWC.swift').read_text()
+        connection, vault=source.split('@MainActor struct KelvinVaultChat: View {',1)
+        for declaration in ('@State private var live = KelvinLiveReply()',
+                            '@State private var speech = KelvinAnswerSpeech()'):
+            self.assertNotIn(declaration, connection)
+            self.assertEqual(vault.count(declaration), 1)
+            self.assertLess(vault.index(declaration), vault.index('var body: some View'))
+        self.assertIn('KelvinCompletedAnswer(state: state, message: turn, speech: speech)', vault)
+        self.assertIn('KelvinLiveReplyRow(live: live)', vault)
+        self.assertNotIn('KelvinLiveReplyRow(live: live, active:', vault)
+        root=(B/'KelvinRoot.swift').read_text()
+        live_row=root.split('struct KelvinLiveReplyRow: View {',1)[1].split('var body: some View',1)[0]
+        self.assertIn('@ObservedObject var live: KelvinLiveReply', live_row)
+        self.assertIn('var onUpdate: (() -> Void)? = nil', live_row)
+        self.assertIn('private var transcript: some View', vault)
+        self.assertIn('private var composer: some View', vault)
+        self.assertIn('private func messageRow(_ turn: Message) -> some View', vault)
+        # Working context is not tied to optional global history consent.
+        app=(B/'KelvinApp.swift').read_text()
+        reply=app.split('    func reply(',1)[1].split('    func vaultChatReply(',1)[0]
+        self.assertIn('let history = inheritedHistory + originalHistory', reply)
+        self.assertIn('history: history, useMemory: useMemory && !webSearch, useRelated: useRelatedHistory && !webSearch', reply)
     def test_portable_contract(self):
         swift=shutil.which('swiftc')
         if not swift:self.skipTest('Swift unavailable')

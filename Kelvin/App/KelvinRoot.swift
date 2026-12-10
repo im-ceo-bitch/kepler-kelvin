@@ -332,7 +332,6 @@ struct KelvinAnswer: View {
     @ObservedObject private var account = PassSIWCAccount.shared
     @AppStorage("kelvin.ui.accent") private var accent = "Black"
     @AppStorage("kelvin.context.memory") private var useMemory = false
-    @AppStorage("kelvin.context.history") private var useHistory = false
     @AppStorage("kelvin.context.relatedHistory") private var useRelatedHistory = false
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
@@ -590,7 +589,7 @@ struct KelvinAnswer: View {
         job = Task { @MainActor in
             defer { if generation == id { job = nil; retrying = false; live.reset() } }
             do {
-                try await state.reply(input, model: model, useMemory: useMemory, useHistory: useHistory, useRelatedHistory: useRelatedHistory, retryOf: message.id, webSearch: web, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, onContext: { live.context(id) })
+                try await state.reply(input, model: model, useMemory: useMemory, useRelatedHistory: useRelatedHistory, retryOf: message.id, webSearch: web, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, onContext: { live.context(id) })
             } catch is CancellationError {} catch { if generation == id { notice = KelvinLanguage.text(web ? "Web search unavailable or failed." : "Request blocked or failed. Check your text and connection.") } }
         }
     }
@@ -613,10 +612,10 @@ struct KelvinAnswer: View {
         job = Task { @MainActor in
             defer { if generation == id { job = nil; pending = nil; live.reset() } }
             do {
-                let route = try await state.vaultRoute(text, model: model, useHistory: useHistory)
+                let route = try await state.vaultRoute(text, model: model)
                 try Task.checkCancellation(); guard generation == id else { return }
                 switch route.action {
-                case .chat: try await state.reply(text, model: model, useMemory: useMemory, useHistory: useHistory, useRelatedHistory: useRelatedHistory, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, onContext: { live.context(id) }, onSaved: { if generation == id { pending = nil; live.reset() } })
+                case .chat: try await state.reply(text, model: model, useMemory: useMemory, useRelatedHistory: useRelatedHistory, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, onContext: { live.context(id) }, onSaved: { if generation == id { pending = nil; live.reset() } })
                 case .search: guard let workspace = state.workspace else { throw KelvinError.wrongWorkspace }; _ = try await state.searchVaultCards(text, workspace: workspace, model: model)
                 case .correct: try await state.correctVaultCard(text, model: model)
                 case .capture:
@@ -644,7 +643,6 @@ struct KelvinAnswer: View {
     @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.defaultCode
     @AppStorage("kelvin.context.memory") private var useMemory = false
     @AppStorage("kelvin.context.suggestions") private var suggestMemory = false
-    @AppStorage("kelvin.context.history") private var useHistory = false
     @AppStorage("kelvin.context.relatedHistory") private var useRelatedHistory = false
     @Environment(\.locale) private var locale
     @State private var query = ""
@@ -761,17 +759,16 @@ struct KelvinAnswer: View {
             } header: { Text("Vault protection") } footer: { Text("Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled.") }
             Section {
                 KelvinSettingsToggle(title: "Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
-                KelvinSettingsToggle(title: "Share current chat context", isOn: $useHistory).disabled(state.busy)
+                HStack { Text("Current chat context"); Spacer(); Text("Always on").foregroundStyle(.secondary) }
                 KelvinSettingsToggle(title: "Use other chats in this workspace", isOn: $useRelatedHistory).disabled(state.busy)
                 KelvinSettingsToggle(title: "Suggest memories from chats", isOn: $suggestMemory).disabled(state.busy || !useMemory)
-            } header: { Text("Memory and context") } footer: { Text("Memory and chat context are shared with the model only when enabled. Other chats are limited to this workspace. Private Vault chats and protected attachments are excluded.") }
+            } header: { Text("Memory and context") } footer: { Text("Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context.") }
             Section {
                 NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) }
                 NavigationLink { accountPage } label: { KelvinSettingsRow(title: "Account details", symbol: "person.crop.circle.fill", color: .red) }
             }
         }.kelvinSettingsList().kelvinSettingsPage("Privacy")
         .onChange(of: useMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
-        .onChange(of: useHistory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
         .onChange(of: useRelatedHistory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
         .onChange(of: suggestMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
     }

@@ -14,9 +14,11 @@ private final class KelvinNoRedirect: NSObject, URLSessionTaskDelegate {
 }
 struct KelvinCloudError: LocalizedError { let code: String; let status: Int; var errorDescription: String? { code } }
 struct KelvinPreferences: Codable, Equatable {
+    // useHistory is a legacy snapshot field; normal chat always has working context.
+    // Preserve old stored values for digest/revision compatibility.
     var language: String; var accent: String; var appearance: String; var useMemory: Bool; var useHistory: Bool; var useRelatedHistory: Bool? = nil; var suggestMemory: Bool? = nil
-    static var defaults: Self { .init(language: KelvinLanguage.defaultCode, accent: "Black", appearance: "System", useMemory: false, useHistory: false) }
-    static func read() -> Self { let d = UserDefaults.standard; return .init(language: KelvinLanguage.code, accent: d.string(forKey: "kelvin.ui.accent") ?? "Black", appearance: d.string(forKey: "kelvin.ui.appearance") ?? "System", useMemory: d.bool(forKey: "kelvin.context.memory"), useHistory: d.bool(forKey: "kelvin.context.history"), useRelatedHistory: d.bool(forKey: "kelvin.context.relatedHistory"), suggestMemory: d.bool(forKey: "kelvin.context.suggestions")) }
+    static var defaults: Self { .init(language: KelvinLanguage.defaultCode, accent: "Black", appearance: "System", useMemory: false, useHistory: true) }
+    static func read() -> Self { let d = UserDefaults.standard; return .init(language: KelvinLanguage.code, accent: d.string(forKey: "kelvin.ui.accent") ?? "Black", appearance: d.string(forKey: "kelvin.ui.appearance") ?? "System", useMemory: d.bool(forKey: "kelvin.context.memory"), useHistory: (d.object(forKey: "kelvin.context.history") as? Bool) ?? true, useRelatedHistory: d.bool(forKey: "kelvin.context.relatedHistory"), suggestMemory: d.bool(forKey: "kelvin.context.suggestions")) }
     func apply() { let d = UserDefaults.standard; d.set(language, forKey: KelvinLanguage.preferenceKey); d.set(accent, forKey: "kelvin.ui.accent"); d.set(appearance, forKey: "kelvin.ui.appearance"); d.set(useMemory, forKey: "kelvin.context.memory"); d.set(useHistory, forKey: "kelvin.context.history"); d.set(useRelatedHistory ?? false, forKey: "kelvin.context.relatedHistory"); d.set(suggestMemory ?? false, forKey: "kelvin.context.suggestions") }
 }
 struct KelvinCloudSnapshot: Codable, Equatable {

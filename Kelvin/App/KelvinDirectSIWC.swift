@@ -36,8 +36,6 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var diagnostic = ""
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
-    @State private var live = KelvinLiveReply()
-    @State private var speech = KelvinAnswerSpeech()
     @State private var confirmDisconnect = false
     @StateObject private var windowAnchor = KelvinSIWCWindowAnchor()
     @ObservedObject private var account = PassSIWCAccount.shared
@@ -160,6 +158,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @StateObject private var secure = SecureVaultFlow()
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
+    @State private var live = KelvinLiveReply()
+    @State private var speech = KelvinAnswerSpeech()
     @State private var notice = ""
     init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage }
     private var verified: String? { account.status().confirmedModel }
@@ -177,60 +177,89 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale)
         return c
     }
-    var body: some View {
-        NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardVisibilityChanged) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if state.vaultMessages.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Image(systemName: "lock.shield").font(.system(size: 34, weight: .medium)).foregroundStyle(KelvinDesign.accent(accentName))
-                                Text("Your private space.").font(.title.weight(.semibold))
-                                Text("Manage passwords, access keys and private documents.").font(.subheadline).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                                ForEach(KelvinVaultCategory.allCases, id: \.self) { category in
-                                    KelvinVaultCategoryTile(category: category) { focused = false; openStorage(category) }
-                                        .disabled(state.workspace == nil || state.busy || job != nil || !secure.fields.isEmpty)
-                                }
-                            }
-                            if verified == nil {
-                                Button("Connect ChatGPT") { focused = false; showConnection = true }.kelvinGlass().disabled(state.workspace == nil || state.busy)
-                            }
-                        }
-                        ForEach(state.vaultMessages) { turn in
-                            HStack(alignment: .top) {
-                                if turn.role == .user { Spacer(minLength: 34) }
-                                if turn.role == .user { Text(turn.text).font(.body).textSelection(.enabled).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)) } else { KelvinCompletedAnswer(state: state, message: turn, speech: speech) }
-                                if turn.role != .user { Spacer(minLength: 16) }
-                            }.privacySensitive()
-                            SecureVaultMessageCards(state: state, message: turn)
-                        }
-                        if job != nil { KelvinLiveReplyRow(live: live, active: true) }
-                        if !notice.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                if dnsUnavailable {
-                                    Text("ChatGPT is signed in, but the network cannot resolve api.openai.com. Try another network and send again. No new sign-in is needed.").font(.subheadline).foregroundStyle(.secondary)
-                                }
-                                Text(notice).font(.caption.monospaced()).textSelection(.enabled)
-                                Button("Copy diagnostics") { UIPasteboard.general.string = notice }.font(.caption)
-                            }
-                        }
-                        Color.clear.frame(height: 1).id("vault-chat-bottom")
-                    }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 12).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
-                }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-                .onChange(of: state.vaultMessages.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("vault-chat-bottom", anchor: .bottom) } }
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: "lock.shield").font(.system(size: 34, weight: .medium)).foregroundStyle(KelvinDesign.accent(accentName))
+                Text("Your private space.").font(.title.weight(.semibold))
+                Text("Manage passwords, access keys and private documents.").font(.subheadline).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(KelvinVaultCategory.allCases, id: \.self) { category in
+                    KelvinVaultCategoryTile(category: category) { focused = false; openStorage(category) }
+                        .disabled(state.workspace == nil || state.busy || job != nil || !secure.fields.isEmpty)
+                }
             }
-        } composer: {
-            VStack(spacing: 4) {
+            if verified == nil {
+                Button("Connect ChatGPT") { focused = false; showConnection = true }.kelvinGlass().disabled(state.workspace == nil || state.busy)
+            }
+        }
+    }
+    private func messageRow(_ turn: Message) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                if turn.role == .user {
+                    Spacer(minLength: 34)
+                    Text(turn.text).font(.body).textSelection(.enabled).padding(12)
+                        .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
+                } else {
+                    KelvinCompletedAnswer(state: state, message: turn, speech: speech)
+                    Spacer(minLength: 16)
+                }
+            }.privacySensitive()
+            SecureVaultMessageCards(state: state, message: turn)
+        }
+    }
+    private var diagnostics: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if dnsUnavailable {
+                Text("ChatGPT is signed in, but the network cannot resolve api.openai.com. Try another network and send again. No new sign-in is needed.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Text(notice).font(.caption.monospaced()).textSelection(.enabled)
+            Button("Copy diagnostics") { UIPasteboard.general.string = notice }.font(.caption)
+        }
+    }
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if state.vaultMessages.isEmpty { welcome }
+                    ForEach(state.vaultMessages) { turn in messageRow(turn) }
+                    if job != nil { KelvinLiveReplyRow(live: live) }
+                    if !notice.isEmpty { diagnostics }
+                    Color.clear.frame(height: 1).id("vault-chat-bottom")
+                }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 12)
+                    .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
+            }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+                .onChange(of: state.vaultMessages.count) { _, _ in
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("vault-chat-bottom", anchor: .bottom) }
+                }
+        }
+    }
+    private func canSubmit(_ submission: ComposerSubmission) -> Bool {
+        let localIntent = VaultIntent.detect(submission.text) != nil || !secure.fields.isEmpty
+        let localAllowed = state.workspace != nil && job == nil && localIntent
+        let hasContent = !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secure.fields.isEmpty
+        return !state.busy && (canCompose || localAllowed) && submission.attachments.isEmpty && hasContent && submission.text.utf8.count <= 2500
+    }
+    private var composer: some View {
+        VStack(spacing: 4) {
             SecureVaultAttachmentChip(flow: secure)
             if verified == nil { Text("Connect ChatGPT to send messages.").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
             NativeComposer(text: $draft, attachments: $attachments, model: $composerModel, focused: $focused,
                            models: ["ChatGPT"], configuration: config, isGenerating: job != nil,
-                           onSend: { submission in review(submission.text) }, onPassword: { focused = false; secure.capture = true }, onPhotos: { focused = false; secure.openPhoto = true; secure.capture = true }, onStop: { stop() },
-                           canSubmit: { submission in (!state.busy && (canCompose || (state.workspace != nil && job == nil && (VaultIntent.detect(submission.text) != nil || !secure.fields.isEmpty)))) && submission.attachments.isEmpty && (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500 })
+                           onSend: { submission in review(submission.text) },
+                           onPassword: { focused = false; secure.capture = true },
+                           onPhotos: { focused = false; secure.openPhoto = true; secure.capture = true },
+                           onStop: { stop() }, canSubmit: { submission in canSubmit(submission) })
                 .padding(.vertical, 6)
-            }
+        }
+    }
+    var body: some View {
+        NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardVisibilityChanged) {
+            transcript
+        } composer: {
+            composer
         } bottomBar: { EmptyView() }
         .toolbar {
             ToolbarItem(placement: .principal) {
