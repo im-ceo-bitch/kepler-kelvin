@@ -18,28 +18,87 @@ private final class PassSIWCNoRedirect: NSObject, URLSessionTaskDelegate, @unche
     private var pending: CheckedContinuation<(URL, PassSIWCConfiguration), Error>?
     private var attempt: UUID?
     private var timeout: Task<Void,Never>?
+    private var presentationJob: Task<Void,Never>?
+    private var dismissingBrowser = false
+    var isPresenting: Bool { safari != nil || dismissingBrowser }
     private var peers: [UUID:NWConnection] = [:]
     private var config: PassSIWCConfiguration?
     private var expectedState = ""
     private func finish(_ result: Result<(URL,PassSIWCConfiguration),Error>, id: UUID) {
         guard attempt == id, let continuation=pending else {return}
         attempt=nil; pending=nil; timeout?.cancel(); timeout=nil
+        presentationJob?.cancel(); presentationJob=nil
         listener?.cancel(); listener=nil
         for peer in peers.values {peer.cancel()}; peers.removeAll()
         let browser=safari; safari=nil; config=nil; expectedState=""
         if let browser, browser.presentingViewController != nil {
-            browser.dismiss(animated:true) {continuation.resume(with:result)}
+            dismissingBrowser = true
+            browser.dismiss(animated:true) { [weak self] in
+                self?.dismissingBrowser = false
+                continuation.resume(with:result)
+            }
         } else {continuation.resume(with:result)}
     }
     func cancel() {if let id=attempt {finish(.failure(CancellationError()),id:id)}}
     func safariViewControllerDidFinish(_ controller:SFSafariViewController) {
         if controller === safari,let id=attempt {finish(.failure(PassChatGPTError(code:"AUTH_CANCELLED")),id:id)}
     }
-    private func presenter() -> UIViewController? {
-        guard var top=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).filter({$0.activationState == .foregroundActive}).flatMap({$0.windows}).first(where:{$0.isKeyWindow})?.rootViewController else{return nil}
-        while let next=top.presentedViewController {top=next}; return top
+    // Use the window of the actual button, not a global key-window snapshot.
+    // UIKit can temporarily have no key window during keyboard or sheet transitions.
+    private func presenter(preferredWindow: UIWindow?) -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+        let visible = scenes.flatMap(\.windows).filter { !$0.isHidden && $0.alpha > 0 && $0.windowLevel == .normal && $0.rootViewController != nil }
+        let window: UIWindow?
+        if let preferredWindow {
+            guard visible.contains(where: { $0 === preferredWindow }) else { return nil }
+            window = preferredWindow
+        } else { window = visible.first(where: \.isKeyWindow) ?? visible.first }
+        guard let window, var top = window.rootViewController else { return nil }
+        while let next = top.presentedViewController {
+            guard !next.isBeingDismissed, !next.isBeingPresented else { return nil }
+            top = next
+        }
+        guard !(top is UIAlertController), !top.isBeingDismissed, !top.isBeingPresented,
+              top.transitionCoordinator == nil, top.viewIfLoaded?.window === window else { return nil }
+        return top
     }
-    func open(clientID:String, state:String, nonce:String, challenge:String, hostID:String, idTokenHint:String?) async throws -> (URL,PassSIWCConfiguration) {
+    private func presentBrowser(id: UUID, preferredWindow: UIWindow?, clientID: String, state: String, nonce: String, challenge: String, hostID: String, idTokenHint: String?) async {
+        // .ready may arrive during a UI transition. Await readiness rather than fail immediately.
+        var portWasAvailable = false
+        for _ in 0..<80 {
+            guard attempt == id, !Task.isCancelled else { return }
+            if let port = listener?.port?.rawValue, port != 0 {
+                portWasAvailable = true
+                if let presenter = presenter(preferredWindow: preferredWindow) {
+                    do {
+                        let c = try PassSIWCConfiguration.loopback(port: port, clientID: clientID)
+                        let url = try c.authorizationURL(state: state, nonce: nonce, challenge: challenge, hostID: hostID, idTokenHint: idTokenHint)
+                        config = c
+                        let controller = SFSafariViewController(url: url)
+                        controller.delegate = self
+                        controller.modalPresentationStyle = .formSheet
+                        controller.isModalInPresentation = true
+                        safari = controller
+                        presenter.present(controller, animated: true)
+                        // UIKit can reject a presentation without throwing. Verify it actually attached.
+                        for _ in 0..<40 {
+                            guard attempt == id, !Task.isCancelled else { return }
+                            if controller.viewIfLoaded?.window != nil, controller.presentingViewController != nil { return }
+                            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                        }
+                        finish(.failure(PassChatGPTError(code: "AUTH_PRESENTATION_FAILED", diagnostic: "BROWSER_PRESENTATION · AUTH_PRESENTATION_FAILED")), id: id)
+                        return
+                    } catch { finish(.failure(error), id: id); return }
+                }
+            }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        let code = portWasAvailable ? "AUTH_PRESENTATION_WINDOW_UNAVAILABLE" : "AUTH_LISTENER_PORT_UNAVAILABLE"
+        let stage = portWasAvailable ? "BROWSER_PRESENTATION" : "LOOPBACK_LISTENER"
+        finish(.failure(PassChatGPTError(code: code, diagnostic: stage + " · " + code)), id: id)
+    }
+    func open(clientID:String, state:String, nonce:String, challenge:String, hostID:String, idTokenHint:String?, preferredWindow: UIWindow?) async throws -> (URL,PassSIWCConfiguration) {
         guard attempt==nil else {throw PassChatGPTError(code:"STATE_BUSY")}
         try Task.checkCancellation()
         let parameters=NWParameters.tcp
@@ -53,20 +112,18 @@ private final class PassSIWCNoRedirect: NSObject, URLSessionTaskDelegate, @unche
                     do {try await Task.sleep(for:.seconds(300))} catch {return}
                     self?.finish(.failure(PassChatGPTError(code:"AUTH_TIMEOUT")),id:id)
                 }
-                server.stateUpdateHandler = { [weak self, weak server] status in
+                server.stateUpdateHandler = { [weak self, weak preferredWindow] status in
                     Task { @MainActor in
                         guard let self, self.attempt==id else{return}
                         switch status {
                         case .ready:
-                            guard self.safari==nil, let port=server?.port?.rawValue,let presenter=self.presenter() else {self.finish(.failure(PassChatGPTError(code:"AUTH_BROWSER_UNAVAILABLE")),id:id);return}
-                            do {
-                                let c=try PassSIWCConfiguration.loopback(port:port,clientID:clientID)
-                                let url=try c.authorizationURL(state:state,nonce:nonce,challenge:challenge,hostID:hostID,idTokenHint:idTokenHint)
-                                self.config=c
-                                let controller=SFSafariViewController(url:url); controller.delegate=self;controller.modalPresentationStyle = .formSheet;controller.isModalInPresentation=true
-                                self.safari=controller;presenter.present(controller,animated:true)
-                            } catch {self.finish(.failure(error),id:id)}
-                        case .failed: self.finish(.failure(PassChatGPTError(code:"AUTH_LISTENER_FAILURE")),id:id)
+                            guard self.presentationJob == nil, self.safari == nil else { return }
+                            self.presentationJob = Task { @MainActor [weak self, weak preferredWindow] in
+                                guard let self else { return }
+                                await self.presentBrowser(id: id, preferredWindow: preferredWindow, clientID: clientID, state: state, nonce: nonce, challenge: challenge, hostID: hostID, idTokenHint: idTokenHint)
+                            }
+                        case .failed:
+                            self.finish(.failure(PassChatGPTError(code: "AUTH_LISTENER_FAILURE", diagnostic: "LOOPBACK_LISTENER · AUTH_LISTENER_FAILURE")), id: id)
                         default:break
                         }
                     }
@@ -175,6 +232,7 @@ private enum PassSIWCKeychain {
     var connected:Bool {credential() != nil}
     var hasRegistration:Bool {PassSIWCKeychain.registration() != nil || connected}
     var email:String? {credential()?.email}
+    var isBrowserPresenting: Bool { browser.isPresenting }
     func cancelLogin(){browser.cancel()}
     private func random() throws -> String {var b=[UInt8](repeating:0,count:32);let status=b.withUnsafeMutableBytes{SecRandomCopyBytes(kSecRandomDefault,$0.count,$0.baseAddress!)};guard status==errSecSuccess else{throw PassChatGPTError(code:"AUTH_RANDOM_FAILURE")};return PassSIWCConfiguration.base64URL(Data(b))}
     private func hostID()->String {let key="kelvin.direct.siwc.host.v1";if let saved=UserDefaults.standard.string(forKey:key),saved.hasPrefix("urn:uuid:"),UUID(uuidString:String(saved.dropFirst(9))) != nil{return saved};let value="urn:uuid:"+UUID().uuidString.lowercased();UserDefaults.standard.set(value,forKey:key);return value}
@@ -213,11 +271,11 @@ private enum PassSIWCKeychain {
         if let nbf=claims["nbf"] as? Double,nbf>now+5 {throw PassChatGPTError(code:"INVALID_ID_TOKEN")}
         return (sub,claims["email"] as? String)
     }
-    func signIn() async throws -> String {
+    func signIn(preferredWindow: UIWindow? = nil) async throws -> String {
         guard !signingIn,refreshJob==nil else{throw PassChatGPTError(code:"STATE_BUSY")};signingIn=true;defer{signingIn=false}
         let old=credential(),state=try random(),nonce=try random(),verifier=try random()
         let challenge=PassSIWCConfiguration.base64URL(Data(SHA256.hash(data:Data(verifier.utf8))))
-        let (callback,pending)=try await atStage(.browser) { try await browser.open(clientID:old?.clientID ?? PassSIWCKeychain.registration() ?? PassSIWCConfiguration.dynamicClient,state:state,nonce:nonce,challenge:challenge,hostID:hostID(),idTokenHint:old?.idToken) }
+        let (callback,pending)=try await atStage(.browser) { try await browser.open(clientID:old?.clientID ?? PassSIWCKeychain.registration() ?? PassSIWCConfiguration.dynamicClient,state:state,nonce:nonce,challenge:challenge,hostID:hostID(),idTokenHint:old?.idToken,preferredWindow:preferredWindow) }
         try Task.checkCancellation()
         let registration=try await atStage(.registration) { try pending.registration(from:callback,state:state) }
         let config=try PassSIWCConfiguration(clientID:registration.clientID,redirect:pending.redirect.absoluteString)

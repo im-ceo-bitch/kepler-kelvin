@@ -7,6 +7,23 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     var errorDescription: String? { error.diagnostic ?? error.code }
 }
 
+@MainActor private final class KelvinSIWCWindowAnchor: ObservableObject {
+    weak var view: UIView?
+    var window: UIWindow? { view?.window }
+}
+
+@MainActor private struct KelvinSIWCWindowReader: UIViewRepresentable {
+    let anchor: KelvinSIWCWindowAnchor
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        anchor.view = view
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) { anchor.view = uiView }
+}
+
 @MainActor struct KelvinDirectSIWCCard: View {
     let workspace: UUID?
     let selectedModel: String?
@@ -19,7 +36,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var confirmDisconnect = false
-    @State private var confirmConnect = false
+    @StateObject private var windowAnchor = KelvinSIWCWindowAnchor()
     @ObservedObject private var account = PassSIWCAccount.shared
     private var busy: Bool { job != nil }
     init(workspace: UUID?, selectedModel: String?, enabled: Bool, select: @escaping (String) -> Void, autoSelect: Bool = false) {
@@ -43,7 +60,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             if let email = account.email { LabeledContent("Account", value: email).font(.subheadline) }
             Text("No Mac, gateway or API key required. Access and limits depend on your ChatGPT plan and eligibility.").font(.caption).foregroundStyle(.secondary)
             if !account.connected {
-                KelvinPrimaryButton(title: "Continue with ChatGPT") { confirmConnect = true }.disabled(!enabled || busy)
+                Text("Sign in only on the official OpenAI page.").font(.caption).foregroundStyle(.secondary)
+                KelvinPrimaryButton(title: "Continue with ChatGPT") { run(.signIn) }.disabled(!enabled || busy)
             } else {
                 if !status.models.isEmpty {
                     Picker("Model", selection: $choice) { ForEach(status.models, id: \.self) { model in Text(String(model.dropFirst(7))).tag(model) } }.pickerStyle(.menu).disabled(busy || !enabled)
@@ -52,7 +70,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 if let model = status.confirmedModel, model == choice {
                     KelvinPrimaryButton(title: autoSelect ? "Use in Vault chat" : (selectedModel == "direct/" + model ? "Selected for text chat" : "Use in Kelvin chat")) { select(model) }.disabled(!enabled || busy)
                 }
-                Button("Sign in again") { confirmConnect = true }.font(.subheadline).disabled(!enabled || busy)
+                Button("Sign in again") { run(.signIn) }.font(.subheadline).disabled(!enabled || busy)
                 Button("Disconnect direct account", role: .destructive) { confirmDisconnect = true }.font(.subheadline).disabled(!enabled || busy)
             }
             if busy { HStack { ProgressView(); Text(LocalizedStringKey(account.connectionStage)).font(.caption.monospaced()) }; Button("Cancel", role: .cancel) { stop() }.kelvinGlass() }
@@ -62,12 +80,11 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             }
             Text("Only the current text is sent to OpenAI. No Vault, memory, tools or automatic paid fallback. Existing Mac credentials are separate.").font(.caption).foregroundStyle(.secondary)
         }.padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
-            .task(id: workspace) { stop(); refresh() }
-            .onDisappear { stop() }
+            .background(KelvinSIWCWindowReader(anchor: windowAnchor).allowsHitTesting(false))
+            .onAppear { refresh() }
+            .onChange(of: workspace) { _, _ in stop() }
+            .onDisappear { if !account.isBrowserPresenting { stop() } }
             .onChange(of: account.connectionStage) { _, _ in if !busy { refresh() } }
-            .confirmationDialog("Connect ChatGPT directly?", isPresented: $confirmConnect, titleVisibility: .visible) {
-                Button("Continue securely") { run(.signIn) }; Button("Cancel", role: .cancel) {}
-            } message: { Text("Sign in only on the official OpenAI page. This creates a separate local Kelvin authorization, not a copy of Spyder or Mac credentials.") }
             .confirmationDialog("Disconnect direct account?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
                 Button("Disconnect", role: .destructive) { run(.signOut) }; Button("Cancel", role: .cancel) {}
             } message: { Text("Remove this device's direct Kelvin credential. Existing conversations, providers and the Mac connection remain unchanged. Selected direct routes require reconnection.") }
@@ -86,8 +103,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             do {
                 switch operation {
                 case .signIn:
-                    try await AppleVault.authorizeManagement(); try Task.checkCancellation()
-                    _ = try await account.signIn()
+                    // Match Spyder Pass: official OpenAI consent is the sign-in gate.
+                    // This operation does not unlock or read Kelvin Vault items.
+                    try Task.checkCancellation()
+                    _ = try await account.signIn(preferredWindow: windowAnchor.window)
                 case .verify:
                     _ = try await account.verify(preferred: choice.isEmpty ? nil : choice)
                 case .signOut:
