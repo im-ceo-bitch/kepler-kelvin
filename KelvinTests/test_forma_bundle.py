@@ -23,4 +23,21 @@ class FormaBundleTests(unittest.TestCase):
         self.assertIn("from './src/components/grok-bot/GrokBotAvatarMark'", entry)
         self.assertIn('shape="circle"',entry)
         self.assertNotIn('fetch(', entry)
+    def test_shipped_asset_and_provenance(self):
+        import json
+        base=ROOT/'Kelvin/Forma'
+        resource=base/'KelvinFormaResources/forma.html'
+        html=resource.read_text()
+        proof=json.loads((resource.parent/'provenance.json').read_text())
+        self.assertEqual(hashlib.sha256(resource.read_bytes()).hexdigest(),proof['html_sha256'])
+        for path,sha in proof['source_sha256'].items():
+            self.assertEqual(hashlib.sha256((base/'Upstream'/path).read_bytes()).hexdigest(),sha)
+        js=re.search(r'<script>(.*?)</script>',html,re.S).group(1)
+        digest=base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
+        self.assertIn("script-src 'sha256-"+digest+"'",html)
+        self.assertIn('function renderAnimatedFrame(',js)
+        self.assertIn('function getBlinkScale(',js)
+        self.assertIn('function stepAimSpring(',js)
+        self.assertNotIn('<script src=',html)
+        self.assertIn('Copyright (c) 2026 lenML',(resource.parent/'THIRD-PARTY-NOTICES.txt').read_text())
 if __name__=='__main__': unittest.main()

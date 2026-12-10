@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/lenML/gbot-ui",
+  "commit": "1614f854834f75db5fdb0cb6da1ee9f6fb4b88c5",
+  "source_sha256": {
+    "src/lib/grok-bot/avatarShapes.ts": "d87cdfd4f214345524cbe2801330922332abe11f0c670b5856005d03820f89b5",
+    "src/components/grok-bot/avatarShapeData.ts": "347f840ca7128033934b656da03122ef9368db3ba07fb03f75324bb0436b2e5f",
+    "src/components/grok-bot/GrokBotAvatarMark.tsx": "ef148964534df0579109fe27a7cc12b655d34cefd6196ad47136956ed140f28e",
+    "src/styles/avatar.css": "354df22eb1f453837a46823a8f4be10424a9053e7ceb4d0262216be5a8b084ec",
+    "LICENSE": "f46d4786b93c9015eb85c92c53e096841c2f79627902ddf19ca61cd98221730e"
+  }
+}

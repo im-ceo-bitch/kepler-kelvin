@@ -1,1 +1,2 @@
-Kelvin Forma resources. Run Kelvin/Forma/Build/prepare.py with a reviewed upstream Git checkout to generate forma.html and third-party notices. No generated avatar bundle is included in the initial integration patch. The app uses its existing indicator until the real bundle is installed.
+Kelvin Forma — bundled, offline renderer from the supplied gbot-ui snapshot.
+The app loads forma.html locally; no Node, npm, CDN or additional dependency is required during iOS compilation or runtime. See provenance.json and THIRD-PARTY-NOTICES.txt. To regenerate after reviewing the checked-in upstream source: node Kelvin/Forma/Build/build-offline.cjs (Node 22 and TypeScript 5 required on the development machine only).
