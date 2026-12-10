@@ -120,60 +120,98 @@
         || configuration.showPlugins
     }
     var body: some View {
+      lifecycleSurface
+    }
+    // Separate opaque view types keep the compiler from solving the entire
+    // layout, presentation modifiers and lifecycle callbacks in one expression.
+    private var morphSurface: some View {
       ComposerMorph(
         width: Double(availableWidth), expansion: expanded ? 1 : 0, textHeight: Double(textHeight),
         attachmentHeight: attachmentHeight, sendVisibility: ready || isGenerating ? 1 : 0,
         showMicrophone: configuration.showMicrophone, recordingVisibility: recorder.active ? 1 : 0
       ) { g, progress, sendProgress in
-        ZStack(alignment: .topLeading) {
-          ZStack(alignment: .topLeading) { base(g, progress: progress, sendProgress: sendProgress) }
-            .blur(radius: local && !reducedTransparency ? 6 : 0).allowsHitTesting(
-              !local && !recorder.active
-            ).accessibilityHidden(local || recorder.active || portal.panel == .menu)
-          if local {
-            RoundedRectangle(cornerRadius: g.radius).fill(.regularMaterial).mask(
-              LinearGradient(
-                stops: [
-                  .init(color: .clear, location: 0),
-                  .init(color: .black.opacity(0.25), location: 0.25),
-                  .init(color: .black, location: 0.8),
-                ], startPoint: .top, endPoint: .bottom)
-            ).opacity(reducedTransparency ? 0 : 0.8)
-              .frame(
-                width: max(0, availableWidth - CGFloat(2 * g.inset)), height: CGFloat(g.height)
-              ).position(x: availableWidth / 2, y: CGFloat(g.height / 2)).allowsHitTesting(false)
-            if portal.panel == .model {
-              modelSelector.frame(width: max(1, availableWidth - 48)).position(
-                x: availableWidth / 2, y: max(46, CGFloat(g.height) - 43)
-              ).transition(.scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
-            }
-            if portal.panel == .attachments {
-              attachmentPanel.frame(width: max(1, availableWidth - 32)).position(
-                x: availableWidth / 2, y: max(48, CGFloat(g.height) - 51)
-              ).transition(.scale(scale: 0.95, anchor: .bottom).combined(with: .opacity))
-            }
-          }
-          if recorder.active {
-            voiceBar.frame(width: max(1, availableWidth - CGFloat(2 * g.inset) - 8), height: 46)
-              .background(surface, in: Capsule()).position(
-                x: availableWidth / 2, y: CGFloat(g.plus.midY)
-              ).transition(.opacity)
-          }
-          if portal.panel == .menu {
-            Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
-              .accessibilityHidden(true)
-          }
-          if portal.panel == .menu && !hosted {
-            let w = min(CGFloat(260), max(1, availableWidth - 16))
-            let h = CGFloat(portal.menuActions.count) * 58 + 16
-            ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: w).position(
-              x: min(CGFloat(g.inset) + w / 2, availableWidth - w / 2),
-              y: CGFloat(g.plus.midY) - h / 2 + 14
-            ).transition(.scale(scale: 0.16, anchor: .bottomLeading).combined(with: .opacity))
-              .zIndex(10)
-          }
-        }.frame(height: CGFloat(g.height)).frame(maxWidth: .infinity)
+        morphLayers(g, progress: progress, sendProgress: sendProgress)
       }
+    }
+    private func morphLayers(_ g: ComposerGeometry, progress: Double, sendProgress: Double) -> some View {
+      ZStack(alignment: .topLeading) {
+        baseLayer(g, progress: progress, sendProgress: sendProgress)
+        if local {
+          localBackdrop(g)
+          if portal.panel == .model { positionedModel(g) }
+          if portal.panel == .attachments { positionedAttachments(g) }
+        }
+        if recorder.active { positionedVoice(g) }
+        if portal.panel == .menu { menuDismissLayer }
+        if portal.panel == .menu && !hosted { positionedMenu(g) }
+      }
+      .frame(height: CGFloat(g.height))
+      .frame(maxWidth: .infinity)
+    }
+    private func baseLayer(_ g: ComposerGeometry, progress: Double, sendProgress: Double) -> some View {
+      ZStack(alignment: .topLeading) {
+        base(g, progress: progress, sendProgress: sendProgress)
+      }
+      .blur(radius: local && !reducedTransparency ? 6 : 0)
+      .allowsHitTesting(!local && !recorder.active)
+      .accessibilityHidden(local || recorder.active || portal.panel == .menu)
+    }
+    private func localBackdrop(_ g: ComposerGeometry) -> some View {
+      let stops: [Gradient.Stop] = [
+        .init(color: .clear, location: 0),
+        .init(color: .black.opacity(0.25), location: 0.25),
+        .init(color: .black, location: 0.8)
+      ]
+      let gradient = LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+      let width: CGFloat = max(0, availableWidth - CGFloat(2 * g.inset))
+      return RoundedRectangle(cornerRadius: CGFloat(g.radius))
+        .fill(.regularMaterial)
+        .mask(gradient)
+        .opacity(reducedTransparency ? 0 : 0.8)
+        .frame(width: width, height: CGFloat(g.height))
+        .position(x: availableWidth / 2, y: CGFloat(g.height / 2))
+        .allowsHitTesting(false)
+    }
+    private func positionedModel(_ g: ComposerGeometry) -> some View {
+      let width: CGFloat = max(1, availableWidth - 48)
+      let y: CGFloat = max(46, CGFloat(g.height) - 43)
+      let transition: AnyTransition = .scale(scale: 0.92, anchor: .bottom).combined(with: .opacity)
+      return modelSelector.frame(width: width)
+        .position(x: availableWidth / 2, y: y)
+        .transition(transition)
+    }
+    private func positionedAttachments(_ g: ComposerGeometry) -> some View {
+      let width: CGFloat = max(1, availableWidth - 32)
+      let y: CGFloat = max(48, CGFloat(g.height) - 51)
+      let transition: AnyTransition = .scale(scale: 0.95, anchor: .bottom).combined(with: .opacity)
+      return attachmentPanel.frame(width: width)
+        .position(x: availableWidth / 2, y: y)
+        .transition(transition)
+    }
+    private func positionedVoice(_ g: ComposerGeometry) -> some View {
+      let width: CGFloat = max(1, availableWidth - CGFloat(2 * g.inset) - 8)
+      return voiceBar.frame(width: width, height: 46)
+        .background(surface, in: Capsule())
+        .position(x: availableWidth / 2, y: CGFloat(g.plus.midY))
+        .transition(.opacity)
+    }
+    private var menuDismissLayer: some View {
+      Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
+        .accessibilityHidden(true)
+    }
+    private func positionedMenu(_ g: ComposerGeometry) -> some View {
+      let w: CGFloat = min(260, max(1, availableWidth - 16))
+      let h: CGFloat = CGFloat(portal.menuActions.count) * 58 + 16
+      let x: CGFloat = min(CGFloat(g.inset) + w / 2, availableWidth - w / 2)
+      let y: CGFloat = CGFloat(g.plus.midY) - h / 2 + 14
+      let transition: AnyTransition = .scale(scale: 0.16, anchor: .bottomLeading).combined(with: .opacity)
+      return ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: w)
+        .position(x: x, y: y)
+        .transition(transition)
+        .zIndex(10)
+    }
+    private var animatedSurface: some View {
+      morphSurface
       .background {
         GeometryReader { proxy in
           Color.clear.onAppear { availableWidth = proxy.size.width }.onChange(of: proxy.size.width)
@@ -185,6 +223,9 @@
       ).animation(motion, value: portal.panel).animation(motion, value: ready).animation(
         motion, value: isGenerating
       ).animation(motion, value: recorder.active)
+    }
+    private var pickerSurface: some View {
+      animatedSurface
       .photosPicker(
         isPresented: $photoPicker, selection: $photos, maxSelectionCount: max(1, remaining),
         matching: .images
@@ -218,12 +259,18 @@
           if let data { append(data, name: "Camera.jpg") }
         }.ignoresSafeArea()
       }
+    }
+    private var alertSurface: some View {
+      pickerSurface
       .alert("Ошибка", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } }))
       {
         Button("OK") { error = nil }
       } message: {
         Text(error ?? "")
       }
+    }
+    private var lifecycleSurface: some View {
+      alertSurface
       .accessibilityAction(.escape) {
         if portal.panel != .none {
           portal.dismiss()
