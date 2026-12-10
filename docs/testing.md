@@ -1,2 +1,0 @@
-# Verification
-Run `swift test --package-path Kelvin` and `node --test Kelvin/Core/upstream.test.mjs`. On Mac: `xcodebuild -project Kelvin.xcodeproj -target Kelvin -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build`. Open Xcode to select user's existing Developer Team; no profiles or certificates supplied. iOS target not compiled in Linux; no physical devices, live provider calls or live OpenClaw gateway tests. Temporary UI harness, not approved final design. Do not claim Foundation complete.

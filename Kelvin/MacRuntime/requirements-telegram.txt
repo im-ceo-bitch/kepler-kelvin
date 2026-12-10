@@ -1,2 +1,0 @@
-# Optional only, install in the same private venv used by the Runtime.
-Telethon==1.45.0

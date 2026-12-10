@@ -1,3 +1,0 @@
-Kelvin/Info.plist: OK
-Kelvin/KelvinCloud.entitlements: OK
-Kelvin.xcodeproj/project.pbxproj: OK

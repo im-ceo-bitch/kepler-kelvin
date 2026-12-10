@@ -1,4 +1,0 @@
-Known preimages for 113 payload files. No files changed. Native acceptance still required.
-STOP: review and merge these files manually; no files changed:
-Kelvin.xcodeproj/project.pbxproj: unknown checkout version
-Conflict test confirms no files changed by guard.
