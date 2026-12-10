@@ -1312,7 +1312,7 @@ private struct KelvinAgentModel: Identifiable, Hashable {
         .sheet(isPresented: $showEngineering) { KelvinAgentEngineering(store: store) }
     }
     private func avatar(_ row: KelvinAgentRow) -> some View { KelvinPresence(expression: store.connected ? row.expression : .offline, animated: active, bodyColor: KelvinAgentColors.color(row.color), characterShape: row.shape).frame(width: gallery ? 82 : 52, height: gallery ? 82 : 52) }
-    private func labels(_ row: KelvinAgentRow) -> some View { VStack(alignment: .leading, spacing: 5) { Text(row.name).font(.headline).lineLimit(1); Text([row.model, row.title].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2); Label(LocalizedStringKey(store.connected ? row.label : "Offline", systemImage: row.busy ? "circle.fill" : "circle")).font(.caption2).foregroundStyle(row.busy && store.connected ? KelvinDesign.signal : Color.secondary) } }
+    private func labels(_ row: KelvinAgentRow) -> some View { VStack(alignment: .leading, spacing: 5) { Text(row.name).font(.headline).lineLimit(1); Text([row.model, row.title].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2); Label(LocalizedStringKey(store.connected ? row.label : "Offline"), systemImage: row.busy ? "circle.fill" : "circle").font(.caption2).foregroundStyle(row.busy && store.connected ? KelvinDesign.signal : Color.secondary) } }
 }
 private enum KelvinAgentColors {
     static func color(_ value: String) -> Color { guard value.count == 7, value.first == "#", let rgb = UInt32(value.dropFirst(), radix: 16) else { return .primary }; return Color(red: Double((rgb >> 16) & 255)/255, green: Double((rgb >> 8) & 255)/255, blue: Double(rgb & 255)/255) }
