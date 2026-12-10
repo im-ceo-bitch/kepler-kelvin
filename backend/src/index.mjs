@@ -24,6 +24,33 @@ async function step(code, operation, status=503){
   fail(status,code);
  }
 }
+// Workers with older compatibility dates reject redirect:'error' before any HTTP request.
+// manual + explicit rejection works on both old and new Workers and never forwards secrets.
+const providerURLs={APPLE_KEYS:'https://appleid.apple.com/auth/keys',GOOGLE_KEYS:'https://www.googleapis.com/oauth2/v3/certs',GOOGLE_TOKEN:'https://oauth2.googleapis.com/token'};
+async function providerFetch(stage, options={}) {
+ const code=stage==='GOOGLE_TOKEN'?'GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE':stage+'_UNAVAILABLE';
+ return step(code,async()=>{
+  const response=await globalThis.fetch(providerURLs[stage],{...options,redirect:'manual'});
+  if(response.status>=300&&response.status<400){console.error('Kelvin provider redirect rejected',stage,response.status);fail(503,code)}
+  if(!response.ok)console.error('Kelvin provider HTTP status',stage,response.status);
+  return response;
+ });
+}
+async function providerKeys(stage){return step(stage+'_UNAVAILABLE',async()=>{
+ const response=await providerFetch(stage,{headers:{Accept:'application/json'}});
+ if(!response.ok)fail(503,stage+'_UNAVAILABLE');
+ const data=await response.json();if(!Array.isArray(data?.keys)||!data.keys.length)fail(503,stage+'_UNAVAILABLE');return data.keys;
+})}
+// No account, credentials, authorization code, or user data is involved in this read-only probe.
+async function providerHealth(){
+ const checks=await Promise.allSettled([providerKeys('APPLE_KEYS'),providerKeys('GOOGLE_KEYS'),(async()=>{
+  const r=await providerFetch('GOOGLE_TOKEN',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:'grant_type=authorization_code'});
+  if(![400,401].includes(r.status))throw new Error('Unexpected probe status');
+  const body=await r.json();if(!['invalid_request','invalid_client','invalid_grant','unauthorized_client'].includes(body?.error))throw new Error('Unexpected probe response');return true;
+ })()]);
+ const [appleKeys,googleKeys,googleToken]=checks.map(x=>x.status==='fulfilled');const ok=appleKeys&&googleKeys&&googleToken;
+ return json({ok,appleKeys,googleKeys,googleToken},ok?200:503);
+}
 const jwtPart=s=>typeof s==='string'&&s.length>0&&/^[A-Za-z0-9_-]+$/.test(s)&&s.length%4!==1;
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -37,11 +64,7 @@ async function verifyJWT(token,provider,env,nonce){
  if(!(apple?p.iss==='https://appleid.apple.com':['https://accounts.google.com','accounts.google.com'].includes(p.iss)))fail(401,prefix+'_ISSUER_MISMATCH');
  if(!Number.isFinite(p.exp)||p.exp<=now()||!Number.isFinite(p.iat)||p.iat>now()+60||p.iat<now()-900)fail(401,prefix+'_TOKEN_EXPIRED');
  if(p.nonce!==nonce)fail(401,prefix+'_NONCE_MISMATCH');
- const jwks=await step(prefix+'_KEYS_UNAVAILABLE',async()=>{
-  const response=await fetch(apple?'https://appleid.apple.com/auth/keys':'https://www.googleapis.com/oauth2/v3/certs',{redirect:'error',headers:{Accept:'application/json'}});
-  if(!response.ok)fail(503,prefix+'_KEYS_UNAVAILABLE');
-  const data=await response.json();if(!Array.isArray(data?.keys))fail(503,prefix+'_KEYS_UNAVAILABLE');return data.keys;
- });
+ const jwks=await providerKeys(prefix+'_KEYS');
  const key=jwks.find(k=>k?.kid===h.kid&&k.kty==='RSA'&&(!k.alg||k.alg==='RS256')&&(!k.use||k.use==='sig')&&jwtPart(k.n)&&jwtPart(k.e));
  if(!key)fail(401,prefix+'_SIGNING_KEY_NOT_FOUND');
  // Import the public RSA components only, without provider-specific optional JWK fields.
@@ -90,11 +113,12 @@ async function getSnapshot(env,u,known){if(known&&uuid(known)){const current=awa
 async function putSnapshot(req,env,u){const b=await body(req,MAX+4096);if(!keys(b,['revision','snapshot'])||!(b.revision==='0'||uuid(b.revision))||!validSnapshot(b.snapshot))fail(400,'INVALID_SNAPSHOT');const bytes=enc.encode(JSON.stringify(b.snapshot));if(bytes.length>MAX)fail(413,'SNAPSHOT_LIMIT');const next=crypto.randomUUID(),key=await dataKey(env);const statements=[stmt(env,"INSERT INTO kelvin_identity_snapshots(user_id,revision) SELECT ?,'0' WHERE ?='0' ON CONFLICT(user_id) DO NOTHING",u.id,b.revision),stmt(env,'UPDATE kelvin_identity_snapshots SET revision=? WHERE user_id=? AND revision=?',next,u.id,b.revision),stmt(env,'DELETE FROM kelvin_identity_chunks WHERE user_id=? AND EXISTS(SELECT 1 FROM kelvin_identity_snapshots WHERE user_id=? AND revision=?)',u.id,u.id,next)];for(let i=0,part=0;i<bytes.length;i+=CHUNK,part++){const sealed=await seal(key,bytes.slice(i,i+CHUNK),`${u.id}:${next}:${part}`);statements.push(stmt(env,'INSERT INTO kelvin_identity_chunks(user_id,revision,part,payload) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM kelvin_identity_snapshots WHERE user_id=? AND revision=?)',u.id,next,part,sealed,u.id,next))}const results=await env.DB.batch(statements);if(results[1].meta.changes!==1)fail(409,'SYNC_CONFLICT');return json({revision:next})}
 export default {async fetch(req,env){try{const url=new URL(req.url),p=url.pathname,m=req.method;
  if(p==='/v1/identity/health'&&m==='GET'){await stmt(env,'SELECT id FROM kelvin_identity_users LIMIT 1').first();await dataKey(env);return json({ok:true,service:'kelvin-backend',database:true,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)})}
+ if(p==='/v1/identity/provider-health'&&m==='GET')return await providerHealth();
  if(p==='/v1/identity/apple/challenge'&&m==='POST')return json(await challenge(env,'apple',null));
  if(p==='/v1/identity/apple'&&m==='POST'){const b=await body(req);if(!opaque(b?.id))fail(400,'INVALID_CHALLENGE');const c=await take(env,b.id,'apple');if(!c)fail(401,'CHALLENGE_EXPIRED');return json(await issue(env,await user(env,'apple',await verifyJWT(b.token,'apple',env,c.nonce))))}
  if(p==='/v1/identity/google/start'&&m==='POST'){const b=await body(req);if(!digest32(b?.verifierHash))fail(400,'INVALID_VERIFIER');if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET)fail(503,'GOOGLE_NOT_CONFIGURED');const c=await challenge(env,'google',b.verifierHash);const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');u.search=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:callback,response_type:'code',scope:'openid email profile',state:c.id,nonce:c.nonce,code_challenge:b.verifierHash,code_challenge_method:'S256',prompt:'select_account'});return json({url:u.toString()})}
  if(p==='/v1/identity/google/callback'&&m==='GET'){const id=url.searchParams.get('state'),code=url.searchParams.get('code');if(!opaque(id)||!str(code,4096))return redirect(`${scheme}?error=cancelled`);const c=await findChallenge(env,id,'google');if(!c)return redirect(`${scheme}?error=expired`);return redirect(`${scheme}?${new URLSearchParams({id,code})}`)}
- if(p==='/v1/identity/google/exchange'&&m==='POST'){const b=await body(req);if(!opaque(b?.id)||!digest32(b.verifier)||!str(b.code,4096))fail(400,'INVALID_EXCHANGE');const c=await findChallenge(env,b.id,'google');if(!c||c.verifier_hash!==await hash(b.verifier))fail(401,'INVALID_VERIFIER');if(!await take(env,b.id,'google'))fail(401,'CHALLENGE_EXPIRED');const tokens=await step('GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE',async()=>{const response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',redirect:'error',body:new URLSearchParams({code:b.code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,redirect_uri:callback,grant_type:'authorization_code',code_verifier:b.verifier})});if(!response.ok)fail(response.status>=500?503:401,response.status>=500?'GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE':'GOOGLE_EXCHANGE_FAILED');return response.json()});return json(await issue(env,await user(env,'google',await verifyJWT(tokens?.id_token,'google',env,c.nonce))))}
+ if(p==='/v1/identity/google/exchange'&&m==='POST'){const b=await body(req);if(!opaque(b?.id)||!digest32(b.verifier)||!str(b.code,4096))fail(400,'INVALID_EXCHANGE');const c=await findChallenge(env,b.id,'google');if(!c||c.verifier_hash!==await hash(b.verifier))fail(401,'INVALID_VERIFIER');if(!await take(env,b.id,'google'))fail(401,'CHALLENGE_EXPIRED');const tokens=await step('GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE',async()=>{const response=await providerFetch('GOOGLE_TOKEN',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:new URLSearchParams({code:b.code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,redirect_uri:callback,grant_type:'authorization_code',code_verifier:b.verifier})});if(!response.ok){if(response.status>=500||response.status===429)fail(503,'GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE');let error;try{error=(await response.json())?.error}catch{};if(error==='invalid_client'||error==='unauthorized_client')fail(503,'GOOGLE_CLIENT_CONFIGURATION_INVALID');if(error==='invalid_grant')fail(401,'GOOGLE_AUTHORIZATION_CODE_INVALID');fail(401,'GOOGLE_EXCHANGE_FAILED')}return response.json()});return json(await issue(env,await user(env,'google',await verifyJWT(tokens?.id_token,'google',env,c.nonce))))}
  if(p.startsWith('/v1/identity/')){const {u,digest}=await auth(req,env);if(p==='/v1/identity/me'&&m==='GET')return json(u);if(p==='/v1/identity/logout'&&m==='POST'){await stmt(env,'DELETE FROM kelvin_identity_sessions WHERE digest=?',digest).run();return json({ok:true})}if(p==='/v1/identity/snapshot'&&m==='GET')return await getSnapshot(env,u,req.headers.get("X-Kelvin-Revision"));if(p==='/v1/identity/snapshot'&&m==='PUT')return await putSnapshot(req,env,u)}return json({error:'NOT_FOUND'},404)
  }catch(e){if(!(e instanceof Failure))console.error('Kelvin Identity unexpected request failure',req.method,new URL(req.url).pathname.startsWith('/v1/identity/')?'identity':'other');return json({error:e instanceof Failure?e.message:'INTERNAL_ERROR'},e instanceof Failure?e.status:500)}}};
 export {validSnapshot,verifyJWT};
