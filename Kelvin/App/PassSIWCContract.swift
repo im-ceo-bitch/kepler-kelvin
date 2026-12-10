@@ -306,7 +306,7 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
         return c
     }
     static func request(prompt: String, model: String, access: String) throws -> URLRequest {
-        guard PassChatGPTStatus.validModel(model), !prompt.isEmpty, prompt.utf8.count <= PassChatGPTClient.maxPromptBytes, !access.isEmpty else { throw PassChatGPTError(code:"INVALID_ACTION") }
+        guard PassChatGPTStatus.validModel(model), !prompt.isEmpty, prompt.utf8.count <= 8192, !access.isEmpty else { throw PassChatGPTError(code:"INVALID_ACTION") }
         var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
         request.httpMethod = "POST"
         request.setValue("Bearer " + access, forHTTPHeaderField: "Authorization")

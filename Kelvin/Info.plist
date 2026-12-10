@@ -2,12 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>KelvinGoogleOAuthClientID</key>
-	<string>$(KELVIN_GOOGLE_OAUTH_CLIENT_ID)</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict><key>CFBundleURLName</key><string>Kelvin Connect</string><key>CFBundleURLSchemes</key><array><string>com.kelvin.ac.connect</string></array></dict>
-	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Authorize changes to Kelvin Vault credentials.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
@@ -20,41 +16,6 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
-	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>Камера используется по вашему разрешению для снимков, Kelvin Live и считывания QR-кода Spyder ID.</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Подключение к вашему доверенному Mac для живого диалога.</string>
-	<key>NSContactsUsageDescription</key>
-	<string>Поиск выбранного контакта по твоему запросу.</string>
-	<key>NSFaceIDUsageDescription</key>
-	<string>Authorize changes to Kelvin Vault credentials.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Голосовое обращение к Kelvin</string>
-	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Создание напоминаний после подтверждения.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Преобразование голосового обращения в текст</string>
-	<key>UTExportedTypeDeclarations</key>
-	<array>
-		<dict>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.json</string>
-				<string>public.data</string>
-			</array>
-			<key>UTTypeDescription</key>
-			<string>Kelvin Memory Archive</string>
-			<key>UTTypeIdentifier</key>
-			<string>com.kelvin.ac.memory</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>kelvin</string>
-				</array>
-			</dict>
-		</dict>
 	</array>
 </dict>
 </plist>

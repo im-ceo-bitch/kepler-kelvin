@@ -1,7 +1,1 @@
-"NSCameraUsageDescription" = "Камера используется по вашему разрешению для снимков, Kelvin Live и считывания QR-кода Spyder ID.";
-"NSLocalNetworkUsageDescription" = "Подключение к вашему доверенному Mac для живого диалога.";
-"NSContactsUsageDescription" = "Поиск выбранного контакта по твоему запросу.";
-"NSFaceIDUsageDescription" = "Подтверждение доступа и изменений в защищённом сейфе Kelvin.";
-"NSMicrophoneUsageDescription" = "Голосовое обращение к Kelvin";
-"NSRemindersFullAccessUsageDescription" = "Создание напоминаний после подтверждения.";
-"NSSpeechRecognitionUsageDescription" = "Преобразование голосового обращения в текст";
+"NSFaceIDUsageDescription" = "Подтвердите доступ к защищённому хранилищу Kelvin.";

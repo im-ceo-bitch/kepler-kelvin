@@ -17,10 +17,6 @@ struct MemoryState: Codable, Sendable, Equatable {
     var records: [MemoryRecord] = []
     var conversations: [Conversation] = []
     var links: [MemoryLink]? = nil
-    var requests: [ConversationRequest]? = nil
-    var remoteRuns: [RemoteRun]? = nil
-    var localTasks: [LocalTask]? = nil
-    var learningLedgers: [LearningLedger]? = nil
 }
 
 /// SQLite contains only encrypted payloads and opaque routing metadata. An envelope
@@ -28,7 +24,7 @@ struct MemoryState: Codable, Sendable, Equatable {
 /// Only changed rows are encoded/sealed on a commit. The actor is the sole writer.
 final class EncryptedMemoryDatabase {
     private enum Payload: Codable, Equatable {
-        case workspace(Workspace), record(MemoryRecord), conversation(Conversation), message(Message), link(MemoryLink), request(ConversationRequest), remoteRun(RemoteRun), localTask(LocalTask), learningLedger(LearningLedger)
+        case workspace(Workspace), record(MemoryRecord), conversation(Conversation), message(Message), link(MemoryLink)
     }
     private struct Identity: Codable, Hashable {
         let kind: String, workspace: String, parent: String, id: String
@@ -63,6 +59,8 @@ final class EncryptedMemoryDatabase {
                 try candidate.close()
             }
             // Same-directory POSIX rename is atomic; a failed migration leaves the old encrypted file in place.
+            let backup = file.appendingPathExtension("pre-clean-backup")
+            if !fm.fileExists(atPath: backup.path) { try fm.copyItem(at: file, to: backup) }
             let result = temp.path.withCString { source in file.path.withCString { destination in rename(source, destination) } }
             guard result == 0 else { throw KelvinError.denied }
             let db = try EncryptedMemoryDatabase(file: file, cipher: cipher, create: false)
@@ -116,10 +114,6 @@ final class EncryptedMemoryDatabase {
             for (j,m) in c.messages.enumerated() { try add("message",c.workspaceID,m.id,j,.message(m),parent:c.id) }
         }
         for (i,l) in (state.links ?? []).enumerated() { try add("link",l.workspaceID,l.id,i,.link(l)) }
-        for (i,r) in (state.requests ?? []).enumerated() { try add("request",r.workspaceID,r.id,i,.request(r)) }
-        for (i,r) in (state.remoteRuns ?? []).enumerated() { try add("remoteRun",r.workspaceID,r.id,i,.remoteRun(r)) }
-        for (i,t) in (state.localTasks ?? []).enumerated() { try add("localTask",t.workspaceID,t.id,i,.localTask(t)) }
-        for (i,ledger) in (state.learningLedgers ?? []).enumerated() { try ledger.validate(); try add("learningLedger",ledger.workspaceID,ledger.workspaceID,i,.learningLedger(ledger)) }
         return result
     }
     private func dataVersion() throws -> Int64 {
@@ -150,7 +144,7 @@ final class EncryptedMemoryDatabase {
     }
     func read() throws -> MemoryState {
         let before = try dataVersion()
-        let statement = try prepare("SELECT kind,workspace,parent,id,position,payload FROM encrypted_rows ORDER BY kind,position,id"); defer { sqlite3_finalize(statement) }
+        let statement = try prepare("SELECT kind,workspace,parent,id,position,payload FROM encrypted_rows WHERE kind IN ('workspace','record','conversation','message','link') ORDER BY kind,position,id"); defer { sqlite3_finalize(statement) }
         var state = MemoryState(), messages: [Identity: [Message]] = [:], actual: [Identity: Row] = [:]
         let decoder = JSONDecoder()
         while true {
@@ -166,10 +160,6 @@ final class EncryptedMemoryDatabase {
             case .conversation(let c): state.conversations.append(c)
             case .message(let m): messages[Identity(kind:"conversation",workspace:identity.workspace,parent:"",id:identity.parent),default:[]].append(m)
             case .link(let l): state.links = (state.links ?? []) + [l]
-            case .request(let r): state.requests = (state.requests ?? []) + [r]
-            case .remoteRun(let r): state.remoteRuns = (state.remoteRuns ?? []) + [r]
-            case .localTask(let t): state.localTasks = (state.localTasks ?? []) + [t]
-            case .learningLedger(let l): state.learningLedgers = (state.learningLedgers ?? []) + [l]
             }
         }
         for i in state.conversations.indices {
@@ -177,7 +167,7 @@ final class EncryptedMemoryDatabase {
             state.conversations[i].messages = messages.removeValue(forKey:key) ?? []
         }
         let validWorkspaces = Set(state.workspaces.map(\.id))
-        guard messages.isEmpty, state.records.allSatisfy({validWorkspaces.contains($0.workspaceID)}), state.conversations.allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.links ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.requests ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.remoteRuns ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.localTasks ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.learningLedgers ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), try Self.rows(state) == actual else { throw KelvinError.denied }
+        guard messages.isEmpty, state.records.allSatisfy({validWorkspaces.contains($0.workspaceID)}), state.conversations.allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.links ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), try Self.rows(state) == actual else { throw KelvinError.denied }
         guard try dataVersion() == before else { throw KelvinError.busy }
         observedDataVersion = before
         return state

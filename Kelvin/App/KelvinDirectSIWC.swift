@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import NativeComposerKit
+import KelvinRichResponses
 
 struct KelvinDirectSIWCFailure: LocalizedError {
     let error: PassChatGPTError
@@ -58,7 +59,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             }
             LabeledContent("Connection") { Text("Direct · iPhone / iPad") }.font(.subheadline)
             if let email = account.email { LabeledContent("Account", value: email).font(.subheadline) }
-            Text("No Mac, gateway or API key required. Access and limits depend on your ChatGPT plan and eligibility.").font(.caption).foregroundStyle(.secondary)
+            Text("Access and limits depend on your ChatGPT plan and eligibility.").font(.caption).foregroundStyle(.secondary)
             if !account.connected {
                 Text("Sign in only on the official OpenAI page.").font(.caption).foregroundStyle(.secondary)
                 KelvinPrimaryButton(title: "Continue with ChatGPT") { run(.signIn) }.disabled(!enabled || busy)
@@ -78,7 +79,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 Text(diagnostic).font(.caption.monospaced()).textSelection(.enabled)
                 Button("Copy diagnostics") { UIPasteboard.general.string = diagnostic }.font(.caption).kelvinGlass()
             }
-            Text("Only the current text is sent to OpenAI. No Vault, memory, tools or automatic paid fallback. Existing Mac credentials are separate.").font(.caption).foregroundStyle(.secondary)
+            Text("Vault contents are never sent automatically. ChatGPT access depends on account eligibility.").font(.caption).foregroundStyle(.secondary)
         }.padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
             .background(KelvinSIWCWindowReader(anchor: windowAnchor).allowsHitTesting(false))
             .onAppear { refresh() }
@@ -87,7 +88,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             .onChange(of: account.connectionStage) { _, _ in if !busy { refresh() } }
             .confirmationDialog("Disconnect direct account?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
                 Button("Disconnect", role: .destructive) { run(.signOut) }; Button("Cancel", role: .cancel) {}
-            } message: { Text("Remove this device's direct Kelvin credential. Existing conversations, providers and the Mac connection remain unchanged. Selected direct routes require reconnection.") }
+            } message: { Text("Remove this device's ChatGPT connection. Your conversations and Vault stay on this device.") }
     }
     private enum Operation { case signIn, verify, signOut }
     private func refresh() {
@@ -138,6 +139,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var showConnection = false
     @State private var turns: [Turn] = []
     @State private var pending: String?
+    @State private var privateIntent: VaultIntent?
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var notice = ""
@@ -191,8 +193,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                         ForEach(turns) { turn in
                             HStack(alignment: .top) {
                                 if turn.user { Spacer(minLength: 34) }
-                                Text(turn.text).font(.body).textSelection(.enabled)
-                                    .padding(12).background(turn.user ? KelvinDesign.surface : Color.clear, in: RoundedRectangle(cornerRadius: 20))
+                                if turn.user { Text(turn.text).font(.body).textSelection(.enabled).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)) } else { KelvinAnswer(text: turn.text) }
                                 if !turn.user { Spacer(minLength: 16) }
                             }.privacySensitive()
                         }
@@ -217,7 +218,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             NativeComposer(text: $draft, attachments: $attachments, model: $composerModel, focused: $focused,
                            models: ["ChatGPT"], configuration: config, isGenerating: job != nil,
                            onSend: { submission in review(submission.text) }, onStop: { stop() },
-                           canSubmit: { submission in canCompose && submission.attachments.isEmpty && !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 })
+                           canSubmit: { submission in (canCompose || (state.workspace != nil && job == nil && VaultIntent.detect(submission.text) != nil)) && submission.attachments.isEmpty && !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 })
                 .padding(.vertical, 6)
             }
         } bottomBar: { EmptyView() }
@@ -227,6 +228,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { stop(); pending = nil; draft = ""; turns = []; notice = ""; attachments = []; focused = false }
         }
+        .sheet(item: $privateIntent) { intent in if let w = state.workspace { VaultIntentSheet(state: state, workspace: w, intent: intent) } }
         .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             NavigationStack {
                 Form {
@@ -241,9 +243,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         }
     }
     private func review(_ input: String) {
-        guard canCompose else { return }
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 2500 else { return }
+        if let intent = VaultIntent.detect(text) { draft = ""; focused = false; privateIntent = intent; return }
+        guard canCompose else { return }
         guard PassCloudPrivacy.permits(text, secrets: []) && VaultIntent.detect(text) == nil else { notice = "Protected text blocked. Use the key icon to manage secrets locally."; return }
         focused = false; pending = text
     }

@@ -1,7 +1,1 @@
-"NSCameraUsageDescription" = "Camera access is used with your permission for photos, Kelvin Live, and Spyder ID QR scanning.";
-"NSLocalNetworkUsageDescription" = "Connect to your trusted Mac for live conversation.";
-"NSContactsUsageDescription" = "Find the selected contact at your request.";
 "NSFaceIDUsageDescription" = "Authorize changes to Kelvin Vault credentials.";
-"NSMicrophoneUsageDescription" = "Speak to Kelvin.";
-"NSRemindersFullAccessUsageDescription" = "Create reminders after confirmation.";
-"NSSpeechRecognitionUsageDescription" = "Convert speech to text.";

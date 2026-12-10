@@ -68,11 +68,6 @@ import UIKit
                 TextField("Search Vault", text: $search).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
                 let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }
                 if visible.isEmpty && !documentFilter && documents.isEmpty { Text("No protected items here yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12) }
-                if !documentFilter && (filter == nil || filter == .apiKey) {
-                    ForEach(Provider.directCatalog.filter { state.hasSavedAccess($0, workspace: workspace) && (search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search)) }, id: \.self) { provider in
-                        HStack { Image(systemName: "key.fill"); VStack(alignment: .leading) { Text(provider.displayName).font(.headline); Text("Saved connection · use through service").font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "lock") }.kelvinCard()
-                    }
-                }
                 ForEach(visible) { item in
                     VStack(alignment:.leading,spacing:12) {
                         HStack { Image(systemName: symbol(item.kind)).font(.title3).frame(width: 34); VStack(alignment:.leading,spacing:4) { Text(item.title).font(.headline); Text(LocalizedStringKey(label(item.kind))).font(.caption).foregroundStyle(.secondary) }; Spacer(); Menu { Button("Delete", role:.destructive) { deleting = item } } label: { Image(systemName:"ellipsis.circle") }.disabled(busy) }

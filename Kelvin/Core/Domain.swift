@@ -1,111 +1,36 @@
 import Foundation
+public enum KelvinError: Error, Equatable, LocalizedError {
+    case invalidInput, wrongWorkspace, missingRecord, unsupportedVersion, noCredential, invalidResponse, http(Int), denied, budgetExceeded, busy
+    public var errorDescription: String? {
+        switch self { case .http(let status): return "Provider HTTP \(status)"; default: return String(describing: self) }
+    }
+}
+public struct Workspace: Codable, Identifiable, Sendable, Equatable {
+    public let id: UUID; public let name: String
+    public init(id: UUID = UUID(), name: String) { self.id = id; self.name = name }
+}
+public enum MemoryCategory: String, Codable, CaseIterable, Sendable {
+    case identity, personality, preferences, routine, environment, relationships, goals, business, projects, decisions, episodic, conversation, procedural, skills, automations, research, task
+}
+public struct MemoryRevision: Codable, Sendable, Equatable { public let text: String; public let date: Date }
+public struct MemoryRecord: Codable, Identifiable, Sendable, Equatable {
+    public let id: UUID; public let workspaceID: UUID; public let category: MemoryCategory; public let source: String; public let createdAt: Date
+    public var text: String; public var updatedAt: Date; public var confirmed: Bool; public var confidence: Double; public var shareWithModels: Bool; public var revisions: [MemoryRevision]
+    public init(workspaceID: UUID, category: MemoryCategory, text: String, source: String = "user", confirmed: Bool = true, confidence: Double = 1, shareWithModels: Bool = false) {
+        id = UUID(); self.workspaceID = workspaceID; self.category = category; self.text = text; self.source = source; self.confirmed = confirmed; self.confidence = confidence; self.shareWithModels = shareWithModels; createdAt = Date(); updatedAt = createdAt; revisions = []
+    }
+}
+public struct Message: Codable, Identifiable, Sendable, Equatable {
+    public enum Role: String, Codable, Sendable { case user, assistant }
+    public let id: UUID; public let role: Role; public let text: String; public let date: Date
+    public var voiceTone: KelvinTone? = nil
+    public init(role: Role, text: String, voiceTone: KelvinTone? = nil) { id = UUID(); self.role = role; self.text = text; date = Date(); self.voiceTone = voiceTone }
 
-struct Workspace: Identifiable, Codable, Equatable {
-    var id = UUID()
-    var name: String
 }
-struct Message: Identifiable, Codable, Equatable {
-    enum Role: String, Codable { case user, assistant }
-    var id = UUID()
-    var role: Role
-    var text: String
-    var date = Date()
-    var incomplete = false
+public struct Conversation: Codable, Identifiable, Sendable, Equatable {
+    public let id: UUID; public let workspaceID: UUID; public var title: String; public var messages: [Message]; public var pinned: Bool? = nil; public var archived: Bool? = nil; public var localOnly: Bool? = nil
+    public init(workspaceID: UUID, title: String) { id = UUID(); self.workspaceID = workspaceID; self.title = title; messages = [] }
 }
-struct Conversation: Identifiable, Codable, Equatable {
-    var id = UUID()
-    var workspace: UUID?
-    var title: String
-    var pinned = false
-    var archived: Bool? = nil
-    var modified = Date()
-    var messages: [Message] = []
-}
-struct MemoryRecord: Identifiable, Codable, Equatable {
-    var id = UUID()
-    var workspace: UUID?
-    var category: String
-    var text: String
-    var source = "Пользователь"
-    var modified = Date()
-    var shareWithModel = false
-    var revisions: [MemoryRevision]? = nil
-}
-struct MemoryRevision: Codable, Equatable {
-    var text: String
-    var category: String
-    var date: Date
-}
-struct Preferences: Codable, Equatable {
-    var name = ""
-    var tone = "Кратко и по делу"
-    var runtime = "iPhone"
-    var appearance = "dark"
-    var onboarded = false
-    var shareMemory = false
-}
-struct Archive: Codable, Equatable {
-    var schema = 1
-    var workspaces: [Workspace] = []
-    var conversations: [Conversation] = []
-    var memories: [MemoryRecord] = []
-    var discovery: [String: String] = [:]
-    var preferences = Preferences()
-    func validate() throws {
-        guard schema == 1, workspaces.count <= 500, conversations.count <= 10000, memories.count <= 50000 else { throw DomainError.invalidArchive }
-        let ids = Set(workspaces.map(\.id))
-        guard ids.count == workspaces.count,
-              Set(conversations.map(\.id)).count == conversations.count,
-              Set(memories.map(\.id)).count == memories.count,
-              conversations.allSatisfy({ c in (c.workspace == nil || ids.contains(c.workspace!)) && Set(c.messages.map(\.id)).count == c.messages.count }),
-              memories.allSatisfy({ $0.workspace == nil || ids.contains($0.workspace!) }) else { throw DomainError.invalidArchive }
-    }
-    mutating func deleteWorkspace(_ id: UUID) {
-        workspaces.removeAll { $0.id == id }; conversations.removeAll { $0.workspace == id }; memories.removeAll { $0.workspace == id }
-    }
-    static func migrated(workspaces: [Workspace], drafts: [String], discovery: [String:String]) -> Archive {
-        var result = Archive(); result.workspaces = workspaces; result.discovery = discovery
-        let names = ["role":"Профессия","routine":"Рутина","pain":"Что отнимает время?","tools":"Инструменты","boundaries":"Границы автоматизации"]
-        for (old,new) in names where discovery[new] == nil { if let answer=discovery[old] { result.discovery[new]=answer } }
-        result.conversations = drafts.map { Conversation(title: String($0.prefix(60)), messages: [Message(role: .user, text: $0)]) }
-        return result
-    }
-}
-enum DomainError: LocalizedError {
-    case invalidArchive, invalidModel, noKey, invalidResponse, http(Int), truncated, tooLarge, missing, locked
-    var errorDescription: String? {
-        switch self {
-        case .invalidArchive: return "Архив повреждён или не поддерживается."
-        case .invalidModel: return "Укажи действительный идентификатор модели."
-        case .noKey: return "Подключи API-ключ в Connections."
-        case .invalidResponse: return "Некорректный ответ сервиса."
-        case .http(let n): return "Сервис вернул HTTP \(n). Проверь доступ, модель и лимиты."
-        case .truncated: return "Поток ответа прерван. Результат не завершён."
-        case .tooLarge: return "Превышен допустимый размер данных."
-        case .missing: return "Запись не найдена."
-        case .locked: return "Доступ к защищённому хранилищу не предоставлен."
-        }
-    }
-}
-enum ContextEngine {
-    static func history(_ conversation: Conversation, maxCharacters: Int = 24000) -> [Message] {
-        var budget = maxCharacters; var result: [Message] = []
-        for m in conversation.messages.reversed() where !m.incomplete && !m.text.isEmpty {
-            if m.text.count > budget { break }
-            budget -= m.text.count; result.append(m)
-        }
-        return result.reversed()
-    }
-    static func relevant(_ archive: Archive, workspace: UUID?, query: String, limit: Int = 8) -> [MemoryRecord] {
-        guard archive.preferences.shareMemory else { return [] }
-        let words = Set(query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 2 })
-        var scored: [(record: MemoryRecord, score: Int)] = []
-        for r in archive.memories where r.workspace == workspace && r.shareWithModel && !r.text.isEmpty {
-            let terms = Set(r.text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
-            let score = words.intersection(terms).count
-            if score > 0 { scored.append((r,score)) }
-        }
-        scored.sort { a,b in a.score == b.score ? a.record.modified > b.record.modified : a.score > b.score }
-        return scored.prefix(limit).map { $0.record }
-    }
-}
+public struct MemoryArchive: Codable, Sendable { public let version: Int; public let workspace: Workspace; public let records: [MemoryRecord]; public let conversations: [Conversation]; public var links: [MemoryLink]? = nil }
+
+public enum KelvinTone: String, Codable, Sendable { case calm, happy, amused, surprised, caring, serious, thoughtful, confident }
