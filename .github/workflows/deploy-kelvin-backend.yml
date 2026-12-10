@@ -125,13 +125,34 @@ jobs:
               rate_name='RATE_LIMITER' if 'RATE_LIMITER' in byname else None
               return dbid,metadata,asset_name,rate_name
 
-          def wrapper(asset_name,rate_name):
+          def wrapper(asset_name,rate_name,build):
               return '''import identity from "./kelvin-identity.mjs";
-          const assets = %s, rate = %s;
+          const assets = %s, rate = %s, build = %s;
+          const response = (body,status=200) => Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Kelvin-Build':build,'X-Content-Type-Options':'nosniff'}});
+          async function health(env) {
+            const result={ok:false,service:'kelvin-backend',build,database:false,dataKey:false,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)};
+            if (!env.DB) return response({...result,error:'DB_BINDING_MISSING'},503);
+            try {
+              await env.DB.prepare('SELECT id FROM kelvin_identity_users LIMIT 1').first();
+              result.database=true;
+            } catch(e) { console.error('Kelvin health: D1 query failed',e?.name); return response({...result,error:'D1_QUERY_FAILED'},503); }
+            try {
+              const raw=env.KELVIN_DATA_KEY;
+              if(typeof raw!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(raw)) throw new Error('key format');
+              const bytes=Uint8Array.from(atob(raw.replace(/-/g,'+').replace(/_/g,'/')+'='), c=>c.charCodeAt(0));
+              if(bytes.length!==32) throw new Error('key length');
+              await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['encrypt','decrypt']);
+              result.dataKey=true;
+            } catch(e) { return response({...result,error:'DATA_KEY_INVALID'},503); }
+            if(!result.google) return response({...result,error:'GOOGLE_NOT_CONFIGURED'},503);
+            return response({...result,ok:true});
+          }
           export default { async fetch(req, env, ctx) {
             const path = new URL(req.url).pathname;
+            if (path === '/v1/identity/health' && req.method==='GET') return health(env);
+            if (path === '/v1/identity/deployment-probe' && req.method==='GET') return response({ok:true,service:'kelvin-backend',build});
             if (path.startsWith('/v1/identity/')) {
-              if (rate && path !== '/v1/identity/health' && typeof env[rate]?.limit === 'function') {
+              if (rate && typeof env[rate]?.limit === 'function') {
                 const key = req.headers.get('CF-Connecting-IP') || 'unknown';
                 const result = await env[rate].limit({key: 'kelvin-identity:' + key});
                 if (!result.success) return Response.json({error:'RATE_LIMITED'}, {status:429, headers:{'Cache-Control':'no-store'}});
@@ -141,7 +162,34 @@ jobs:
             if (assets && env[assets] && (req.method === 'GET' || req.method === 'HEAD')) return env[assets].fetch(req);
             return identity.fetch(req, env, ctx);
           }};
-          ''' % (json.dumps(asset_name),json.dumps(rate_name))
+          ''' % (json.dumps(asset_name),json.dumps(rate_name),json.dumps(build))
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl): return None
+
+          opener=urllib.request.build_opener(NoRedirect())
+          def probe(host,path,build):
+              # Never send authorization credentials or log arbitrary response bodies.
+              url=f'https://{host}/v1/identity/{path}?kelvin_check={uuid.uuid4().hex}'
+              request=urllib.request.Request(url,headers={'Cache-Control':'no-cache, no-store','Pragma':'no-cache','Accept':'application/json','User-Agent':'Kelvin-Deployment-Check/4'})
+              try:
+                  try: response=opener.open(request,timeout=12)
+                  except urllib.error.HTTPError as e: response=e
+                  with response:
+                      status=response.code; headers=response.headers; body=response.read(4096)
+                  try: data=json.loads(body)
+                  except (ValueError,UnicodeError): data={}
+                  if not isinstance(data,dict): data={}
+                  marker=headers.get('X-Kelvin-Build')==build and data.get('build')==build
+                  allowed={'DB_BINDING_MISSING','D1_QUERY_FAILED','DATA_KEY_INVALID','GOOGLE_NOT_CONFIGURED','INTERNAL_ERROR','NOT_FOUND','SIGN_IN_REQUIRED'}
+                  error=data.get('error'); error=error if isinstance(error,str) and error in allowed else 'none/other'
+                  flags=' '.join(f'{k}={data.get(k) is True}' for k in ('database','dataKey','google'))
+                  print(f'{host} {path}: HTTP {status}; new_build={marker}; content-type={headers.get("Content-Type", "unknown").split(";")[0]}; CF-Ray={headers.get("CF-Ray","-")}; error={error}; {flags}',flush=True)
+                  return status==200 and marker and data.get('service')=='kelvin-backend' and data.get('ok') is True and (path!='health' or all(data.get(k) is True for k in ('database','dataKey','google')))
+              except (OSError,ValueError) as e:
+                  print(f'{host} {path}: transport failure ({type(e).__name__})',flush=True)
+                  return False
+
 
           def main():
               for name in ('CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN',*KEYS):
@@ -157,7 +205,8 @@ jobs:
               print('Existing bindings:', ', '.join(b['name'] for b in settings['bindings']),flush=True)
               print('Verified Kelvin D1:',db['name'],flush=True)
               pathlib.Path('wrangler.generated.json').write_text(json.dumps({'name':'kelvin-backend','main':'src/index.mjs','compatibility_date':metadata['compatibility_date'],'d1_databases':[{'binding':'DB','database_name':db['name'],'database_id':dbid,'migrations_dir':'migrations','migrations_table':'kelvin_identity_migrations'}]}))
-              entry=wrapper(asset_name,rate_name).encode()
+              build=uuid.uuid4().hex
+              entry=wrapper(asset_name,rate_name,build).encode()
               # Upload a version without changing live traffic, preserving the existing assets and bindings.
               uploaded=api(WORKER+'/versions?bindings_inherit=strict', multipart=[
                   ('metadata',None,'application/json',json.dumps(metadata).encode()),
@@ -178,15 +227,23 @@ jobs:
               if api(WORKER+'/deployments')['deployments'][0]['id']!=previous['id']: die('Live deployment changed during preparation; run again')
               deployment=api(WORKER+'/deployments',{'strategy':'percentage','versions':[{'version_id':version,'percentage':100}]})
               print('New version deployed:',version,flush=True)
-              for attempt in range(8):
-                  try:
-                      request=urllib.request.Request('https://api.kelvin.ac/v1/identity/health',headers={'Cache-Control':'no-cache'})
-                      with urllib.request.urlopen(request,timeout=10) as response: health=json.load(response)
-                      if health.get('ok') and health.get('service')=='kelvin-backend' and health.get('database') and health.get('google'):
-                          print('Kelvin Identity is healthy; D1 and Google configuration verified.',flush=True)
-                          return
-                  except Exception: pass
-                  if attempt<7: time.sleep(5)
+              for attempt in range(12):
+                  route_ok=probe('api.kelvin.ac','deployment-probe',build)
+                  health_ok=probe('api.kelvin.ac','health',build)
+                  if route_ok and health_ok:
+                      print('Kelvin Identity is healthy; new Worker, D1, key and Google configuration verified.',flush=True)
+                      return
+                  if attempt<11: time.sleep(5)
+              # A second hostname can distinguish a custom-domain problem from a Worker failure.
+              # Do not enable public routes or change DNS automatically.
+              try:
+                  subdomain=api('/workers/subdomain').get('subdomain','')
+                  if re.fullmatch(r'[a-z0-9-]+',subdomain):
+                      host='kelvin-backend.'+subdomain+'.workers.dev'
+                      probe(host,'deployment-probe',build)
+                      probe(host,'health',build)
+              except (SystemExit,Exception):
+                  print('Optional workers.dev diagnostic unavailable.',flush=True)
               if api(WORKER+'/deployments')['deployments'][0]['id']==deployment['id']:
                   api(WORKER+'/deployments',{'strategy':'percentage','versions':previous_versions})
                   die('Health check failed; previous live Worker version restored. Additive D1 migrations remain.')
