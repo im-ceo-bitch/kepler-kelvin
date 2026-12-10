@@ -276,3 +276,27 @@
 "Credentials sync encrypted; documents stay local." = "Credentials sync encrypted; documents stay local.";
 "Protected on this device" = "Protected on this device";
 "Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault secrets are excluded from memory and ChatGPT." = "Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault secrets are excluded from memory and ChatGPT.";
+
+// Native Experience 4.0
+"Account details" = "Account details";
+"Kelvin Cloud" = "Kelvin Cloud";
+"Intelligence" = "Intelligence";
+"Contexts" = "Contexts";
+"Personalization" = "Personalization";
+"Sign out?" = "Sign out?";
+"Attachments" = "Attachments";
+"Attach file" = "Attach file";
+"Connect ChatGPT" = "Connect ChatGPT";
+"ChatGPT connection and model" = "ChatGPT connection and model";
+"Your private space." = "Your private space.";
+"Manage passwords, access keys and private documents." = "Manage passwords, access keys and private documents.";
+"Use selected model" = "Use selected model";
+"Verify selected model" = "Verify selected model";
+"Connection settings" = "Connection settings";
+"Connection diagnostics" = "Connection diagnostics";
+"Synced with Kelvin Cloud" = "Synced with Kelvin Cloud";
+"Restoring Kelvin Cloud…" = "Restoring Kelvin Cloud…";
+"Sync conflict — local data preserved" = "Sync conflict — local data preserved";
+"Cloud snapshot missing — local data preserved" = "Cloud snapshot missing — local data preserved";
+"Session expired" = "Session expired";
+"Kelvin ID" = "Kelvin ID";

@@ -118,3 +118,134 @@ struct KelvinRow: View {
     }
 }
 
+
+
+// Shared navigation and selection components for Kelvin's native screens.
+struct KelvinSettingsRow: View {
+    let title: String
+    let symbol: String
+    var value: String? = nil
+    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.body.weight(.medium))
+                .foregroundStyle(KelvinDesign.accent(accent)).frame(width: 28)
+            Text(LocalizedStringKey(title)).foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            if let value { Text(value).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+        }.frame(minHeight: 44).contentShape(Rectangle())
+    }
+}
+
+struct KelvinChoiceField<Value: Hashable>: View {
+    let title: String
+    let symbol: String
+    @Binding var selection: Value
+    let options: [(Value, String)]
+    @State private var presented = false
+    @Environment(\.locale) private var locale
+    var body: some View {
+        Button { presented = true } label: {
+            HStack {
+                KelvinSettingsRow(title: title, symbol: symbol, value: options.first(where: { $0.0 == selection }).map { KelvinLanguage.text($0.1, locale: locale) })
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }.buttonStyle(.plain)
+        .sheet(isPresented: $presented) {
+            NavigationStack {
+                List {
+                    ForEach(options, id: \.0) { option in
+                        Button {
+                            selection = option.0; presented = false
+                        } label: {
+                            HStack {
+                                Text(LocalizedStringKey(option.1)).foregroundStyle(.primary)
+                                Spacer()
+                                if selection == option.0 { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.accentColor) }
+                            }.frame(minHeight: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityAddTraits(selection == option.0 ? .isSelected : [])
+                    }
+                }.listStyle(.insetGrouped).navigationTitle(LocalizedStringKey(title)).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { presented = false } } }
+            }.presentationDetents(options.count > 5 ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+        }
+    }
+}
+
+struct KelvinAccentField: View {
+    @Binding var selection: String
+    @State private var presented = false
+    var body: some View {
+        Button { presented = true } label: {
+            HStack {
+                KelvinSettingsRow(title: "Accent color", symbol: "paintpalette")
+                Circle().fill(KelvinDesign.accent(selection)).frame(width: 24, height: 24)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }.buttonStyle(.plain)
+        .sheet(isPresented: $presented) {
+            NavigationStack {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 16)], spacing: 20) {
+                        ForEach(KelvinDesign.accents, id: \.0) { item in
+                            Button { selection = item.0 } label: {
+                                VStack(spacing: 8) {
+                                    Circle().fill(KelvinDesign.accent(item.0)).frame(width: 48, height: 48)
+                                        .overlay { if selection == item.0 { Image(systemName: "checkmark").font(.headline).foregroundStyle(KelvinDesign.accentLabel(item.0)) } }
+                                    Text(LocalizedStringKey(item.0)).font(.caption).foregroundStyle(.primary)
+                                }.frame(maxWidth: .infinity, minHeight: 76)
+                            }.buttonStyle(.plain).accessibilityAddTraits(selection == item.0 ? .isSelected : [])
+                        }
+                    }.padding(20)
+                }.navigationTitle("Accent color").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { presented = false } } }
+            }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }
+    }
+}
+
+struct KelvinChatHeader: View {
+    let title: String
+    let connected: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Text(LocalizedStringKey(title)).font(.headline).foregroundStyle(.primary)
+                HStack(spacing: 4) {
+                    if !connected { Circle().fill(.orange).frame(width: 6, height: 6) }
+                    Text("ChatGPT").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                }
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(Text("ChatGPT connection and model"))
+    }
+}
+
+enum KelvinVaultCategory: String, CaseIterable, Hashable {
+    case passwords, accessKeys, documents, notes
+    var title: String {
+        switch self { case .passwords: return "Passwords"; case .accessKeys: return "Access keys"; case .documents: return "Documents"; case .notes: return "Secure notes" }
+    }
+    var symbol: String {
+        switch self { case .passwords: return "lock"; case .accessKeys: return "key"; case .documents: return "doc.text"; case .notes: return "note.text" }
+    }
+}
+
+struct KelvinVaultCategoryTile: View {
+    let category: KelvinVaultCategory
+    let action: () -> Void
+    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: category.symbol).font(.title2.weight(.medium)).foregroundStyle(KelvinDesign.accent(accent))
+                Text(LocalizedStringKey(category.title)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: KelvinDesign.radius))
+        }.buttonStyle(.plain)
+    }
+}

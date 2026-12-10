@@ -7,6 +7,7 @@ import UIKit
     @ObservedObject var state: AppState
     let workspace: UUID
     var request: VaultIntent? = nil
+    var entryCategory: KelvinVaultCategory? = nil
     @Environment(\.scenePhase) private var scenePhase
     @State private var items: [VaultItemSummary] = []
     @State private var title = ""
@@ -24,6 +25,7 @@ import UIKit
     @State private var filter: VaultItem.Kind?
     @State private var unlocked = false
     @State private var unlocking = false
+    @State private var didRequestEntry = false
     @State private var search = ""
     @State private var documents: [VaultDocumentSummary] = []
     @State private var documentFilter = false
@@ -35,18 +37,17 @@ import UIKit
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if !unlocked {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack { Text("Private space").font(.caption.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 7).background(.white.opacity(0.12), in: Capsule()); Spacer(); Image(systemName: "lock.shield").font(.title2) }
-                    Text("Your privacy.").font(.largeTitle.weight(.semibold)).tracking(-1).padding(.top, 18)
-                    Text("Your Vault is locked").font(.subheadline).foregroundStyle(.white.opacity(0.72))
-                    Button { unlock() } label: { HStack(spacing: 10) { if unlocking { ProgressView().tint(.black) }; Text("Unlock Vault").font(.headline); Image(systemName: "lock") }.foregroundStyle(.black).padding(.horizontal, 20).frame(minHeight: 46).background(.white, in: Capsule()) }.buttonStyle(.plain).disabled(unlocking)
-                }.foregroundStyle(.white).padding(22).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(red: 0.105, green: 0.105, blue: 0.115), in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
-                    ForEach(VaultItem.Kind.allCases, id: \.self) { k in
-                        Button { unlock(preferred: k) } label: { VStack(alignment: .leading, spacing: 16) { Image(systemName: symbol(k)).font(.title2); Text(LocalizedStringKey(label(k))).font(.headline); Text("Protected").font(.caption).foregroundStyle(.secondary) }.frame(minHeight: 90, alignment: .leading).kelvinCard() }.buttonStyle(.plain).disabled(unlocking)
+                VStack(alignment: .leading, spacing: 12) {
+                    Image(systemName: "lock.shield").font(.system(size: 34, weight: .medium)).foregroundStyle(Color.accentColor)
+                    Text(LocalizedStringKey(entryCategory?.title ?? "Private Vault")).font(.title.weight(.semibold))
+                    Text("Your Vault is locked").font(.subheadline).foregroundStyle(.secondary)
+                    KelvinPrimaryButton(title: "Unlock Vault") { unlockEntry() }.disabled(unlocking)
+                    if unlocking { ProgressView().frame(maxWidth: .infinity) }
+                }.kelvinCard()
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(KelvinVaultCategory.allCases, id: \.self) { category in
+                        KelvinVaultCategoryTile(category: category) { unlockCategory(category) }.disabled(unlocking)
                     }
-                    Button { unlock(documents: true) } label: { VStack(alignment: .leading, spacing: 16) { Image(systemName: "folder").font(.title2); Text("Documents").font(.headline); Text("Protected").font(.caption).foregroundStyle(.secondary) }.frame(minHeight: 90, alignment: .leading).kelvinCard() }.buttonStyle(.plain).disabled(unlocking)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 16) {
@@ -64,7 +65,7 @@ import UIKit
                         VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: "folder").font(.title2); Spacer(); Text("\(documents.count)").font(.headline) }; Text("Documents").font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(documentFilter ? Color.primary : Color.clear, lineWidth: 1) }
                     }.buttonStyle(.plain)
                 }
-                HStack { Text(LocalizedStringKey(documentFilter ? "Documents" : filter.map(label) ?? "Recent items")).font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else { title = ""; username = ""; secret = ""; adding = true } }.disabled(busy) }
+                HStack { Text(LocalizedStringKey(documentFilter ? "Documents" : filter.map(label) ?? "Recent items")).font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else { title = ""; username = ""; secret = ""; kind = filter ?? .password; adding = true } }.disabled(busy) }
                 TextField("Search Vault", text: $search).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
                 let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (search.isEmpty || !VaultSearch.rank([$0], query: search).isEmpty) }
                 if visible.isEmpty && !documentFilter && documents.isEmpty { Text("No protected items here yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12) }
@@ -77,7 +78,7 @@ import UIKit
                     ForEach(documents.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { document in
                         HStack(spacing: 10) {
                             Button { openDocument(document) } label: { HStack { Image(systemName: "doc.text").font(.title2); VStack(alignment: .leading, spacing: 4) { Text(document.title).font(.headline); Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "lock").font(.caption) } }.buttonStyle(.plain).disabled(busy)
-                            Menu { Button("Delete", role: .destructive) { deletingDocument = document } } label: { Image(systemName: "ellipsis.circle") }.disabled(busy)
+                            Button { deletingDocument = document } label: { Image(systemName: "trash").font(.body).frame(width: 44, height: 44) }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Delete").disabled(busy)
                         }.kelvinCard()
                     }
                     Button { importingDocument = true } label: { Label("Add a document", systemImage: "plus") }.kelvinGlass().disabled(busy)
@@ -85,9 +86,14 @@ import UIKit
             }
             if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
         }
+        .task {
+            if entryCategory != nil && !didRequestEntry {
+                didRequestEntry = true; unlockEntry()
+            }
+        }
         .sheet(isPresented: $adding, onDismiss: { secret = ""; username = ""; title = "" }) {
             NavigationStack { Form {
-                Section { Picker("Type",selection:$kind) { ForEach(VaultItem.Kind.allCases,id:\.self) { Text(label($0)).tag($0) } }; TextField("Name",text:$title); TextField("Username (optional)",text:$username).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("Secret",text:$secret).textInputAutocapitalization(.never).autocorrectionDisabled() }
+                Section { KelvinChoiceField(title: "Type", symbol: "square.stack", selection: $kind, options: VaultItem.Kind.allCases.map { ($0, label($0)) }); TextField("Name",text:$title); TextField("Username (optional)",text:$username).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("Secret",text:$secret).textInputAutocapitalization(.never).autocorrectionDisabled() }
                 Section { Text("This entry stays in the local Keychain. Device authentication is required to save or reveal it.").font(.footnote).foregroundStyle(.secondary) }
             }.navigationTitle("Protected item").navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { adding = false }.disabled(busy) }
@@ -118,6 +124,17 @@ import UIKit
         .confirmationDialog("Delete protected item?",isPresented:Binding(get:{deleting != nil},set:{if !$0 { deleting = nil }})) {
             Button("Delete",role:.destructive) { if let item = deleting { hide(); perform { try await state.removeVaultItem(item.id,workspace:workspace) } }; deleting = nil }
             Button("Cancel",role:.cancel) { deleting = nil }
+        }
+    }
+    private func unlockEntry() {
+        if let entryCategory { unlockCategory(entryCategory) } else { unlock() }
+    }
+    private func unlockCategory(_ category: KelvinVaultCategory) {
+        switch category {
+        case .passwords: unlock(preferred: .password)
+        case .accessKeys: unlock(preferred: .apiKey)
+        case .notes: unlock(preferred: .secureNote)
+        case .documents: unlock(documents: true)
         }
     }
     private func unlock(preferred: VaultItem.Kind? = nil, documents showDocuments: Bool = false) {
@@ -323,7 +340,7 @@ struct VaultCardMetadata: Codable {
                 Section("Protected values") {
                     ForEach($fields) { $field in
                         VStack(alignment: .leading) {
-                            Picker("Type", selection: $field.label) { ForEach(labels, id: \.self) { Text(LocalizedStringKey($0)).tag($0) } }
+                            KelvinChoiceField(title: "Type", symbol: "tag", selection: $field.label, options: labels.map { ($0, $0) })
                             SecureField("Secret", text: $field.value).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
                             if fields.count > 1 { Button("Remove", role: .destructive) { let id = field.id; fields.removeAll { $0.id == id } } }
                         }

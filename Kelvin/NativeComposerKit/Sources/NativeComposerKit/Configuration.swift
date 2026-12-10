@@ -9,6 +9,8 @@
     public var lightSurface = Color(white: 0.94)
     public var darkSurface = Color(white: 0.12)
     public var useLiquidGlass = true
+    /// Stable text-chat dock with an attachment sheet. Requires showModel and showMicrophone to be false.
+    public var useStableChatDock = false
     public var showCamera = true
     public var showPhotos = true
     public var showFiles = true

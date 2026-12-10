@@ -99,10 +99,14 @@
     @State private var focusBeforeVoice = false
     @State private var restorePickerFocus = false
     @State private var availableWidth: CGFloat = 375
+    @State private var attachmentSheet = false
+    @State private var sheetActions: [ComposerMenuAction] = []
+    @State private var pendingSheetAction: (() -> Void)?
     private var ready: Bool {
       !configuration.inputLocked && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || configuration.hasProtectedAttachment)
     }
     private var expanded: Bool { focused || !attachments.isEmpty || !text.isEmpty }
+    private var stableDockEnabled: Bool { configuration.useStableChatDock && !configuration.showModel && !configuration.showMicrophone }
     private var motion: Animation {
       reducedMotion
         ? .easeOut(duration: 0.12)
@@ -216,7 +220,73 @@
         .transition(transition)
         .zIndex(10)
     }
-    private var animatedSurface: some View {
+    private var stableSurface: some View {
+      VStack(spacing: 6) {
+        if !attachments.isEmpty {
+          thumbnails(size: thumb, removable: !configuration.inputLocked)
+        }
+        HStack(alignment: .bottom, spacing: 4) {
+          if menuAvailable {
+            action("plus", title: configuration.attachmentTitle) { toggleMenu() }
+              .frame(width: 44, height: 44)
+              .disabled(configuration.inputLocked || importing || isGenerating)
+          }
+          NativeText(text: $text, focused: $focused, height: $textHeight,
+                     placeholder: configuration.placeholder, expansion: 1,
+                     maxHeight: min(240, max(32, configuration.maxTextHeight)),
+                     privateInput: configuration.privateInput, locked: configuration.inputLocked)
+            .frame(height: max(36, min(textHeight, configuration.maxTextHeight)))
+            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity)
+          Button(action: submitOrStop) {
+            Image(systemName: isGenerating ? "stop.fill" : "arrow.up")
+              .font(.system(size: 18, weight: .semibold))
+              .foregroundStyle(configuration.sendForeground)
+              .frame(width: 34, height: 34)
+              .background(configuration.accent, in: Circle())
+              .opacity(isGenerating || ready ? 1 : 0.30)
+              .frame(width: 44, height: 44)
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain)
+            .accessibilityLabel(isGenerating ? configuration.stopTitle : configuration.sendTitle)
+            .disabled(!isGenerating && (!ready || importing || !canSubmit(.init(text: text, attachments: attachments, model: currentModel))))
+        }
+      }
+      .padding(4)
+      .background { Color.clear.modifier(ComposerGlass(radius: 27, enabled: configuration.useLiquidGlass)) }
+      .padding(.horizontal, 20)
+      .padding(.vertical, 4)
+      .animation(motion, value: textHeight)
+      .sheet(isPresented: $attachmentSheet, onDismiss: {
+        let action = pendingSheetAction
+        pendingSheetAction = nil; sheetActions = []
+        if !configuration.inputLocked && !isGenerating { action?() }
+      }) {
+        NavigationStack {
+          ScrollView {
+            VStack(spacing: 0) {
+              ForEach(sheetActions) { item in
+                Button {
+                  pendingSheetAction = item.run
+                  attachmentSheet = false
+                } label: {
+                  HStack(spacing: 14) {
+                    Image(systemName: item.icon).font(.title3).frame(width: 32)
+                    Text(item.title).font(.body)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                  }.padding(.horizontal, 20).frame(minHeight: 56).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if item.id != sheetActions.last?.id { Divider().padding(.leading, 66) }
+              }
+            }.padding(.vertical, 8)
+          }.navigationTitle(configuration.attachmentTitle).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(configuration.closeTitle) { attachmentSheet = false } } }
+        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+      }
+    }
+    @ViewBuilder private var animatedSurface: some View {
+      if stableDockEnabled { stableSurface } else {
       morphSurface
       .background {
         GeometryReader { proxy in
@@ -229,6 +299,7 @@
       ).animation(motion, value: portal.panel).animation(motion, value: ready).animation(
         motion, value: isGenerating
       ).animation(motion, value: recorder.active)
+      }
     }
     private var pickerSurface: some View {
       animatedSurface
@@ -313,6 +384,7 @@
         if phase == .background {
           if configuration.privateInput { importTask?.cancel(); photos = []; restorePickerFocus = false }
           recorder.cancel()
+          pendingSheetAction = nil; attachmentSheet = false
           portal.dismiss()
         }
       }
@@ -465,6 +537,11 @@
             }))
       }
       guard !items.isEmpty else { return }
+      if stableDockEnabled {
+        pendingSheetAction = nil; sheetActions = items
+        focused = false; attachmentSheet = true
+        return
+      }
       portal.menuActions = items
       portal.useGlass = configuration.useLiquidGlass
       toggle(.menu)
@@ -561,7 +638,7 @@
           ForEach(attachments) { item in
             ZStack(alignment: .topTrailing) {
               Button {
-                if portal.panel != .attachments { toggle(.attachments) }
+                if !stableDockEnabled && portal.panel != .attachments { toggle(.attachments) }
               } label: {
                 Group {
                   if let image = item.preview {

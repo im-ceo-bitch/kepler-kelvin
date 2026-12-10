@@ -57,27 +57,42 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 }
                 Spacer()
             }
-            LabeledContent("Connection") { Text("Direct · iPhone / iPad") }.font(.subheadline)
             if let email = account.email { LabeledContent("Account", value: email).font(.subheadline) }
-            Text("Access and limits depend on your ChatGPT plan and eligibility.").font(.caption).foregroundStyle(.secondary)
             if !account.connected {
                 Text("Sign in only on the official OpenAI page.").font(.caption).foregroundStyle(.secondary)
                 KelvinPrimaryButton(title: "Continue with ChatGPT") { run(.signIn) }.disabled(!enabled || busy)
             } else {
                 if !status.models.isEmpty {
-                    Picker("Model", selection: $choice) { ForEach(status.models, id: \.self) { model in Text(String(model.dropFirst(7))).tag(model) } }.pickerStyle(.menu).disabled(busy || !enabled)
+                    Text("Model").font(.headline)
+                    VStack(spacing: 0) {
+                        ForEach(status.models, id: \.self) { model in
+                            Button { choice = model } label: {
+                                HStack(spacing: 12) {
+                                    Text(model.hasPrefix("openai/") ? String(model.dropFirst(7)) : model).font(.subheadline).foregroundStyle(.primary)
+                                    Spacer()
+                                    if choice == model { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
+                                }.frame(minHeight: 48).padding(.horizontal, 12).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityAddTraits(choice == model ? .isSelected : [])
+                            if model != status.models.last { Divider().padding(.horizontal, 12) }
+                        }
+                    }.background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 16)).disabled(busy || !enabled)
                 }
-                Button("Check connection & models") { run(.verify) }.kelvinGlass().disabled(!enabled || busy)
-                if let model = status.confirmedModel, model == choice {
-                    KelvinPrimaryButton(title: autoSelect ? "Use in Vault chat" : (selectedModel == "direct/" + model ? "Selected for text chat" : "Use in Kelvin chat")) { select(model) }.disabled(!enabled || busy)
+                KelvinPrimaryButton(title: status.models.isEmpty ? "Check connection & models" : "Verify selected model") { run(.verify) }.disabled(!enabled || busy)
+                if autoSelect, let model = status.confirmedModel, model == choice {
+                    KelvinPrimaryButton(title: "Use selected model") { select(model) }.disabled(!enabled || busy)
                 }
-                Button("Sign in again") { run(.signIn) }.font(.subheadline).disabled(!enabled || busy)
-                Button("Disconnect direct account", role: .destructive) { confirmDisconnect = true }.font(.subheadline).disabled(!enabled || busy)
+                DisclosureGroup("Connection settings") {
+                    Text("Access and limits depend on your ChatGPT plan and eligibility.").font(.caption).foregroundStyle(.secondary)
+                    Button("Sign in again") { run(.signIn) }.font(.subheadline).disabled(!enabled || busy)
+                    Button("Disconnect direct account", role: .destructive) { confirmDisconnect = true }.font(.subheadline).disabled(!enabled || busy)
+                }.font(.subheadline)
             }
             if busy { HStack { ProgressView(); Text(LocalizedStringKey(account.connectionStage)).font(.caption.monospaced()) }; Button("Cancel", role: .cancel) { stop() }.kelvinGlass() }
             if !diagnostic.isEmpty {
-                Text(diagnostic).font(.caption.monospaced()).textSelection(.enabled)
-                Button("Copy diagnostics") { UIPasteboard.general.string = diagnostic }.font(.caption).kelvinGlass()
+                DisclosureGroup("Connection diagnostics") {
+                    Text(diagnostic).font(.caption.monospaced()).textSelection(.enabled)
+                    Button("Copy diagnostics") { UIPasteboard.general.string = diagnostic }.font(.caption).kelvinGlass()
+                }.font(.subheadline)
             }
             Text("Vault contents are never sent automatically. ChatGPT access depends on account eligibility.").font(.caption).foregroundStyle(.secondary)
         }.padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
@@ -128,6 +143,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @ObservedObject var state: AppState
     @Binding var focused: Bool
     let keyboardVisibilityChanged: (Bool) -> Void
+    let openStorage: (KelvinVaultCategory) -> Void
     @ObservedObject private var account = PassSIWCAccount.shared
     @AppStorage("kelvin.ui.accent") private var accentName = "Black"
     @Environment(\.scenePhase) private var scenePhase
@@ -144,7 +160,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var notice = ""
-    init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged }
+    init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage }
     private struct Turn: Identifiable { let id = UUID(); let text: String; let user: Bool }
     private var verified: String? { account.status().confirmedModel }
     private var dnsUnavailable: Bool { notice.contains("DNS_LOOKUP_FAILED") }
@@ -153,7 +169,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         var c = ComposerConfiguration()
         c.placeholder = KelvinLanguage.text("Message Vault", locale: locale)
         c.accent = KelvinDesign.accent(accentName)
-        c.useLiquidGlass = true; c.sendForeground = KelvinDesign.accentLabel(accentName)
+        c.useLiquidGlass = true; c.useStableChatDock = true; c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.sendForeground = KelvinDesign.accentLabel(accentName)
         c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
         c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = !secure.fields.isEmpty; c.showFiles = false; c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale)
         c.showMicrophone = false; c.showModel = false
@@ -168,28 +184,19 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     VStack(alignment: .leading, spacing: 16) {
                         if turns.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
-                                Image(systemName: "lock.shield").font(.system(size: 38, weight: .light)).padding(.bottom, 8)
-                                Text("Your private assistant.").font(.largeTitle.weight(.semibold)).tracking(-1)
-                                Text("Chat with ChatGPT. Your passwords, access keys and documents stay in Vault storage.").font(.subheadline).foregroundStyle(.secondary)
-                            }.padding(.vertical, 16)
-                        }
-                        if verified == nil || selected == nil || showConnection {
-                            KelvinDirectSIWCCard(workspace: state.workspace, selectedModel: selected.map { "direct/" + $0 }, enabled: state.workspace != nil && job == nil && pending == nil && state.activeCount == 0, select: { model in
-                                selected = model; showConnection = false; notice = ""
-                            }, autoSelect: true)
-                        } else {
-                            Button { focused = false; showConnection = true } label: {
-                                HStack(spacing: 10) {
-                                    Image("PassChatGPTMark").resizable().scaledToFit().frame(width: 24, height: 24)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text("ChatGPT").font(.headline)
-                                        Text(String((selected ?? "").dropFirst(7))).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: dnsUnavailable ? "exclamationmark.circle.fill" : "checkmark.circle.fill").foregroundStyle(dnsUnavailable ? Color.orange : Color.green)
-                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                                }.padding(14).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 22))
-                            }.buttonStyle(.plain).disabled(job != nil || pending != nil)
+                                Image(systemName: "lock.shield").font(.system(size: 34, weight: .medium)).foregroundStyle(KelvinDesign.accent(accentName))
+                                Text("Your private space.").font(.title.weight(.semibold))
+                                Text("Manage passwords, access keys and private documents.").font(.subheadline).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                                ForEach(KelvinVaultCategory.allCases, id: \.self) { category in
+                                    KelvinVaultCategoryTile(category: category) { focused = false; openStorage(category) }
+                                        .disabled(state.workspace == nil || state.busy || job != nil || !secure.fields.isEmpty)
+                                }
+                            }
+                            if verified == nil {
+                                Button("Connect ChatGPT") { focused = false; showConnection = true }.kelvinGlass().disabled(state.workspace == nil || state.busy)
+                            }
                         }
                         ForEach(turns) { turn in
                             HStack(alignment: .top) {
@@ -226,8 +233,25 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 .padding(.vertical, 6)
             }
         } bottomBar: { EmptyView() }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                KelvinChatHeader(title: "Vault", connected: verified != nil) { focused = false; showConnection = true }
+                    .disabled(state.busy || job != nil || pending != nil)
+            }
+        }
+        .sheet(isPresented: $showConnection) {
+            NavigationStack {
+                ScrollView {
+                    KelvinDirectSIWCCard(workspace: state.workspace, selectedModel: selected.map { "direct/" + $0 }, enabled: state.workspace != nil && job == nil && pending == nil && state.activeCount == 0, select: { model in
+                        selected = model; showConnection = false; notice = ""
+                    }, autoSelect: true).padding(KelvinDesign.pageInset)
+                }.navigationTitle("ChatGPT").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showConnection = false } } }
+            }.presentationDetents([.large]).presentationDragIndicator(.visible)
+        }
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
-        .task { if selected == nil { selected = verified } }
+        .task { selected = verified }
+        .onChange(of: verified) { _, model in selected = model }
         .onDisappear { focused = false; keyboardVisibilityChanged(false); stop(); pending = nil; draft = ""; attachments = []; secure.reset() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { stop(); pending = nil; draft = ""; turns = []; notice = ""; attachments = []; focused = false; secure.reset() }

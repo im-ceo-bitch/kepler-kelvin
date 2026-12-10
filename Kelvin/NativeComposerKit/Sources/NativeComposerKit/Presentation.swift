@@ -103,6 +103,7 @@
       self.bottomBar = bottomBar()
     }
     private var hidesBottomBar: Bool { focused || dockedKeyboard }
+    private var showsBottomBar: Bool { !hidesBottomBar && BottomBar.self != EmptyView.self }
     public var body: some View {
       content.overlay {
         if portal.panel != .none {
@@ -110,9 +111,9 @@
             .accessibilityHidden(true)
         }
       }.safeAreaInset(edge: .bottom, spacing: 0) {
-        VStack(spacing: hidesBottomBar ? 0 : 8) {
+        VStack(spacing: showsBottomBar ? 8 : 0) {
           composer.environment(\.composerPortal, portal)
-          if !hidesBottomBar {
+          if showsBottomBar {
             bottomBar.overlay {
               if portal.panel != .none {
                 Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
