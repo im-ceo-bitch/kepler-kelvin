@@ -36,6 +36,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var diagnostic = ""
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
+    @State private var live = KelvinLiveReply()
+    @State private var speech = KelvinAnswerSpeech()
     @State private var confirmDisconnect = false
     @StateObject private var windowAnchor = KelvinSIWCWindowAnchor()
     @ObservedObject private var account = PassSIWCAccount.shared
@@ -153,7 +155,6 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var composerModel = 0
     @State private var selected: String?
     @State private var showConnection = false
-    @State private var turns: [Turn] = []
     @State private var pending: String?
     @State private var privateIntent: VaultIntent?
     @StateObject private var secure = SecureVaultFlow()
@@ -161,7 +162,6 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var generation = UUID()
     @State private var notice = ""
     init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage }
-    private struct Turn: Identifiable { let id = UUID(); let text: String; let user: Bool }
     private var verified: String? { account.status().confirmedModel }
     private var dnsUnavailable: Bool { notice.contains("DNS_LOOKUP_FAILED") }
     private var canCompose: Bool { state.workspace != nil && selected != nil && selected == verified && !showConnection && job == nil && pending == nil && state.activeCount == 0 }
@@ -173,7 +173,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
         c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = !secure.fields.isEmpty; c.showFiles = false; c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale)
         c.showMicrophone = false; c.showModel = false
-        c.privateInput = true; c.clearOnSend = false; c.inputLocked = job != nil || pending != nil || state.busy || secure.searching || state.workspace == nil
+        c.privateInput = true; c.clearOnSend = false; c.inputLocked = job != nil || pending != nil || state.busy || state.workspace == nil
         c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale)
         return c
     }
@@ -182,7 +182,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if turns.isEmpty {
+                        if state.vaultMessages.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
                                 Image(systemName: "lock.shield").font(.system(size: 34, weight: .medium)).foregroundStyle(KelvinDesign.accent(accentName))
                                 Text("Your private space.").font(.title.weight(.semibold))
@@ -198,15 +198,15 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                                 Button("Connect ChatGPT") { focused = false; showConnection = true }.kelvinGlass().disabled(state.workspace == nil || state.busy)
                             }
                         }
-                        ForEach(turns) { turn in
+                        ForEach(state.vaultMessages) { turn in
                             HStack(alignment: .top) {
-                                if turn.user { Spacer(minLength: 34) }
-                                if turn.user { Text(turn.text).font(.body).textSelection(.enabled).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)) } else { KelvinAnswer(text: turn.text) }
-                                if !turn.user { Spacer(minLength: 16) }
+                                if turn.role == .user { Spacer(minLength: 34) }
+                                if turn.role == .user { Text(turn.text).font(.body).textSelection(.enabled).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)) } else { KelvinCompletedAnswer(state: state, message: turn, speech: speech) }
+                                if turn.role != .user { Spacer(minLength: 16) }
                             }.privacySensitive()
+                            SecureVaultMessageCards(state: state, message: turn)
                         }
-                        SecureVaultResults(state: state, flow: secure)
-                        if job != nil { HStack { ProgressView(); Text("Waiting for ChatGPT…").foregroundStyle(.secondary) }.font(.subheadline) }
+                        if job != nil { KelvinLiveReplyRow(live: live, active: true) }
                         if !notice.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
                                 if dnsUnavailable {
@@ -219,8 +219,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                         Color.clear.frame(height: 1).id("vault-chat-bottom")
                     }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 12).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
                 }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-                .onChange(of: secure.results.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("vault-chat-bottom", anchor: .bottom) } }
-                .onChange(of: turns.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("vault-chat-bottom", anchor: .bottom) } }
+                .onChange(of: state.vaultMessages.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("vault-chat-bottom", anchor: .bottom) } }
             }
         } composer: {
             VStack(spacing: 4) {
@@ -229,7 +228,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             NativeComposer(text: $draft, attachments: $attachments, model: $composerModel, focused: $focused,
                            models: ["ChatGPT"], configuration: config, isGenerating: job != nil,
                            onSend: { submission in review(submission.text) }, onPassword: { focused = false; secure.capture = true }, onPhotos: { focused = false; secure.openPhoto = true; secure.capture = true }, onStop: { stop() },
-                           canSubmit: { submission in (!secure.searching && !state.busy && (canCompose || (state.workspace != nil && job == nil && (VaultIntent.detect(submission.text) != nil || !secure.fields.isEmpty)))) && submission.attachments.isEmpty && (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500 })
+                           canSubmit: { submission in (!state.busy && (canCompose || (state.workspace != nil && job == nil && (VaultIntent.detect(submission.text) != nil || !secure.fields.isEmpty)))) && submission.attachments.isEmpty && (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500 })
                 .padding(.vertical, 6)
             }
         } bottomBar: { EmptyView() }
@@ -254,11 +253,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .onChange(of: verified) { _, model in selected = model }
         .onDisappear { focused = false; keyboardVisibilityChanged(false); stop(); pending = nil; draft = ""; attachments = []; secure.reset() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { stop(); pending = nil; draft = ""; turns = []; notice = ""; attachments = []; focused = false; secure.reset() }
+            if phase == .background { stop(); pending = nil; draft = ""; notice = ""; attachments = []; focused = false; secure.reset() }
         }
-        .onChange(of: state.workspace) { _, _ in secure.reset(); turns = []; draft = "" }
+        .onChange(of: state.workspace) { _, _ in secure.reset(); draft = "" }
         .sheet(isPresented: $secure.capture) { SecureVaultCapture(flow: secure) }
-        .sheet(isPresented: $secure.review) { if let w = state.workspace { SecureVaultReview(state: state, flow: secure, workspace: w, model: verified) } }
         .sheet(item: $privateIntent) { intent in if let w = state.workspace { VaultIntentSheet(state: state, workspace: w, intent: intent) } }
         .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             NavigationStack {
@@ -276,36 +274,54 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     private func review(_ input: String) {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!text.isEmpty || !secure.fields.isEmpty), text.utf8.count <= 2500 else { return }
-        if !secure.fields.isEmpty { draft = ""; focused = false; secure.prepare(text); return }
-        if let intent = VaultIntent.detect(text) { draft = ""; focused = false; if intent == .browse { secure.search(text, state: state, model: verified) } else if intent == .savePassword || intent == .saveAccess { secure.capture = true } else { privateIntent = intent }; return }
-        guard canCompose else { return }
-        guard PassCloudPrivacy.permits(text, secrets: []) && VaultIntent.detect(text) == nil else { notice = "Protected text blocked. Use the key icon to manage secrets locally."; return }
+        if !secure.fields.isEmpty { saveProtected(text); return }
+        if let intent = VaultIntent.detect(text), intent == .savePassword || intent == .saveAccess { draft = ""; focused = false; secure.capture = true; return }
+        guard canCompose else { notice = "Check the ChatGPT connection first."; return }
+        guard PassCloudPrivacy.permits(text, secrets: []) else { notice = "Protected text blocked. Use the key icon to manage secrets locally."; return }
         focused = false; pending = text
     }
-    private func stop() { generation = UUID(); job?.cancel(); job = nil }
+    private func stop() { generation = UUID(); live.reset(); speech.stop(); job?.cancel(); job = nil }
+    private func saveProtected(_ text: String) {
+        guard job == nil, let w = state.workspace, let model = verified else { notice = "Check the ChatGPT connection first."; return }
+        let id = UUID(); generation = id; notice = ""; focused = false; live.begin(id)
+        job = Task { @MainActor in
+            defer { if generation == id { job = nil; live.reset() } }
+            do {
+                var fields = secure.fields
+                let metadata = try await state.classifyVaultCard(description: text, hint: secure.hint, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: w, model: model, privateChat: true)
+                try Task.checkCancellation(); guard generation == id else { return }
+                if let question = metadata.question, !question.isEmpty {
+                    try await state.appendVaultClarification(text, question: question, count: fields.count, stagedValues: fields.map(\.value), workspace: w, privateChat: true)
+                    draft = ""; focused = true; return
+                }
+                guard let labels = metadata.fieldLabels, labels.count == fields.count else { throw KelvinError.invalidResponse }
+                for index in fields.indices { fields[index].label = labels[index] }
+                _ = try await state.saveVaultCard(workspace: w, metadata: metadata, fields: fields, description: text, privateChat: true)
+                secure.clearDraft(); draft = ""
+            } catch { if generation == id && !Task.isCancelled { notice = KelvinLanguage.text("Unable to save protected attachment. Retry.") } }
+        }
+    }
     private func send(_ text: String) {
         guard job == nil, let w = state.workspace, let model = selected, model == verified else { notice = "Check the ChatGPT connection first."; return }
-        let id = UUID(); generation = id; notice = ""
-        let outgoing = Turn(text: text, user: true)
-        draft = ""; turns.append(outgoing)
+        let id = UUID(); generation = id; notice = ""; draft = ""; live.begin(id); speech.stop()
         job = Task { @MainActor in
-            defer { if generation == id { job = nil } }
+            defer { if generation == id { job = nil; live.reset() } }
             do {
-                let answer = try await state.vaultChatReply(text, model: model, workspace: w, requestID: id)
-                try Task.checkCancellation(); guard generation == id, state.workspace == w else { return }
-                turns.append(Turn(text: answer, user: false))
-            } catch is CancellationError { }
-            catch {
-                guard generation == id, !Task.isCancelled, state.workspace == w else { return }
-                notice = (error as? KelvinDirectSIWCFailure)?.errorDescription ?? "Request blocked or failed. Check your text and connection."
-                // DNS failed before HTTP: return the unsent message to the composer,
-                // rather than duplicating its bubble on an explicit retry.
-                if (error as? KelvinDirectSIWCFailure)?.error.code == "DNS_LOOKUP_FAILED" {
-                    turns.removeAll { $0.id == outgoing.id }
+                let route = try await state.vaultRoute(text, model: model, privateChat: true)
+                try Task.checkCancellation(); guard generation == id else { return }
+                switch route.action {
+                case .chat:
+                    let capture = PassResponseCapture()
+                    let answer = try await state.vaultChatReply(text, model: model, workspace: w, requestID: id, onEvent: { event in capture.receive(event); Task { @MainActor in live.receive(event, id: id) } })
+                    try Task.checkCancellation(); try await state.appendPrivateChat(text, answer: answer, workspace: w, info: capture.snapshot())
+                case .search: _ = try await state.searchVaultCards(text, workspace: w, model: model, privateChat: true)
+                case .correct: try await state.correctVaultCard(text, model: model, privateChat: true)
+                case .capture: secure.capture = true
+                case .note: privateIntent = .saveNote
+                case .document: privateIntent = .saveDocument
                 }
-                // Preserve the user's draft for explicit retry.
-                draft = text
-            }
+            } catch is CancellationError { }
+            catch { if generation == id && !Task.isCancelled { notice = "Request blocked or failed. Check your text and connection."; draft = text } }
         }
     }
 }

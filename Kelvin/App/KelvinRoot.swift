@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 import CryptoKit
 import PhotosUI
 import UserNotifications
+import AVFoundation
 
 @MainActor struct KelvinInterfaceHost: View {
     private enum Page: Hashable { case chat, vault, you }
@@ -44,41 +45,284 @@ import UserNotifications
                 Button { page = .vault; menu = false } label: { Label("Vault", systemImage: "lock.shield").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle()) }
                 Button { page = .you; menu = false } label: { Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle()) }
                 Divider()
-                Text("Conversations").font(.headline)
-                ScrollView { LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(state.conversations.reversed()) { chat in
-                        Button { state.conversation = chat.id; page = .chat; menu = false } label: { HStack { Text(chat.title).lineLimit(2); Spacer(); if chat.id == state.conversation { Image(systemName: "checkmark").foregroundStyle(KelvinDesign.accent(accent)) } }.padding(.horizontal, 10).frame(minHeight: 48).background(chat.id == state.conversation ? KelvinDesign.surface : Color.clear, in: RoundedRectangle(cornerRadius: 12)).contentShape(Rectangle()) }.disabled(state.busy).contextMenu { Button("Delete", role: .destructive) { Task { await state.deleteChat(chat.id) } }.disabled(state.busy) }
-                    }
-                } }
+                KelvinConversationMenu(state: state, accent: accent) { page = .chat; menu = false }
             }.padding(20).buttonStyle(.plain)
         } closedControls: { EmptyView() } openControls: { EmptyView() }
         .tint(KelvinDesign.accent(accent)).preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
         .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud() } } }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { state.lockVaultAccess() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud() } } }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud() } } }
+        .onDisappear { KelvinMarkdownCache.shared.clear() }
         .onChange(of: state.sessionExpired) { _, expired in if expired { identity.expired() } }
         .alert("Kelvin", isPresented: Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })) { Button("OK") { state.status = "" } } message: { Text(state.status) }
     }
     private var menuButton: some View { Button { focused = false; menu = true } label: { Image(systemName: "line.3.horizontal") }.accessibilityLabel("Menu") }
 }
 
+// Sidebar owns paging/search state; changing a query never changes the active transcript.
+@MainActor private struct KelvinConversationMenu: View {
+    @ObservedObject var state: AppState
+    let accent: String
+    let onOpen: () -> Void
+    @State private var query = ""
+    @State private var results: [ConversationSummary] = []
+    @State private var showArchived = false
+    @State private var limit = ConversationPolicy.pageSize
+    @State private var renameTarget: ConversationSummary?
+    @State private var renameText = ""
+    @State private var deleteTarget: ConversationSummary?
+    @State private var share: SharePayload?
+    private struct SharePayload: Identifiable { let id = UUID(); let text: String }
+    private var matches: [ConversationSummary] { (query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? state.conversations : results).filter { $0.archived == showArchived } }
+    private struct SearchKey: Equatable { let query: String; let revision: UUID }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Conversations").font(.headline)
+                Spacer()
+                Button { showArchived.toggle(); limit = ConversationPolicy.pageSize } label: { Image(systemName: showArchived ? "tray.fill" : "archivebox") }.accessibilityLabel(showArchived ? Text("Active chats") : Text("Archived chats"))
+            }
+            HStack { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); TextField("Search conversations", text: $query).textFieldStyle(.plain).autocorrectionDisabled() }
+                .padding(10).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
+            if showArchived { Text("Archived chats").font(.caption).foregroundStyle(.secondary) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(matches.prefix(limit))) { chat in
+                        Button { Task { await state.openChat(chat.id); if state.conversation == chat.id { onOpen() } } } label: {
+                            HStack {
+                                if chat.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary) }
+                                Text(chat.title).lineLimit(2); Spacer()
+                                if chat.id == state.conversation { Image(systemName: "checkmark").foregroundStyle(KelvinDesign.accent(accent)) }
+                            }.padding(.horizontal, 10).frame(minHeight: 48).background(chat.id == state.conversation ? KelvinDesign.surface : Color.clear, in: RoundedRectangle(cornerRadius: 12)).contentShape(Rectangle())
+                        }.disabled(state.busy).contextMenu {
+                            Button { renameText = chat.title; renameTarget = chat } label: { Label("Rename chat", systemImage: "pencil") }
+                            Button { Task { await state.editChat(chat.id, pinned: !chat.pinned) } } label: { Label(LocalizedStringKey(chat.pinned ? "Unpin chat" : "Pin chat"), systemImage: chat.pinned ? "pin.slash" : "pin") }
+                            Button { Task { await state.editChat(chat.id, archived: !chat.archived) } } label: { Label(LocalizedStringKey(chat.archived ? "Unarchive chat" : "Archive chat"), systemImage: "archivebox") }
+                            if !chat.localOnly { Button { Task { do { share = SharePayload(text: try await state.shareChat(chat.id)) } catch { state.status = error.localizedDescription } } } label: { Label("Share chat", systemImage: "square.and.arrow.up") } }
+                            Button(role: .destructive) { deleteTarget = chat } label: { Label("Delete", systemImage: "trash") }
+                        }
+                    }
+                    if matches.count > limit {
+                        Button("Load older chats") { limit += ConversationPolicy.pageSize }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(12)
+                            .id(limit).onAppear { let previous = limit; DispatchQueue.main.async { if limit == previous { limit += ConversationPolicy.pageSize } } }
+                    }
+                }
+            }.scrollDismissesKeyboard(.interactively)
+        }
+        .task(id: SearchKey(query: query, revision: state.historyRevision)) {
+            let requested = query
+            if requested.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { results = []; return }
+            try? await Task.sleep(for: .milliseconds(180)); guard !Task.isCancelled else { return }
+            let found = await state.findChats(requested); guard !Task.isCancelled, query == requested else { return }; results = found
+        }
+        .onChange(of: query) { _, _ in limit = ConversationPolicy.pageSize; results = [] }
+        .alert("Rename chat", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
+            TextField("Chat title", text: $renameText)
+            Button("Cancel", role: .cancel) { renameTarget = nil }
+            Button("Save") { if let id = renameTarget?.id { let title = renameText; renameTarget = nil; Task { await state.editChat(id, title: title) } } }
+        }
+        .confirmationDialog("Delete conversation?", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), titleVisibility: .visible) {
+            Button("Delete chat only", role: .destructive) { remove(forget: false) }
+            Button("Delete chat and its context", role: .destructive) { remove(forget: true) }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+        } message: { Text("Deleting context removes memory linked only to this chat. Independent saved items, passwords and documents remain.") }
+        .sheet(item: $share) { item in KelvinChatShareSheet(text: item.text) }
+    }
+    private func remove(forget: Bool) { if let id = deleteTarget?.id { deleteTarget = nil; Task { await state.deleteChat(id, forgetContext: forget) } } }
+}
+private struct KelvinChatShareSheet: UIViewControllerRepresentable {
+    let text: String
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [text], applicationActivities: nil) }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+final class KelvinMarkdownCache: @unchecked Sendable {
+    private final class Entry: NSObject { let document: MarkdownDocumentModel; init(_ document: MarkdownDocumentModel) { self.document = document } }
+    static let shared = KelvinMarkdownCache()
+    private let cache = NSCache<NSString, Entry>()
+    private init() { cache.countLimit = 90; cache.totalCostLimit = 8 * 1024 * 1024 }
+    private let lock = NSLock()
+    private var generation = UUID()
+    func clear() { lock.lock(); generation = UUID(); cache.removeAllObjects(); lock.unlock() }
+    func document(_ text: String) -> MarkdownDocumentModel {
+        let key = text as NSString
+        lock.lock(); let epoch = generation; let existing = cache.object(forKey: key); lock.unlock()
+        if let existing { return existing.document }
+        let doc = MarkdownDocumentModel(source: text)
+        lock.lock(); if generation == epoch { cache.setObject(Entry(doc), forKey: key, cost: max(1, text.utf8.count * 4)) }; lock.unlock()
+        return doc
+    }
+}
 struct KelvinAnswer: View {
     let text: String
+    var checklistState: [String: Bool] = [:]
+    var onChecklist: ((String, Bool) -> Void)? = nil
+    var onCopyCode: ((String) -> Void)? = nil
+    @State private var parsed: MarkdownDocumentModel?
     @AppStorage("kelvin.ui.accent") private var accent = "Black"
     @Environment(\.openURL) private var openURL
     var body: some View {
-        KelvinRichResponseView(text, theme: theme) { action in
+        Group {
+        if let parsed, parsed.source == text {
+        KelvinRichResponseView(document: parsed, theme: theme, checklistState: checklistState, onChecklist: onChecklist) { action in
             switch action {
-            case .copyCode(let code): UIPasteboard.general.string = code
+            case .copyCode(let code): if let onCopyCode { onCopyCode(code) } else { UIPasteboard.general.string = code }
             case .openLink(let url): if ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.user == nil, url.password == nil { openURL(url) }
             default: break
             }
+        }
+        } else { Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+        }.task(id: text) {
+            let source = text
+            let document = await Task.detached(priority: .userInitiated) { KelvinMarkdownCache.shared.document(source) }.value
+            if !Task.isCancelled { parsed = document }
         }
     }
     private var theme: KelvinRichResponseTheme { var t = KelvinRichResponseTheme(); t.foreground = KelvinDesign.foreground; t.link = KelvinDesign.accent(accent); t.codeBackground = KelvinDesign.surface; t.rule = KelvinDesign.line; return t }
 }
 
+// Streaming state is observed only by the live row, not by the transcript.
+@MainActor final class KelvinLiveReply: ObservableObject {
+    @Published private(set) var text = ""
+    @Published private(set) var phase = "Thinking…"
+    private var token = UUID()
+    func begin(_ id: UUID) { token = id; text = ""; phase = "Thinking…" }
+    func reset() { token = UUID(); text = ""; phase = "Thinking…" }
+    func context(_ id: UUID) { if token == id && text.isEmpty { phase = "Restoring context…" } }
+    func receive(_ event: PassResponseEvent, id: UUID) {
+        guard token == id else { return }
+        switch event {
+        case .text(let snapshot): if !snapshot.isEmpty { text = snapshot }
+        case .thinking: phase = "Thinking…"
+        case .webSearch: phase = "Searching the web…"
+        case .completed: break
+        }
+    }
+}
+@MainActor struct KelvinLiveReplyRow: View {
+    @ObservedObject var live: KelvinLiveReply
+    var onUpdate: (() -> Void)? = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if live.text.isEmpty {
+                Text(LocalizedStringKey(live.phase)).foregroundStyle(.secondary)
+            } else { Text(live.text).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
+            // A live text row has no actions, selectable secrets, or Markdown work until completion.
+        }.accessibilityIdentifier("kelvin.liveReply").onChange(of: live.text) { _, _ in onUpdate?() }
+    }
+}
+@MainActor final class KelvinAnswerSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    private let synthesizer = AVSpeechSynthesizer()
+    @Published private(set) var speaking: UUID?
+    private var utterance: AVSpeechUtterance?
+    override init() { super.init(); synthesizer.delegate = self }
+    func stop() { utterance = nil; speaking = nil; synthesizer.stopSpeaking(at: .immediate) }
+    func play(_ text: String, id: UUID) {
+        stop(); let item = AVSpeechUtterance(string: text); item.voice = AVSpeechSynthesisVoice(language: KelvinLanguage.code == "ru" ? "ru-RU" : "en-US"); utterance = item; speaking = id; synthesizer.speak(item)
+    }
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { Task { @MainActor in if self.utterance === utterance { self.utterance = nil; self.speaking = nil } } }
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { Task { @MainActor in if self.utterance === utterance { self.utterance = nil; self.speaking = nil } } }
+}
+@MainActor struct KelvinAnswerActions: View {
+    @ObservedObject var state: AppState
+    let message: Message
+    @ObservedObject var speech: KelvinAnswerSpeech
+    var branch: (() -> Void)? = nil
+    var retry: ((Bool) -> Void)? = nil
+    @State private var copied = false
+    @State private var share: SharePayload?
+    @State private var sources = false
+    @State private var actionJob: Task<Void, Never>?
+    @Environment(\.openURL) private var openURL
+    private struct SharePayload: Identifiable { let id = UUID(); let text: String }
+    private enum Export { case copy, speech, share }
+    private func export(_ operation: Export) {
+        guard actionJob == nil else { return }
+        if operation == .speech && speech.speaking == message.id { speech.stop(); return }
+        actionJob = Task { @MainActor in
+            defer { actionJob = nil }
+            do {
+                let raw = message.text
+                let plain = await Task.detached(priority: .userInitiated) { KelvinMarkdownCache.shared.document(raw).plainText }.value
+                let text = try await state.answerTextForExport(message, plainText: plain)
+                try Task.checkCancellation()
+                switch operation {
+                case .copy: UIPasteboard.general.setItems([[UTType.plainText.identifier: text]], options: [.localOnly: true]); copied = true
+                case .speech: speech.play(text, id: message.id)
+                case .share: share = SharePayload(text: text)
+                }
+            } catch is CancellationError {} catch { state.status = KelvinLanguage.text("Protected content cannot be exported.") }
+        }
+    }
+    private func icon(_ symbol: String, _ label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(width: 34, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(Text(label))
+    }
+    var body: some View {
+        HStack(spacing: 1) {
+            icon(copied ? "checkmark" : "doc.on.doc", "Copy message") { export(.copy) }
+            icon(message.feedback == 1 ? "hand.thumbsup.fill" : "hand.thumbsup", "Good answer") { Task { await state.setAnswerState(message.id, feedback: message.feedback == 1 ? 0 : 1) } }.disabled(state.busy)
+            icon(message.feedback == -1 ? "hand.thumbsdown.fill" : "hand.thumbsdown", "Bad answer") { Task { await state.setAnswerState(message.id, feedback: message.feedback == -1 ? 0 : -1) } }.disabled(state.busy)
+            icon(speech.speaking == message.id ? "stop.fill" : "speaker.wave.2", speech.speaking == message.id ? "Stop" : "Read aloud") { export(.speech) }
+            icon("square.and.arrow.up", "Share message") { export(.share) }
+            Menu {
+                Section { Text(message.date.formatted(date: .abbreviated, time: .shortened)) }
+                if let branch { Button { branch() } label: { Label("Branch in new chat", systemImage: "arrow.triangle.branch") }.disabled(state.busy) }
+                Section {
+                    if let retry {
+                        Button { retry(false) } label: { Label("Regenerate answer", systemImage: "arrow.clockwise") }.disabled(state.busy)
+                        Button { retry(true) } label: { Label("Search the web", systemImage: "globe") }.disabled(state.busy)
+                    } else { Text(message.responseModel ?? KelvinLanguage.text("Model not reported")) }
+                } header: { Text(message.responseModel ?? KelvinLanguage.text("Model not reported")) }
+            } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium)).frame(width: 34, height: 44) }.accessibilityLabel("More actions")
+            if !(message.answerSources ?? []).isEmpty {
+                Button { sources = true } label: { Label("Sources", systemImage: "globe").font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 44) }.buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }.foregroundStyle(.secondary)
+            .sheet(item: $share) { KelvinChatShareSheet(text: $0.text) }
+            .sheet(isPresented: $sources) {
+                NavigationStack {
+                    List {
+                        ForEach(Array((message.answerSources ?? []).enumerated()), id: \.offset) { _, source in
+                            if let raw = source.url, let url = URL(string: raw), url.scheme?.lowercased() == "https", url.host != nil, url.user == nil, url.password == nil {
+                                Button { openURL(url) } label: { VStack(alignment: .leading, spacing: 4) { Label(url.host ?? "", systemImage: "globe").font(.caption).foregroundStyle(.secondary); Text(source.title).foregroundStyle(.primary); Text(raw).font(.caption2).foregroundStyle(.secondary).lineLimit(2) } }
+                            } else if source.kind == "chat", let id = source.recordID, let chat = state.conversations.first(where: { $0.id == id }) {
+                                Button { sources = false; speech.stop(); Task { await state.openChat(id) } } label: { VStack(alignment: .leading, spacing: 4) { Label("Conversation context", systemImage: "bubble.left.and.bubble.right").font(.caption).foregroundStyle(.secondary); Text(chat.title).foregroundStyle(.primary) } }.disabled(state.busy)
+                            } else if source.kind == "memory", let id = source.recordID, let record = state.memories.first(where: { $0.id == id && $0.shareWithModels }) {
+                                VStack(alignment: .leading, spacing: 4) { Label("Memory context", systemImage: "brain").font(.caption).foregroundStyle(.secondary); Text(LocalizedStringKey(record.category.rawValue)); Text(record.text).font(.caption).foregroundStyle(.secondary).lineLimit(6) }
+                            } else {
+                                Label("Context no longer available", systemImage: "questionmark.circle").foregroundStyle(.secondary)
+                            }
+                        }
+                    }.navigationTitle("Sources").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sources = false } } }
+                }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+            }
+            .task(id: copied) { if copied { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { copied = false } } }
+            .onDisappear { actionJob?.cancel() }
+    }
+}
+@MainActor struct KelvinCompletedAnswer: View {
+    @ObservedObject var state: AppState
+    let message: Message
+    let speech: KelvinAnswerSpeech
+    var branch: (() -> Void)? = nil
+    var retry: ((Bool) -> Void)? = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if message.alternativeOfID != nil { Text("Alternative answer").font(.caption).foregroundStyle(.secondary) }
+            KelvinAnswer(text: message.text, checklistState: message.checklistState ?? [:], onChecklist: { key, checked in
+                Task { await state.setAnswerState(message.id, checklistKey: key, checked: checked) }
+            }, onCopyCode: { code in
+                Task { @MainActor in
+                    do { let safe = try await state.answerTextForExport(message, plainText: code); UIPasteboard.general.setItems([[UTType.plainText.identifier: safe]], options: [.localOnly: true]) }
+                    catch { state.status = KelvinLanguage.text("Protected content cannot be exported.") }
+                }
+            }).disabled(state.busy)
+            KelvinAnswerActions(state: state, message: message, speech: speech, branch: branch, retry: retry)
+        }
+    }
+}
 @MainActor private struct KelvinSimpleChat: View {
     @ObservedObject var state: AppState
     @Binding var focused: Bool
@@ -89,9 +333,12 @@ struct KelvinAnswer: View {
     @AppStorage("kelvin.ui.accent") private var accent = "Black"
     @AppStorage("kelvin.context.memory") private var useMemory = false
     @AppStorage("kelvin.context.history") private var useHistory = false
+    @AppStorage("kelvin.context.relatedHistory") private var useRelatedHistory = false
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
+    @State private var visibleCount = ConversationPolicy.pageSize
+    @State private var pagingReady = false
     @State private var attachments: [ComposerAttachment] = []
     @State private var modelIndex = 0
     @State private var connection = false
@@ -101,6 +348,10 @@ struct KelvinAnswer: View {
     @State private var recentReply: UUID?
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
+    @State private var live = KelvinLiveReply()
+    @State private var speech = KelvinAnswerSpeech()
+    @State private var retrying = false
+    @State private var followLive = true
     @State private var secretMode = false
     @State private var secretDraft = ""
     @State private var sealedFields: [Data] = []
@@ -111,11 +362,10 @@ struct KelvinAnswer: View {
     @State private var secureHint = ""
     @State private var handledSecureRequest: UUID?
     private var hasStaged: Bool { !sealedFields.isEmpty }
-    @StateObject private var secure = SecureVaultFlow()
     @State private var filePicker = false
     private var model: String? { account.status().confirmedModel }
     private var config: ComposerConfiguration {
-        var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text(secretMode ? "Enter protected value" : hasStaged ? "Describe this password" : "Message Kelvin", locale: locale); c.secureEntry = secretMode; c.privateInput = secretMode; c.inlineAttachmentMenu = true; c.dismissKeyboardOnSend = false; c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = hasStaged; c.useStableChatDock = true; c.showFiles = !hasStaged && !secretMode; c.fileTitle = KelvinLanguage.text("Attach file", locale: locale); c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale); c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = false; c.showModel = false; c.clearOnSend = false; c.inputLocked = state.busy || secure.searching || photoJob != nil || state.workspace == nil || state.current?.localOnly == true; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
+        var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text(secretMode ? "Enter protected value" : hasStaged ? "Describe this password" : "Message Kelvin", locale: locale); c.secureEntry = secretMode; c.privateInput = secretMode; c.inlineAttachmentMenu = true; c.dismissKeyboardOnSend = false; c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = hasStaged; c.useStableChatDock = true; c.showFiles = !hasStaged && !secretMode; c.fileTitle = KelvinLanguage.text("Attach file", locale: locale); c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale); c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = false; c.showModel = false; c.clearOnSend = false; c.inputLocked = state.busy || photoJob != nil || state.workspace == nil || state.chatReadOnly || state.reachedChatLimit; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
     }
     private var headerFormaState: KelvinFormaState {
         if !notice.isEmpty { return .alert }
@@ -154,26 +404,39 @@ struct KelvinAnswer: View {
                             Text("How can I help?").font(.title.weight(.semibold)).multilineTextAlignment(.center)
                         }.frame(maxWidth: .infinity).padding(.vertical, 52)
                     }
-                    if state.current?.localOnly == true { Text("This archived private conversation is read-only.").foregroundStyle(.secondary) }
-                    ForEach(state.messages) { message in
+                    if state.chatReadOnly { Text("This conversation is read-only.").foregroundStyle(.secondary) }
+                    if state.messages.count > visibleCount {
+                        Button("Load older messages") { loadOlder(proxy) }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .onAppear { if pagingReady { let previous = visibleCount; DispatchQueue.main.async { if visibleCount == previous { loadOlder(proxy) } } } }
+                    }
+                    ForEach(Array(state.messages.suffix(visibleCount))) { message in
+                        VStack(alignment: .leading, spacing: 8) {
                         if !message.text.isEmpty {
                             if message.role == .user { bubble(message.text) }
                             else {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    KelvinAnswer(text: message.text)
+                                    KelvinCompletedAnswer(state: state, message: message, speech: speech,
+                                        branch: state.chatReadOnly ? nil : { focused = false; speech.stop(); Task { await state.continueChat(through: message.id) } },
+                                        retry: state.retryInput(for: message) == nil ? nil : { web in regenerate(message, web: web) })
                                 }
                             }
                         }
                         ForEach(message.attachments ?? []) { item in KelvinAttachmentRow(item: item, account: state.session.account.id) }
+                        SecureVaultMessageCards(state: state, message: message)
+                        }.id(message.id)
                     }
-                    SecureVaultResults(state: state, flow: secure)
+                    if state.reachedChatLimit && !state.chatReadOnly {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Conversation limit reached").font(.headline)
+                            Text("Continue in a new chat. The previous conversation stays available.").font(.subheadline).foregroundStyle(.secondary)
+                            Button("Continue in new chat") { focused = false; Task { await state.continueChat() } }.buttonStyle(.borderedProminent).disabled(state.busy || job != nil)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
+                    } else if state.messages.count >= ConversationPolicy.warning && !state.chatReadOnly {
+                        Text("This conversation is approaching its message limit.").font(.caption).foregroundStyle(.secondary)
+                    }
                     if hasStaged && job != nil { HStack(spacing: 8) { Text("Organizing protected card…") }.foregroundStyle(.secondary) }
-                    if let pending {
-                        bubble(pending)
-                        HStack(spacing: 10) {
-                            Text("Waiting for ChatGPT…")
-                        }.foregroundStyle(.secondary)
-                    }
+                    if let pending { bubble(pending) }
+                    if (pending != nil || retrying) && job != nil { KelvinLiveReplyRow(live: live, onUpdate: { if followLive { proxy.scrollTo("end", anchor: .bottom) } }) }
                     if !notice.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .leading, spacing: 6) {
@@ -184,10 +447,17 @@ struct KelvinAnswer: View {
                     }
                     Color.clear.frame(height: 1).id("end")
                 }.padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity) }.scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
-                .onChange(of: state.messages.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
-                .onChange(of: secure.results.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in if job != nil { followLive = false } })
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height < 80
+                } action: { _, nearBottom in if nearBottom { followLive = true } }
+                .onChange(of: state.messages.last?.id) { _, _ in if followLive { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } } }
                 .onChange(of: pending) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
-                .onChange(of: state.conversation) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+                .task(id: state.conversation) {
+                    pagingReady = false; visibleCount = ConversationPolicy.pageSize
+                    await Task.yield(); guard !Task.isCancelled else { return }; proxy.scrollTo("end", anchor: .bottom)
+                    try? await Task.sleep(for: .milliseconds(250)); if !Task.isCancelled { pagingReady = true }
+                }
                 }
             }
         } composer: {
@@ -207,7 +477,7 @@ struct KelvinAnswer: View {
                     HStack { Label("Protected input", systemImage: "lock.fill"); Spacer(); Button("Cancel") { secretDraft = ""; secretMode = false; refocus() } }.font(.caption).padding(.horizontal, 24)
                 }
                 NativeComposer(text: secretMode ? $secretDraft : $draft, attachments: $attachments, model: $modelIndex, focused: $focused, models: ["ChatGPT"], configuration: config, isGenerating: job != nil, onSend: { submission in send(submission.text) }, onPassword: { beginSecureInput() }, onPhotos: { focused = false; photoPicker = true }, onStop: { stop() }, onFiles: { focused = false; filePicker = true }, canSubmit: { submission in
-                    guard state.workspace != nil, !state.busy, !secure.searching, photoJob == nil, job == nil, state.current?.localOnly != true, submission.attachments.isEmpty else { return false }
+                    guard state.workspace != nil, !state.busy, photoJob == nil, job == nil, !state.chatReadOnly, !state.reachedChatLimit, submission.attachments.isEmpty else { return false }
                     if secretMode { return !submission.text.isEmpty && submission.text.utf8.count <= 8192 }
                     if hasStaged { return model != nil && (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secureHint.isEmpty) && submission.text.utf8.count <= 2500 }
                     return !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 && (model != nil || VaultIntent.detect(submission.text) != nil)
@@ -229,7 +499,7 @@ struct KelvinAnswer: View {
         .fileImporter(isPresented: $filePicker, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in if case .success(let urls) = result, let url = urls.first, !hasStaged, !secretMode { Task { await state.addAttachment(url) } } }
         .photosPicker(isPresented: $photoPicker, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in if let item { readProtectedPhoto(item) } }
-        .onChange(of: state.chatResetGeneration) { _, _ in stop(); draft = ""; attachments = []; notice = ""; recentReply = nil; secure.reset(); clearStaging() }
+        .onChange(of: state.chatResetGeneration) { _, _ in stop(); draft = ""; attachments = []; notice = ""; recentReply = nil; clearStaging() }
         .onChange(of: state.secureComposerRequest) { _, _ in handleSecureRequest() }
         .onAppear { handleSecureRequest() }
         .onChange(of: formaActive) { _, active in if active { handleSecureRequest() } }
@@ -239,16 +509,21 @@ struct KelvinAnswer: View {
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled && recentReply == reply { recentReply = nil }
         }
-        .onChange(of: state.workspace) { _, _ in stop(); draft = ""; notice = ""; recentReply = nil; attachments = []; secure.reset(); clearStaging() }
+        .onChange(of: state.workspace) { _, _ in stop(); draft = ""; notice = ""; recentReply = nil; attachments = []; clearStaging() }
         .onChange(of: state.conversation) { old, new in
-            if old != nil || new == nil { secure.reset(); clearStaging(); if job == nil { draft = "" } }
+            if old != nil || new == nil { speech.stop(); clearStaging(); if job == nil { draft = "" } }
             if job == nil { notice = ""; recentReply = nil }
         }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { if hasStaged || secretMode { stop(); draft = "" }; secure.reset(); clearStaging() } }
-        .onDisappear { focused = false; keyboardChanged(false); stop(); secure.reset(); clearStaging() }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { speech.stop(); if hasStaged || secretMode { stop(); draft = "" }; clearStaging() } }
+        .onDisappear { focused = false; keyboardChanged(false); stop(); clearStaging() }
+    }
+    private func loadOlder(_ proxy: ScrollViewProxy) {
+        guard state.messages.count > visibleCount, let first = state.messages.suffix(visibleCount).first?.id else { return }
+        visibleCount += ConversationPolicy.pageSize
+        DispatchQueue.main.async { proxy.scrollTo(first, anchor: .top) }
     }
     private func bubble(_ text: String) -> some View { HStack { Spacer(minLength: 36); Text(text).textSelection(.enabled).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)).contextMenu { Button("Copy message") { UIPasteboard.general.string = text } } } }
-    private func stop() { generation = UUID(); job?.cancel(); job = nil; if let pending { draft = pending }; pending = nil }
+    private func stop() { generation = UUID(); live.reset(); retrying = false; speech.stop(); job?.cancel(); job = nil; if let pending { draft = pending }; pending = nil }
     private func refocus() {
         focused = true
         DispatchQueue.main.async { focused = true }
@@ -295,21 +570,32 @@ struct KelvinAnswer: View {
             defer { if generation == id { job = nil } }
             do {
                 var fields = try sealedFields.map { try JSONDecoder().decode(VaultSecretField.self, from: AES.GCM.open(AES.GCM.SealedBox(combined: $0), using: stageKey)) }
-                let context = (text + " " + secureHint).lowercased()
-                if fields.count == 1, fields[0].label == "Password" {
-                    let types = [("client secret", "Client Secret"), ("client id", "Client ID"), ("api key", "API Key"), ("api-ключ", "API Key"), ("access token", "Access token"), ("токен", "Access token"), ("private key", "Private key"), ("приватный ключ", "Private key"), ("seed", "Recovery phrase"), ("фраза восстановления", "Recovery phrase")]
-                    if let type = types.first(where: { context.contains($0.0) }) { fields[0].label = type.1 }
-                }
                 let metadata = try await state.classifyVaultCard(description: text, hint: secureHint, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: workspace, model: model)
                 try Task.checkCancellation(); guard generation == id, state.workspace == workspace else { return }
-                let item = try await state.saveVaultCard(workspace: workspace, metadata: metadata, fields: fields)
+                if let question = metadata.question, !question.isEmpty {
+                    try await state.appendVaultClarification(text, question: question, count: fields.count, stagedValues: fields.map(\.value), workspace: workspace)
+                    draft = ""; refocus(); return
+                }
+                guard let labels = metadata.fieldLabels, labels.count == fields.count else { throw KelvinError.invalidResponse }
+                for index in fields.indices { fields[index].label = labels[index] }
+                _ = try await state.saveVaultCard(workspace: workspace, metadata: metadata, fields: fields, description: text)
                 guard !Task.isCancelled, generation == id else { return }
-                clearStaging(); draft = ""; secure.saved(item)
+                clearStaging(); draft = ""
             } catch { if generation == id && !Task.isCancelled { notice = KelvinLanguage.text("Unable to save protected attachment. Retry.") } }
         }
     }
+    private func regenerate(_ message: Message, web: Bool) {
+        guard job == nil, !state.busy, !hasStaged, !secretMode, let model, let input = state.retryInput(for: message) else { return }
+        let id = UUID(); generation = id; notice = ""; retrying = true; followLive = true; focused = false; speech.stop(); live.begin(id)
+        job = Task { @MainActor in
+            defer { if generation == id { job = nil; retrying = false; live.reset() } }
+            do {
+                try await state.reply(input, model: model, useMemory: useMemory, useHistory: useHistory, useRelatedHistory: useRelatedHistory, retryOf: message.id, webSearch: web, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, onContext: { live.context(id) })
+            } catch is CancellationError {} catch { if generation == id { notice = KelvinLanguage.text(web ? "Web search unavailable or failed." : "Request blocked or failed. Check your text and connection.") } }
+        }
+    }
     private func send(_ input: String) {
-        guard job == nil, !state.busy, !secure.searching else { return }
+        guard job == nil, !state.busy, !state.chatReadOnly, !state.reachedChatLimit else { return }
         if secretMode {
             do { try appendProtected(.init(value: input)); secretDraft = ""; secretMode = false; notice = ""; refocus() }
             catch { notice = KelvinLanguage.text("Unable to save protected attachment. Retry.") }
@@ -318,25 +604,32 @@ struct KelvinAnswer: View {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if hasStaged { saveProtected(text); return }
         guard !text.isEmpty else { return }
-        if let intent = VaultIntent.detect(text) {
-            draft = ""; focused = false
-            if intent == .browse { secure.search(text, state: state, model: model) }
-            else if intent == .savePassword || intent == .saveAccess { beginSecureInput() }
-            else { openVault() }
-            return
+        // Explicit raw-secret save commands are intercepted locally for privacy, not used for search/classification.
+        if let intent = VaultIntent.detect(text), intent == .savePassword || intent == .saveAccess {
+            draft = ""; beginSecureInput(); return
         }
-        guard let model else { return }
-        let id = UUID(); generation = id; draft = ""; focused = false; pending = text; notice = ""; recentReply = nil
+        guard let model else { notice = KelvinLanguage.text("Connect ChatGPT to send messages."); return }
+        let id = UUID(); generation = id; draft = ""; focused = false; pending = text; notice = ""; recentReply = nil; followLive = true; speech.stop(); live.begin(id)
         job = Task { @MainActor in
-            defer { if generation == id { job = nil; pending = nil } }
+            defer { if generation == id { job = nil; pending = nil; live.reset() } }
             do {
-                try await state.reply(text, model: model, useMemory: useMemory, useHistory: useHistory)
+                let route = try await state.vaultRoute(text, model: model, useHistory: useHistory)
+                try Task.checkCancellation(); guard generation == id else { return }
+                switch route.action {
+                case .chat: try await state.reply(text, model: model, useMemory: useMemory, useHistory: useHistory, useRelatedHistory: useRelatedHistory, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, onContext: { live.context(id) }, onSaved: { if generation == id { pending = nil; live.reset() } })
+                case .search: guard let workspace = state.workspace else { throw KelvinError.wrongWorkspace }; _ = try await state.searchVaultCards(text, workspace: workspace, model: model)
+                case .correct: try await state.correctVaultCard(text, model: model)
+                case .capture:
+                    job = nil; pending = nil; beginSecureInput(); return
+                case .document, .note: openVault(); return
+                }
                 if generation == id, let reply = state.messages.last, reply.role == .assistant { recentReply = reply.id }
             }
             catch is CancellationError { }
-            catch { if generation == id { notice = error.localizedDescription; draft = text } }
+            catch { if generation == id { notice = KelvinLanguage.text("Request blocked or failed. Check your text and connection."); draft = text } }
         }
     }
+
 }
 
 @MainActor private struct KelvinSimpleSettings: View {
@@ -350,7 +643,9 @@ struct KelvinAnswer: View {
     @State private var vaultProtectionChanging = false
     @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.defaultCode
     @AppStorage("kelvin.context.memory") private var useMemory = false
+    @AppStorage("kelvin.context.suggestions") private var suggestMemory = false
     @AppStorage("kelvin.context.history") private var useHistory = false
+    @AppStorage("kelvin.context.relatedHistory") private var useRelatedHistory = false
     @Environment(\.locale) private var locale
     @State private var query = ""
     private var contextTitle: String? { state.workspaces.first { $0.id == state.workspace }?.name }
@@ -466,8 +761,10 @@ struct KelvinAnswer: View {
             } header: { Text("Vault protection") } footer: { Text("Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled.") }
             Section {
                 KelvinSettingsToggle(title: "Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
-                KelvinSettingsToggle(title: "Share recent chat history", isOn: $useHistory).disabled(state.busy)
-            } header: { Text("Memory and context") } footer: { Text("Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault secrets are excluded from memory and ChatGPT.") }
+                KelvinSettingsToggle(title: "Share current chat context", isOn: $useHistory).disabled(state.busy)
+                KelvinSettingsToggle(title: "Use other chats in this workspace", isOn: $useRelatedHistory).disabled(state.busy)
+                KelvinSettingsToggle(title: "Suggest memories from chats", isOn: $suggestMemory).disabled(state.busy || !useMemory)
+            } header: { Text("Memory and context") } footer: { Text("Memory and chat context are shared with the model only when enabled. Other chats are limited to this workspace. Private Vault chats and protected attachments are excluded.") }
             Section {
                 NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) }
                 NavigationLink { accountPage } label: { KelvinSettingsRow(title: "Account details", symbol: "person.crop.circle.fill", color: .red) }
@@ -475,6 +772,8 @@ struct KelvinAnswer: View {
         }.kelvinSettingsList().kelvinSettingsPage("Privacy")
         .onChange(of: useMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
         .onChange(of: useHistory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+        .onChange(of: useRelatedHistory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+        .onChange(of: suggestMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
     }
     private var connectionPage: some View {
         List {
@@ -612,11 +911,15 @@ private extension MemoryCategory {
                 if loading { Section { ProgressView().frame(maxWidth: .infinity) } }
                 if !notice.isEmpty { Section { Text(notice).foregroundStyle(.secondary); Button("Refresh") { Task { await reload() } } } }
                 if !loading && notice.isEmpty {
-                    KelvinMemoryOverview(records: visibleRecords, personal: personal)
+                    KelvinMemoryOverview(records: visibleRecords.filter { $0.confirmed && $0.isCurrent }, personal: personal)
                     Section {
+                        if visibleRecords.contains(where: { !$0.confirmed && $0.isCurrent }) {
+                            NavigationLink { KelvinMemoryManagePage(state: state, context: context, suggestionsOnly: true) } label: { KelvinSettingsRow(title: "Review memory suggestions", symbol: "sparkles", color: .orange) }
+                        }
                         NavigationLink { KelvinMemoryEditor(state: state, context: context, original: nil) } label: { KelvinSettingsRow(title: "Add memory", symbol: "plus", color: .green) }.disabled(state.busy)
                         NavigationLink { KelvinMemoryManagePage(state: state, context: context) } label: { KelvinSettingsRow(title: "Edit overview", symbol: "square.and.pencil", color: .blue) }
                         NavigationLink { KelvinMemoryHistoryPage(state: state, context: context) } label: { KelvinSettingsRow(title: "Memory history", symbol: "clock.fill", color: .orange) }
+                        NavigationLink { KelvinChatGPTImportPage(state: state, context: context) } label: { KelvinSettingsRow(title: "Import ChatGPT history", symbol: "square.and.arrow.down", color: .blue) }
                         if personal { NavigationLink { KelvinContextsPage(state: state) } label: { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple) } }
                     }
                 }
@@ -636,6 +939,105 @@ private extension MemoryCategory {
         } catch {
             guard !Task.isCancelled else { return }
             records = []; loadedContext = nil; notice = error.localizedDescription; loading = false
+        }
+    }
+}
+@MainActor private struct KelvinChatGPTImportPage: View {
+    @ObservedObject var state: AppState
+    let context: Workspace
+    @State private var picking = false
+    @State private var plan: ChatGPTImportPlan?
+    @State private var selected = Set<UUID>()
+    @State private var consent = false
+    @State private var notice = ""
+    @State private var working = false
+    @State private var completed: Int?
+    @State private var limit = 30
+    @State private var importedIDs: [UUID] = []
+    @State private var analyzed: Int?
+    @AppStorage("kelvin.context.memory") private var useMemory = false
+    var body: some View {
+        List {
+            Section {
+                KelvinSettingsHeader(symbol: "square.and.arrow.down", color: .blue, title: "Import ChatGPT history", detail: "Import selected conversations into Kelvin.")
+                LabeledContent("Context", value: context.name)
+                Link("How to export ChatGPT data", destination: URL(string: "https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data")!)
+                Text("Extract the official export ZIP in Files, then select conversations.json. Files and hidden messages are not imported.").font(.footnote).foregroundStyle(.secondary)
+                Button("Select conversations.json") { picking = true }.disabled(working || state.busy)
+                if working { ProgressView() }
+                if let completed { LabeledContent("Imported conversations", value: String(completed)) }
+                if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+                if !importedIDs.isEmpty {
+                    Text("Optionally send up to six recent imported user messages to the connected ChatGPT model to suggest memories. Suggestions require approval.").font(.footnote).foregroundStyle(.secondary)
+                    if state.workspace != context.id || !useMemory { Text("Activate this context and enable approved memory before analysis.").font(.footnote).foregroundStyle(.secondary) }
+                    Button("Analyze recent imported messages") { analyze() }.disabled(working || state.busy || !useMemory || state.workspace != context.id)
+                    if let analyzed { LabeledContent("Analyzed messages", value: String(analyzed)) }
+                }
+            }
+            if let plan {
+                Section {
+                    LabeledContent("Available conversations", value: String(plan.conversations.count))
+                    LabeledContent("Available messages", value: String(plan.messageCount))
+                    LabeledContent("Skipped conversations", value: String(plan.skipped))
+                    Text("Review each conversation before selecting it. Automatic secret detection is incomplete. Selected text syncs to Kelvin Cloud and may be used as context if enabled.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    ForEach(plan.conversations.prefix(limit)) { chat in
+                        NavigationLink {
+                            List {
+                                Section {
+                                    Toggle("Include in import", isOn: Binding(get: { selected.contains(chat.id) }, set: { enabled in if enabled { selected.insert(chat.id) } else { selected.remove(chat.id) }; consent = false }))
+                                }
+                                ForEach(chat.messages) { message in
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(message.role == .user ? "User" : "Assistant").font(.caption).foregroundStyle(.secondary)
+                                        Text(message.date, style: .date).font(.caption2).foregroundStyle(.secondary)
+                                        Text(message.text).textSelection(.disabled)
+                                    }
+                                }
+                            }.navigationTitle(chat.title).navigationBarTitleDisplayMode(.inline)
+                        } label: {
+                            HStack { Image(systemName: selected.contains(chat.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(.secondary); VStack(alignment: .leading) { Text(chat.title).lineLimit(2); Text(String(chat.messages.count)).font(.caption).foregroundStyle(.secondary) } }
+                        }
+                    }
+                    if limit < plan.conversations.count { Button("Load more") { limit += 30 } }
+                } header: { Text("Review conversations") }
+                Section {
+                    Toggle("I reviewed the selected text and approve cloud sync", isOn: $consent)
+                    Button { commit(plan) } label: { HStack { Text("Import selected conversations"); Spacer(); Text(String(selected.count)) } }.disabled(!consent || selected.isEmpty || working || state.busy)
+                }
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("Import ChatGPT history")
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls): if let url = urls.first { load(url) }
+            case .failure: notice = KelvinLanguage.text("Unable to read export")
+            }
+        }
+    }
+    private func load(_ url: URL) {
+        working = true; notice = ""; completed = nil; importedIDs = []; analyzed = nil; plan = nil; selected = []; consent = false; limit = 30
+        Task {
+            defer { working = false }
+            do { plan = try await state.previewChatGPTExport(url, in: context.id) }
+            catch { notice = KelvinLanguage.text("Unable to read export") }
+        }
+    }
+    private func commit(_ plan: ChatGPTImportPlan) {
+        let chats = plan.conversations.filter { selected.contains($0.id) }
+        working = true; notice = ""
+        Task {
+            defer { working = false }
+            do { completed = try await state.commitChatGPTImport(chats, in: context.id); importedIDs = chats.map(\.id); self.plan = nil; selected = []; consent = false }
+            catch { notice = KelvinLanguage.text("Import not completed. Check cloud capacity and sync status.") }
+        }
+    }
+    private func analyze() {
+        working = true; notice = ""; analyzed = nil
+        Task {
+            defer { working = false }
+            do { analyzed = try await state.analyzeImportedChats(importedIDs, in: context.id) }
+            catch { notice = KelvinLanguage.text("Analysis interrupted. Previously saved suggestions remain available.") }
         }
     }
 }
@@ -672,6 +1074,7 @@ private extension MemoryCategory {
 @MainActor private struct KelvinMemoryManagePage: View {
     @ObservedObject var state: AppState
     let context: Workspace
+    var suggestionsOnly = false
     @State private var records: [MemoryRecord] = []
     @State private var notice = ""
     @State private var loading = true
@@ -681,18 +1084,18 @@ private extension MemoryCategory {
                 if loading { ProgressView() }
                 if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
                 if !loading && notice.isEmpty && records.isEmpty { Text("No memories yet.").foregroundStyle(.secondary) }
-                ForEach(records) { record in
+                ForEach(records.filter { $0.isCurrent && (!suggestionsOnly || !$0.confirmed) }) { record in
                     NavigationLink { KelvinMemoryEditor(state: state, context: context, original: record) } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(LocalizedStringKey(record.category.settingsTitle)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             Text(record.text).foregroundStyle(.primary).lineLimit(4)
-                            Text(LocalizedStringKey(record.confirmed && record.shareWithModels ? "Approved for ChatGPT" : "Not shared with ChatGPT")).font(.caption).foregroundStyle(.secondary)
+                            Text(LocalizedStringKey(!record.confirmed ? "Needs confirmation" : (record.shareWithModels ? "Approved for ChatGPT" : "Not shared with ChatGPT"))).font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical, 4)
                     }.disabled(state.busy)
                 }
                 NavigationLink { KelvinMemoryEditor(state: state, context: context, original: nil) } label: { Label("Add memory", systemImage: "plus.circle.fill") }.disabled(state.busy)
             } footer: { Text("Edit or delete individual memories. Sharing is controlled for each record.") }
-        }.kelvinSettingsList().kelvinSettingsPage("Manage memory")
+        }.kelvinSettingsList().kelvinSettingsPage(suggestionsOnly ? "Review memory suggestions" : "Manage memory")
         .task(id: state.memoryRevision) {
             loading = true; notice = ""
             do { let result = try await state.memoryRecords(in: context.id); guard !Task.isCancelled else { return }; records = result; loading = false }
@@ -711,6 +1114,8 @@ private extension MemoryCategory {
     @State private var saving = false
     @State private var deleting = false
     @State private var notice = ""
+    @State private var replacement: MemoryRecord?
+    @State private var evidence: String?
     init(state: AppState, context: Workspace, original: MemoryRecord?) {
         self.state = state; self.context = context; self.original = original
         _draft = State(initialValue: original?.text ?? "")
@@ -719,18 +1124,34 @@ private extension MemoryCategory {
     }
     var body: some View {
         List {
+            if let original, !original.confirmed, original.source == "model-suggestion" {
+                Section {
+                    Text("Review this suggestion before saving. It is not used in answers until approved.")
+                    if let evidence { Text(evidence).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
+                    if let replacement { Text("Replaces existing memory").font(.caption).foregroundStyle(.secondary); Text(replacement.text).textSelection(.enabled) }
+                    else if original.supersedesID != nil { Text("The previous memory is unavailable or changed. Delete this suggestion and try again.").foregroundStyle(.orange) }
+                    Text(original.createdAt, style: .date).font(.caption).foregroundStyle(.secondary)
+                } header: { Text("Memory suggestion") }
+            }
             Section {
                 if original == nil {
                     NavigationLink { KelvinMemoryCategoryPage(selection: $category) } label: { HStack { Text("Category"); Spacer(); Text(LocalizedStringKey(category.settingsTitle)).foregroundStyle(.secondary) } }
                 } else { LabeledContent { Text(LocalizedStringKey(category.settingsTitle)) } label: { Text("Category") } }
-                TextEditor(text: $draft).frame(minHeight: 180).privacySensitive()
-                KelvinSettingsToggle(title: "Allow use in ChatGPT", isOn: $share)
+                TextEditor(text: $draft).frame(minHeight: 180).privacySensitive().disabled(original?.isCurrent == false)
+                KelvinSettingsToggle(title: "Allow use in ChatGPT", isOn: $share).disabled(original?.isCurrent == false)
             } footer: { Text("Keep passwords, keys and recovery phrases in the Vault, not memory.") }
             if !notice.isEmpty { Section { Text(notice).foregroundStyle(.red) } }
             if original != nil { Section { Button("Delete", role: .destructive) { deleting = true } } }
         }.kelvinSettingsList().kelvinSettingsPage(original == nil ? "Add memory" : "Edit memory")
+        .task {
+            guard let original, original.source == "model-suggestion", !original.confirmed else { return }
+            if let target = original.supersedesID, let all = try? await state.memoryRecords(in: context.id) {
+                replacement = all.first { $0.id == target && $0.isCurrent && $0.updatedAt == original.replacementUpdatedAt }
+            }
+            evidence = await state.memoryEvidence(original, in: context.id)
+        }
         .disabled(saving).navigationBarBackButtonHidden(saving)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(saving || state.busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf8.count > 100_000) } }
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(LocalizedStringKey(original?.confirmed == false ? "Approve" : "Save")) { save() }.disabled(saving || state.busy || original?.isCurrent == false || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf8.count > 100_000) } }
         .confirmationDialog("Delete memory?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 guard let original else { return }; saving = true
@@ -773,9 +1194,10 @@ private struct KelvinMemoryCategoryPage: View {
         List {
             if loading { ProgressView() }
             if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
-            if !loading && notice.isEmpty && records.allSatisfy({ $0.revisions.isEmpty }) { Text("No previous revisions.").foregroundStyle(.secondary) }
-            ForEach(records.filter { !$0.revisions.isEmpty }) { record in
+            if !loading && notice.isEmpty && records.allSatisfy({ $0.revisions.isEmpty && $0.isCurrent }) { Text("No previous revisions.").foregroundStyle(.secondary) }
+            ForEach(records.filter { !$0.revisions.isEmpty || !$0.isCurrent }) { record in
                 Section(LocalizedStringKey(record.category.settingsTitle)) {
+                    if !record.isCurrent { NavigationLink { KelvinMemoryEditor(state: state, context: context, original: record) } label: { VStack(alignment: .leading) { Text("Superseded memory").font(.caption).foregroundStyle(.secondary); Text(record.text) } } }
                     ForEach(record.revisions.indices.reversed(), id: \.self) { index in
                         let revision = record.revisions[index]
                         VStack(alignment: .leading, spacing: 6) {

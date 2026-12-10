@@ -206,38 +206,33 @@ private struct KelvinVaultPDF: UIViewRepresentable {
 import PhotosUI
 import Vision
 
-struct VaultCardMetadata: Codable {
-    var title: String = "Protected credentials"
-    var service: String = ""
-    var project: String = ""
-}
-
 @MainActor final class SecureVaultFlow: ObservableObject {
-    struct Result: Identifiable { let id = UUID(); let workspace: UUID; let items: [VaultItemSummary]; let message: String }
     @Published var fields: [VaultSecretField] = []
     @Published var hint = ""
     @Published var capture = false
     @Published var openPhoto = false
-    @Published var review = false
-    @Published var description = ""
-    @Published var results: [Result] = []
-    @Published var searching = false
-    private var searchTask: Task<Void,Never>?
-    private var generation = UUID()
-    func clearDraft() { fields = []; hint = ""; description = ""; capture = false; openPhoto = false; review = false }
-    func reset() { generation = UUID(); searchTask?.cancel(); searchTask = nil; searching = false; clearDraft(); results = [] }
-    func prepare(_ text: String) { description = text; review = true }
-    func saved(_ item: VaultItemSummary) { results.append(.init(workspace: item.workspaceID, items: [item], message: "Credentials saved securely.")); clearDraft() }
-    func search(_ query: String, state: AppState, model: String?) {
-        guard let workspace = state.workspace, !searching else { return }
-        let token = UUID(); generation = token; searching = true
-        searchTask = Task { @MainActor in
-            defer { if generation == token { searching = false; searchTask = nil } }
-            do {
-                let items = try await state.searchVaultCards(query, workspace: workspace, model: model)
-                guard generation == token, !Task.isCancelled, state.workspace == workspace else { return }
-                results.append(.init(workspace: workspace, items: Array(items.prefix(20)), message: items.isEmpty ? "No matching credentials." : "Matching protected credentials:"))
-            } catch { if generation == token && !Task.isCancelled { results.append(.init(workspace: workspace, items: [], message: "Vault access cancelled or unavailable.")) } }
+    func clearDraft() { fields = []; hint = ""; capture = false; openPhoto = false }
+    func reset() { clearDraft() }
+}
+
+// A transcript row holds only IDs; it resolves the current metadata from this account's Vault.
+@MainActor struct SecureVaultMessageCards: View {
+    @ObservedObject var state: AppState
+    let message: Message
+    var body: some View {
+        if let count = message.protectedAttachmentCount, count > 0 {
+            HStack { Spacer(); Label("Protected attachment", systemImage: "lock.shield.fill"); Text("\(count)").font(.caption.monospacedDigit()) }
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if let workspace = state.workspace {
+            ForEach(message.vaultCardIDs ?? [], id: \.self) { id in
+                if let item = state.vaultCardSummary(id, workspace: workspace) {
+                    SecureVaultNativeCard(state: state, item: item).id(id)
+                } else {
+                    Label("Protected card unavailable — restore or unlock your Vault", systemImage: "lock.shield")
+                        .font(.caption).foregroundStyle(.secondary).kelvinCard()
+                }
+            }
         }
     }
 }
@@ -253,22 +248,6 @@ struct VaultCardMetadata: Codable {
                 Button { flow.clearDraft() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Remove protected attachment")
             }.padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 20)
         }
-    }
-}
-
-@MainActor struct SecureVaultResults: View {
-    @ObservedObject var state: AppState
-    @ObservedObject var flow: SecureVaultFlow
-    var body: some View {
-        ForEach(flow.results) { result in
-            if state.workspace == result.workspace {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(LocalizedStringKey(result.message)).font(.subheadline)
-                    ForEach(result.items) { item in SecureVaultNativeCard(state: state, item: item) }
-                }
-            }
-        }
-        if flow.searching { HStack { ProgressView(); Text("Searching Vault…") }.font(.subheadline) }
     }
 }
 
@@ -290,6 +269,7 @@ struct VaultCardMetadata: Codable {
                     Text([item.serviceName ?? "",item.projectName ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                 }; Spacer(); Image(systemName: "lock.fill").foregroundStyle(.secondary)
             }
+            if let purpose = item.purpose, !purpose.isEmpty { Text(purpose).font(.subheadline).foregroundStyle(.secondary) }
             if !item.username.isEmpty { Text(item.username).font(.caption).foregroundStyle(.secondary) }
             ForEach(item.fields) { field in
                 VStack(alignment: .leading, spacing: 5) {
@@ -316,7 +296,11 @@ struct VaultCardMetadata: Codable {
             defer { if generation == token { task = nil } }
             do {
                 let value = try await state.revealVaultField(item.id, field: field.id, workspace: item.workspaceID)
-                guard !Task.isCancelled, generation == token, state.workspace == item.workspaceID, phase == .active else { return }
+                // LocalAuthentication can finish just before the app becomes active again.
+                for _ in 0..<12 where UIApplication.shared.applicationState != .active {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                guard !Task.isCancelled, generation == token, state.workspace == item.workspaceID, UIApplication.shared.applicationState == .active else { return }
                 if copy { UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: value]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)]) }
                 else { shown[field.id] = value; timeout = Task { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled && generation == token { shown = [:] } } }
             } catch { if generation == token && !Task.isCancelled { notice = true } }
@@ -413,76 +397,6 @@ enum SecureScreenshot {
             if patterns.contains(where: { candidate.range(of: $0, options: .regularExpression) != nil }), !found.contains(where: { $0.value == candidate }) { found.append(.init(label: type.1, value: candidate)) }
         }
         return .init(hint: ([service] + labels).filter { !$0.isEmpty }.joined(separator: " · "), labels: labels, fields: Array(found.prefix(12)))
-    }
-}
-
-@MainActor struct SecureVaultReview: View {
-    @ObservedObject var state: AppState
-    @ObservedObject var flow: SecureVaultFlow
-    let workspace: UUID
-    let model: String?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var phase
-    @State private var metadata = VaultCardMetadata()
-    @State private var busy = false
-    @State private var notice = ""
-    @State private var task: Task<Void,Never>?
-    @State private var description = ""
-    var body: some View {
-        NavigationStack { Form {
-            Section("Description for AI") {
-                TextField("Service and purpose only", text: $description, axis: .vertical).autocorrectionDisabled()
-                if !flow.hint.isEmpty { Text(flow.hint).font(.caption) }
-                Text("Only this description and field labels are sent if you choose AI classification. Never include secret values here.").font(.footnote).foregroundStyle(.secondary)
-                Button("Classify with ChatGPT") { classify() }.disabled(busy || model == nil || (description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && flow.hint.isEmpty))
-            }
-            Section("Card details") {
-                TextField("Name", text: $metadata.title)
-                TextField("Service", text: $metadata.service)
-                TextField("Project", text: $metadata.project)
-                ForEach($flow.fields) { $field in HStack { TextField("Field name", text: $field.label); Spacer(); Text("••••••••").foregroundStyle(.secondary) } }
-            }
-            if busy { ProgressView() }
-            if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.caption).foregroundStyle(.secondary) }
-            Section { Button("Save securely") { save() }.disabled(busy || metadata.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || flow.fields.isEmpty) }
-        }.disabled(busy).navigationTitle("Review protected card").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) } }
-        }.privacySensitive().interactiveDismissDisabled(busy)
-        .onAppear { description = flow.description; prefill() }
-        .onChange(of: phase) { _, value in if value == .background { task?.cancel(); flow.clearDraft(); dismiss() } }
-        .onDisappear { task?.cancel(); description = ""; metadata = VaultCardMetadata() }
-    }
-    private func prefill() {
-        let text = description.lowercased() + " " + flow.hint.lowercased()
-        let services = [("app store connect","App Store Connect"),("google play","Google Play"),("google","Google"),("гугл","Google"),("cloudflare","Cloudflare"),("github","GitHub"),("apple","Apple")]
-        metadata.service = services.first { text.contains($0.0) }?.1 ?? ""
-        let projects = [("kelvin","Kelvin"),("келвин","Kelvin"),("iumrah","iumrah"),("spyder","Spyder"),("spector","Spector")]
-        metadata.project = projects.first { text.contains($0.0) }?.1 ?? ""
-        if flow.fields.count == 1 && flow.fields[0].label == "Password" {
-            if text.contains("client id") { flow.fields[0].label = "Client ID" }
-            else if text.contains("client secret") { flow.fields[0].label = "Client Secret" }
-            else if text.contains("api key") || text.contains("api-ключ") { flow.fields[0].label = "API Key" }
-        }
-        let auth = text.contains("oauth") || text.contains("аутентификац") || text.contains("авторизац") || flow.fields.contains { ["Client ID","Client Secret"].contains($0.label) }
-        metadata.title = ([metadata.service, auth ? "OAuth" : flow.fields.first?.label ?? "Credentials", metadata.project].filter { !$0.isEmpty }).joined(separator: " · ")
-    }
-    private func classify() {
-        guard let model else { return }; busy = true; notice = ""
-        task = Task { @MainActor in
-            defer { busy = false }
-            do {
-                let result = try await state.classifyVaultCard(description: description, hint: flow.hint, labels: flow.fields.map(\.label), stagedValues: flow.fields.map(\.value), workspace: workspace, model: model)
-                if !Task.isCancelled { metadata = result }
-            } catch { if !Task.isCancelled { notice = "AI classification unavailable or blocked. Review card details locally." } }
-        }
-    }
-    private func save() {
-        busy = true; notice = ""
-        task = Task { @MainActor in
-            defer { busy = false }
-            do { let item = try await state.saveVaultCard(workspace: workspace, metadata: metadata, fields: flow.fields); guard !Task.isCancelled else { return }; flow.saved(item); dismiss() }
-            catch { if !Task.isCancelled { notice = "Operation not authorized or unavailable" } }
-        }
     }
 }
 

@@ -32,9 +32,9 @@ struct PassChatGPTError: Error {
 /// Defense in depth for explicitly reviewed text. Not a general-purpose secret detector.
 /// Never use this check to authorize unreviewed arbitrary user input.
 enum PassCloudPrivacy {
-    static func permits(_ text: String, secrets: [String]) -> Bool {
+    static func permits(_ text: String, secrets: [String], maxBytes: Int = 2500) -> Bool {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              text.utf8.count <= 2500,
+              text.utf8.count <= maxBytes,
               !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && $0.value != 10 && $0.value != 9 }) else { return false }
         let patterns = [
             #"KVC1-[A-Za-z0-9_-]{43}"#,

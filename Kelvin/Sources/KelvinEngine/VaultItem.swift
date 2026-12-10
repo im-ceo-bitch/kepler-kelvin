@@ -4,32 +4,37 @@ public struct VaultItem: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable { case password, secureNote, apiKey }
     public let id: UUID, workspaceID: UUID
     public let kind: Kind
-    public let title: String, username: String
+    public var title: String
+    public let username: String
     public let secret: String
     public var fields: [VaultSecretField]?
     public var serviceName: String?
     public var projectName: String?
+    public var purpose: String?
+    public var metadataRevision: Int?
     public let createdAt: Date
     public var lastRevealedAt: Date?
     public init(workspace: UUID, kind: Kind, title: String, username: String, secret: String) throws {
         guard !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, title.utf8.count <= 160, username.utf8.count <= 256, !secret.isEmpty, secret.utf8.count <= 8192 else { throw KelvinError.invalidInput }
         id = UUID(); workspaceID = workspace; self.kind = kind; self.title = title; self.username = username; self.secret = secret; createdAt = Date()
     }
-    public init(workspace: UUID, title: String, service: String, project: String, fields: [VaultSecretField]) throws {
+    public init(workspace: UUID, title: String, service: String, project: String, fields: [VaultSecretField], classifiedKind: Kind? = nil) throws {
         guard !fields.isEmpty, fields.count <= 12, service.utf8.count <= 120, project.utf8.count <= 120,
               Set(fields.map(\.id)).count == fields.count, fields.allSatisfy({ !$0.label.isEmpty && $0.label.utf8.count <= 80 && !$0.value.isEmpty && $0.value.utf8.count <= 8192 }) else { throw KelvinError.invalidInput }
-        try self.init(workspace: workspace, kind: fields.allSatisfy { $0.label == "Password" } ? .password : .apiKey, title: title, username: "", secret: fields[0].value)
+        try self.init(workspace: workspace, kind: classifiedKind ?? (fields.allSatisfy { $0.label == "Password" } ? .password : .apiKey), title: title, username: "", secret: fields[0].value)
         self.fields = fields; serviceName = service; projectName = project
     }
     public var protectedValues: [String] { fields?.map(\.value) ?? [secret] }
-    public var summary: VaultItemSummary { .init(id:id,workspaceID:workspaceID,kind:kind,title:title,username:username,lastRevealedAt:lastRevealedAt,serviceName:serviceName,projectName:projectName,fields:fields?.map { .init(id:$0.id,label:$0.label) } ?? [.init(id:id,label:kind == .password ? "Password" : kind == .apiKey ? "Access key" : "Secure note")]) }
+    public var summary: VaultItemSummary { .init(id:id,workspaceID:workspaceID,kind:kind,title:title,username:username,lastRevealedAt:lastRevealedAt,serviceName:serviceName,projectName:projectName,purpose:purpose,fields:fields?.map { .init(id:$0.id,label:$0.label) } ?? [.init(id:id,label:kind == .password ? "Password" : kind == .apiKey ? "Access key" : "Secure note")]) }
 }
 public struct VaultItemSummary: Equatable, Sendable, Identifiable {
     public let id: UUID, workspaceID: UUID
     public let kind: VaultItem.Kind
-    public let title: String, username: String
+    public let title: String
+    public let username: String
     public let lastRevealedAt: Date?
     public let serviceName: String?, projectName: String?
+    public let purpose: String?
     public let fields: [VaultFieldSummary]
 }
 public struct VaultSecretField: Codable, Equatable, Sendable, Identifiable {
@@ -55,7 +60,7 @@ public enum VaultSearch {
         guard !tokens.isEmpty else { return items }
         var ranked: [(item: VaultItemSummary, score: Int)] = []
         for item in items {
-            let metadata = [item.title, item.serviceName ?? "", item.projectName ?? "", item.kind.rawValue] + item.fields.map(\.label)
+            let metadata = [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue] + item.fields.map(\.label)
             let score = terms(metadata.joined(separator: " ")).intersection(tokens).count
             if score > 0 { ranked.append((item, score)) }
         }
@@ -136,7 +141,8 @@ public struct VaultCloudSnapshot: Codable, Equatable, Sendable {
         for item in items {
             guard !tombstones.contains(item.cloudID), !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   item.title.utf8.count <= 160, item.username.utf8.count <= 256, !item.secret.isEmpty, item.secret.utf8.count <= 8192,
-                  (item.serviceName ?? "").utf8.count <= 120, (item.projectName ?? "").utf8.count <= 120 else { throw KelvinError.invalidInput }
+                  (item.serviceName ?? "").utf8.count <= 120, (item.projectName ?? "").utf8.count <= 120,
+                  (item.purpose ?? "").utf8.count <= 1000, (0...1_000_000).contains(item.metadataRevision ?? 0) else { throw KelvinError.invalidInput }
             if let fields = item.fields {
                 guard !fields.isEmpty, fields.count <= 12, fields.first?.value == item.secret,
                       Set(fields.map(\.id)).count == fields.count,
@@ -150,7 +156,13 @@ public struct VaultCloudSnapshot: Codable, Equatable, Sendable {
         let tombstones = Set(left.deleted).union(right.deleted)
         var result: [VaultCloudID: VaultItem] = [:]
         for item in left.items + right.items where !tombstones.contains(item.cloudID) {
-            if let existing = result[item.cloudID], existing != item { throw KelvinError.denied }
+            if let existing = result[item.cloudID], existing != item {
+                // Revisions may change descriptive metadata only; secret material stays immutable.
+                guard existing.kind == item.kind, existing.username == item.username, existing.secret == item.secret,
+                      existing.fields == item.fields, existing.createdAt == item.createdAt,
+                      (existing.metadataRevision ?? 0) != (item.metadataRevision ?? 0) else { throw KelvinError.denied }
+                if (existing.metadataRevision ?? 0) > (item.metadataRevision ?? 0) { continue }
+            }
             result[item.cloudID] = item
         }
         return try Self(items: Array(result.values), deleted: Array(tombstones)).validated()

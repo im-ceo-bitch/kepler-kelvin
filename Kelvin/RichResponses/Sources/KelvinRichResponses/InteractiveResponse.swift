@@ -42,6 +42,9 @@ import Charts
 
 struct KelvinInteractiveResponseCard: View {
     let card: KelvinResponseCard
+    var path: String = ""
+    var persisted: [String: Bool] = [:]
+    var onChecklist: ((String, Bool) -> Void)? = nil
     @State private var selections: [String: Bool] = [:]
     @State private var selectedLabel: String?
     var body: some View {
@@ -49,12 +52,13 @@ struct KelvinInteractiveResponseCard: View {
             Text(card.title).font(.headline)
             switch card.kind {
             case .checklist:
-                ForEach(card.items, id: \.label) { item in
-                    Button { selections[item.label] = !(selections[item.label] ?? item.checked ?? false) } label: {
-                        HStack(spacing: 10) { Image(systemName: (selections[item.label] ?? item.checked ?? false) ? "checkmark.circle.fill" : "circle").foregroundStyle(.primary); Text(item.label).strikethrough(selections[item.label] ?? item.checked ?? false); Spacer(minLength: 0) }.frame(minHeight: 40)
-                    }.buttonStyle(.plain).accessibilityValue((selections[item.label] ?? item.checked ?? false) ? "Checked" : "Not checked")
+                ForEach(Array(card.items.enumerated()), id: \.offset) { index, item in
+                    let key = path + String(index)
+                    let checked = onChecklist != nil ? (persisted[key] ?? item.checked ?? false) : (selections[item.label] ?? item.checked ?? false)
+                    Button { if let onChecklist { onChecklist(key, !checked) } else { selections[item.label] = !checked } } label: {
+                        HStack(spacing: 10) { Image(systemName: checked ? "checkmark.circle.fill" : "circle").foregroundStyle(.primary); Text(item.label).strikethrough(checked); Spacer(minLength: 0) }.frame(minHeight: 40)
+                    }.buttonStyle(.plain).accessibilityValue(checked ? "Checked" : "Not checked")
                 }
-                Text("Selections are local to this view.").font(.caption2).foregroundStyle(.secondary)
             case .metrics:
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 115))], alignment: .leading, spacing: 14) {
                     ForEach(card.items, id: \.label) { item in VStack(alignment: .leading, spacing: 5) { Text(item.label).font(.caption).foregroundStyle(.secondary); Text(display(item)).font(.title2.weight(.semibold)).monospacedDigit().fixedSize(horizontal: false, vertical: true) }.frame(maxWidth: .infinity, alignment: .leading) }

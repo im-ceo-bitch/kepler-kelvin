@@ -219,6 +219,10 @@ private enum PassSIWCKeychain {
     private let browser=PassSIWCBrowser()
     private let session:URLSession
     private var models:[String]=[]
+    private var contextLimits: [String: Int] = [:]
+    func contextTokens(for model: String) -> Int? {
+        guard status().confirmedModel == model else { return nil }; return contextLimits[model]
+    }
     private var verifiedModel:String?
     private var verifiedSubject:String?
     private var generation=UUID()
@@ -234,7 +238,7 @@ private enum PassSIWCKeychain {
     var email:String? {credential()?.email}
     var isBrowserPresenting: Bool { browser.isPresenting }
     func cancelLogin(){browser.cancel()}
-    func resetForKelvinIdentity(){ browser.cancel(); generation=UUID(); refreshJob?.cancel(); refreshJob=nil; models=[]; verifiedModel=nil; verifiedSubject=nil; forceRefresh=false; connectionStage="NOT_CHECKED" }
+    func resetForKelvinIdentity(){ browser.cancel(); generation=UUID(); refreshJob?.cancel(); refreshJob=nil; models=[];contextLimits=[:]; verifiedModel=nil; verifiedSubject=nil; forceRefresh=false; connectionStage="NOT_CHECKED" }
     private func random() throws -> String {var b=[UInt8](repeating:0,count:32);let status=b.withUnsafeMutableBytes{SecRandomCopyBytes(kSecRandomDefault,$0.count,$0.baseAddress!)};guard status==errSecSuccess else{throw PassChatGPTError(code:"AUTH_RANDOM_FAILURE")};return PassSIWCConfiguration.base64URL(Data(b))}
     private func hostID()->String {let key="kelvin.direct.siwc.host.v1";if let saved=UserDefaults.standard.string(forKey:key),saved.hasPrefix("urn:uuid:"),UUID(uuidString:String(saved.dropFirst(9))) != nil{return saved};let value="urn:uuid:"+UUID().uuidString.lowercased();UserDefaults.standard.set(value,forKey:key);return value}
     private func atStage<T>(_ stage:PassSIWCDiagnostics.Stage, _ work:() async throws -> T) async throws -> T {
@@ -287,7 +291,7 @@ private enum PassSIWCKeychain {
         guard generation==identityGeneration else { throw PassChatGPTError(code:"AUTH_EXPIRED") };guard old==nil || old?.subject==subject else{throw PassChatGPTError(code:"ACCOUNT_MISMATCH")}
         let value=PassSIWCCredential(clientID:config.clientID,redirect:config.redirect.absoluteString,subject:subject,email:email,idToken:idToken,access:tokens.access_token,refresh:refresh,scope:scope,expiry:Date().addingTimeInterval(tokens.expires_in))
         // Persist validated credentials before network-dependent model discovery.
-        try await atStage(.keychain) { try PassSIWCKeychain.save(value) };generation=UUID();verifiedModel=nil;verifiedSubject=nil;models=[];forceRefresh=false;UserDefaults.standard.set("direct",forKey:Self.selectionKey)
+        try await atStage(.keychain) { try PassSIWCKeychain.save(value) };generation=UUID();verifiedModel=nil;verifiedSubject=nil;models=[];contextLimits=[:];forceRefresh=false;UserDefaults.standard.set("direct",forKey:Self.selectionKey)
         return try await verifySaved(preferred:UserDefaults.standard.string(forKey:"kelvin.direct.chatgpt.selected.v1"))
     }
 
@@ -302,19 +306,20 @@ private enum PassSIWCKeychain {
             guard !value.refresh.isEmpty else{throw PassChatGPTError(code:"INVALID_TOKEN")};try PassSIWCKeychain.save(value);self.forceRefresh=false;return value
         };refreshJob=job;defer{if generation==id{refreshJob=nil}};return try await job.value
     }
-    private func catalog(_ value:PassSIWCCredential) async throws -> [String] {
+    private func catalog(_ value:PassSIWCCredential) async throws -> (models: [String], limits: [String: Int]) {
         try await atStage(.catalog) {
             var req=URLRequest(url:URL(string:"https://api.openai.com/v1/models")!)
             req.setValue("Bearer "+value.access,forHTTPHeaderField:"Authorization")
             req.setValue("application/json",forHTTPHeaderField:"Accept")
-            let available=try PassSIWCConfiguration.models(try await checkedData(req,stage:.catalog,limit:2_000_000))
+            let data = try await checkedData(req,stage:.catalog,limit:2_000_000)
+            let available=try PassSIWCConfiguration.models(data)
             guard !available.isEmpty else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE",diagnostic:"MODEL_CATALOG · HTTP 200 · NO_DISPLAYABLE_MODELS")}
-            return available
+            return (available, PassSIWCConfiguration.contextLimits(data, eligible: available))
         }
     }
-    private func response(_ prompt:String,model:String,value:PassSIWCCredential) async throws -> String {
-        let request=try PassSIWCInferenceTransport.request(prompt:prompt,model:model,access:value.access)
-        do {return try await PassSIWCInferenceTransport.execute(request)}
+    private func response(_ prompt:String,model:String,value:PassSIWCCredential,webSearch:Bool=false,onEvent:(@Sendable (PassResponseEvent)->Void)?=nil) async throws -> String {
+        let request=try PassSIWCInferenceTransport.request(prompt:prompt,model:model,access:value.access,webSearch:webSearch)
+        do {return try await PassSIWCInferenceTransport.execute(request,onEvent:onEvent)}
         catch let error as PassChatGPTError {
             if error.code=="AUTH_EXPIRED" {verifiedModel=nil;forceRefresh=true}
             throw error
@@ -326,31 +331,32 @@ private enum PassSIWCKeychain {
         return try await verifySaved(preferred:preferred)
     }
     private func verifySaved(preferred:String?) async throws -> String {
-        let id=generation;verifiedModel=nil;verifiedSubject=nil;models=[]
-        var value=try await fresh();let available:[String]
-        do {available=try await catalog(value)} catch let e as PassChatGPTError where e.code=="AUTH_EXPIRED" {
+        let id=generation;verifiedModel=nil;verifiedSubject=nil;models=[];contextLimits=[:]
+        var value=try await fresh();let catalogResult:(models: [String], limits: [String: Int])
+        do {catalogResult=try await catalog(value)} catch let e as PassChatGPTError where e.code=="AUTH_EXPIRED" {
             // A rejected catalog token can be renewed once, without a new browser sign-in.
-            forceRefresh=true;value=try await fresh();available=try await catalog(value)
+            forceRefresh=true;value=try await fresh();catalogResult=try await catalog(value)
         }
+        let available = catalogResult.models
         try Task.checkCancellation(); guard id == generation else { throw PassChatGPTError(code:"AUTH_EXPIRED") }; models = available
         if let preferred, !available.contains(preferred) { throw PassChatGPTError(code:"MODEL_UNAVAILABLE", diagnostic:"MODEL_CATALOG · SELECTED_MODEL_UNAVAILABLE") }
         guard let model=preferred ?? available.first else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
         _=try await atStage(.inference) {try await response("Reply with exactly OK.",model:model,value:value)};try Task.checkCancellation();guard id==generation,credential()?.subject==value.subject else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
-        models=available;verifiedModel=model;verifiedSubject=value.subject;connectionStage="VERIFIED";return model
+        models=available;contextLimits=catalogResult.limits;verifiedModel=model;verifiedSubject=value.subject;connectionStage="VERIFIED";return model
     }
     func status() -> PassChatGPTStatus {
         guard let c=credential() else{return .init(state:"disconnected",code:"DISCONNECTED",models:[])}
         if let model=verifiedModel,verifiedSubject==c.subject,!forceRefresh,c.expiry.timeIntervalSinceNow>90 {return .init(state:"connected",code:"VERIFIED",models:models,model:model)}
         return .init(state:"unknown",code:"TEST_REQUIRED",models:models)
     }
-    func ask(model:String,prompt:String,operation:UUID) async throws -> PassChatGPTStatus {
+    func ask(model:String,prompt:String,operation:UUID,webSearch:Bool=false,onEvent:(@Sendable (PassResponseEvent)->Void)?=nil) async throws -> PassChatGPTStatus {
         let id=generation;let value=try await fresh();guard verifiedModel==model,verifiedSubject==value.subject else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
-        let reply=try await atStage(.inference) {try await response(prompt,model:model,value:value)};try Task.checkCancellation();guard generation==id else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
+        let reply=try await atStage(.inference) {try await response(prompt,model:model,value:value,webSearch:webSearch,onEvent:onEvent)};try Task.checkCancellation();guard generation==id else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
         return .init(state:"connected",code:"VERIFIED",models:models,model:model,operation:operation.uuidString.lowercased(),reply:reply)
     }
     func signOut() async throws {
         guard !signingIn else{throw PassChatGPTError(code:"STATE_BUSY")};let pending=refreshJob; if let pending {_ = try? await pending.value}
-        let old=credential();let registered=hasRegistration;generation=UUID();refreshJob=nil;verifiedModel=nil;verifiedSubject=nil;models=[];try PassSIWCKeychain.remove();UserDefaults.standard.set("direct",forKey:Self.selectionKey);connectionStage="DISCONNECTED"
+        let old=credential();let registered=hasRegistration;generation=UUID();refreshJob=nil;verifiedModel=nil;verifiedSubject=nil;models=[];contextLimits=[:];try PassSIWCKeychain.remove();UserDefaults.standard.set("direct",forKey:Self.selectionKey);connectionStage="DISCONNECTED"
         guard let old else{if registered {throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")};return}
         // Discover the official revocation endpoint. Do not send a token to an arbitrary host.
         do {let data=try await checkedData(URLRequest(url:URL(string:"https://auth.openai.com/.well-known/openid-configuration")!),stage:.revocation);guard let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],obj["issuer"] as? String==PassSIWCConfiguration.issuer,let raw=obj["revocation_endpoint"] as? String,let c=URLComponents(string:raw),c.scheme=="https",c.host=="auth.openai.com",c.user==nil,c.password==nil,c.port==nil,c.query==nil,c.fragment==nil,let url=c.url else{throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")};var req=URLRequest(url:url);req.httpMethod="POST";req.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type");req.httpBody=PassSIWCConfiguration.form(["token":old.refresh,"token_type_hint":"refresh_token","client_id":old.clientID]);_=try await checkedData(req,stage:.revocation,allowEmpty:true)} catch {throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")}

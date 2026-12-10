@@ -25,13 +25,15 @@ class MobileSIWC(unittest.TestCase):
                 final=event({'type':'response.completed','response':{'status':'completed','output':[{'type':'message','role':'assistant','content':[{'type':'output_text','text':'OK'}]}]}})
                 limit=json.dumps({'error':{'code':'subscription_sharing_usage_limit_exceeded','message':'never-log-this'}}).encode()
                 failed=event({'type':'response.failed','response':{'error':{'code':'subscription_sharing_user_not_eligible','message':'never-log-this'}}})
-                status,media,body= {'/sse':(200,'text/event-stream',delta+end),'/headerless':(200,None,delta+end),'/terminal':(200,'text/event-stream',final),'/empty':(200,None,b''),'/html':(200,'text/html',b'<html>never-log-this</html>'),'/truncated':(200,'text/event-stream',delta),'/limit':(429,'application/json',limit),'/json-error':(200,'application/json',limit),'/redirect':(302,None,b''),'/failed':(200,'text/event-stream',failed),'/slow':(200,'text/event-stream',delta+end)}[self.path]
+                status,media,body= {'/sse':(200,'text/event-stream',delta+end),'/headerless':(200,None,delta+end),'/terminal':(200,'text/event-stream',final),'/empty':(200,None,b''),'/html':(200,'text/html',b'<html>never-log-this</html>'),'/truncated':(200,'text/event-stream',delta),'/limit':(429,'application/json',limit),'/json-error':(200,'application/json',limit),'/redirect':(302,None,b''),'/failed':(200,'text/event-stream',failed),'/slow':(200,'text/event-stream',delta+end),'/live':(200,'text/event-stream',delta+end)}[self.path]
                 self.send_response(status);self.send_header('x-request-id','req_fixture');self.send_header('Content-Length',str(len(body)))
                 if media:self.send_header('Content-Type',media)
                 if self.path=='/redirect':self.send_header('Location','/sse')
                 self.end_headers()
                 if self.path=='/slow':time.sleep(1)
                 try:
+                    if self.path=='/live':
+                        self.wfile.write(delta);self.wfile.flush();time.sleep(0.6);self.wfile.write(end);self.wfile.flush();return
                     for i in range(0,len(body),7):self.wfile.write(body[i:i+7]);self.wfile.flush()
                 except (BrokenPipeError,ConnectionResetError):pass
         server=ThreadingHTTPServer(('127.0.0.1',0),Fixture)
@@ -39,7 +41,7 @@ class MobileSIWC(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 exe=Path(tmp)/'transport';subprocess.run([swift,'-swift-version','5',str(B/'SpyderPassChatGPTClient.swift'),str(B/'PassSIWCContract.swift'),str(ROOT/'KelvinTests/DirectSIWCContractDriver.swift'),'-o',str(exe)],check=True,timeout=60)
-                output=subprocess.check_output([str(exe),f'http://127.0.0.1:{server.server_port}'],text=True,timeout=20);print(output.strip());self.assertIn('11 HTTP transport integration scenarios',output)
+                output=subprocess.check_output([str(exe),f'http://127.0.0.1:{server.server_port}'],text=True,timeout=20);print(output.strip());self.assertIn('12 HTTP transport integration scenarios',output)
         finally:server.shutdown();server.server_close();worker.join(timeout=3)
 
 if __name__=='__main__': unittest.main()

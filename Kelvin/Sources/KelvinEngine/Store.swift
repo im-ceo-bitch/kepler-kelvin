@@ -18,42 +18,315 @@ public actor MemoryStore {
         guard incoming.version == 1, !incoming.conversations.contains(where: { $0.localOnly == true }) else { throw KelvinError.invalidResponse }
         let privateChats = state.conversations.filter { $0.localOnly == true }
         var next = incoming
+        for w in state.workspaces where (state.deletedMemory ?? []).contains(where: { $0.workspaceID == w.id }) && !next.workspaces.contains(where: { $0.id == w.id }) { next.workspaces.append(w) }
         for w in state.workspaces where privateChats.contains(where: { $0.workspaceID == w.id }) && !next.workspaces.contains(where: { $0.id == w.id }) { next.workspaces.append(w) }
         next.conversations += privateChats
+        Self.applyDeletions(from: state, to: &next)
         try commit(next)
     }
     func appendAttachment(_ attachment: KelvinAttachment, conversation: UUID, workspace: UUID) throws {
         try check(workspace)
-        guard let i = state.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.localOnly != true }) else { throw KelvinError.wrongWorkspace }
-        var next = state; next.conversations[i].messages.append(Message(role: .user, text: "", attachments: [attachment])); try commit(next)
+        guard let i = state.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.localOnly != true && $0.deletedAt == nil && $0.archived != true }) else { throw KelvinError.wrongWorkspace }
+        guard ConversationPolicy.permits(state.conversations[i].messages.count, adding: 1) else { throw KelvinError.conversationLimit }
+        let message = Message(role: .user, text: "", attachments: [attachment]); try database.append(to: state.conversations[i], position: i, startingAt: state.conversations[i].messages.count, messages: [message], create: false); state.conversations[i].messages.append(message)
+    }
+    // Append reviewed imports atomically; existing IDs (including tombstones) are never replaced.
+    func importChatGPT(_ chats: [Conversation], workspace: UUID, protectedValues: [String]) throws -> Int {
+        try check(workspace)
+        var next = state
+        var ids = Set(state.conversations.map(\.id))
+        for chat in state.conversations { ids.formUnion(chat.messages.map(\.id)) }
+        ids.formUnion(state.records.map(\.id)); ids.formUnion(state.workspaces.map(\.id))
+        ids.formUnion((state.links ?? []).map(\.id)); ids.formUnion((state.deletedMemory ?? []).map(\.id))
+        let knownChats = Set(state.conversations.map(\.id))
+        var count = 0
+        for chat in chats {
+            try Task.checkCancellation()
+            if knownChats.contains(chat.id) { continue }
+            guard chat.workspaceID == workspace, chat.deletedAt == nil, chat.localOnly != true, chat.vaultOnly != true, chat.messages.count > 0, chat.messages.count <= ConversationPolicy.limit,
+                  chat.title.utf8.count <= 800, ChatGPTExportImport.permits(chat.title, protectedValues: protectedValues), ids.insert(chat.id).inserted else { throw KelvinError.invalidInput }
+            guard chat.messages.allSatisfy({ m in GlobalContextSelection.safeTurn(m) && m.text.utf8.count <= 200_000 && ChatGPTExportImport.permits(m.text, protectedValues: protectedValues) && ids.insert(m.id).inserted }) else { throw KelvinError.denied }
+            next.conversations.append(chat); count += 1
+        }
+        // Refuse the entire import rather than leave a local account that cannot sync.
+        var cloud = next; cloud.conversations.removeAll { $0.localOnly == true }
+        guard cloud.conversations.count <= 10_000, try JSONEncoder().encode(cloud).count <= 24 * 1024 * 1024 - 64 * 1024 else { throw KelvinError.budgetExceeded }
+        if count > 0 { try commit(next) }
+        return count
     }
     public func workspaces() -> [Workspace] { state.workspaces }
     public func createWorkspace(_ name: String) throws -> Workspace { guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 120 else { throw KelvinError.invalidInput }; let w = Workspace(name: name); var n = state; n.workspaces.append(w); try commit(n); return w }
     public func records(_ workspace: UUID) throws -> [MemoryRecord] { try check(workspace); return state.records.filter{$0.workspaceID == workspace} }
-    public func add(_ record: MemoryRecord, workspace: UUID) throws { try check(workspace); guard record.workspaceID == workspace else { throw KelvinError.wrongWorkspace }; try Self.validate(record); guard !state.records.contains(where: {$0.id == record.id}) else { throw KelvinError.invalidInput }; var n = state; n.records.append(record); try commit(n) }
+    public func add(_ record: MemoryRecord, workspace: UUID) throws { try check(workspace); guard record.workspaceID == workspace else { throw KelvinError.wrongWorkspace }; try Self.validate(record); guard !state.records.contains(where: {$0.id == record.id}), !(state.deletedMemory ?? []).contains(where: {$0.id == record.id}) else { throw KelvinError.invalidInput }; var n = state; n.records.append(record); try commit(n) }
     private static func validate(_ r: MemoryRecord) throws { guard !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, r.text.utf8.count <= 100_000, r.source.utf8.count <= 1000, r.revisions.allSatisfy({ $0.text.utf8.count <= 100_000 }), r.updatedAt >= r.createdAt, (0...1).contains(r.confidence) else { throw KelvinError.invalidInput } }
     public func edit(_ id: UUID, workspace: UUID, text: String, confirmed: Bool, share: Bool) throws {
         try check(workspace)
         guard let i = state.records.firstIndex(where: {$0.id == id && $0.workspaceID == workspace}) else { throw KelvinError.missingRecord }
         var n = state; let old = n.records[i]
+        guard old.isCurrent else { throw KelvinError.denied }
         if old.text != text { n.records[i].revisions.append(.init(text: old.text, date: old.updatedAt)) }
         n.records[i].text = text; n.records[i].updatedAt = Date(); n.records[i].confirmed = confirmed; n.records[i].shareWithModels = confirmed && share
         try Self.validate(n.records[i]); try commit(n)
     }
-    public func delete(_ id: UUID, workspace: UUID) throws { try check(workspace); var n = state; n.records.removeAll{$0.id == id && $0.workspaceID == workspace}; n.links?.removeAll { $0.workspaceID == workspace && ($0.from == id || $0.to == id) }; guard n.records.count != state.records.count else { throw KelvinError.missingRecord }; try commit(n) }
-    public func conversations(_ workspace: UUID) throws -> [Conversation] { try check(workspace); return state.conversations.filter{$0.workspaceID == workspace} }
-    public func createConversation(workspace: UUID, title: String) throws -> Conversation { try check(workspace); guard !title.isEmpty, title.count <= 200 else { throw KelvinError.invalidInput }; let c = Conversation(workspaceID: workspace, title: title); var n = state; n.conversations.append(c); try commit(n); return c }
-    public func deleteConversation(_ id: UUID, workspace: UUID) throws {
+    // Suggestions are non-shared, source-bound, and never mutate confirmed facts until review.
+    func addMemorySuggestions(_ records: [MemoryRecord], workspace: UUID) throws {
+        try check(workspace); guard records.count <= 3 else { throw KelvinError.invalidInput }
+        var next = state
+        for r in records {
+            try Self.validate(r)
+            guard r.workspaceID == workspace, r.source == "model-suggestion", !r.confirmed, !r.shareWithModels, r.isCurrent,
+                  let source = r.sourceConversationIDs, source.count == 1, let message = r.sourceMessageID,
+                  next.conversations.contains(where: { c in c.id == source[0] && c.workspaceID == workspace && c.deletedAt == nil && c.localOnly != true && c.vaultOnly != true && c.messages.contains(where: { $0.id == message && $0.role == .user && GlobalContextSelection.safeTurn($0) }) }),
+                  !next.records.contains(where: { $0.id == r.id }) else { throw KelvinError.denied }
+            if next.records.contains(where: { $0.workspaceID == workspace && $0.isCurrent && $0.text.compare(r.text, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) { continue }
+            if next.records.filter({ $0.workspaceID == workspace && !$0.confirmed }).count >= 100 { break }
+            next.records.append(r)
+        }
+        if next != state { try commit(next) }
+    }
+    func approveMemorySuggestion(_ original: MemoryRecord, workspace: UUID, text: String, share: Bool) throws {
         try check(workspace)
-        guard state.conversations.contains(where: { $0.id == id && $0.workspaceID == workspace }) else { throw KelvinError.missingRecord }
-        var n = state; n.conversations.removeAll { $0.id == id && $0.workspaceID == workspace }; try commit(n)
+        guard original.workspaceID == workspace, !original.confirmed, original.isCurrent, original.source == "model-suggestion", let index = state.records.firstIndex(of: original) else { throw KelvinError.invalidInput }
+        var next = state
+        let now = Date()
+        guard let source = original.sourceConversationIDs?.first, let message = original.sourceMessageID,
+              next.conversations.contains(where: { c in c.id == source && c.workspaceID == workspace && c.deletedAt == nil && c.localOnly != true && c.vaultOnly != true && c.messages.contains(where: { $0.id == message && $0.role == .user && GlobalContextSelection.safeTurn($0) }) }) else { throw KelvinError.denied }
+        if let target = original.supersedesID {
+            guard let old = next.records.firstIndex(where: { $0.id == target && $0.workspaceID == workspace && $0.isCurrent && $0.confirmed && $0.category == original.category && $0.updatedAt == original.replacementUpdatedAt }) else { throw KelvinError.invalidInput }
+            next.records[old].supersededByID = original.id
+            next.records[old].shareWithModels = false
+            next.records[old].updatedAt = now
+        }
+        next.records[index].text = text; next.records[index].confirmed = true; next.records[index].shareWithModels = share; next.records[index].updatedAt = now
+        next.records[index].suggestedRelatedIDs = nil; next.records[index].replacementUpdatedAt = nil
+        try Self.validate(next.records[index])
+        for target in original.suggestedRelatedIDs ?? [] {
+            guard target != original.id, next.records.contains(where: { $0.id == target && $0.workspaceID == workspace && $0.confirmed && $0.isCurrent }) else { continue }
+            let link = MemoryLink(workspaceID: workspace, from: original.id, to: target, relation: "related")
+            try PersonalContextGraph.validate(link, records: next.records, workspace: workspace)
+            if next.links == nil { next.links = [] }; next.links?.append(link)
+        }
+        try commit(next)
+    }
+    public func delete(_ id: UUID, workspace: UUID) throws { try check(workspace); var n = state; n.records.removeAll{$0.id == id && $0.workspaceID == workspace}; n.links?.removeAll { $0.workspaceID == workspace && ($0.from == id || $0.to == id) }; guard n.records.count != state.records.count else { throw KelvinError.missingRecord }; n.deletedMemory = (n.deletedMemory ?? []) + [MemoryDeletion(id: id, workspaceID: workspace)]; Self.applyDeletions(from: state, to: &n); try commit(n) }
+    public func conversations(_ workspace: UUID) throws -> [Conversation] { try check(workspace); return state.conversations.filter{$0.workspaceID == workspace && $0.deletedAt == nil} }
+    public func createConversation(workspace: UUID, title: String) throws -> Conversation { try check(workspace); guard !title.isEmpty, title.count <= 200 else { throw KelvinError.invalidInput }; let c = Conversation(workspaceID: workspace, title: title); try database.append(to: c, position: state.conversations.count, startingAt: 0, messages: [], create: true); state.conversations.append(c); return c }
+    // Query only the catalog and selected transcript on the UI side. Search runs on the storage actor.
+    public func catalog(_ workspace: UUID, query: String = "") throws -> [ConversationSummary] {
+        try check(workspace)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return state.conversations.reversed().filter { c in
+            c.workspaceID == workspace && c.deletedAt == nil && c.vaultOnly != true &&
+            (q.isEmpty || c.title.localizedCaseInsensitiveContains(q) || c.messages.contains { $0.text.localizedCaseInsensitiveContains(q) })
+        }.map(ConversationSummary.init).sorted { a,b in
+            if a.pinned != b.pinned { return a.pinned }
+            if a.lastActivity != b.lastActivity { return a.lastActivity > b.lastActivity }
+            return a.id.uuidString > b.id.uuidString
+        }
+    }
+    public func transcript(_ id: UUID, workspace: UUID) throws -> Conversation {
+        try check(workspace)
+        guard let c = state.conversations.first(where: { $0.id == id && $0.workspaceID == workspace && $0.deletedAt == nil && $0.vaultOnly != true }) else { throw KelvinError.missingRecord }
+        return c
+    }
+    func privateTranscript(_ workspace: UUID) throws -> [Message] {
+        try check(workspace)
+        return state.conversations.filter { $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil }.flatMap(\.messages)
+    }
+    public func updateConversation(_ id: UUID, workspace: UUID, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) throws {
+        try check(workspace)
+        guard let i = state.conversations.firstIndex(where: { $0.id == id && $0.workspaceID == workspace && $0.deletedAt == nil && $0.vaultOnly != true }) else { throw KelvinError.missingRecord }
+        var next = state
+        if let title { let clean = title.trimmingCharacters(in: .whitespacesAndNewlines); guard !clean.isEmpty, clean.count <= 200, clean.utf8.count <= 800 else { throw KelvinError.invalidInput }; next.conversations[i].title = clean }
+        if let pinned { next.conversations[i].pinned = pinned }
+        if let archived { next.conversations[i].archived = archived }
+        try commit(next)
+    }
+    public func continueConversation(_ id: UUID, workspace: UUID, through: UUID? = nil) throws -> Conversation {
+        let old = try transcript(id, workspace: workspace)
+        guard old.localOnly != true else { throw KelvinError.denied }
+        let next = state; var new = Conversation(workspaceID: workspace, title: String(old.title.prefix(200))); new.continuedFrom = old.id
+        if let through { guard old.messages.contains(where: { $0.id == through && $0.role == .assistant }) else { throw KelvinError.missingRecord }; new.continuedThrough = through }
+        else { new.continuedThrough = old.messages.last(where: { $0.role == .assistant && $0.alternativeOfID == nil })?.id }
+        try database.append(to: new, position: next.conversations.count, startingAt: 0, messages: [], create: true); state.conversations.append(new); return new
+    }
+    // Follow the chain at its frozen branch anchors; stop at deletion, workspace boundary or cycle.
+    public func continuationSegments(_ id: UUID, workspace: UUID, limit: Int = 30) throws -> [RelatedContext] {
+        let limit = max(0, min(limit, ConversationPolicy.limit))
+        var remaining = limit, current = try transcript(id, workspace: workspace)
+        var visited: Set<UUID> = [id]; var segments: [RelatedContext] = []
+        while remaining > 0, let parent = current.continuedFrom, visited.insert(parent).inserted,
+              let previous = state.conversations.first(where: { $0.id == parent && $0.workspaceID == workspace && $0.deletedAt == nil && $0.localOnly != true && $0.vaultOnly != true }) {
+            let turns: [Message]
+            if let point = current.continuedThrough {
+                guard let index = previous.messages.firstIndex(where: { $0.id == point }) else { break }
+                let chosen = previous.messages[index]
+                if chosen.alternativeOfID != nil, let reply = chosen.replyToID, let original = previous.messages[..<index].firstIndex(where: { $0.id == reply && $0.role == .user }) {
+                    turns = Array((Array(previous.messages[...original]) + [chosen]).suffix(remaining))
+                } else { turns = Array(previous.messages[...index].suffix(remaining)) }
+            } else { turns = Array(previous.messages.suffix(remaining)) }
+            if !turns.isEmpty { segments.append(RelatedContext(conversationID: parent, messages: turns)); remaining -= turns.count }
+            current = previous
+        }
+        return segments.reversed()
+    }
+    public func continuationHistory(_ id: UUID, workspace: UUID, limit: Int = 30) throws -> [Message] {
+        try continuationSegments(id, workspace: workspace, limit: limit).flatMap(\.messages)
+    }
+    // Retrieve originals from the account's selected workspace, never from private/Vault-only chats.
+    // The bounded shortlist is rebuilt from live storage; no stale derived index survives deletion.
+    public func globalContext(workspace: UUID, current: UUID?, query: String, history: [Message], useMemory: Bool, useRelated: Bool, before: Date? = nil, language: String, byteBudget: Int = InfiniteContextBudget.defaultBytes, permits: @escaping @Sendable (String) -> Bool) throws -> ContextPlan {
+        try check(workspace)
+        var facts = useMemory ? GlobalContextSelection.memory(query: query, records: state.records, workspace: workspace, before: before, permits: permits) : []
+        if useMemory {
+            var seen = Set(facts.map(\.id))
+            let seed = Array(facts.prefix(12))
+            for fact in seed {
+                for linked in PersonalContextGraph.neighbors(of: fact.id, workspace: workspace, records: state.records, links: state.links ?? []) where linked.isCurrent && linked.confirmed && linked.shareWithModels && (before.map { linked.updatedAt <= $0 } ?? true) && permits(linked.text) {
+                    if seen.insert(linked.id).inserted { facts.insert(linked, at: min(facts.count, 12)) }
+                }
+            }
+        }
+        var excluded = Set<UUID>()
+        var ancestor = current
+        while let id = ancestor, excluded.insert(id).inserted {
+            ancestor = state.conversations.first(where: { $0.id == id && $0.workspaceID == workspace && $0.deletedAt == nil })?.continuedFrom
+        }
+        struct Candidate { let related: RelatedContext; let score: Int; let date: Date }
+        var candidates: [Candidate] = []
+        let terms = GlobalContextSelection.terms(query)
+        func better(_ a: Candidate, _ b: Candidate) -> Bool {
+            if a.score != b.score { return a.score > b.score }
+            if a.date != b.date { return a.date > b.date }
+            return (a.related.messages.first?.id.uuidString ?? "") < (b.related.messages.first?.id.uuidString ?? "")
+        }
+        if useRelated {
+            for chat in state.conversations where chat.workspaceID == workspace && chat.deletedAt == nil && chat.localOnly != true && chat.vaultOnly != true && !excluded.contains(chat.id) {
+                try Task.checkCancellation()
+                let titleScore = GlobalContextSelection.score(chat.title, terms: terms)
+                let messages = chat.messages
+                var index = 0
+                while index < messages.count {
+                    if index % 32 == 0 { try Task.checkCancellation() }
+                    let first = messages[index]; index += 1
+                    // Alternative replies are not adjacent chronological exchanges.
+                    if first.alternativeOfID != nil { continue }
+                    var pair = [first]
+                    if first.role == .user, index < messages.count, messages[index].role == .assistant, messages[index].alternativeOfID == nil {
+                        pair.append(messages[index]); index += 1
+                    }
+                    guard pair.allSatisfy({ message in GlobalContextSelection.safeTurn(message) && message.text.utf8.count <= byteBudget && (before.map { message.date < $0 } ?? true) }) else { continue }
+                    let relevance = pair.reduce(titleScore) { $0 + 2 * GlobalContextSelection.score($1.text, terms: terms) }
+                    candidates.append(Candidate(related: RelatedContext(conversationID: chat.id, messages: pair), score: relevance, date: pair.last?.date ?? first.date))
+                    if candidates.count >= 192 { candidates.sort(by: better); candidates.removeLast(candidates.count - 96) }
+                }
+            }
+        }
+        candidates.sort(by: better)
+        let related = Array(candidates.lazy.map(\.related).filter { $0.messages.allSatisfy { permits($0.text) } }.prefix(80))
+        try Task.checkCancellation()
+        return try InfiniteContext.plan(input: query, history: history, memory: facts, related: related, language: language, byteBudget: byteBudget, permits: permits)
+    }
+
+    public func deleteConversation(_ id: UUID, workspace: UUID, forgetContext: Bool = false) throws {
+        try check(workspace)
+        guard let i = state.conversations.firstIndex(where: { $0.id == id && $0.workspaceID == workspace && $0.deletedAt == nil && $0.vaultOnly != true }) else { throw KelvinError.missingRecord }
+        var next = state
+        next.conversations[i] = Self.tombstone(next.conversations[i], forget: forgetContext)
+        let deletions = next; Self.applyDeletions(from: deletions, to: &next)
+        try commit(next)
+    }
+    private static func tombstone(_ original: Conversation, forget: Bool) -> Conversation {
+        var c = original; c.title = ""; c.messages = []; c.pinned = nil; c.archived = nil; c.continuedFrom = nil; c.continuedThrough = nil; c.deletedAt = original.deletedAt ?? Date(); c.forgetContext = forget || original.forgetContext == true; return c
+    }
+    // Tombstones win during an explicit cloud conflict resolution in either direction.
+    static func applyDeletions(from source: MemoryState, to target: inout MemoryState) {
+        // Keep opaque deletion markers across devices, including during explicit conflict resolution.
+        for w in source.workspaces where (source.deletedMemory ?? []).contains(where: { $0.workspaceID == w.id }) && !target.workspaces.contains(where: { $0.id == w.id }) { target.workspaces.append(w) }
+        var deletedIDs = Set((target.deletedMemory ?? []).map(\.id))
+        for marker in source.deletedMemory ?? [] where deletedIDs.insert(marker.id).inserted { target.deletedMemory = (target.deletedMemory ?? []) + [marker] }
+        let all = source.conversations.filter { $0.deletedAt != nil } + target.conversations.filter { $0.deletedAt != nil }
+        for c in all {
+            guard target.workspaces.contains(where: { $0.id == c.workspaceID }) else { continue }
+            if let i = target.conversations.firstIndex(where: { $0.id == c.id && $0.workspaceID == c.workspaceID }) {
+                let existing = target.conversations[i]
+                target.conversations[i] = tombstone(c, forget: existing.forgetContext == true || c.forgetContext == true)
+            } else { target.conversations.append(tombstone(c, forget: c.forgetContext == true)) }
+        }
+        let removed = Set(target.conversations.filter { $0.deletedAt != nil }.map(\.id))
+        let forgotten = Set(target.conversations.filter { $0.deletedAt != nil && $0.forgetContext == true }.map(\.id))
+        for i in target.conversations.indices { if let parent = target.conversations[i].continuedFrom, removed.contains(parent) { target.conversations[i].continuedFrom = nil; target.conversations[i].continuedThrough = nil } }
+        var drop = Set(target.records.filter { !$0.confirmed && $0.source == "model-suggestion" && !removed.isDisjoint(with: $0.sourceConversationIDs ?? []) }.map(\.id))
+        for i in target.records.indices {
+            guard let sources = target.records[i].sourceConversationIDs, !sources.isEmpty, !forgotten.isDisjoint(with: sources) else { continue }
+            let remaining = sources.filter { !forgotten.contains($0) }
+            if remaining.isEmpty { drop.insert(target.records[i].id) } else { target.records[i].sourceConversationIDs = remaining; target.records[i].sourceMessageID = nil }
+        }
+        for record in target.records where drop.contains(record.id) && deletedIDs.insert(record.id).inserted { target.deletedMemory = (target.deletedMemory ?? []) + [MemoryDeletion(id: record.id, workspaceID: record.workspaceID)] }
+        drop.formUnion(deletedIDs)
+        target.records.removeAll { drop.contains($0.id) }
+        // Do not leave a proposal that would re-create a deleted knowledge record.
+        let invalid = target.records.filter { !$0.confirmed && ($0.supersedesID.map { drop.contains($0) } ?? false) }
+        for record in invalid where deletedIDs.insert(record.id).inserted { target.deletedMemory = (target.deletedMemory ?? []) + [MemoryDeletion(id: record.id, workspaceID: record.workspaceID)]; drop.insert(record.id) }
+        target.records.removeAll { drop.contains($0.id) }
+        target.links?.removeAll { drop.contains($0.from) || drop.contains($0.to) }
+    }
+    func mergeRemoteDeletions(_ incoming: MemoryState) throws { var next = state; Self.applyDeletions(from: incoming, to: &next); if next != state { try commit(next) } }
+    // Atomic transcript commit: no empty conversation or detached message on a failed write.
+    func appendVaultExchange(user: Message, assistant: Message, conversation: UUID?, workspace: UUID, privateChat: Bool) throws -> UUID {
+        try check(workspace)
+        guard user.role == .user, assistant.role == .assistant, !user.text.isEmpty, !assistant.text.isEmpty,
+              user.text.utf8.count <= 200_000, assistant.text.utf8.count <= 200_000,
+              user.vaultCardIDs == nil, assistant.protectedAttachmentCount == nil,
+              (user.protectedAttachmentCount.map { (1...12).contains($0) } ?? true),
+              (assistant.vaultCardIDs?.count ?? 0) <= 20,
+              Set(assistant.vaultCardIDs ?? []).count == (assistant.vaultCardIDs?.count ?? 0) else { throw KelvinError.invalidInput }
+        var next = state
+        let index: Int
+        if privateChat, let existing = next.conversations.lastIndex(where: { $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil && ConversationPolicy.permits($0.messages.count) }) { index = existing }
+        else if !privateChat, let conversation {
+            guard let existing = next.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.localOnly != true && $0.vaultOnly != true && $0.deletedAt == nil && $0.archived != true }) else { throw KelvinError.wrongWorkspace }
+            index = existing
+        } else {
+            var c = Conversation(workspaceID: workspace, title: privateChat ? "Vault" : String(user.text.prefix(80)))
+            if privateChat { c.localOnly = true; c.vaultOnly = true }
+            next.conversations.append(c); index = next.conversations.count - 1
+        }
+        guard ConversationPolicy.permits(next.conversations[index].messages.count) else { throw KelvinError.conversationLimit }
+        guard !next.conversations[index].messages.contains(where: { $0.id == user.id || $0.id == assistant.id }) else { throw KelvinError.invalidInput }
+        let start = next.conversations[index].messages.count
+        try database.append(to: next.conversations[index], position: index, startingAt: start, messages: [user, assistant], create: index == state.conversations.count)
+        next.conversations[index].messages += [user, assistant]; let id = next.conversations[index].id
+        state = next; return id
+    }
+    func appendAlternative(_ message: Message, conversation: UUID, workspace: UUID) throws {
+        try check(workspace)
+        guard let i = state.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.deletedAt == nil && $0.archived != true && $0.localOnly != true }), message.role == .assistant, let reply = message.replyToID, let alternative = message.alternativeOfID, state.conversations[i].messages.contains(where: { $0.id == reply && $0.role == .user }), state.conversations[i].messages.contains(where: { $0.id == alternative && $0.role == .assistant }), !state.conversations[i].messages.contains(where: { $0.id == message.id }), !message.text.isEmpty, message.text.utf8.count <= 200_000 else { throw KelvinError.invalidInput }
+        guard ConversationPolicy.permits(state.conversations[i].messages.count, adding: 1) else { throw KelvinError.conversationLimit }
+        try database.append(to: state.conversations[i], position: i, startingAt: state.conversations[i].messages.count, messages: [message], create: false)
+        state.conversations[i].messages.append(message)
+    }
+    func updateAnswer(_ id: UUID, workspace: UUID, feedback: Int? = nil, checklistKey: String? = nil, checked: Bool = false) throws {
+        try check(workspace)
+        guard let i = state.conversations.firstIndex(where: { $0.workspaceID == workspace && $0.deletedAt == nil && $0.messages.contains(where: { $0.id == id && $0.role == .assistant }) }), let j = state.conversations[i].messages.firstIndex(where: { $0.id == id }) else { throw KelvinError.missingRecord }
+        var next = state
+        if let feedback { guard (-1...1).contains(feedback) else { throw KelvinError.invalidInput }; next.conversations[i].messages[j].feedback = feedback }
+        if let checklistKey {
+            guard checklistKey.utf8.count <= 100, checklistKey.range(of: "^[0-9.]+$", options: .regularExpression) != nil else { throw KelvinError.invalidInput }
+            var values = next.conversations[i].messages[j].checklistState ?? [:]; values[checklistKey] = checked
+            guard values.count <= 512 else { throw KelvinError.invalidInput }; next.conversations[i].messages[j].checklistState = values
+        }
+        try database.replaceMessage(next.conversations[i].messages[j], conversation: next.conversations[i], position: j)
+        state = next
     }
     public func appendExchange(user: Message, assistant: Message, conversation: UUID, workspace: UUID) throws {
         try check(workspace)
         guard user.role == .user, assistant.role == .assistant, !user.text.isEmpty, !assistant.text.isEmpty,
               user.text.utf8.count <= 200_000, assistant.text.utf8.count <= 200_000,
-              let i = state.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace }),
+              let i = state.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.deletedAt == nil && $0.archived != true && $0.localOnly != true }),
               !state.conversations[i].messages.contains(where: { $0.id == user.id || $0.id == assistant.id }) else { throw KelvinError.invalidInput }
-        var next = state; next.conversations[i].messages += [user, assistant]; try commit(next)
+        guard ConversationPolicy.permits(state.conversations[i].messages.count) else { throw KelvinError.conversationLimit }
+        try database.append(to: state.conversations[i], position: i, startingAt: state.conversations[i].messages.count, messages: [user, assistant], create: false); state.conversations[i].messages += [user, assistant]
     }
 }
+

@@ -54,6 +54,21 @@ public final class AppleVault: @unchecked Sendable {
         guard !(try isDeleted(item.cloudID)) else { throw KelvinError.denied }
         try save(JSONEncoder().encode(item),account:itemAccount(item.id,workspace:item.workspaceID))
     }
+    // Used only before the first cloud sync when the initial transcript transaction failed.
+    func discardUncommittedItem(_ id: UUID, workspace: UUID) throws {
+        lock.lock(); defer { lock.unlock() }; try deleteRecord(.init(workspaceID: workspace, id: id))
+    }
+    func summary(_ id: UUID, workspace: UUID) throws -> VaultItemSummary {
+        lock.lock(); defer { lock.unlock() }; return try decodeItem(id, workspace: workspace).summary
+    }
+    func updateMetadata(_ id: UUID, workspace: UUID, title: String, service: String, project: String, purpose: String) throws -> VaultItemSummary {
+        lock.lock(); defer { lock.unlock() }
+        var item = try decodeItem(id, workspace: workspace)
+        item.title = title; item.serviceName = service; item.projectName = project; item.purpose = purpose
+        item.metadataRevision = (item.metadataRevision ?? 0) + 1
+        _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
+        try save(JSONEncoder().encode(item), account: itemAccount(id, workspace: workspace)); return item.summary
+    }
     public func revealItem(_ id:UUID,workspace:UUID) throws -> String {
         lock.lock(); defer { lock.unlock() }; var item = try decodeItem(id,workspace:workspace); item.lastRevealedAt = Date(); try save(JSONEncoder().encode(item),account:itemAccount(id,workspace:workspace)); return item.secret
     }
@@ -104,8 +119,8 @@ public final class AppleVault: @unchecked Sendable {
         let local = try cloudSnapshotUnlocked()
         let merged = try local.merged(with: snapshot)
         guard merged == snapshot else { throw KelvinError.denied }
-        let existing = Set(local.items.map(\.cloudID)), previousDeletes = Set(local.deleted)
-        for item in merged.items where !existing.contains(item.cloudID) { try save(JSONEncoder().encode(item), account: itemAccount(item.id, workspace: item.workspaceID)) }
+        let existing = Dictionary(uniqueKeysWithValues: local.items.map { ($0.cloudID, $0) }), previousDeletes = Set(local.deleted)
+        for item in merged.items where existing[item.cloudID] != item { try save(JSONEncoder().encode(item), account: itemAccount(item.id, workspace: item.workspaceID)) }
         for id in merged.deleted where !previousDeletes.contains(id) { try markDeleted(id) }
         for id in merged.deleted { try deleteRecord(id) }
     }

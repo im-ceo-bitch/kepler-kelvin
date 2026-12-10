@@ -145,3 +145,86 @@ test('account deletion requires explicit fresh session and cascades only the sel
  const payload={confirmation:'DELETE_KELVIN_ACCOUNT'};assert.equal((await worker.fetch(req('account/delete',a.token,'POST',{}),env)).status,400);db.prepare('UPDATE kelvin_session_security SET issued_at=0 WHERE digest=?').run(d);assert.equal((await worker.fetch(req('account/delete',a.token,'POST',payload),env)).status,403);assert.equal((await worker.fetch(req('account/delete',second,'POST',payload),env)).status,200);
  for(const table of ['kelvin_identity_sessions','kelvin_identity_snapshots','kelvin_identity_chunks','kelvin_vault_cloud'])assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE user_id=?`).get(a.id).n,0);assert.equal((await worker.fetch(req('me',a.token),env)).status,401);assert.equal((await worker.fetch(req('me',b.token),env)).status,200);
  }finally{db.close()}});
+
+test('protected chat references round-trip and reject secret-shaped payloads',()=>{const base={...snapshot,conversations:[{id:crypto.randomUUID(),workspaceID:snapshot.workspaces[0].id,title:'Protected',messages:[{id:crypto.randomUUID(),role:'user',text:'iPhone 13 mini',date:1,protectedAttachmentCount:1},{id:crypto.randomUUID(),role:'assistant',text:'Saved',date:2,vaultCardIDs:[crypto.randomUUID()]}]}]};assert.equal(validSnapshot(base),true);const alter=(f)=>{const copy=structuredClone(base);f(copy.conversations[0].messages);return validSnapshot(copy)};assert.equal(alter(m=>m[1].vaultCardIDs=['raw-secret']),false);assert.equal(alter(m=>m[1].vaultCardIDs=[m[1].vaultCardIDs[0],m[1].vaultCardIDs[0]]),false);assert.equal(alter(m=>m[0].protectedAttachmentCount=13),false);assert.equal(alter(m=>m[0].vaultCardIDs=[crypto.randomUUID()]),false);assert.equal(alter(m=>m[1].secret='raw-secret'),false)});
+
+test('conversation tombstone cannot be removed or downgraded by stale clients',async()=>{
+ const {db,env}=fixture(),a=await account(db,'google','deletion');try{
+ const workspaceID=snapshot.workspaces[0].id,id=crypto.randomUUID();
+ const old={...snapshot,conversations:[{id,workspaceID,title:'Old transcript',messages:[{id:crypto.randomUUID(),role:'user',text:'Old message',date:1}]}]};
+ let r=await worker.fetch(req('snapshot',a.token,'PUT',{revision:'0',snapshot:old}),env);assert.equal(r.status,200);let rev=(await r.json()).revision;
+ const deleted={...snapshot,conversations:[{id,workspaceID,title:'',messages:[],deletedAt:2,forgetContext:true}]};
+ r=await worker.fetch(req('snapshot',a.token,'PUT',{revision:rev,snapshot:deleted}),env);assert.equal(r.status,200);rev=(await r.json()).revision;
+ for(const copy of [old,snapshot,{...deleted,conversations:[{...deleted.conversations[0],forgetContext:false}]}]){
+ r=await worker.fetch(req('snapshot',a.token,'PUT',{revision:rev,snapshot:copy}),env);assert.equal(r.status,409);
+ }
+ r=await worker.fetch(req('snapshot',a.token),env);assert.deepEqual((await r.json()).snapshot,deleted);
+ }finally{db.close()}
+});
+test('rejects retained transcript or explicitly forgotten context in a deletion snapshot',()=>{
+ const id=crypto.randomUUID(),workspaceID=snapshot.workspaces[0].id;
+ const marker={id,workspaceID,title:'',messages:[],deletedAt:2,forgetContext:true};
+ assert.ok(validSnapshot({...snapshot,conversations:[marker]}));
+ assert.equal(validSnapshot({...snapshot,conversations:[{...marker,title:'Old title'}]}),false);
+ assert.equal(validSnapshot({...snapshot,conversations:[marker,{id:crypto.randomUUID(),workspaceID,title:'Child',messages:[],continuedFrom:id}]}),false);
+ const memory={id:crypto.randomUUID(),workspaceID,category:'conversation',source:'chat',text:'Old context',createdAt:1,updatedAt:1,confirmed:true,confidence:1,shareWithModels:true,revisions:[],sourceConversationIDs:[id]};
+ assert.equal(validSnapshot({...snapshot,conversations:[marker],records:[memory]}),false);
+});
+
+test('answer metadata and branch shape survive snapshot round trip; invalid metadata fails closed',async()=>{
+ const {db,env}=fixture(),a=await account(db,'google','native-chat');try{
+ const workspaceID=snapshot.workspaces[0].id,id=crypto.randomUUID(),user=crypto.randomUUID(),answer=crypto.randomUUID();
+ const c={id,workspaceID,title:'Chat',messages:[{id:user,role:'user',text:'Question',date:1},{id:answer,role:'assistant',text:'Response',date:2,responseModel:'gpt-fixture',replyToID:user,feedback:1,checklistState:{'0.1':true},answerSources:[{kind:'web',title:'Example',url:'https://example.org/article'},{kind:'chat',title:'Conversation context',recordID:id}]},{id:crypto.randomUUID(),role:'assistant',text:'Alternative',date:3,replyToID:user,alternativeOfID:answer}]};
+ const branch={id:crypto.randomUUID(),workspaceID,title:'Branch',messages:[],continuedFrom:id,continuedThrough:answer};
+ const value={...snapshot,conversations:[c,branch]};assert.equal(validSnapshot(value),true);
+ const variants=[x=>x.conversations[0].messages[0].feedback=1,x=>x.conversations[0].messages[1].feedback=2,x=>x.conversations[0].messages[1].checklistState={'secret':true},x=>x.conversations[0].messages[1].checklistState={'0.1':'secret'},x=>x.conversations[0].messages[1].answerSources[0].url='javascript:alert(1)',x=>x.conversations[0].messages[1].answerSources[0].url='https://user:pass@example.org',x=>x.conversations[0].messages[1].answerSources[0].secret='raw',x=>delete x.conversations[1].continuedFrom,x=>x.conversations[1].continuedThrough=crypto.randomUUID(),x=>x.conversations[0].messages[1].replyToID=crypto.randomUUID(),x=>x.conversations[0].messages[2].alternativeOfID=user];
+ for(const change of variants){const copy=structuredClone(value);change(copy);assert.equal(validSnapshot(copy),false)}
+ const r=await worker.fetch(req('snapshot',a.token,'PUT',{revision:'0',snapshot:value}),env);assert.equal(r.status,200);assert.deepEqual((await(await worker.fetch(req('snapshot',a.token),env)).json()).snapshot,value);
+ }finally{db.close()}
+});
+
+test('cross-chat consent is optional for old snapshots and typed for new snapshots',()=>{
+ assert.equal(validSnapshot(snapshot),true);
+ for(const flag of [true,false]) assert.equal(validSnapshot({...snapshot,preferences:{...snapshot.preferences,useRelatedHistory:flag}}),true);
+ for(const flag of ["true",1,null]) assert.equal(validSnapshot({...snapshot,preferences:{...snapshot.preferences,useRelatedHistory:flag}}),false);
+});
+
+test('memory suggestions, source anchors, supersession and consent survive snapshots',async()=>{
+ const {db,env}=fixture(),a=await account(db,'google','memory-intelligence');try{
+ const workspaceID=snapshot.workspaces[0].id,id=crypto.randomUUID(),user=crypto.randomUUID(),old=crypto.randomUUID(),next=crypto.randomUUID();
+ const chat={id,workspaceID,title:'Device',messages:[{id:user,role:'user',text:'iPhone 13 mini',date:1}]};
+ const base={id:old,workspaceID,category:'decisions',source:'user',text:'iPhone 13',createdAt:1,updatedAt:1,confirmed:true,confidence:1,shareWithModels:true,revisions:[]};
+ const proposal={id:next,workspaceID,category:'decisions',source:'model-suggestion',text:'iPhone 13 mini',createdAt:2,updatedAt:2,confirmed:false,confidence:0.5,shareWithModels:false,revisions:[],sourceConversationIDs:[id],sourceMessageID:user,supersedesID:old,replacementUpdatedAt:1,suggestedRelatedIDs:[]};
+ const value={...snapshot,records:[base,proposal],conversations:[chat],preferences:{...snapshot.preferences,suggestMemory:true}};
+ assert.equal(validSnapshot(value),true);for(const change of [x=>x.records[1].shareWithModels=true,x=>x.records[1].sourceMessageID=crypto.randomUUID(),x=>x.records[1].supersedesID=next,x=>delete x.records[1].replacementUpdatedAt,x=>x.records[1].suggestedRelatedIDs=[old,old],x=>x.preferences.suggestMemory='yes',x=>x.conversations[0].messages[0].protectedAttachmentCount=1]){const v=structuredClone(value);change(v);assert.equal(validSnapshot(v),false)}
+ const approved=structuredClone(value);approved.records[0].supersededByID=next;approved.records[0].shareWithModels=false;approved.records[1].confirmed=true;approved.records[1].shareWithModels=true;delete approved.records[1].replacementUpdatedAt;delete approved.records[1].suggestedRelatedIDs;
+ assert.equal(validSnapshot(approved),true);const bad=structuredClone(approved);bad.records[0].shareWithModels=true;assert.equal(validSnapshot(bad),false);
+ const result=await worker.fetch(req('snapshot',a.token,'PUT',{revision:'0',snapshot:approved}),env);assert.equal(result.status,200);assert.deepEqual((await(await worker.fetch(req('snapshot',a.token),env)).json()).snapshot,approved);
+ }finally{db.close()}
+});
+
+test('memory tombstones survive conflicts and cannot be dropped or resurrected by older clients',async()=>{
+ const {db,env}=fixture(),a=await account(db,'google','memory-tombstones');try{
+ const workspaceID=snapshot.workspaces[0].id,id=crypto.randomUUID();
+ const fact={id,workspaceID,category:'preferences',source:'user',text:'Private preference',createdAt:1,updatedAt:1,confirmed:true,confidence:1,shareWithModels:true,revisions:[]};
+ const old={...snapshot,records:[fact]}, erased={...snapshot,deletedMemory:[{id,workspaceID}]};
+ assert.equal(validSnapshot(erased),true);assert.equal(validSnapshot({...erased,records:[fact]}),false);assert.equal(validSnapshot({...erased,deletedMemory:[{id,workspaceID},{id,workspaceID}]}),false);
+ let response=await worker.fetch(req('snapshot',a.token,'PUT',{revision:'0',snapshot:old}),env);assert.equal(response.status,200);
+ let revision=(await response.json()).revision;
+ response=await worker.fetch(req('snapshot',a.token,'PUT',{revision,snapshot:erased}),env);assert.equal(response.status,200);revision=(await response.json()).revision;
+ response=await worker.fetch(req('snapshot',a.token,'PUT',{revision,snapshot:old}),env);assert.equal(response.status,409);assert.equal((await response.json()).error,'DELETION_CONFLICT');
+ response=await worker.fetch(req('snapshot',a.token,'PUT',{revision,snapshot}),env);assert.equal(response.status,409);
+ assert.deepEqual((await(await worker.fetch(req('snapshot',a.token),env)).json()).snapshot,erased);
+ }finally{db.close()}
+});
+
+test('cloud capacity above prior 8 MiB limit restores all chunks and account isolation',async()=>{
+ const {db,env}=fixture(),a=await account(db,'google','large-cloud'),b=await account(db,'apple','large-cloud-other');try{
+ const workspaceID=snapshot.workspaces[0].id;
+ const large={...snapshot,conversations:[{id:crypto.randomUUID(),workspaceID,title:'Large import',messages:Array.from({length:50},(_,i)=>({id:crypto.randomUUID(),role:'user',text:'x'.repeat(180000)+i,date:i+1}))}]};
+ assert.ok(JSON.stringify(large).length>8*1024*1024);assert.equal(validSnapshot(large),true);
+ const result=await worker.fetch(req('snapshot',a.token,'PUT',{revision:'0',snapshot:large}),env);assert.equal(result.status,200);
+ const restored=(await(await worker.fetch(req('snapshot',a.token),env)).json()).snapshot;assert.deepEqual(restored,large);
+ assert.deepEqual((await(await worker.fetch(req('snapshot',b.token),env)).json()).snapshot,null);
+ }finally{db.close()}
+});

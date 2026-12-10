@@ -17,6 +17,12 @@ struct MemoryState: Codable, Sendable, Equatable {
     var records: [MemoryRecord] = []
     var conversations: [Conversation] = []
     var links: [MemoryLink]? = nil
+    var deletedMemory: [MemoryDeletion]? = nil
+}
+
+struct MemoryDeletion: Codable, Sendable, Equatable {
+    let id: UUID
+    let workspaceID: UUID
 }
 
 /// SQLite contains only encrypted payloads and opaque routing metadata. An envelope
@@ -24,7 +30,7 @@ struct MemoryState: Codable, Sendable, Equatable {
 /// Only changed rows are encoded/sealed on a commit. The actor is the sole writer.
 final class EncryptedMemoryDatabase {
     private enum Payload: Codable, Equatable {
-        case workspace(Workspace), record(MemoryRecord), conversation(Conversation), message(Message), link(MemoryLink)
+        case workspace(Workspace), record(MemoryRecord), conversation(Conversation), message(Message), link(MemoryLink), memoryDeletion(MemoryDeletion)
     }
     private struct Identity: Codable, Hashable {
         let kind: String, workspace: String, parent: String, id: String
@@ -114,12 +120,55 @@ final class EncryptedMemoryDatabase {
             for (j,m) in c.messages.enumerated() { try add("message",c.workspaceID,m.id,j,.message(m),parent:c.id) }
         }
         for (i,l) in (state.links ?? []).enumerated() { try add("link",l.workspaceID,l.id,i,.link(l)) }
+        for (i,d) in (state.deletedMemory ?? []).enumerated() { try add("memoryDeletion",d.workspaceID,d.id,i,.memoryDeletion(d)) }
         return result
     }
     private func dataVersion() throws -> Int64 {
         let statement = try prepare("PRAGMA data_version"); defer { sqlite3_finalize(statement) }
         guard sqlite3_step(statement) == SQLITE_ROW else { throw KelvinError.invalidResponse }
         return sqlite3_column_int64(statement, 0)
+    }
+    // Append a small batch without traversing or re-encoding the entire account.
+    // The encrypted row envelope is identical to the original database format.
+    func append(to conversation: Conversation, position: Int, startingAt: Int, messages: [Message], create: Bool) throws {
+        var rows: [Row] = []
+        let workspace = conversation.workspaceID.uuidString, parent = conversation.id.uuidString
+        if create {
+            var metadata = conversation; metadata.messages = []
+            rows.append(Row(key: Identity(kind: "conversation", workspace: workspace, parent: "", id: parent), position: position, payload: .conversation(metadata)))
+        }
+        for (i,message) in messages.enumerated() {
+            rows.append(Row(key: Identity(kind: "message", workspace: workspace, parent: parent, id: message.id.uuidString), position: startingAt+i, payload: .message(message)))
+        }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            guard try dataVersion() == observedDataVersion else { throw KelvinError.busy }
+            let put = try prepare("INSERT INTO encrypted_rows(kind,workspace,parent,id,position,payload) VALUES(?,?,?,?,?,?)"); defer { sqlite3_finalize(put) }
+            let encoder = JSONEncoder()
+            for row in rows {
+                let bytes = try cipher.seal(encoder.encode(row)); guard !bytes.isEmpty, bytes.count <= 64_000_000 else { throw KelvinError.invalidInput }
+                sqlite3_reset(put); sqlite3_clear_bindings(put); try bind(row.key, to: put)
+                guard sqlite3_bind_int64(put,5,Int64(row.position)) == SQLITE_OK else { throw KelvinError.denied }
+                let code = bytes.withUnsafeBytes { sqlite3_bind_blob(put,6,$0.baseAddress,Int32(bytes.count),Self.transient) }
+                guard code == SQLITE_OK, sqlite3_step(put) == SQLITE_DONE else { throw KelvinError.denied }
+            }
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    func replaceMessage(_ message: Message, conversation: Conversation, position: Int) throws {
+        let key = Identity(kind: "message", workspace: conversation.workspaceID.uuidString, parent: conversation.id.uuidString, id: message.id.uuidString)
+        let row = Row(key: key, position: position, payload: .message(message))
+        let bytes = try cipher.seal(JSONEncoder().encode(row)); guard !bytes.isEmpty, bytes.count <= 64_000_000 else { throw KelvinError.invalidInput }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            guard try dataVersion() == observedDataVersion else { throw KelvinError.busy }
+            let put = try prepare("UPDATE encrypted_rows SET payload=?6 WHERE kind=?1 AND workspace=?2 AND parent=?3 AND id=?4 AND position=?5"); defer { sqlite3_finalize(put) }
+            try bind(key, to: put)
+            guard sqlite3_bind_int64(put, 5, Int64(position)) == SQLITE_OK else { throw KelvinError.denied }
+            let code = bytes.withUnsafeBytes { sqlite3_bind_blob(put, 6, $0.baseAddress, Int32(bytes.count), Self.transient) }
+            guard code == SQLITE_OK, sqlite3_step(put) == SQLITE_DONE, sqlite3_changes(db) == 1 else { throw KelvinError.missingRecord }
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
     }
     func write(from old: MemoryState, to new: MemoryState) throws {
         let before = try Self.rows(old), after = try Self.rows(new)
@@ -144,7 +193,7 @@ final class EncryptedMemoryDatabase {
     }
     func read() throws -> MemoryState {
         let before = try dataVersion()
-        let statement = try prepare("SELECT kind,workspace,parent,id,position,payload FROM encrypted_rows WHERE kind IN ('workspace','record','conversation','message','link') ORDER BY kind,position,id"); defer { sqlite3_finalize(statement) }
+        let statement = try prepare("SELECT kind,workspace,parent,id,position,payload FROM encrypted_rows WHERE kind IN ('workspace','record','conversation','message','link','memoryDeletion') ORDER BY kind,position,id"); defer { sqlite3_finalize(statement) }
         var state = MemoryState(), messages: [Identity: [Message]] = [:], actual: [Identity: Row] = [:]
         let decoder = JSONDecoder()
         while true {
@@ -160,6 +209,7 @@ final class EncryptedMemoryDatabase {
             case .conversation(let c): state.conversations.append(c)
             case .message(let m): messages[Identity(kind:"conversation",workspace:identity.workspace,parent:"",id:identity.parent),default:[]].append(m)
             case .link(let l): state.links = (state.links ?? []) + [l]
+            case .memoryDeletion(let d): state.deletedMemory = (state.deletedMemory ?? []) + [d]
             }
         }
         for i in state.conversations.indices {
@@ -167,7 +217,7 @@ final class EncryptedMemoryDatabase {
             state.conversations[i].messages = messages.removeValue(forKey:key) ?? []
         }
         let validWorkspaces = Set(state.workspaces.map(\.id))
-        guard messages.isEmpty, state.records.allSatisfy({validWorkspaces.contains($0.workspaceID)}), state.conversations.allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.links ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), try Self.rows(state) == actual else { throw KelvinError.denied }
+        guard messages.isEmpty, state.records.allSatisfy({validWorkspaces.contains($0.workspaceID)}), state.conversations.allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.links ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.deletedMemory ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), try Self.rows(state) == actual else { throw KelvinError.denied }
         guard try dataVersion() == before else { throw KelvinError.busy }
         observedDataVersion = before
         return state

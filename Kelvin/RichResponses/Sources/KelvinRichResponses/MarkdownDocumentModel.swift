@@ -9,6 +9,7 @@ public struct MarkdownDocumentModel: Equatable, Sendable {
         self.source = source
         blocks = Document(parsing: source, options: [.disableSmartOpts]).children.map(MarkdownBlock.convert)
     }
+    public var plainText: String { blocks.map(\.plainText).joined(separator: "\n\n") }
     public init(source: String, blocks: [MarkdownBlock]) {
         self.source = source
         self.blocks = blocks
@@ -67,6 +68,24 @@ public indirect enum MarkdownBlock: Equatable, Sendable {
     case unsupported(kind: MarkdownUnsupportedKind, source: String)
 }
 extension MarkdownBlock {
+    public var plainText: String {
+        switch self {
+        case .paragraph(let content), .heading(_, let content): return content.map(\.plainText).joined()
+        case .quote(let blocks): return blocks.map(\.plainText).joined(separator: "\n")
+        case .rule: return ""
+        case .list(let start, let items): return items.enumerated().map { index, item in
+            let prefix = item.checked.map { $0 ? "☑ " : "☐ " } ?? start.map { "\($0 + index). " } ?? "• "
+            return prefix + item.blocks.map(\.plainText).joined(separator: "\n")
+        }.joined(separator: "\n")
+        case .code(let language, let content):
+            if language == "kelvin-card", let card = KelvinResponseCard.parse(content) {
+                return ([card.title] + card.items.map { item in item.label + (item.value.map { ": \($0)" } ?? "") + (item.unit.map { " " + $0 } ?? "") }).joined(separator: "\n")
+            }
+            return content
+        case .table(let header, let rows, _): return ([header] + rows).map { $0.map { $0.map(\.plainText).joined() }.joined(separator: " | ") }.joined(separator: "\n")
+        case .unsupported(_, let source): return source
+        }
+    }
     static func convert(_ node: any Markup) -> MarkdownBlock {
         switch node {
         case let n as Paragraph: .paragraph(n.children.map(MarkdownInline.convert))

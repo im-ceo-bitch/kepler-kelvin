@@ -51,6 +51,25 @@ import Foundation
         do { _ = try VaultCloudSnapshot(items: [item], deleted: [item.cloudID]).validated(); fatalError("live tombstone accepted") } catch KelvinError.invalidInput {}
         let decoded = try JSONDecoder().decode(VaultCloudSnapshot.self, from: JSONEncoder().encode(combined)).validated(); precondition(decoded == combined)
         do { try TrustEngine.rejectSecrets(["KVC1-" + String(repeating: "A", count: 43)], protectedValues: []); fatalError("recovery code accepted") } catch KelvinError.denied {}
+        // A corrected card keeps the original identity and credential bytes across devices.
+        let iphone = try VaultItem(workspace: workspace, title: "Пароль от iPhone 13", service: "Apple", project: "Личное", fields: [.init(label: "Device passcode", value: "DEMO-246810")], classifiedKind: .password)
+        var corrected = iphone; corrected.title = "Пароль от iPhone 13 mini"; corrected.purpose = "Код разблокировки iPhone 13 mini"; corrected.metadataRevision = 1
+        let oldPhone = VaultCloudSnapshot(items: [iphone], deleted: []), newPhone = VaultCloudSnapshot(items: [corrected], deleted: [])
+        let mergedPhone = try oldPhone.merged(with: newPhone); precondition(mergedPhone.items == [corrected])
+        let reversePhone = try newPhone.merged(with: oldPhone); precondition(reversePhone == mergedPhone)
+        precondition(corrected.summary.id == iphone.id && corrected.protectedValues == iphone.protectedValues && corrected.kind == .password)
+        var invalidCorrection = corrected; invalidCorrection.fields?[0].value = "CHANGED"
+        do { _ = try oldPhone.merged(with: .init(items: [invalidCorrection], deleted: [])); fatalError("changed secret accepted") } catch KelvinError.invalidInput {} catch KelvinError.denied {}
+        let attachmentPrompt = try VaultAIContract.classificationPrompt(description: "Это пароль от 13 минии", hint: "Apple", labels: ["Password"], context: "user: Речь про iPhone 13 mini")
+        precondition(attachmentPrompt.contains("13 минии") && attachmentPrompt.contains("iPhone 13 mini") && attachmentPrompt.contains("attachments"))
+        precondition(!attachmentPrompt.contains("DEMO-246810") && !attachmentPrompt.contains(iphone.id.uuidString))
+        let classification = try VaultAIContract.decode(VaultCardMetadata.self, answer: #"{"title":"Пароль от iPhone 13 mini","service":"Apple","project":"Личное","purpose":"Разблокировка iPhone 13 mini","kind":"password","fieldLabels":["Password"],"question":null}"#)
+        try VaultAIContract.validate(classification, slotCount: 1)
+        do { try VaultAIContract.validate(classification, slotCount: 2); fatalError("wrong slot count accepted") } catch KelvinError.invalidResponse {}
+        let referenceMessage = Message(role: .assistant, text: "Saved", vaultCardIDs: [iphone.id])
+        let genericPrompt = try ChatContext.prompt(input: "Продолжим", history: [referenceMessage], memory: [], language: "ru")
+        precondition(!genericPrompt.contains(iphone.id.uuidString) && !genericPrompt.contains("vaultCardIDs"))
+        print("Protected model contract, slot count, metadata revision and reference isolation: 9 checks passed")
         print("15 original vault checks plus 11 cloud merge/privacy checks passed")
     }
 }

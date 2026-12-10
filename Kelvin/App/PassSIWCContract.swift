@@ -105,6 +105,21 @@ struct PassSIWCConfiguration: Equatable, Sendable {
         }
         return result
     }
+    // Optional provider-advertised context capacity. Missing or ambiguous metadata is unknown.
+    // The subscription endpoint is not assumed to provide this field on every account.
+    static func contextLimits(_ data: Data, eligible: [String]) -> [String: Int] {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let rows = root["models"] as? [[String: Any]] else { return [:] }
+        let allowed = Set(eligible); var limits: [String: Int] = [:]; var seen = Set<String>(); var ambiguous = Set<String>()
+        for row in rows {
+            guard row["visibility"] as? String == "list", let slug = row["slug"] as? String else { continue }
+            let model = "openai/" + slug.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard allowed.contains(model) else { continue }
+            guard seen.insert(model).inserted else { ambiguous.insert(model); continue }
+            if let count = row["context_window"] as? Int, (4096...2_000_000).contains(count) { limits[model] = count }
+        }
+        for model in ambiguous { limits.removeValue(forKey: model) }
+        return limits
+    }
     static func rsaPKCS1(modulus: Data, exponent: Data) -> Data? {
         func length(_ n:Int) -> Data { if n < 128 {return Data([UInt8(n)])}; var x=n; var b=[UInt8](); while x>0 {b.insert(UInt8(x&255),at:0);x >>= 8};return Data([0x80|UInt8(b.count)]+b) }
         func integer(_ data:Data)->Data { var b=Array(data.drop(while:{$0==0})); if b.isEmpty {b=[0]}; if b[0]&0x80 != 0 {b.insert(0,at:0)}; return Data([2])+length(b.count)+Data(b) }
@@ -114,10 +129,23 @@ struct PassSIWCConfiguration: Equatable, Sendable {
     }
 }
 
+struct PassResponseInfo: Sendable {
+    var model: String? = nil
+    var citations: [PassCitation] = []
+    var searched = false
+}
+struct PassCitation: Sendable, Equatable { let title: String; let url: String }
+enum PassResponseEvent: Sendable { case text(String), thinking, webSearch, completed(PassResponseInfo) }
+final class PassResponseCapture: @unchecked Sendable {
+    private let lock = NSLock(); private var info = PassResponseInfo()
+    func receive(_ event: PassResponseEvent) { if case .completed(let value) = event { lock.lock(); info = value; lock.unlock() } }
+    func snapshot() -> PassResponseInfo { lock.lock(); defer { lock.unlock() }; return info }
+}
 /// Consumes actual Responses SSE events; a truncated response is never a valid vault command.
 struct PassSIWCResponseParser {
     private(set) var text = ""
     private(set) var completed = false
+    private(set) var info = PassResponseInfo()
     private var lines: [String] = []
     private var eventName: String?
     private var bytes = 0
@@ -189,6 +217,11 @@ struct PassSIWCResponseParser {
         if field=="data" {lines.append(value)}
         else if field=="event" {eventName=value}
     }
+    private mutating func collectCitation(_ annotation: [String: Any]) {
+        guard annotation["type"] as? String == "url_citation", let raw = annotation["url"] as? String, raw.utf8.count <= 2048, let url = URLComponents(string: raw), url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return }
+        let title = (annotation["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? host
+        if info.citations.count < 32 && !info.citations.contains(where: { $0.url == raw }) { info.citations.append(PassCitation(title: String(title.prefix(250)), url: raw)) }
+    }
     private mutating func flush() throws {
         let name=eventName;eventName=nil
         guard !lines.isEmpty else {return}; let data=lines.joined(separator:"\n"); lines=[]
@@ -201,15 +234,22 @@ struct PassSIWCResponseParser {
         case "response.output_text.delta":
             guard let delta=event["delta"] as? String else {throw Self.invalid("INVALID_TEXT_DELTA")}
             guard text.utf8.count+delta.utf8.count<=64_000 else {throw Self.invalid("TEXT_TOO_LARGE")};text += delta
+        case "response.output_text.annotation.added":
+            if let annotation = event["annotation"] as? [String: Any] { collectCitation(annotation) }
+        case "response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed":
+            info.searched = true
         case "response.completed":
             guard let response=event["response"] as? [String:Any] else {throw Self.invalid("MISSING_FINAL_RESPONSE")}
             if let status=response["status"], (status as? String) != "completed", !(status is NSNull) {throw Self.invalid("UNEXPECTED_FINAL_STATUS")}
             guard response["error"] == nil || response["error"] is NSNull else {throw Self.invalid("FINAL_RESPONSE_HAS_ERROR")}
+            if let model = response["model"] as? String, model.utf8.count <= 128 { info.model = model }
             // The terminal event can carry the authoritative text even when no deltas arrived.
             if let output=response["output"] as? [[String:Any]] {
+                if output.contains(where: { $0["type"] as? String == "web_search_call" && $0["status"] as? String == "completed" }) { info.searched = true }
                 var final=""
                 for item in output where item["type"] as? String == "message" && item["role"] as? String == "assistant" {
                     for part in item["content"] as? [[String:Any]] ?? [] where part["type"] as? String == "output_text" {
+                        for annotation in part["annotations"] as? [[String: Any]] ?? [] { collectCitation(annotation) }
                         guard let value=part["text"] as? String else {throw Self.invalid("INVALID_FINAL_TEXT")}
                         guard final.utf8.count+value.utf8.count<=64_000 else {throw Self.invalid("TEXT_TOO_LARGE")};final += value
                     }
@@ -297,6 +337,10 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
     private var requestID: String?
     private var clientID = ""
     private var media = "unknown"
+    private var onEvent: (@Sendable (PassResponseEvent) -> Void)?
+    private var lastEmission = Date.distantPast
+    private var lastText = ""
+    private var sentSearch = false
 
     static func configuration() -> URLSessionConfiguration {
         let c = URLSessionConfiguration.ephemeral
@@ -305,19 +349,21 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
         c.timeoutIntervalForRequest = 45; c.timeoutIntervalForResource = 120
         return c
     }
-    static func request(prompt: String, model: String, access: String) throws -> URLRequest {
-        guard PassChatGPTStatus.validModel(model), !prompt.isEmpty, prompt.utf8.count <= 8192, !access.isEmpty else { throw PassChatGPTError(code:"INVALID_ACTION") }
+    static func request(prompt: String, model: String, access: String, webSearch: Bool = false) throws -> URLRequest {
+        guard PassChatGPTStatus.validModel(model), !prompt.isEmpty, prompt.utf8.count <= 262_144, !access.isEmpty else { throw PassChatGPTError(code:"INVALID_ACTION") }
         var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
         request.httpMethod = "POST"
         request.setValue("Bearer " + access, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("kelvin-" + UUID().uuidString.lowercased(), forHTTPHeaderField: "X-Client-Request-Id")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["model":String(model.dropFirst(7)),"input":[["role":"user","content":prompt]],"store":false,"stream":true])
+        var payload: [String: Any] = ["model":String(model.dropFirst(7)),"input":[["role":"user","content":prompt]],"store":false,"stream":true]
+        if webSearch { payload["tools"] = [["type": "web_search"]]; payload["tool_choice"] = ["type": "web_search"] }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         return request
     }
-    static func execute(_ request: URLRequest, configuration: URLSessionConfiguration = configuration()) async throws -> String {
-        try await retryDNS { try await executeOnce(request, configuration: configuration) }
+    static func execute(_ request: URLRequest, configuration: URLSessionConfiguration = configuration(), onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil) async throws -> String {
+        try await retryDNS { try await executeOnce(request, configuration: configuration, onEvent: onEvent) }
     }
     // Retry only a positively identified DNS failure before any HTTP response.
     // Keep the original request and request ID. Never replay timeouts or partial streams.
@@ -334,8 +380,8 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
         guard status == nil, received == 0, let network = error as? URLError else { return false }
         return network.code == .cannotFindHost || network.code == .dnsLookupFailed
     }
-    private static func executeOnce(_ request: URLRequest, configuration: URLSessionConfiguration) async throws -> String {
-        let transport = PassSIWCInferenceTransport()
+    private static func executeOnce(_ request: URLRequest, configuration: URLSessionConfiguration, onEvent: (@Sendable (PassResponseEvent) -> Void)?) async throws -> String {
+        let transport = PassSIWCInferenceTransport(); transport.onEvent = onEvent
         return try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
                 transport.start(request, configuration: configuration, continuation: continuation)
@@ -385,6 +431,12 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
         }
         do {
             for byte in data { try parser?.feed(byte) }
+            if let parser, let onEvent {
+                if parser.info.searched && !sentSearch { sentSearch = true; onEvent(.webSearch) }
+                if parser.text != lastText && Date().timeIntervalSince(lastEmission) >= 0.08 {
+                    lastText = parser.text; lastEmission = Date(); onEvent(.text(parser.text))
+                }
+            }
         } catch {
             failure = PassSIWCDiagnostics.local(.inference,error); dataTask.cancel()
         }
@@ -411,7 +463,10 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
                 throw error
             }
             guard var parser else { throw PassSIWCResponseParser.invalid("NO_HTTP_RESPONSE") }
-            continuation.resume(returning:try parser.finish())
+            let result = try parser.finish()
+            if result != lastText { onEvent?(.text(result)) }
+            onEvent?(.completed(parser.info))
+            continuation.resume(returning:result)
         } catch {
             let e = PassSIWCDiagnostics.local(.inference,error)
             var fields = [e.diagnostic ?? e.code, "CT=\(media)", "BYTES=\(received)"]

@@ -434,3 +434,91 @@
 "What Kelvin knows about you" = "Что Kelvin знает о тебе";
 "Your data under your control" = "Твои данные под контролем";
 "Edit overview" = "Редактировать обзор";
+
+"Protected card unavailable — restore or unlock your Vault" = "Карточка недоступна — восстановите или разблокируйте сейф";
+"Request blocked or failed. Check your text and connection." = "Запрос не выполнен. Проверьте текст и подключение.";
+
+// Infinite Context 01
+"Active chats" = "Активные чаты";
+"Archived chats" = "Архив чатов";
+"Search conversations" = "Поиск обсуждений";
+"Rename chat" = "Переименовать чат";
+"Unpin chat" = "Открепить";
+"Pin chat" = "Закрепить";
+"Unarchive chat" = "Вернуть из архива";
+"Archive chat" = "Архивировать";
+"Share chat" = "Поделиться чатом";
+"Load older chats" = "Загрузить ещё чаты";
+"Chat title" = "Название чата";
+"Delete conversation?" = "Удалить обсуждение?";
+"Delete chat only" = "Удалить только обсуждение";
+"Delete chat and its context" = "Удалить обсуждение и контекст";
+"Deleting context removes memory linked only to this chat. Independent saved items, passwords and documents remain." = "При удалении контекста удаляется память, связанная только с этим чатом. Самостоятельно сохранённые данные, пароли и документы остаются.";
+"Load older messages" = "Загрузить предыдущие сообщения";
+"This conversation is read-only." = "Это обсуждение доступно только для чтения.";
+"Conversation limit reached" = "Лимит обсуждения достигнут";
+"Continue in a new chat. The previous conversation stays available." = "Продолжи в новом чате. Предыдущее обсуждение останется доступным.";
+"Continue in new chat" = "Продолжить в новом чате";
+"This conversation is approaching its message limit." = "Обсуждение приближается к лимиту сообщений.";
+
+/* Native Chat Experience */
+"Thinking…" = "Думаю…";
+"Restoring context…" = "Восстанавливаю контекст…";
+"Searching the web…" = "Поиск в интернете…";
+"Good answer" = "Хороший ответ";
+"Bad answer" = "Плохой ответ";
+"Read aloud" = "Озвучить";
+"Share message" = "Поделиться сообщением";
+"Branch in new chat" = "Ветка в новом чате";
+"Regenerate answer" = "Повторить";
+"Search the web" = "Искать в сети";
+"Model not reported" = "Модель не указана";
+"More actions" = "Дополнительные действия";
+"Sources" = "Источники";
+"Memory context" = "Контекст памяти";
+"Conversation context" = "Контекст обсуждения";
+"Alternative answer" = "Альтернативный ответ";
+"Protected content cannot be exported." = "Защищённое содержимое нельзя экспортировать.";
+"Web search unavailable or failed." = "Поиск в интернете недоступен или завершился ошибкой.";
+
+"Context no longer available" = "Контекст больше недоступен";
+"Share current chat context" = "Контекст текущего чата";
+"Use other chats in this workspace" = "Контекст других обсуждений";
+"Memory and chat context are shared with the model only when enabled. Other chats are limited to this workspace. Private Vault chats and protected attachments are excluded." = "Память и контекст передаются модели только при включении. Другие обсуждения доступны в пределах этого пространства. Приватные чаты сейфа и защищённые вложения исключены.";
+
+/* Memory Intelligence */
+"Suggest memories from chats" = "Предлагать знания из обсуждений";
+"Review memory suggestions" = "Предложения памяти";
+"Needs confirmation" = "Требуется подтверждение";
+"Review this suggestion before saving. It is not used in answers until approved." = "Проверьте предложение перед сохранением. До подтверждения оно не используется в ответах.";
+"Replaces existing memory" = "Заменяет существующую запись";
+"The previous memory is unavailable or changed. Delete this suggestion and try again." = "Предыдущая запись недоступна или изменилась. Удалите предложение и попробуйте снова.";
+"Memory suggestion" = "Предложение памяти";
+"Approve" = "Подтвердить";
+"Superseded memory" = "Неактуальная запись";
+
+"Import ChatGPT history" = "Импорт истории ChatGPT";
+"Import selected conversations into Kelvin." = "Перенесите выбранные обсуждения в Kelvin.";
+"How to export ChatGPT data" = "Как экспортировать данные ChatGPT";
+"Extract the official export ZIP in Files, then select conversations.json. Files and hidden messages are not imported." = "Распакуйте официальный ZIP в приложении «Файлы», затем выберите conversations.json. Файлы и скрытые сообщения не импортируются.";
+"Select conversations.json" = "Выбрать conversations.json";
+"Imported conversations" = "Импортировано обсуждений";
+"Available conversations" = "Доступно обсуждений";
+"Available messages" = "Доступно сообщений";
+"Skipped conversations" = "Пропущено обсуждений";
+"Review each conversation before selecting it. Automatic secret detection is incomplete. Selected text syncs to Kelvin Cloud and may be used as context if enabled." = "Проверьте каждое обсуждение перед выбором. Автоматическое обнаружение секретов неполное. Выбранный текст синхронизируется с Kelvin Cloud и может использоваться как контекст, если это разрешено.";
+"Include in import" = "Включить в импорт";
+"Review conversations" = "Проверить обсуждения";
+"I reviewed the selected text and approve cloud sync" = "Я проверил выбранный текст и разрешаю синхронизацию";
+"Import selected conversations" = "Импортировать выбранные обсуждения";
+"Unable to read export" = "Не удалось прочитать экспорт. Проверьте формат JSON и размер файла (до 48 МиБ).";
+"Import not completed. Check cloud capacity and sync status." = "Импорт не завершён. Проверьте объём данных и статус синхронизации.";
+"User" = "Пользователь";
+"Assistant" = "Ассистент";
+"Load more" = "Загрузить ещё";
+
+"Optionally send up to six recent imported user messages to the connected ChatGPT model to suggest memories. Suggestions require approval." = "При желании отправьте до шести недавних импортированных сообщений пользователя подключённой модели ChatGPT. Предложения памяти требуют подтверждения.";
+"Activate this context and enable approved memory before analysis." = "Перед анализом активируйте этот контекст и разрешите использование памяти.";
+"Analyze recent imported messages" = "Проанализировать недавние импортированные сообщения";
+"Analyzed messages" = "Проанализировано сообщений";
+"Analysis interrupted. Previously saved suggestions remain available." = "Анализ прерван. Уже сохранённые предложения остаются доступными.";

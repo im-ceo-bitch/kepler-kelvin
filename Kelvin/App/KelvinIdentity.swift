@@ -14,15 +14,15 @@ private final class KelvinNoRedirect: NSObject, URLSessionTaskDelegate {
 }
 struct KelvinCloudError: LocalizedError { let code: String; let status: Int; var errorDescription: String? { code } }
 struct KelvinPreferences: Codable, Equatable {
-    var language: String; var accent: String; var appearance: String; var useMemory: Bool; var useHistory: Bool
+    var language: String; var accent: String; var appearance: String; var useMemory: Bool; var useHistory: Bool; var useRelatedHistory: Bool? = nil; var suggestMemory: Bool? = nil
     static var defaults: Self { .init(language: KelvinLanguage.defaultCode, accent: "Black", appearance: "System", useMemory: false, useHistory: false) }
-    static func read() -> Self { let d = UserDefaults.standard; return .init(language: KelvinLanguage.code, accent: d.string(forKey: "kelvin.ui.accent") ?? "Black", appearance: d.string(forKey: "kelvin.ui.appearance") ?? "System", useMemory: d.bool(forKey: "kelvin.context.memory"), useHistory: d.bool(forKey: "kelvin.context.history")) }
-    func apply() { let d = UserDefaults.standard; d.set(language, forKey: KelvinLanguage.preferenceKey); d.set(accent, forKey: "kelvin.ui.accent"); d.set(appearance, forKey: "kelvin.ui.appearance"); d.set(useMemory, forKey: "kelvin.context.memory"); d.set(useHistory, forKey: "kelvin.context.history") }
+    static func read() -> Self { let d = UserDefaults.standard; return .init(language: KelvinLanguage.code, accent: d.string(forKey: "kelvin.ui.accent") ?? "Black", appearance: d.string(forKey: "kelvin.ui.appearance") ?? "System", useMemory: d.bool(forKey: "kelvin.context.memory"), useHistory: d.bool(forKey: "kelvin.context.history"), useRelatedHistory: d.bool(forKey: "kelvin.context.relatedHistory"), suggestMemory: d.bool(forKey: "kelvin.context.suggestions")) }
+    func apply() { let d = UserDefaults.standard; d.set(language, forKey: KelvinLanguage.preferenceKey); d.set(accent, forKey: "kelvin.ui.accent"); d.set(appearance, forKey: "kelvin.ui.appearance"); d.set(useMemory, forKey: "kelvin.context.memory"); d.set(useHistory, forKey: "kelvin.context.history"); d.set(useRelatedHistory ?? false, forKey: "kelvin.context.relatedHistory"); d.set(suggestMemory ?? false, forKey: "kelvin.context.suggestions") }
 }
 struct KelvinCloudSnapshot: Codable, Equatable {
-    let version: Int; let workspaces: [Workspace]; let records: [MemoryRecord]; let conversations: [Conversation]; let links: [MemoryLink]?; let preferences: KelvinPreferences
-    init(state: MemoryState, preferences: KelvinPreferences) { version = state.version; workspaces = state.workspaces; records = state.records; conversations = state.conversations; links = state.links; self.preferences = preferences }
-    var state: MemoryState { MemoryState(version: version, workspaces: workspaces, records: records, conversations: conversations, links: links) }
+    let version: Int; let workspaces: [Workspace]; let records: [MemoryRecord]; let conversations: [Conversation]; let links: [MemoryLink]?; let deletedMemory: [MemoryDeletion]?; let preferences: KelvinPreferences
+    init(state: MemoryState, preferences: KelvinPreferences) { version = state.version; workspaces = state.workspaces; records = state.records; conversations = state.conversations; links = state.links; deletedMemory = state.deletedMemory; self.preferences = preferences }
+    var state: MemoryState { MemoryState(version: version, workspaces: workspaces, records: records, conversations: conversations, links: links, deletedMemory: deletedMemory) }
 }
 struct KelvinRemoteSnapshot: Decodable { let revision: String; let snapshot: KelvinCloudSnapshot?; let unchanged: Bool? }
 struct KelvinRevision: Decodable { let revision: String }

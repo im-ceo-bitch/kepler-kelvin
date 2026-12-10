@@ -381,3 +381,91 @@
 "What Kelvin knows about you" = "What Kelvin knows about you";
 "Your data under your control" = "Your data under your control";
 "Edit overview" = "Edit overview";
+
+"Protected card unavailable — restore or unlock your Vault" = "Protected card unavailable — restore or unlock your Vault";
+"Request blocked or failed. Check your text and connection." = "Request blocked or failed. Check your text and connection.";
+
+// Infinite Context 01
+"Active chats" = "Active chats";
+"Archived chats" = "Archived chats";
+"Search conversations" = "Search conversations";
+"Rename chat" = "Rename chat";
+"Unpin chat" = "Unpin chat";
+"Pin chat" = "Pin chat";
+"Unarchive chat" = "Unarchive chat";
+"Archive chat" = "Archive chat";
+"Share chat" = "Share chat";
+"Load older chats" = "Load older chats";
+"Chat title" = "Chat title";
+"Delete conversation?" = "Delete conversation?";
+"Delete chat only" = "Delete chat only";
+"Delete chat and its context" = "Delete chat and its context";
+"Deleting context removes memory linked only to this chat. Independent saved items, passwords and documents remain." = "Deleting context removes memory linked only to this chat. Independent saved items, passwords and documents remain.";
+"Load older messages" = "Load older messages";
+"This conversation is read-only." = "This conversation is read-only.";
+"Conversation limit reached" = "Conversation limit reached";
+"Continue in a new chat. The previous conversation stays available." = "Continue in a new chat. The previous conversation stays available.";
+"Continue in new chat" = "Continue in new chat";
+"This conversation is approaching its message limit." = "This conversation is approaching its message limit.";
+
+/* Native Chat Experience */
+"Thinking…" = "Thinking…";
+"Restoring context…" = "Restoring context…";
+"Searching the web…" = "Searching the web…";
+"Good answer" = "Good answer";
+"Bad answer" = "Bad answer";
+"Read aloud" = "Read aloud";
+"Share message" = "Share message";
+"Branch in new chat" = "Branch in new chat";
+"Regenerate answer" = "Regenerate answer";
+"Search the web" = "Search the web";
+"Model not reported" = "Model not reported";
+"More actions" = "More actions";
+"Sources" = "Sources";
+"Memory context" = "Memory context";
+"Conversation context" = "Conversation context";
+"Alternative answer" = "Alternative answer";
+"Protected content cannot be exported." = "Protected content cannot be exported.";
+"Web search unavailable or failed." = "Web search unavailable or failed.";
+
+"Context no longer available" = "Context no longer available";
+"Share current chat context" = "Share current chat context";
+"Use other chats in this workspace" = "Use other chats in this workspace";
+"Memory and chat context are shared with the model only when enabled. Other chats are limited to this workspace. Private Vault chats and protected attachments are excluded." = "Memory and chat context are shared with the model only when enabled. Other chats are limited to this workspace. Private Vault chats and protected attachments are excluded.";
+
+/* Memory Intelligence */
+"Suggest memories from chats" = "Suggest memories from chats";
+"Review memory suggestions" = "Review memory suggestions";
+"Needs confirmation" = "Needs confirmation";
+"Review this suggestion before saving. It is not used in answers until approved." = "Review this suggestion before saving. It is not used in answers until approved.";
+"Replaces existing memory" = "Replaces existing memory";
+"The previous memory is unavailable or changed. Delete this suggestion and try again." = "The previous memory is unavailable or changed. Delete this suggestion and try again.";
+"Memory suggestion" = "Memory suggestion";
+"Approve" = "Approve";
+"Superseded memory" = "Superseded memory";
+
+"Import ChatGPT history" = "Import ChatGPT history";
+"Import selected conversations into Kelvin." = "Import selected conversations into Kelvin.";
+"How to export ChatGPT data" = "How to export ChatGPT data";
+"Extract the official export ZIP in Files, then select conversations.json. Files and hidden messages are not imported." = "Extract the official export ZIP in Files, then select conversations.json. Files and hidden messages are not imported.";
+"Select conversations.json" = "Select conversations.json";
+"Imported conversations" = "Imported conversations";
+"Available conversations" = "Available conversations";
+"Available messages" = "Available messages";
+"Skipped conversations" = "Skipped conversations";
+"Review each conversation before selecting it. Automatic secret detection is incomplete. Selected text syncs to Kelvin Cloud and may be used as context if enabled." = "Review each conversation before selecting it. Automatic secret detection is incomplete. Selected text syncs to Kelvin Cloud and may be used as context if enabled.";
+"Include in import" = "Include in import";
+"Review conversations" = "Review conversations";
+"I reviewed the selected text and approve cloud sync" = "I reviewed the selected text and approve cloud sync";
+"Import selected conversations" = "Import selected conversations";
+"Unable to read export" = "Unable to read export";
+"Import not completed. Check cloud capacity and sync status." = "Import not completed. Check cloud capacity and sync status.";
+"User" = "User";
+"Assistant" = "Assistant";
+"Load more" = "Load more";
+
+"Optionally send up to six recent imported user messages to the connected ChatGPT model to suggest memories. Suggestions require approval." = "Optionally send up to six recent imported user messages to the connected ChatGPT model to suggest memories. Suggestions require approval.";
+"Activate this context and enable approved memory before analysis." = "Activate this context and enable approved memory before analysis.";
+"Analyze recent imported messages" = "Analyze recent imported messages";
+"Analyzed messages" = "Analyzed messages";
+"Analysis interrupted. Previously saved suggestions remain available." = "Analysis interrupted. Previously saved suggestions remain available.";

@@ -32,3 +32,6 @@
 ## Real-device acceptance checklist
 
 Sign in Google → create chat/memory/change preferences → Sync now → attach and save a file to iCloud → install on second iPhone with same Google identity → confirm text restored, file card initially unloaded → download → verify bytes. Repeat with Apple. Confirm separate users cannot see each other's records, expired session reauth, offline sync retry, conflict without silent overwrite, and local Vault remains private. Confirm Apple production schema and provisioning profile. Validate actual live Worker previous endpoint compatibility before deployment.
+
+### Infinite Context 05 update
+The current account snapshot limit is 24 MiB (previously 8 MiB), with the existing encrypted D1 chunk storage and revision CAS. Memory deletion markers are retained across device conflicts. Text cloud storage is server-side encryption at rest, not Vault E2EE. Sync remains snapshot-based. The ChatGPT export importer is local and requires explicit reviewed selection and cloud-sync consent. See `kelvin-infinite-context-1.0.md` for supported format and limitations.

@@ -27,6 +27,8 @@
         @State private var availableWidth: CGFloat = 361
         public let document: MarkdownDocumentModel
         public var theme: KelvinRichResponseTheme
+        private let checklistState: [String: Bool]
+        private let onChecklist: ((String, Bool) -> Void)?
         private let onAction: (MarkdownAction) -> Void
         private let imageContent: ((MarkdownImage) -> AnyView)?
         private let unsupportedContent: ((MarkdownUnsupportedKind, String) -> AnyView)?
@@ -34,6 +36,7 @@
             document: MarkdownDocumentModel, theme: KelvinRichResponseTheme = .init(),
             imageContent: ((MarkdownImage) -> AnyView)? = nil,
             unsupportedContent: ((MarkdownUnsupportedKind, String) -> AnyView)? = nil,
+            checklistState: [String: Bool] = [:], onChecklist: ((String, Bool) -> Void)? = nil,
             onAction: @escaping (MarkdownAction) -> Void = { _ in }
         ) {
             self.document = document
@@ -41,6 +44,7 @@
             self.imageContent = imageContent
             self.unsupportedContent = unsupportedContent
             self.onAction = onAction
+            self.checklistState = checklistState; self.onChecklist = onChecklist
         }
         public init(
             _ source: String, theme: KelvinRichResponseTheme = .init(),
@@ -64,9 +68,9 @@
                         return .handled
                     })
         }
-        private func blocks(_ blocks: [MarkdownBlock]) -> some View {
+        private func blocks(_ blocks: [MarkdownBlock], path: String = "") -> some View {
             VStack(alignment: .leading, spacing: theme.blockSpacing) {
-                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in render(block) }
+                ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in render(block, path: path + String(index) + ".") }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         @ViewBuilder private func inline(_ content: [MarkdownInline], font: Font? = nil) -> some View {
@@ -79,7 +83,7 @@
                 ).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        private func render(_ block: MarkdownBlock) -> AnyView {
+        private func render(_ block: MarkdownBlock, path: String) -> AnyView {
             switch block {
             case .paragraph(let content):
                 if content.count == 1, case .image(let image) = content[0], let imageContent {
@@ -98,7 +102,7 @@
                 return AnyView(Rectangle().fill(theme.rule).frame(height: 1).accessibilityLabel("Horizontal rule"))
             case .quote(let children):
                 return AnyView(
-                    HStack(alignment: .top, spacing: 14) { blocks(children) }.padding(.leading, 17).overlay(
+                    HStack(alignment: .top, spacing: 14) { blocks(children, path: path) }.padding(.leading, 17).overlay(
                         alignment: .leading
                     ) { Rectangle().fill(theme.quoteBar).frame(width: 4) }.accessibilityIdentifier("markdown.quote"))
             case .list(let start, let items):
@@ -106,15 +110,19 @@
                     VStack(alignment: .leading, spacing: theme.listSpacing) {
                         ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(item.checked.map { $0 ? "☑" : "☐" } ?? start.map { "\($0 + index)." } ?? "•").font(
-                                    theme.bodyFont
-                                ).frame(minWidth: 18, alignment: .trailing)
-                                blocks(item.blocks)
+                                if let initial = item.checked, let onChecklist {
+                                    let key = path + String(index) + ".99999"
+                                    let checked = checklistState[key] ?? initial
+                                    Button { onChecklist(key, !checked) } label: { Image(systemName: checked ? "checkmark.circle.fill" : "circle").frame(minWidth: 24, minHeight: 28) }.buttonStyle(.plain).accessibilityValue(checked ? "Checked" : "Not checked")
+                                } else {
+                                    Text(item.checked.map { $0 ? "☑" : "☐" } ?? start.map { "\($0 + index)." } ?? "•").font(theme.bodyFont).frame(minWidth: 18, alignment: .trailing)
+                                }
+                                blocks(item.blocks, path: path + String(index) + ".")
                             }
                         }
                     }.accessibilityIdentifier("markdown.list"))
             case .code(let language, let content):
-                if language == "kelvin-card", let card = KelvinResponseCard.parse(content) { return AnyView(KelvinInteractiveResponseCard(card: card).id(content)) }
+                if language == "kelvin-card", let card = KelvinResponseCard.parse(content) { return AnyView(KelvinInteractiveResponseCard(card: card, path: path, persisted: checklistState, onChecklist: onChecklist).id(path)) }
                 return AnyView(KelvinResponseCodeCard(language: language, content: content, theme: theme, onAction: onAction))
             case .table(let header, let rows, let alignments):
                 return AnyView(

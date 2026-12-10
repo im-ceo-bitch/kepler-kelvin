@@ -2,6 +2,15 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+private final class EventTrace: @unchecked Sendable {
+    private let lock = NSLock(); private var textAt: Date?; private var finishedAt: Date?
+    func add(_ event: PassResponseEvent) {
+        lock.lock(); defer { lock.unlock() }
+        if case .text(let text) = event, text == "OK", textAt == nil { textAt = Date() }
+        if case .completed = event { finishedAt = Date() }
+    }
+    func elapsed() -> TimeInterval { lock.lock(); defer { lock.unlock() }; guard let textAt, let finishedAt else { return -1 }; return finishedAt.timeIntervalSince(textAt) }
+}
 @main struct Test {
     static func main() async throws {
         if CommandLine.arguments.count == 2 {
@@ -34,6 +43,12 @@ import FoundationNetworking
         let modelData=Data(#"{"models":[{"slug":"gpt-test","visibility":"list"},{"slug":"hidden","visibility":"hidden"},{"slug":"../bad","visibility":"list"},{"slug":"gpt-test","visibility":"list"}]}"#.utf8)
         let models=try PassSIWCConfiguration.models(modelData);check(models==["openai/gpt-test"],"catalog")
         let mixed=Data(#"{"models":[null,42,{}, {"slug":"missing-visibility"},{"visibility":"hidden"},{"slug":123,"visibility":"list"},{"slug":"gpt-first","visibility":"list"},{"slug":"gpt-second","visibility":"list","display_name":null},{"slug":"gpt-first","visibility":"list"}]}"#.utf8)
+        let contextFixture = Data(#"{"models":[{"slug":"gpt-test","visibility":"list","context_window":262144},{"slug":"hidden","visibility":"hidden","context_window":100000},{"slug":"bad","visibility":"list","context_window":"large"},{"slug":"duplicate","visibility":"list","context_window":128000},{"slug":"duplicate","visibility":"list","context_window":256000}]}"#.utf8)
+        check(PassSIWCConfiguration.contextLimits(contextFixture,eligible:["openai/gpt-test","openai/hidden","openai/bad","openai/duplicate"]) == ["openai/gpt-test":262144],"only unambiguous numeric context capability")
+        check(PassSIWCConfiguration.contextLimits(modelData,eligible:models).isEmpty,"missing context capability remains unknown")
+        let largeRequest = try PassSIWCInferenceTransport.request(prompt:String(repeating:"a",count:32768),model:"openai/gpt-test",access:"fixture")
+        check((largeRequest.httpBody?.count ?? 0) > 32768,"large context transport")
+        check((try? PassSIWCInferenceTransport.request(prompt:String(repeating:"a",count:262145),model:"openai/gpt-test",access:"fixture")) == nil,"bounded transport")
         let mixedModels=try PassSIWCConfiguration.models(mixed)
         check(mixedModels==["openai/gpt-first","openai/gpt-second"],"skip malformed rows preserve order")
         let emptyModels=try PassSIWCConfiguration.models(Data(#"{"models":[]}"#.utf8))
@@ -158,6 +173,15 @@ import FoundationNetworking
         attempts = 0
         do { _ = try await PassSIWCInferenceTransport.retryDNS { attempts += 1; throw PassChatGPTError(code: "NETWORK_FAILURE") }; preconditionFailure("network error accepted") }
         catch let e as PassChatGPTError { check(e.code == "NETWORK_FAILURE" && attempts == 1, "no ambiguous replay") }
+        var cited = PassSIWCResponseParser()
+        let event = #"{"type":"response.completed","response":{"model":"gpt-fixture","status":"completed","output":[{"type":"web_search_call","status":"completed"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK","annotations":[{"type":"url_citation","url":"https://example.org/article","title":"Article"},{"type":"url_citation","url":"https://example.org/article","title":"Duplicate"},{"type":"url_citation","url":"https://user:pass@example.org","title":"Unsafe"},{"type":"url_citation","url":"javascript:alert(1)","title":"Unsafe"}]}]}]}}"#
+        try cited.line("data: " + event); try cited.line(""); let output = try cited.finish()
+        check(output == "OK" && cited.info.model == "gpt-fixture", "actual model metadata")
+        check(cited.info.citations == [PassCitation(title:"Article",url:"https://example.org/article")], "deduplicate and reject unsafe citation URLs")
+        check(cited.info.searched, "real web tool status")
+        let web = try PassSIWCInferenceTransport.request(prompt:"fixture",model:"openai/gpt-fixture",access:"fixture-token",webSearch:true)
+        let webBody = try JSONSerialization.jsonObject(with:web.httpBody!) as! [String:Any]
+        check((webBody["tools"] as? [[String:String]])?.first?["type"] == "web_search" && (webBody["tool_choice"] as? [String:String])?["type"] == "web_search", "explicit web tool request")
         print("PASS \(n) mobile SIWC contract scenarios")
     }
     static func transportTests(base: String) async throws {
@@ -190,7 +214,10 @@ import FoundationNetworking
         let pending = Task { try await PassSIWCInferenceTransport.execute(request("/slow")) }
         try await Task.sleep(nanoseconds:100_000_000); pending.cancel()
         do { _ = try await pending.value; preconditionFailure("cancel accepted") } catch is CancellationError {}
-        print("PASS 11 HTTP transport integration scenarios (local HTTP fixture)")
+        let trace = EventTrace()
+        let liveAnswer = try await PassSIWCInferenceTransport.execute(request("/live"), onEvent: { trace.add($0) })
+        precondition(liveAnswer == "OK" && trace.elapsed() >= 0.3, "text must arrive before completion, not simulated after the fact")
+        print("PASS 12 HTTP transport integration scenarios (local HTTP fixture)")
     }
 
 }

@@ -1,0 +1,70 @@
+import Foundation
+private struct TestCipher: DataCipher { func seal(_ data: Data) throws -> Data { data }; func open(_ data: Data) throws -> Data { data } }
+@main struct InfiniteContextChecks {
+    static func main() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let db = dir.appendingPathComponent("db")
+        let store = try MemoryStore(file: db, cipher: TestCipher())
+        let w = try await store.createWorkspace("Personal"), other = try await store.createWorkspace("Other")
+        let source = try await store.createConversation(workspace: w.id, title: "Spyder architecture")
+        let oldUser = Message(role: .user, text: "Spyder OS использует Blur вместо Liquid Glass")
+        let oldAssistant = Message(role: .assistant, text: "Принято: собственный Blur")
+        try await store.appendExchange(user: oldUser, assistant: oldAssistant, conversation: source.id, workspace: w.id)
+        let old = try await store.createConversation(workspace: w.id, title: "Old memory")
+        try await store.appendExchange(user: Message(role:.user,text:"iPhone 13 mini chosen"), assistant: Message(role:.assistant,text:"Understood"), conversation:old.id,workspace:w.id)
+        try await store.updateConversation(old.id, workspace: w.id, archived: true)
+        let foreign = try await store.createConversation(workspace: other.id, title: "Spyder")
+        try await store.appendExchange(user: Message(role:.user,text:"FOREIGN_ONLY"), assistant: Message(role:.assistant,text:"FOREIGN_ANSWER"), conversation:foreign.id,workspace:other.id)
+        let privateID = try await store.appendVaultExchange(user: Message(role:.user,text:"PRIVATE_ONLY"),assistant:Message(role:.assistant,text:"PRIVATE_ANSWER"),conversation:nil,workspace:w.id,privateChat:true)
+        let protected = try await store.createConversation(workspace: w.id,title:"Spyder protected")
+        _ = try await store.appendVaultExchange(user:Message(role:.user,text:"PROTECTED_SLOT",protectedAttachmentCount:1),assistant:Message(role:.assistant,text:"PROTECTED_CARD",vaultCardIDs:[UUID()]),conversation:protected.id,workspace:w.id,privateChat:false)
+        let unsafe = try await store.createConversation(workspace:w.id,title:"Spyder unsafe")
+        try await store.appendExchange(user:Message(role:.user,text:"Spyder DEMO-VAULT-SECRET"),assistant:Message(role:.assistant,text:"unsafe pair"),conversation:unsafe.id,workspace:w.id)
+        var approved = MemoryRecord(workspaceID:w.id,category:.decisions,text:"Inter Variable chosen",shareWithModels:true); approved.sourceConversationIDs = [source.id]
+        let summary = MemoryRecord(workspaceID:w.id,category:.conversation,text:"Project overview from approved summary",shareWithModels:true)
+        let hidden = MemoryRecord(workspaceID:w.id,category:.preferences,text:"UNAPPROVED",shareWithModels:false)
+        let pending = MemoryRecord(workspaceID:w.id,category:.preferences,text:"UNCONFIRMED",confirmed:false,shareWithModels:true)
+        let foreignMemory = MemoryRecord(workspaceID:other.id,category:.business,text:"FOREIGN_MEMORY",shareWithModels:true)
+        for record in [approved,summary,hidden,pending] { try await store.add(record,workspace:w.id) }; try await store.add(foreignMemory,workspace:other.id)
+        let permits: @Sendable (String) -> Bool = { PassCloudPrivacy.permits($0,secrets:["DEMO-VAULT-SECRET"],maxBytes:262144) }
+        let fresh = try await store.createConversation(workspace:w.id,title:"New")
+        func plan(_ memory:Bool,_ history:Bool) async throws -> ContextPlan {
+            try await store.globalContext(workspace:w.id,current:fresh.id,query:"Spyder",history:[],useMemory:memory,useRelated:history,language:"ru",permits:permits)
+        }
+        let result = try await plan(true,true)
+        precondition(result.prompt.contains("Blur") && result.prompt.contains("iPhone 13 mini") && result.prompt.contains("Inter Variable") && result.prompt.contains("approved summary"))
+        precondition(result.related.contains{$0.conversationID == source.id && $0.messages.map(\.id) == [oldUser.id,oldAssistant.id]})
+        precondition(result.related.contains{$0.conversationID == old.id})
+        for marker in ["PRIVATE_ONLY","PRIVATE_ANSWER","FOREIGN_ONLY","FOREIGN_MEMORY","UNAPPROVED","UNCONFIRMED","PROTECTED_SLOT","PROTECTED_CARD","DEMO-VAULT-SECRET","unsafe pair",source.id.uuidString,privateID.uuidString] { precondition(!result.prompt.contains(marker),marker) }
+        let off = try await plan(false,false); precondition(off.memory.isEmpty && off.related.isEmpty && !off.prompt.contains("Blur"))
+        let memOnly = try await plan(true,false); precondition(memOnly.related.isEmpty && memOnly.memory.count == 2)
+        let histOnly = try await plan(false,true); precondition(histOnly.memory.isEmpty && !histOnly.related.isEmpty)
+        let long = (0..<80).map { Message(role:.user,text:"Turn \($0) " + String(repeating:"длинная строка ",count:90)) }
+        let expanded = try InfiniteContext.plan(input:"Продолжай",history:long,memory:[],related:[],language:"ru",permits:permits)
+        precondition(expanded.prompt.utf8.count > 8192 && expanded.prompt.utf8.count <= 32768 && expanded.history.contains{$0.id == long.last!.id})
+        let escaped = Message(role:.user,text:String(repeating:"\"\\\n",count:2000))
+        let bounded = try InfiniteContext.plan(input:"Continue",history:[escaped],memory:[],related:[],language:"en",byteBudget:4096,permits:permits)
+        precondition(bounded.prompt.utf8.count <= 4096 && bounded.history.isEmpty)
+        precondition(InfiniteContextBudget.bytes() == 32768 && InfiniteContextBudget.bytes(verifiedContextTokens:4096) < 4096 && InfiniteContextBudget.bytes(verifiedContextTokens:256000) > 200000 && InfiniteContextBudget.bytes(verifiedContextTokens:2_000_000) == 262144)
+        let cut = try await store.continueConversation(source.id,workspace:w.id,through:oldAssistant.id)
+        try await store.appendExchange(user:Message(role:.user,text:"FUTURE_PARENT"),assistant:Message(role:.assistant,text:"FUTURE_PARENT_REPLY"),conversation:source.id,workspace:w.id)
+        let branchHistory = try await store.continuationSegments(cut.id,workspace:w.id,limit:1000)
+        precondition(branchHistory.flatMap(\.messages).map(\.id) == [oldUser.id,oldAssistant.id])
+        try await store.appendExchange(user:Message(role:.user,text:"Branch question"),assistant:Message(role:.assistant,text:"Branch answer"),conversation:cut.id,workspace:w.id)
+        let chained = try await store.continueConversation(cut.id,workspace:w.id)
+        let segments = try await store.continuationSegments(chained.id,workspace:w.id,limit:1000)
+        precondition(segments.map(\.conversationID) == [source.id,cut.id] && segments.flatMap(\.messages).count == 4)
+        let branchPlan = try await store.globalContext(workspace:w.id,current:chained.id,query:"Spyder",history:segments.flatMap(\.messages),useMemory:false,useRelated:true,language:"en",permits:permits)
+        precondition(!branchPlan.prompt.contains("FUTURE_PARENT") && !branchPlan.related.contains{$0.conversationID == source.id || $0.conversationID == cut.id})
+        let historical = try await store.globalContext(workspace:w.id,current:fresh.id,query:"Spyder",history:[],useMemory:true,useRelated:true,before:oldUser.date,language:"en",permits:permits)
+        precondition(historical.memory.isEmpty && historical.related.isEmpty)
+        try await store.deleteConversation(source.id,workspace:w.id,forgetContext:true)
+        let reopened = try MemoryStore(file:db,cipher:TestCipher())
+        let after = try await reopened.globalContext(workspace:w.id,current:fresh.id,query:"Spyder",history:[],useMemory:true,useRelated:true,language:"ru",permits:permits)
+        precondition(!after.prompt.contains("Liquid Glass") && !after.prompt.contains("Inter Variable") && after.prompt.contains("approved summary"))
+        precondition(!after.related.contains{$0.conversationID == source.id})
+        let surviving = try await reopened.continuationSegments(chained.id,workspace:w.id,limit:1000); precondition(surviving.map(\.conversationID) == [cut.id])
+        print("Infinite Context: cross-chat originals, approved summary, independent consent, privacy and workspace boundaries, UTF-8/JSON budget, expanded history, dynamic capacity, frozen continuation chain, retry cutoff, deletion and reopen passed")
+    }
+}
