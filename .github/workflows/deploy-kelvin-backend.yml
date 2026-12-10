@@ -9,7 +9,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
@@ -20,74 +20,177 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REPOSITORY" != "im-ceo-bitch/kepler-kelvin" || "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Deployment is allowed only from im-ceo-bitch/kepler-kelvin main."
+            echo "::error::Deploy only from Kelvin main branch."
             exit 1
           fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Check backend files
-        working-directory: .
-        run: |
-          set -euo pipefail
-          for file in backend/src/index.mjs backend/deploy.py backend/check_key.py; do
-            if [[ ! -f "$file" ]]; then
-              echo "::error::Missing $file. Unpack Kelvin Identity update into the repository before deploying."
-              exit 1
-            fi
-          done
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate source and migration
+      - name: Validate backend and migrations
         run: |
           set -euo pipefail
           node --check src/index.mjs
           node --test tests/*.test.mjs
-          python3 -m py_compile deploy.py check_key.py
-      - name: Resolve existing Worker and D1 binding
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          KELVIN_D1_DATABASE_ID: ${{ vars.KELVIN_D1_DATABASE_ID }}
-        run: |
-          set -euo pipefail
-          test -n "$CLOUDFLARE_ACCOUNT_ID" && test -n "$CLOUDFLARE_API_TOKEN"
-          python3 deploy.py
-      - name: Build without deployment
-        run: npx --yes wrangler@4.97.0 deploy --config wrangler.generated.json --dry-run --outdir /tmp/kelvin-worker-build
-      - name: Validate secrets, migrate and publish version
+          python3 -m py_compile check_key.py
+      - name: Preserve existing bindings and deploy Kelvin Backend
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           KELVIN_DATA_KEY: ${{ secrets.KELVIN_DATA_KEY }}
+          KELVIN_D1_DATABASE_ID: ${{ vars.KELVIN_D1_DATABASE_ID }}
         run: |
           set -euo pipefail
-          # Keep the original encryption key permanently. Never regenerate on a deploy.
-          python3 - <<'PY'
-          import os,re
-          for key in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','KELVIN_DATA_KEY'):
-              if not os.environ.get(key): raise SystemExit('Missing repository secret: '+key)
-          if not re.fullmatch(r'[A-Za-z0-9_-]{43}',os.environ['KELVIN_DATA_KEY']): raise SystemExit('KELVIN_DATA_KEY must be 32 random bytes base64url without padding')
-          PY
-          npx --yes wrangler@4.97.0 d1 migrations apply DB --remote --config wrangler.generated.json
-          python3 check_key.py
-          # Version upload does not alter routes/domains. Publish via version deployment.
           umask 077
-          SECRET_FILE=$(mktemp)
-          export WRANGLER_OUTPUT_FILE_PATH=$(mktemp)
-          trap 'rm -f "$SECRET_FILE" "$WRANGLER_OUTPUT_FILE_PATH"' EXIT
-          python3 - "$SECRET_FILE" <<'PY'
-          import json,os,sys
-          with open(sys.argv[1],'w') as f: json.dump({k:os.environ[k] for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','KELVIN_DATA_KEY')},f)
-          PY
-          npx --yes wrangler@4.97.0 versions upload --config wrangler.generated.json --secrets-file "$SECRET_FILE"
-          VERSION=$(python3 -c 'import json,os; print(next(d["version_id"] for d in map(json.loads,open(os.environ["WRANGLER_OUTPUT_FILE_PATH"])) if d.get("type")=="version-upload" and d.get("worker_name")=="kelvin-backend"))')
-          test -n "$VERSION" || { echo 'Could not parse uploaded version; no traffic changed.'; exit 1; }
-          npx --yes wrangler@4.97.0 versions deploy "$VERSION@100%" --config wrangler.generated.json --yes
-      - name: Verify live domain and D1
-        run: |
-          set -euo pipefail
-          curl --fail --silent --show-error --retry 5 --retry-all-errors https://api.kelvin.ac/v1/identity/health | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("database") and d.get("google"),d; print("Kelvin Identity is healthy")'
+          python3 - <<'PYTHON'
+          import json, os, pathlib, re, subprocess, time, urllib.request, urllib.error, uuid
+
+          WORKER = '/workers/scripts/kelvin-backend'
+          KEYS = ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','KELVIN_DATA_KEY')
+
+          def die(message):
+              raise SystemExit(message)
+
+          def api(path, payload=None, multipart=None):
+              headers = {'Authorization': 'Bearer '+os.environ['CLOUDFLARE_API_TOKEN']}
+              data = None
+              if payload is not None:
+                  headers['Content-Type'] = 'application/json'
+                  data = json.dumps(payload).encode()
+              if multipart is not None:
+                  boundary = uuid.uuid4().hex
+                  headers['Content-Type'] = 'multipart/form-data; boundary='+boundary
+                  chunks=[]
+                  for name, filename, mime, value in multipart:
+                      disposition = 'Content-Disposition: form-data; name="'+name+'"'
+                      if filename: disposition += '; filename="'+filename+'"'
+                      chunks += [('--'+boundary+'\r\n'+disposition+'\r\nContent-Type: '+mime+'\r\n\r\n').encode(), value, b'\r\n']
+                  chunks += [('--'+boundary+'--\r\n').encode()]
+                  data=b''.join(chunks)
+              request=urllib.request.Request('https://api.cloudflare.com/client/v4/accounts/'+os.environ['CLOUDFLARE_ACCOUNT_ID']+path, data=data, headers=headers)
+              try:
+                  with urllib.request.urlopen(request,timeout=90) as response: result=json.load(response)
+              except urllib.error.HTTPError as exc:
+                  try: codes=[str(e.get('code','unknown')) for e in json.load(exc).get('errors',[])]
+                  except Exception: codes=[]
+                  die(f'Cloudflare {path.split("?")[0]}: HTTP {exc.code}; error codes: {", ".join(codes)}')
+              if not result.get('success'): die('Cloudflare API failed: '+path.split('?')[0])
+              return result['result']
+
+          def resolve(settings, requested):
+              old = settings.get('bindings',[])
+              byname={b['name']:b for b in old}
+              d1={b['name']:b.get('id') or b.get('database_id') for b in old if b['type']=='d1'}
+              if requested:
+                  if d1 and requested not in d1.values(): die('Requested database is not bound to kelvin-backend')
+                  dbid=requested
+              elif 'DB' in d1: dbid=d1['DB']
+              elif len(d1)==1: dbid=next(iter(d1.values()))
+              else: die('No unambiguous D1. Set repository variable KELVIN_D1_DATABASE_ID to the existing Kelvin D1 UUID.')
+              try: uuid.UUID(dbid)
+              except (TypeError,ValueError,AttributeError): die('Invalid D1 UUID')
+              if 'DB' in byname and (byname['DB']['type']!='d1' or d1['DB']!=dbid): die('Existing DB binding conflicts with chosen database')
+              assets=[b for b in old if b['type']=='assets']
+              if len(assets)>1: die('Unexpected multiple asset bindings')
+              if any(b['type']=='durable_object_namespace' and not b.get('script_name') for b in old): die('Existing Worker owns Durable Objects; replacing its code would require their classes')
+              bindings=[]
+              for b in old:
+                  name=b['name']; typ=b['type']
+                  if name in KEYS:
+                      if typ!='secret_text' and typ!='plain_text': die('OAuth secret name collides with existing resource: '+name)
+                      continue
+                  if typ=='d1': bindings.append({'name':name,'type':'d1','id':d1[name]})
+                  elif typ=='assets': bindings.append({'name':name,'type':'assets'})
+                  elif typ=='ratelimit' and b.get('namespace_id') and b.get('simple'):
+                      bindings.append({'name':name,'type':'ratelimit','namespace_id':str(b['namespace_id']),'simple':b['simple']})
+                  else: bindings.append({'name':name,'type':'inherit','old_name':name})
+              if 'DB' not in d1: bindings.append({'name':'DB','type':'d1','id':dbid})
+              for key in KEYS: bindings.append({'name':key,'type':'secret_text','text':os.environ[key]})
+              metadata={'main_module':'kelvin-deploy-entry.mjs','bindings':bindings,
+                        'compatibility_date':max(settings.get('compatibility_date') or '2025-12-01','2025-12-01'),
+                        'compatibility_flags':settings.get('compatibility_flags') or []}
+              if assets:
+                  metadata['keep_assets']=True
+                  asset_settings=settings.get('assets') or {}
+                  config=dict(asset_settings.get('config') or {}) if isinstance(asset_settings,dict) else {}
+                  config={k:v for k,v in config.items() if k in ('html_handling','not_found_handling','base_path') and v is not None}
+                  # API paths must never be swallowed by static-asset SPA fallback.
+                  config['run_worker_first']=True
+                  metadata['assets']={'config':config}
+              asset_name=assets[0]['name'] if assets else None
+              rate_name='RATE_LIMITER' if 'RATE_LIMITER' in byname else None
+              return dbid,metadata,asset_name,rate_name
+
+          def wrapper(asset_name,rate_name):
+              return '''import identity from "./kelvin-identity.mjs";
+          const assets = %s, rate = %s;
+          export default { async fetch(req, env, ctx) {
+            const path = new URL(req.url).pathname;
+            if (path.startsWith('/v1/identity/')) {
+              if (rate && path !== '/v1/identity/health' && typeof env[rate]?.limit === 'function') {
+                const key = req.headers.get('CF-Connecting-IP') || 'unknown';
+                const result = await env[rate].limit({key: 'kelvin-identity:' + key});
+                if (!result.success) return Response.json({error:'RATE_LIMITED'}, {status:429, headers:{'Cache-Control':'no-store'}});
+              }
+              return identity.fetch(req, env, ctx);
+            }
+            if (assets && env[assets] && (req.method === 'GET' || req.method === 'HEAD')) return env[assets].fetch(req);
+            return identity.fetch(req, env, ctx);
+          }};
+          ''' % (json.dumps(asset_name),json.dumps(rate_name))
+
+          def main():
+              for name in ('CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN',*KEYS):
+                  if not os.getenv(name): die('Missing repository secret: '+name)
+              if not re.fullmatch(r'[a-fA-F0-9]{32}',os.environ['CLOUDFLARE_ACCOUNT_ID']): die('Invalid Cloudflare account ID')
+              if not re.fullmatch(r'[A-Za-z0-9_-]{43}',os.environ['KELVIN_DATA_KEY']): die('KELVIN_DATA_KEY must be 32 random bytes encoded as unpadded base64url')
+              settings=api(WORKER+'/settings')
+              dbid,metadata,asset_name,rate_name=resolve(settings,os.getenv('KELVIN_D1_DATABASE_ID','').strip())
+              db=api('/d1/database/'+dbid)
+              previous=api(WORKER+'/deployments')['deployments'][0]
+              previous_versions=[{'version_id':v['version_id'],'percentage':v['percentage']} for v in previous['versions']]
+              if not previous_versions: die('No active previous version available for rollback')
+              print('Existing bindings:', ', '.join(b['name'] for b in settings['bindings']),flush=True)
+              print('Verified Kelvin D1:',db['name'],flush=True)
+              pathlib.Path('wrangler.generated.json').write_text(json.dumps({'name':'kelvin-backend','main':'src/index.mjs','compatibility_date':metadata['compatibility_date'],'d1_databases':[{'binding':'DB','database_name':db['name'],'database_id':dbid,'migrations_dir':'migrations','migrations_table':'kelvin_identity_migrations'}]}))
+              entry=wrapper(asset_name,rate_name).encode()
+              # Upload a version without changing live traffic, preserving the existing assets and bindings.
+              uploaded=api(WORKER+'/versions?bindings_inherit=strict', multipart=[
+                  ('metadata',None,'application/json',json.dumps(metadata).encode()),
+                  ('kelvin-deploy-entry.mjs','kelvin-deploy-entry.mjs','application/javascript+module',entry),
+                  ('kelvin-identity.mjs','kelvin-identity.mjs','application/javascript+module',pathlib.Path('src/index.mjs').read_bytes())])
+              version=uploaded['id']
+              details=api(WORKER+'/versions/'+version)
+              new={b['name']:b for b in details['resources']['bindings']}
+              missing={b['name'] for b in metadata['bindings']}-set(new)
+              if missing: die('Uploaded version missing bindings: '+', '.join(sorted(missing)))
+              for b in settings['bindings']:
+                  if b['name'] not in KEYS and new[b['name']]['type']!=b['type']: die('Binding type changed: '+b['name'])
+              if new['DB'].get('id',new['DB'].get('database_id'))!=dbid: die('Uploaded version has wrong D1 binding')
+              print('Version uploaded; all bindings verified. Live traffic unchanged.',flush=True)
+              subprocess.run(['npx','--yes','wrangler@4.97.0','d1','migrations','apply','DB','--remote','--config','wrangler.generated.json'],check=True)
+              subprocess.run(['python3','check_key.py'],check=True)
+              # Do not overwrite a concurrent deployment from the dashboard.
+              if api(WORKER+'/deployments')['deployments'][0]['id']!=previous['id']: die('Live deployment changed during preparation; run again')
+              deployment=api(WORKER+'/deployments',{'strategy':'percentage','versions':[{'version_id':version,'percentage':100}]})
+              print('New version deployed:',version,flush=True)
+              for attempt in range(8):
+                  try:
+                      request=urllib.request.Request('https://api.kelvin.ac/v1/identity/health',headers={'Cache-Control':'no-cache'})
+                      with urllib.request.urlopen(request,timeout=10) as response: health=json.load(response)
+                      if health.get('ok') and health.get('service')=='kelvin-backend' and health.get('database') and health.get('google'):
+                          print('Kelvin Identity is healthy; D1 and Google configuration verified.',flush=True)
+                          return
+                  except Exception: pass
+                  if attempt<7: time.sleep(5)
+              if api(WORKER+'/deployments')['deployments'][0]['id']==deployment['id']:
+                  api(WORKER+'/deployments',{'strategy':'percentage','versions':previous_versions})
+                  die('Health check failed; previous live Worker version restored. Additive D1 migrations remain.')
+              die('Health check failed; another deployment is now active, so automatic rollback was not attempted.')
+
+          if __name__=='__main__': main()
+          PYTHON
