@@ -1,0 +1,1 @@
+Kelvin Forma resources. Run Kelvin/Forma/Build/prepare.py with a reviewed upstream Git checkout to generate forma.html and third-party notices. No generated avatar bundle is included in the initial integration patch. The app uses its existing indicator until the real bundle is installed.
