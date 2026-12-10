@@ -6,19 +6,65 @@ public struct VaultItem: Codable, Equatable, Sendable, Identifiable {
     public let kind: Kind
     public let title: String, username: String
     public let secret: String
+    public var fields: [VaultSecretField]?
+    public var serviceName: String?
+    public var projectName: String?
     public let createdAt: Date
     public var lastRevealedAt: Date?
     public init(workspace: UUID, kind: Kind, title: String, username: String, secret: String) throws {
         guard !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, title.utf8.count <= 160, username.utf8.count <= 256, !secret.isEmpty, secret.utf8.count <= 8192 else { throw KelvinError.invalidInput }
         id = UUID(); workspaceID = workspace; self.kind = kind; self.title = title; self.username = username; self.secret = secret; createdAt = Date()
     }
-    public var summary: VaultItemSummary { .init(id:id,workspaceID:workspaceID,kind:kind,title:title,username:username,lastRevealedAt:lastRevealedAt) }
+    public init(workspace: UUID, title: String, service: String, project: String, fields: [VaultSecretField]) throws {
+        guard !fields.isEmpty, fields.count <= 12, service.utf8.count <= 120, project.utf8.count <= 120,
+              Set(fields.map(\.id)).count == fields.count, fields.allSatisfy({ !$0.label.isEmpty && $0.label.utf8.count <= 80 && !$0.value.isEmpty && $0.value.utf8.count <= 8192 }) else { throw KelvinError.invalidInput }
+        try self.init(workspace: workspace, kind: fields.allSatisfy { $0.label == "Password" } ? .password : .apiKey, title: title, username: "", secret: fields[0].value)
+        self.fields = fields; serviceName = service; projectName = project
+    }
+    public var protectedValues: [String] { fields?.map(\.value) ?? [secret] }
+    public var summary: VaultItemSummary { .init(id:id,workspaceID:workspaceID,kind:kind,title:title,username:username,lastRevealedAt:lastRevealedAt,serviceName:serviceName,projectName:projectName,fields:fields?.map { .init(id:$0.id,label:$0.label) } ?? [.init(id:id,label:kind == .password ? "Password" : kind == .apiKey ? "Access key" : "Secure note")]) }
 }
 public struct VaultItemSummary: Equatable, Sendable, Identifiable {
     public let id: UUID, workspaceID: UUID
     public let kind: VaultItem.Kind
     public let title: String, username: String
     public let lastRevealedAt: Date?
+    public let serviceName: String?, projectName: String?
+    public let fields: [VaultFieldSummary]
+}
+public struct VaultSecretField: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public var label: String
+    public var value: String
+    public init(id: UUID = UUID(), label: String = "Password", value: String = "") { self.id = id; self.label = label; self.value = value }
+}
+public struct VaultFieldSummary: Equatable, Sendable, Identifiable { public let id: UUID; public let label: String }
+public enum VaultSearch {
+    public static func terms(_ input: String) -> Set<String> {
+        let stop: Set<String> = ["найди","найти","покажи","открой","достань","мне","мой","мои","для","от","из","в","сейфе","сейф","хранилище","find","show","open","retrieve","my","for","the","in","vault","ключи","ключ","пароли","пароль","password","passwords","keys","key","access","данные"]
+        let words = input.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 1 && !stop.contains($0) }
+        return Set(words.map { word in
+            if word.hasPrefix("аутентификац") || word.hasPrefix("авторизац") || ["oauth","authentication","auth","login","signin"].contains(word) { return "oauth" }
+            if ["гугл","google"].contains(word) { return "google" }
+            if ["келвин","kelvin"].contains(word) { return "kelvin" }
+            return word
+        })
+    }
+    public static func rank(_ items: [VaultItemSummary], query: String) -> [VaultItemSummary] {
+        let tokens = terms(query)
+        guard !tokens.isEmpty else { return items }
+        var ranked: [(item: VaultItemSummary, score: Int)] = []
+        for item in items {
+            let metadata = [item.title, item.serviceName ?? "", item.projectName ?? "", item.kind.rawValue] + item.fields.map(\.label)
+            let score = terms(metadata.joined(separator: " ")).intersection(tokens).count
+            if score > 0 { ranked.append((item, score)) }
+        }
+        ranked.sort { lhs, rhs in
+            if lhs.score == rhs.score { return lhs.item.title < rhs.item.title }
+            return lhs.score > rhs.score
+        }
+        return ranked.map { $0.item }
+    }
 }
 
 /// The document payload is never represented as a chat attachment or a memory record.
@@ -57,11 +103,59 @@ public enum VaultIntent: String, Identifiable, Sendable {
         let vault = ["vault", "сейф", "хранилищ"].contains { s.contains($0) }
         let save = ["save", "store", "сохрани", "запиши", "положи", "добавь"].contains { s.contains($0) }
         let find = ["find", "open", "show", "retrieve", "найди", "открой", "покажи", "достань"].contains { s.contains($0) }
-        let secret = ["password", "пароль", "пароли", "api key", "api-ключ", "ключ доступа", "токен"].contains { s.contains($0) }
+        let secret = ["password", "пароль", "пароли", "парол", "api key", "api-ключ", "ключ", "client id", "client secret", "токен", "credentials", "secret"].contains { s.contains($0) }
         guard (vault || secret), save || find else { return nil }
         if find { return .browse }
         if ["document", "pdf", "документ", "файл"].contains(where: { s.contains($0) }) { return .saveDocument }
-        if ["api key", "api-ключ", "ключ", "token", "токен"].contains(where: { s.contains($0) }) { return .saveAccess }
+        if ["api key", "api-ключ", "ключ", "token", "токен", "client id", "client secret", "credentials"].contains(where: { s.contains($0) }) { return .saveAccess }
         return secret ? .savePassword : .saveNote
     }
+}
+
+// Cloud v1 syncs immutable credential cards, not documents, provider tokens or memory.
+public struct VaultCloudID: Codable, Hashable, Sendable {
+    public let workspaceID: UUID
+    public let id: UUID
+    public init(workspaceID: UUID, id: UUID) { self.workspaceID = workspaceID; self.id = id }
+    var sortKey: String { workspaceID.uuidString + "/" + id.uuidString }
+}
+public struct VaultCloudSnapshot: Codable, Equatable, Sendable {
+    public static let maximumBytes = 512 * 1024
+    public let version: Int
+    public let items: [VaultItem]
+    public let deleted: [VaultCloudID]
+    public init(items: [VaultItem], deleted: [VaultCloudID]) {
+        version = 1
+        self.items = items.map { var item = $0; item.lastRevealedAt = nil; return item }.sorted { $0.cloudID.sortKey < $1.cloudID.sortKey }
+        self.deleted = deleted.sorted { $0.sortKey < $1.sortKey }
+    }
+    public func validated() throws -> Self {
+        guard version == 1, items.count <= 1024, deleted.count <= 8192,
+              Set(items.map(\.cloudID)).count == items.count, Set(deleted).count == deleted.count else { throw KelvinError.invalidInput }
+        let tombstones = Set(deleted)
+        for item in items {
+            guard !tombstones.contains(item.cloudID), !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  item.title.utf8.count <= 160, item.username.utf8.count <= 256, !item.secret.isEmpty, item.secret.utf8.count <= 8192,
+                  (item.serviceName ?? "").utf8.count <= 120, (item.projectName ?? "").utf8.count <= 120 else { throw KelvinError.invalidInput }
+            if let fields = item.fields {
+                guard !fields.isEmpty, fields.count <= 12, fields.first?.value == item.secret,
+                      Set(fields.map(\.id)).count == fields.count,
+                      fields.allSatisfy({ !$0.label.isEmpty && $0.label.utf8.count <= 80 && !$0.value.isEmpty && $0.value.utf8.count <= 8192 }) else { throw KelvinError.invalidInput }
+            }
+        }
+        return Self(items: items, deleted: deleted)
+    }
+    public func merged(with other: Self) throws -> Self {
+        let left = try validated(), right = try other.validated()
+        let tombstones = Set(left.deleted).union(right.deleted)
+        var result: [VaultCloudID: VaultItem] = [:]
+        for item in left.items + right.items where !tombstones.contains(item.cloudID) {
+            if let existing = result[item.cloudID], existing != item { throw KelvinError.denied }
+            result[item.cloudID] = item
+        }
+        return try Self(items: Array(result.values), deleted: Array(tombstones)).validated()
+    }
+}
+extension VaultItem {
+    public var cloudID: VaultCloudID { .init(workspaceID: workspaceID, id: id) }
 }

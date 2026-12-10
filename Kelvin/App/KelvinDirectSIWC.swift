@@ -140,6 +140,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var turns: [Turn] = []
     @State private var pending: String?
     @State private var privateIntent: VaultIntent?
+    @StateObject private var secure = SecureVaultFlow()
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var notice = ""
@@ -154,9 +155,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         c.accent = KelvinDesign.accent(accentName)
         c.useLiquidGlass = true; c.sendForeground = KelvinDesign.accentLabel(accentName)
         c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
-        c.showCamera = false; c.showPhotos = false; c.showFiles = false; c.showPlugins = false
+        c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = !secure.fields.isEmpty; c.showFiles = false; c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale)
         c.showMicrophone = false; c.showModel = false
-        c.privateInput = true; c.clearOnSend = false; c.inputLocked = job != nil || pending != nil
+        c.privateInput = true; c.clearOnSend = false; c.inputLocked = job != nil || pending != nil || state.busy || secure.searching || state.workspace == nil
         c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale)
         return c
     }
@@ -197,6 +198,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                                 if !turn.user { Spacer(minLength: 16) }
                             }.privacySensitive()
                         }
+                        SecureVaultResults(state: state, flow: secure)
                         if job != nil { HStack { ProgressView(); Text("Waiting for ChatGPT…").foregroundStyle(.secondary) }.font(.subheadline) }
                         if !notice.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
@@ -210,24 +212,29 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                         Color.clear.frame(height: 1).id("vault-chat-bottom")
                     }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 12).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
                 }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+                .onChange(of: secure.results.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("vault-chat-bottom", anchor: .bottom) } }
                 .onChange(of: turns.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("vault-chat-bottom", anchor: .bottom) } }
             }
         } composer: {
             VStack(spacing: 4) {
+            SecureVaultAttachmentChip(flow: secure)
             if verified == nil { Text("Connect ChatGPT to send messages.").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
             NativeComposer(text: $draft, attachments: $attachments, model: $composerModel, focused: $focused,
                            models: ["ChatGPT"], configuration: config, isGenerating: job != nil,
-                           onSend: { submission in review(submission.text) }, onStop: { stop() },
-                           canSubmit: { submission in (canCompose || (state.workspace != nil && job == nil && VaultIntent.detect(submission.text) != nil)) && submission.attachments.isEmpty && !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 })
+                           onSend: { submission in review(submission.text) }, onPassword: { focused = false; secure.capture = true }, onPhotos: { focused = false; secure.openPhoto = true; secure.capture = true }, onStop: { stop() },
+                           canSubmit: { submission in (!secure.searching && !state.busy && (canCompose || (state.workspace != nil && job == nil && (VaultIntent.detect(submission.text) != nil || !secure.fields.isEmpty)))) && submission.attachments.isEmpty && (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500 })
                 .padding(.vertical, 6)
             }
         } bottomBar: { EmptyView() }
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
         .task { if selected == nil { selected = verified } }
-        .onDisappear { focused = false; keyboardVisibilityChanged(false); stop(); pending = nil; draft = ""; attachments = [] }
+        .onDisappear { focused = false; keyboardVisibilityChanged(false); stop(); pending = nil; draft = ""; attachments = []; secure.reset() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { stop(); pending = nil; draft = ""; turns = []; notice = ""; attachments = []; focused = false }
+            if phase == .background { stop(); pending = nil; draft = ""; turns = []; notice = ""; attachments = []; focused = false; secure.reset() }
         }
+        .onChange(of: state.workspace) { _, _ in secure.reset(); turns = []; draft = "" }
+        .sheet(isPresented: $secure.capture) { SecureVaultCapture(flow: secure) }
+        .sheet(isPresented: $secure.review) { if let w = state.workspace { SecureVaultReview(state: state, flow: secure, workspace: w, model: verified) } }
         .sheet(item: $privateIntent) { intent in if let w = state.workspace { VaultIntentSheet(state: state, workspace: w, intent: intent) } }
         .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             NavigationStack {
@@ -244,8 +251,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private func review(_ input: String) {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text.utf8.count <= 2500 else { return }
-        if let intent = VaultIntent.detect(text) { draft = ""; focused = false; privateIntent = intent; return }
+        guard (!text.isEmpty || !secure.fields.isEmpty), text.utf8.count <= 2500 else { return }
+        if !secure.fields.isEmpty { draft = ""; focused = false; secure.prepare(text); return }
+        if let intent = VaultIntent.detect(text) { draft = ""; focused = false; if intent == .browse { secure.search(text, state: state, model: verified) } else if intent == .savePassword || intent == .saveAccess { secure.capture = true } else { privateIntent = intent }; return }
         guard canCompose else { return }
         guard PassCloudPrivacy.permits(text, secrets: []) && VaultIntent.detect(text) == nil else { notice = "Protected text blocked. Use the key icon to manage secrets locally."; return }
         focused = false; pending = text

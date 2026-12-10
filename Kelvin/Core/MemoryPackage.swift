@@ -32,6 +32,7 @@ public enum TrustEngine {
         try rejectSecrets(texts, protectedValues: protectedValues)
     }
     public static func rejectSecrets(_ texts: [String], protectedValues: [String]) throws {
+        guard !texts.contains(where: { $0.range(of: #"KVC1-[A-Za-z0-9_-]{43}"#, options: .regularExpression) != nil }) else { throw KelvinError.denied }
         guard !protectedValues.filter({ !$0.isEmpty }).contains(where: { value in texts.contains { $0.contains(value) } }) else { throw KelvinError.denied }
     }
 }

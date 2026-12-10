@@ -49,8 +49,8 @@ import UniformTypeIdentifiers
         .tint(KelvinDesign.accent(accent)).preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
-        .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud() } } }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await state.syncCloud() } } }
+        .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud() } } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud() } } }
         .onChange(of: state.sessionExpired) { _, expired in if expired { identity.expired() } }
         .alert("Kelvin", isPresented: Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })) { Button("OK") { state.status = "" } } message: { Text(state.status) }
     }
@@ -82,6 +82,7 @@ struct KelvinAnswer: View {
     @AppStorage("kelvin.context.memory") private var useMemory = false
     @AppStorage("kelvin.context.history") private var useHistory = false
     @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
     @State private var attachments: [ComposerAttachment] = []
     @State private var modelIndex = 0
@@ -91,10 +92,11 @@ struct KelvinAnswer: View {
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var privateIntent: VaultIntent?
+    @StateObject private var secure = SecureVaultFlow()
     @State private var filePicker = false
     private var model: String? { account.status().confirmedModel }
     private var config: ComposerConfiguration {
-        var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text("Message Kelvin", locale: locale); c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = false; c.showFiles = false; c.showPlugins = false; c.showMicrophone = false; c.showModel = false; c.clearOnSend = false; c.inputLocked = state.busy || state.current?.localOnly == true; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
+        var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text("Message Kelvin", locale: locale); c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = !secure.fields.isEmpty; c.showFiles = false; c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = false; c.showModel = false; c.clearOnSend = false; c.inputLocked = state.busy || secure.searching || state.workspace == nil || state.current?.localOnly == true; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
     }
     var body: some View {
         NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardChanged) {
@@ -109,28 +111,40 @@ struct KelvinAnswer: View {
                         if !message.text.isEmpty { if message.role == .user { bubble(message.text) } else { KelvinAnswer(text: message.text) } }
                         ForEach(message.attachments ?? []) { item in KelvinAttachmentRow(item: item, account: state.session.account.id) }
                     }
+                    SecureVaultResults(state: state, flow: secure)
                     if let pending { bubble(pending); HStack { ProgressView(); Text("Waiting for ChatGPT…") }.foregroundStyle(.secondary) }
                     if !notice.isEmpty { Text(notice).font(.caption).textSelection(.enabled); Button("Copy diagnostics") { UIPasteboard.general.string = notice } }
                     Color.clear.frame(height: 1).id("end")
                 }.padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity) }.scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
                 .onChange(of: state.messages.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
+                .onChange(of: secure.results.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: pending) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: state.conversation) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
             }
         } composer: {
-            NativeComposer(text: $draft, attachments: $attachments, model: $modelIndex, focused: $focused, models: ["ChatGPT"], configuration: config, isGenerating: job != nil, onSend: { submission in send(submission.text) }, onStop: { stop() }, canSubmit: { submission in state.workspace != nil && !state.busy && job == nil && state.current?.localOnly != true && (model != nil || VaultIntent.detect(submission.text) != nil) && submission.attachments.isEmpty && !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 }).padding(.vertical, 6)
-        } bottomBar: { Button { focused = false; filePicker = true } label: { Label("Attach file", systemImage: "paperclip") }.disabled(state.busy || state.workspace == nil || state.current?.localOnly == true) }
+            VStack(spacing: 4) {
+                SecureVaultAttachmentChip(flow: secure)
+                NativeComposer(text: $draft, attachments: $attachments, model: $modelIndex, focused: $focused, models: ["ChatGPT"], configuration: config, isGenerating: job != nil, onSend: { submission in send(submission.text) }, onPassword: { focused = false; secure.capture = true }, onPhotos: { focused = false; secure.openPhoto = true; secure.capture = true }, onStop: { stop() }, canSubmit: { submission in
+                    state.workspace != nil && !state.busy && !secure.searching && job == nil && state.current?.localOnly != true && (model != nil || VaultIntent.detect(submission.text) != nil || !secure.fields.isEmpty) && submission.attachments.isEmpty && (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500
+                }).padding(.vertical, 6)
+            }
+        } bottomBar: { Button { focused = false; filePicker = true } label: { Label("Attach file", systemImage: "paperclip") }.disabled(state.busy || state.workspace == nil || state.current?.localOnly == true || !secure.fields.isEmpty) }
         .fileImporter(isPresented: $filePicker, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in if case .success(let urls) = result, let url = urls.first { Task { await state.addAttachment(url) } } }
+        .sheet(isPresented: $secure.capture) { SecureVaultCapture(flow: secure) }
+        .sheet(isPresented: $secure.review) { if let w = state.workspace { SecureVaultReview(state: state, flow: secure, workspace: w, model: model) } }
         .sheet(item: $privateIntent) { intent in if let w = state.workspace { VaultIntentSheet(state: state, workspace: w, intent: intent) } }
-        .onChange(of: state.workspace) { _, _ in draft = ""; notice = ""; attachments = [] }
-        .onDisappear { focused = false; keyboardChanged(false); stop() }
+        .onChange(of: state.workspace) { _, _ in draft = ""; notice = ""; attachments = []; secure.reset() }
+        .onChange(of: state.conversation) { old, new in if old != nil || new == nil { secure.reset() } }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { secure.reset() } }
+        .onDisappear { focused = false; keyboardChanged(false); stop(); secure.reset() }
     }
     private func bubble(_ text: String) -> some View { HStack { Spacer(minLength: 36); Text(text).textSelection(.enabled).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)).contextMenu { Button("Copy message") { UIPasteboard.general.string = text } } } }
     private func stop() { generation = UUID(); job?.cancel(); job = nil; if let pending { draft = pending }; pending = nil }
     private func send(_ input: String) {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, job == nil, !state.busy else { return }
-        if let intent = VaultIntent.detect(text) { focused = false; privateIntent = intent; draft = ""; return }
+        guard (!text.isEmpty || !secure.fields.isEmpty), job == nil, !state.busy, !secure.searching else { return }
+        if !secure.fields.isEmpty { focused = false; secure.prepare(text); draft = ""; return }
+        if let intent = VaultIntent.detect(text) { focused = false; draft = ""; if intent == .browse { secure.search(text, state: state, model: model) } else if intent == .savePassword || intent == .saveAccess { secure.capture = true } else { privateIntent = intent }; return }
         guard let model else { return }
         let id = UUID(); generation = id; draft = ""; focused = false; pending = text; notice = ""
         job = Task { @MainActor in
@@ -161,14 +175,15 @@ struct KelvinAnswer: View {
                 Button("Sync now") { Task { await state.syncCloud() } }.disabled(state.busy)
                 if state.cloudConflict { Button("Resolve sync conflict") { conflictDialog = true } }
                 if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red) }
-                Button("Sign out", role: .destructive) { Task { await state.syncCloud(); await identity.logout() } }.disabled(state.busy || identity.working)
+                Button("Sign out", role: .destructive) { Task { await state.syncCloud(); await identity.logout() } }.disabled(state.busy || state.vaultCloudBusy || identity.working)
             }
+            Section("Secure Vault Cloud") { NavigationLink { KelvinVaultCloudSettings(state: state) } label: { Label("Encrypted Vault", systemImage: "lock.icloud") }; Text(LocalizedStringKey(state.vaultCloudStatus)).font(.caption).foregroundStyle(.secondary) }
             Section("Storage") { Text("Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud.").font(.caption).foregroundStyle(.secondary) }
             Section("Memory and context") {
                 NavigationLink { KelvinMemoryPage(state: state) } label: { Label("Memory", systemImage: "brain") }
                 Toggle("Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
                 Toggle("Share recent chat history", isOn: $useHistory).disabled(state.busy)
-                Text("Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault is excluded.").font(.caption).foregroundStyle(.secondary)
+                Text("Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault secrets are excluded from memory and ChatGPT.").font(.caption).foregroundStyle(.secondary)
                 Picker("Context", selection: Binding(get: { state.workspace }, set: { id in if let id { Task { await state.select(id) } } })) { ForEach(state.workspaces) { w in Text(w.name).tag(Optional(w.id)) } }.disabled(state.busy)
                 Button("New context") { creating = true }.disabled(state.busy)
             }

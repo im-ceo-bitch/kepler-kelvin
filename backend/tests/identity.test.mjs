@@ -7,7 +7,7 @@ test('anonymous cannot read another account',async()=>{const r=await worker.fetc
 test('bad JSON rejected',async()=>{const r=await worker.fetch(new Request('https://api.kelvin.ac/v1/identity/google/start',{method:'POST',headers:{'content-type':'application/json'},body:'bad'}),{});assert.equal(r.status,400)});
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-function fixture(){const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON;');db.exec(readFileSync(new URL('../migrations/0001_kelvin_identity.sql',import.meta.url),'utf8'));const bind=(sql,args=[])=>({bind:(...a)=>bind(sql,a),async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}}}});const env={DB:{prepare:sql=>bind(sql),async batch(stmts){db.exec('BEGIN');try{const result=[];for(const s of stmts)result.push(await s.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}},KELVIN_DATA_KEY:Buffer.alloc(32,7).toString('base64url')};return {db,env}}
+function fixture(){const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON;');db.exec(readFileSync(new URL('../migrations/0001_kelvin_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_kelvin_vault_cloud.sql',import.meta.url),'utf8'));const bind=(sql,args=[])=>({bind:(...a)=>bind(sql,a),async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}}}});const env={DB:{prepare:sql=>bind(sql),async batch(stmts){db.exec('BEGIN');try{const result=[];for(const s of stmts)result.push(await s.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}},KELVIN_DATA_KEY:Buffer.alloc(32,7).toString('base64url')};return {db,env}}
 const hashToken=async t=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t))).toString('base64url');
 async function account(db,provider,subject){const id=crypto.randomUUID(),token=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');db.prepare('INSERT INTO kelvin_identity_users VALUES(?,?,?,?,?)').run(id,provider,subject,null,Math.floor(Date.now()/1000));db.prepare('INSERT INTO kelvin_identity_sessions VALUES(?,?,?)').run(await hashToken(token),id,Math.floor(Date.now()/1000)+600);return {id,token}}
 function req(path,token,method='GET',body,headers={}){return new Request('https://api.kelvin.ac/v1/identity/'+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{}),...headers},...(body?{body:JSON.stringify(body)}:{})})}
@@ -60,4 +60,48 @@ test('Google exchange blocks redirects and distinguishes invalid client configur
  let calls=0;globalThis.fetch=async(url,opts)=>{calls++;assert.equal(url,'https://oauth2.googleapis.com/token');assert.equal(opts.redirect,'manual');return status===302?new Response(null,{status,headers:{Location:'https://untrusted.example/'}}):Response.json(data,{status});};
  const start=await googleStart(env);const id=new URL((await start.json()).url).searchParams.get('state');const r=await worker.fetch(req('google/exchange',null,'POST',{id,code:'example-code',verifier}),env);assert.equal((await r.json()).error,expected);assert.equal(calls,1);
  }assert.equal(db.prepare('SELECT count(*) AS n FROM kelvin_identity_users').get().n,0)}finally{globalThis.fetch=original;db.close()}
+});
+
+// Client-generated ciphertext only; use a real AES-GCM envelope in the exact combined format.
+async function vaultEnvelope(accountId, revision, clear) {
+ const root=await crypto.subtle.importKey('raw',new Uint8Array(32).fill(9),'HKDF',false,['deriveKey']);
+ const enc=new TextEncoder();
+ const key=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:enc.encode(accountId),info:enc.encode('kelvin-vault-payload-v1')},root,{name:'AES-GCM',length:256},false,['encrypt']);
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(`kelvin-vault-cloud-v1:${accountId}:${revision}`)},key,enc.encode(clear));
+ return Buffer.concat([Buffer.from(iv),Buffer.from(cipher)]).toString('base64url');
+}
+test('vault requires a session and isolates accounts, stores ciphertext without server data key',async()=>{
+ const {db,env}=fixture();delete env.KELVIN_DATA_KEY;
+ try{const a=await account(db,'apple','vault-a'),b=await account(db,'google','vault-b');
+ assert.equal((await worker.fetch(req('vault'),env)).status,401);
+ assert.deepEqual(await (await worker.fetch(req('vault',a.token),env)).json(),{revision:0,ciphertext:null});
+ const ciphertext=await vaultEnvelope(a.id,1,'example-vault-secret-never-store-plaintext');
+ let r=await worker.fetch(req('vault',a.token,'PUT',{revision:0,ciphertext}),env);assert.equal(r.status,200);assert.deepEqual(await r.json(),{revision:1});
+ assert.deepEqual(await (await worker.fetch(req('vault',a.token),env)).json(),{revision:1,ciphertext});
+ assert.deepEqual(await (await worker.fetch(req('vault',b.token),env)).json(),{revision:0,ciphertext:null});
+ assert.equal(db.prepare('SELECT ciphertext FROM kelvin_vault_cloud WHERE user_id=?').get(a.id).ciphertext,ciphertext);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM kelvin_identity_snapshots').get().n,0);
+ assert.equal((await worker.fetch(req('vault',b.token,'PUT',{revision:1,ciphertext}),env)).status,409);
+ }finally{db.close()}
+});
+test('vault CAS rejects stale and competing writes and never recreates missing nonzero revision',async()=>{
+ const {db,env}=fixture();try{const a=await account(db,'apple','vault-cas');
+ const ciphertext=await vaultEnvelope(a.id,1,'first');
+ assert.equal((await worker.fetch(req('vault',a.token,'PUT',{revision:1,ciphertext}),env)).status,409);
+ const first=await Promise.all([1,2].map(()=>worker.fetch(req('vault',a.token,'PUT',{revision:0,ciphertext}),env)));
+ assert.deepEqual(first.map(r=>r.status).sort(),[200,409]);
+ const next=await vaultEnvelope(a.id,2,'second');
+ assert.equal((await worker.fetch(req('vault',a.token,'PUT',{revision:1,ciphertext:next}),env)).status,200);
+ assert.equal((await worker.fetch(req('vault',a.token,'PUT',{revision:0,ciphertext}),env)).status,409);
+ assert.deepEqual(await (await worker.fetch(req('vault',a.token),env)).json(),{revision:2,ciphertext:next});
+ }finally{db.close()}
+});
+test('vault rejects plaintext fields, malformed encoding, invalid revision and excess size',async()=>{
+ const {db,env}=fixture();try{const a=await account(db,'apple','vault-invalid'),ciphertext=await vaultEnvelope(a.id,1,'sample');
+ for(const value of [{revision:0,ciphertext,secret:'plaintext'},{revision:0,ciphertext:'not an envelope'},{revision:0,ciphertext:ciphertext+'='},{revision:-1,ciphertext},{revision:0.1,ciphertext},{revision:'0',ciphertext},{revision:0,ciphertext:Buffer.alloc(512*1024+29).toString('base64url')}]){
+ assert.ok([400,413].includes((await worker.fetch(req('vault',a.token,'PUT',value),env)).status));
+ }
+ assert.deepEqual(await (await worker.fetch(req('vault',a.token),env)).json(),{revision:0,ciphertext:null});
+ }finally{db.close()}
 });

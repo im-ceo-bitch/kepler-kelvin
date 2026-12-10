@@ -15,6 +15,8 @@
     var onFiles: (() -> Void)?
     var onVoice: () -> Void
     var onPlugins: () -> Void
+    var onPassword: () -> Void
+    var onPhotos: (() -> Void)?
     var onCamera: () -> Void
     var configuration: ComposerConfiguration
     var isGenerating: Bool
@@ -28,7 +30,7 @@
       focused: Binding<Bool>, models: [String] = ["Instant", "Средний", "Высокий"],
       configuration: ComposerConfiguration = .init(), isGenerating: Bool = false,
       onSend: @escaping (ComposerSubmission) -> Void, onVoice: @escaping () -> Void = {},
-      onPlugins: @escaping () -> Void = {}, onCamera: @escaping () -> Void = {},
+      onPlugins: @escaping () -> Void = {}, onPassword: @escaping () -> Void = {}, onPhotos: (() -> Void)? = nil, onCamera: @escaping () -> Void = {},
       onStop: @escaping () -> Void = {},
       onFiles: (() -> Void)? = nil,
       onVoiceRecording: @escaping (URL) -> Void = { try? FileManager.default.removeItem(at: $0) },
@@ -45,6 +47,8 @@
       self.onFiles = onFiles
       self.onVoice = onVoice
       self.onPlugins = onPlugins
+      self.onPassword = onPassword
+      self.onPhotos = onPhotos
       self.onCamera = onCamera
       self.onStop = onStop
       self.onVoiceRecording = onVoiceRecording
@@ -54,7 +58,7 @@
       ComposerSurface(
         text: $text, attachments: $attachments, model: $model, focused: $focused, models: models,
         configuration: configuration, isGenerating: isGenerating, portal: portal ?? localPortal,
-        hosted: portal != nil, onSend: onSend, onVoice: onVoice, onPlugins: onPlugins,
+        hosted: portal != nil, onSend: onSend, onVoice: onVoice, onPlugins: onPlugins, onPassword: onPassword, onPhotos: onPhotos,
         onCamera: onCamera, onStop: onStop, onFiles: onFiles, onVoiceRecording: onVoiceRecording, canSubmit: canSubmit
       )
     }
@@ -72,6 +76,8 @@
     let onSend: (ComposerSubmission) -> Void
     let onVoice: () -> Void
     let onPlugins: () -> Void
+    let onPassword: () -> Void
+    let onPhotos: (() -> Void)?
     let onCamera: () -> Void
     let onStop: () -> Void
     let onFiles: (() -> Void)?
@@ -94,7 +100,7 @@
     @State private var restorePickerFocus = false
     @State private var availableWidth: CGFloat = 375
     private var ready: Bool {
-      !configuration.inputLocked && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+      !configuration.inputLocked && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || configuration.hasProtectedAttachment)
     }
     private var expanded: Bool { focused || !attachments.isEmpty || !text.isEmpty }
     private var motion: Animation {
@@ -117,7 +123,7 @@
     private var remaining: Int { max(0, configuration.importLimits.maxCount - attachments.count) }
     private var menuAvailable: Bool {
       configuration.showCamera || configuration.showPhotos || configuration.showFiles
-        || configuration.showPlugins
+        || configuration.showPlugins || configuration.showPassword
     }
     var body: some View {
       lifecycleSurface
@@ -420,6 +426,7 @@
             id: "photos", icon: "photo", title: configuration.photoTitle,
             run: {
               portal.dismiss()
+              if let onPhotos { onPhotos(); return }
               guard !importing else { return }
               guard remaining > 0 else {
                 error = "Attachment limit reached"
@@ -444,6 +451,9 @@
               restorePickerFocus = focused
               filePicker = true
             }))
+      }
+      if configuration.showPassword {
+        items.append(.init(id: "password", icon: "lock.fill", title: configuration.passwordTitle, run: { portal.dismiss(); onPassword() }))
       }
       if configuration.showPlugins {
         items.append(

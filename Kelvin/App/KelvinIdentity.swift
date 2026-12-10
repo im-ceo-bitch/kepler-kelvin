@@ -137,3 +137,71 @@ enum KelvinAttachments {
     var body: some View { VStack(alignment: .leading, spacing: 8) { HStack { Image(systemName: "doc").font(.title2); VStack(alignment: .leading) { Text(item.name).lineLimit(2); Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }; Spacer(); if working { ProgressView() } }; if available { Button("Save to iCloud", systemImage: "icloud.and.arrow.up") { run(upload: true) }; if let shareURL { ShareLink(item: shareURL) { Label("Open / export file", systemImage: "square.and.arrow.up") } } else { Button("Prepare file for export", systemImage: "square.and.arrow.up") { do { let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true); try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); let target = folder.appendingPathComponent(URL(fileURLWithPath: item.name).lastPathComponent); try FileManager.default.copyItem(at: KelvinAttachments.path(item, account: account), to: target); shareURL = target } catch { notice = error.localizedDescription } } } } else { Button("Download from iCloud", systemImage: "icloud.and.arrow.down") { run(upload: false) } }; if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) } }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18)).disabled(working).onAppear { available = KelvinAttachments.exists(item, account: account) }.onDisappear { if let shareURL { try? FileManager.default.removeItem(at: shareURL.deletingLastPathComponent()); self.shareURL = nil } } }
     private func run(upload: Bool) { working = true; notice = ""; Task { defer { working = false }; do { if upload { try await KelvinAttachments.upload(item, account: account); notice = "Saved to iCloud" } else { try await KelvinAttachments.download(item, account: account); available = true; notice = "Downloaded" } } catch { notice = error.localizedDescription } } }
 }
+
+// Vault transport is isolated from ordinary Kelvin Cloud snapshots and every model client.
+struct KelvinVaultRemote: Decodable { let revision: Int; let ciphertext: String? }
+struct KelvinVaultUpload: Encodable { let revision: Int; let ciphertext: String }
+struct KelvinVaultRevision: Decodable { let revision: Int }
+struct KelvinVaultDeviceKey: Codable {
+    let enclave: Data
+    let ephemeral: Data
+    let wrappedRoot: Data
+    var revision: Int
+    var digest: String?
+}
+enum KelvinVaultCrypto {
+    static func decode(_ value: String) throws -> Data {
+        let raw = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let padded = raw + String(repeating: "=", count: (4 - raw.count % 4) % 4)
+        guard let data = Data(base64Encoded: padded), kelvinBase64(data) == value else { throw KelvinError.invalidInput }
+        return data
+    }
+    static func recoveryCode() -> String {
+        let root = SymmetricKey(size: .bits256)
+        return "KVC1-" + kelvinBase64(root.withUnsafeBytes { Data($0) })
+    }
+    static func root(_ code: String) throws -> Data {
+        let clean = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.hasPrefix("KVC1-"), clean.count == 48 else { throw KelvinError.invalidInput }
+        let data = try decode(String(clean.dropFirst(5)))
+        guard data.count == 32 else { throw KelvinError.invalidInput }; return data
+    }
+    private static func wrapAAD(_ account: String) -> Data { Data(("kelvin-vault-device-v1:" + account).utf8) }
+    private static func payloadAAD(_ account: String, _ revision: Int) -> Data { Data(("kelvin-vault-cloud-v1:" + account + ":" + String(revision)).utf8) }
+    private static func payloadKey(_ root: Data, _ account: String) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: root), salt: Data(account.utf8), info: Data("kelvin-vault-payload-v1".utf8), outputByteCount: 32)
+    }
+    static func protect(_ root: Data, account: String, revision: Int, digest: String?) throws -> KelvinVaultDeviceKey {
+        guard root.count == 32, SecureEnclave.isAvailable,
+              let control = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .privateKeyUsage, nil) else { throw KelvinError.denied }
+        let enclave = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: control)
+        let ephemeral = P256.KeyAgreement.PrivateKey()
+        let shared = try ephemeral.sharedSecretFromKeyAgreement(with: enclave.publicKey)
+        let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: wrapAAD(account), sharedInfo: Data("wrap".utf8), outputByteCount: 32)
+        guard let combined = try AES.GCM.seal(root, using: key, authenticating: wrapAAD(account)).combined else { throw KelvinError.denied }
+        return .init(enclave: enclave.dataRepresentation, ephemeral: ephemeral.publicKey.x963Representation, wrappedRoot: combined, revision: revision, digest: digest)
+    }
+    static func unprotect(_ record: KelvinVaultDeviceKey, account: String) throws -> Data {
+        let enclave = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: record.enclave)
+        let peer = try P256.KeyAgreement.PublicKey(x963Representation: record.ephemeral)
+        let shared = try enclave.sharedSecretFromKeyAgreement(with: peer)
+        let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: wrapAAD(account), sharedInfo: Data("wrap".utf8), outputByteCount: 32)
+        let root = try AES.GCM.open(AES.GCM.SealedBox(combined: record.wrappedRoot), using: key, authenticating: wrapAAD(account))
+        guard root.count == 32 else { throw KelvinError.denied }; return root
+    }
+    static func seal(_ snapshot: VaultCloudSnapshot, root: Data, account: String, revision: Int) throws -> String {
+        let bytes = try kelvinCanonical(snapshot.validated())
+        guard bytes.count <= VaultCloudSnapshot.maximumBytes else { throw KelvinError.budgetExceeded }
+        guard let combined = try AES.GCM.seal(bytes, using: payloadKey(root, account), authenticating: payloadAAD(account, revision)).combined else { throw KelvinError.denied }
+        return kelvinBase64(combined)
+    }
+    static func open(_ remote: KelvinVaultRemote, root: Data, account: String) throws -> VaultCloudSnapshot {
+        guard remote.revision >= 0, remote.revision < Int.max - 1 else { throw KelvinError.invalidResponse }
+        if remote.revision == 0 { guard remote.ciphertext == nil else { throw KelvinError.invalidResponse }; return .init(items: [], deleted: []) }
+        guard let ciphertext = remote.ciphertext, ciphertext.utf8.count <= 700 * 1024 else { throw KelvinError.invalidResponse }
+        let data = try decode(ciphertext)
+        guard data.count <= VaultCloudSnapshot.maximumBytes + 28 else { throw KelvinError.invalidResponse }
+        let bytes = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: payloadKey(root, account), authenticating: payloadAAD(account, remote.revision))
+        return try JSONDecoder().decode(VaultCloudSnapshot.self, from: bytes).validated()
+    }
+}

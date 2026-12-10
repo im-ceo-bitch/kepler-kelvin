@@ -13,6 +13,9 @@
     public var showPhotos = true
     public var showFiles = true
     public var showPlugins = true
+    public var showPassword = false
+    public var hasProtectedAttachment = false
+    public var passwordTitle = "Password"
     public var showMicrophone = true
     public var showModel = true
     public var builtInCamera = false

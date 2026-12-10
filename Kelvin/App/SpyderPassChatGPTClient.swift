@@ -37,6 +37,7 @@ enum PassCloudPrivacy {
               text.utf8.count <= 2500,
               !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && $0.value != 10 && $0.value != 9 }) else { return false }
         let patterns = [
+            #"KVC1-[A-Za-z0-9_-]{43}"#,
             #"(?i)[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}"#,
             #"(?i)(?:password|passphrase|пароль|parol|api[ _-]?(?:key|ключ)|token|токен|secret|private key|seed phrase|recovery phrase|сид-фраза|приватный ключ)\s*[:=]\s*\S"#,
             #"(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----"#,

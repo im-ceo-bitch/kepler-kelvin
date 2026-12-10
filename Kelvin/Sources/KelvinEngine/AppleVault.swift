@@ -19,12 +19,12 @@ public final class AppleVault: @unchecked Sendable {
         var result: CFTypeRef?; let code = SecItemCopyMatching(q as CFDictionary, &result)
         if code == errSecItemNotFound { return [] }
         guard code == errSecSuccess, let rows = result as? [[String: Any]] else { throw KelvinError.denied }
-        return try rows.compactMap { row in
+        return try rows.flatMap { row -> [String] in
             guard let account = row[kSecAttrAccount as String] as? String else { throw KelvinError.denied }
-            guard account.hasPrefix("provider/") || account.hasPrefix("service/") else { return nil }
+            guard account.hasPrefix("provider/") || account.hasPrefix("service/") else { return [] }
             guard let data = row[kSecValueData as String] as? Data, let text = String(data: data, encoding: .utf8) else { throw KelvinError.denied }
-            if account.hasPrefix("service/vault-item/") { return try JSONDecoder().decode(VaultItem.self,from:data).secret }
-            return text
+            if account.hasPrefix("service/vault-item/") { return try JSONDecoder().decode(VaultItem.self,from:data).protectedValues }
+            return [text]
         }
     }
     public static func authorizeManagement() async throws {
@@ -34,6 +34,7 @@ public final class AppleVault: @unchecked Sendable {
     }
     private func itemAccount(_ id:UUID,workspace:UUID) -> String { "service/vault-item/\(workspace)/\(id)" }
     private func decodeItem(_ id:UUID,workspace:UUID) throws -> VaultItem {
+        guard !(try isDeleted(.init(workspaceID: workspace, id: id))) else { throw KelvinError.noCredential }
         let item = try JSONDecoder().decode(VaultItem.self,from:read(itemAccount(id,workspace:workspace)))
         guard item.workspaceID == workspace, item.id == id else { throw KelvinError.denied }; return item
     }
@@ -45,18 +46,76 @@ public final class AppleVault: @unchecked Sendable {
         let prefix = "service/vault-item/\(workspace)/"
         return try rows.compactMap { row -> VaultItemSummary? in
             guard let name = row[kSecAttrAccount as String] as? String, name.hasPrefix(prefix) else { return nil }
-            guard let id = UUID(uuidString:String(name.dropFirst(prefix.count))) else { throw KelvinError.denied }; return try decodeItem(id,workspace:workspace).summary
+            guard let id = UUID(uuidString:String(name.dropFirst(prefix.count))) else { throw KelvinError.denied }; if try isDeleted(.init(workspaceID: workspace, id: id)) { return nil }; return try decodeItem(id,workspace:workspace).summary
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
     public func addItem(_ item:VaultItem) throws {
         lock.lock(); defer { lock.unlock() }
+        guard !(try isDeleted(item.cloudID)) else { throw KelvinError.denied }
         try save(JSONEncoder().encode(item),account:itemAccount(item.id,workspace:item.workspaceID))
     }
     public func revealItem(_ id:UUID,workspace:UUID) throws -> String {
         lock.lock(); defer { lock.unlock() }; var item = try decodeItem(id,workspace:workspace); item.lastRevealedAt = Date(); try save(JSONEncoder().encode(item),account:itemAccount(id,workspace:workspace)); return item.secret
     }
+    public func revealField(_ id: UUID, field: UUID, workspace: UUID) throws -> String {
+        lock.lock(); defer { lock.unlock() }
+        let item = try decodeItem(id, workspace: workspace)
+        if let fields = item.fields { guard let value = fields.first(where: { $0.id == field })?.value else { throw KelvinError.denied }; return value }
+        guard id == field else { throw KelvinError.denied }; return item.secret
+    }
     public func removeItem(_ id:UUID,workspace:UUID) throws {
-        lock.lock(); defer { lock.unlock() }; let status = SecItemDelete(query(itemAccount(id,workspace:workspace)) as CFDictionary); guard status == errSecSuccess || status == errSecItemNotFound else { throw KelvinError.denied }
+        lock.lock(); defer { lock.unlock() }; try markDeleted(.init(workspaceID: workspace, id: id)); try deleteRecord(.init(workspaceID: workspace, id: id))
+    }
+    // Tombstones are local Keychain entries; a failed cleanup never resurrects a deleted card.
+    private func tombstoneAccount(_ id: VaultCloudID) -> String { "vault-cloud/deleted/" + id.sortKey }
+    private func isDeleted(_ id: VaultCloudID) throws -> Bool {
+        do { _ = try read(tombstoneAccount(id)); return true } catch KelvinError.noCredential { return false }
+    }
+    private func markDeleted(_ id: VaultCloudID) throws { try save(Data([1]), account: tombstoneAccount(id)) }
+    private func deleteRecord(_ id: VaultCloudID) throws {
+        let status = SecItemDelete(query(itemAccount(id.id, workspace: id.workspaceID)) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw KelvinError.denied }
+    }
+    private func cloudSnapshotUnlocked() throws -> VaultCloudSnapshot {
+        let q: [String: Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrSynchronizable as String:false,kSecMatchLimit as String:kSecMatchLimitAll,kSecReturnAttributes as String:true]
+        var result: CFTypeRef?; let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecItemNotFound { return .init(items: [], deleted: []) }
+        guard status == errSecSuccess, let rows = result as? [[String: Any]] else { throw KelvinError.denied }
+        var ids: [VaultCloudID] = [], deleted: [VaultCloudID] = []
+        for row in rows {
+            guard let account = row[kSecAttrAccount as String] as? String else { throw KelvinError.denied }
+            let tomb = account.hasPrefix("vault-cloud/deleted/")
+            guard tomb || account.hasPrefix("service/vault-item/") else { continue }
+            let parts = account.split(separator: "/")
+            guard parts.count == 4, let workspace = UUID(uuidString: String(parts[2])), let id = UUID(uuidString: String(parts[3])) else { throw KelvinError.denied }
+            let key = VaultCloudID(workspaceID: workspace, id: id)
+            if tomb { deleted.append(key) } else { ids.append(key) }
+        }
+        let tombstones = Set(deleted)
+        let items = try ids.filter { !tombstones.contains($0) }.map { try decodeItem($0.id, workspace: $0.workspaceID) }
+        return try VaultCloudSnapshot(items: items, deleted: deleted).validated()
+    }
+    public func cloudSnapshot() throws -> VaultCloudSnapshot {
+        lock.lock(); defer { lock.unlock() }; return try cloudSnapshotUnlocked()
+    }
+    // Called only after local decryption, validation and merge. Replaying is safe after interruption.
+    public func applyCloudSnapshot(_ snapshot: VaultCloudSnapshot) throws {
+        lock.lock(); defer { lock.unlock() }
+        let local = try cloudSnapshotUnlocked()
+        let merged = try local.merged(with: snapshot)
+        guard merged == snapshot else { throw KelvinError.denied }
+        let existing = Set(local.items.map(\.cloudID)), previousDeletes = Set(local.deleted)
+        for item in merged.items where !existing.contains(item.cloudID) { try save(JSONEncoder().encode(item), account: itemAccount(item.id, workspace: item.workspaceID)) }
+        for id in merged.deleted where !previousDeletes.contains(id) { try markDeleted(id) }
+        for id in merged.deleted { try deleteRecord(id) }
+    }
+    // An account-scoped, hardware-bound envelope holds the recovery root and revision marker.
+    func cloudKeyData() throws -> Data? {
+        lock.lock(); defer { lock.unlock() }
+        do { return try read("vault-cloud/key-v1") } catch KelvinError.noCredential { return nil }
+    }
+    func saveCloudKeyData(_ data: Data) throws {
+        lock.lock(); defer { lock.unlock() }; try save(data, account: "vault-cloud/key-v1")
     }
     // Dedicated encrypted document directory. No iCloud copies, no document text in the model broker.
     private func documentDirectory(_ workspace: UUID) throws -> URL {
