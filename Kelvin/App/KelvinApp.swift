@@ -33,10 +33,37 @@ enum KelvinLanguage {
     @Published private(set) var vaultCloudEnabled = false
     @Published private(set) var vaultCloudStatus = "Vault cloud is not enabled"
     @Published private(set) var vaultCloudGeneration = 0
+    @Published private(set) var vaultFaceIDEnabled = false
+    @Published private(set) var vaultAuthorized = false
+    private var vaultAuthorizationEpoch = UUID()
+    private var vaultFaceIDKey: String { "kelvin.vault.faceID." + session.account.id }
+    func lockVaultAccess() { vaultAuthorizationEpoch = UUID(); vaultAuthorized = false }
+    func authorizeVaultAccess() async throws {
+        try requireVaultSession()
+        guard vaultFaceIDEnabled, !vaultAuthorized else { return }
+        let epoch = vaultAuthorizationEpoch
+        try await AppleVault.authorizeManagement()
+        try requireVaultSession()
+        guard epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
+        vaultAuthorized = true
+    }
+    func setVaultFaceID(_ enabled: Bool) async throws {
+        guard enabled != vaultFaceIDEnabled else { return }
+        let epoch = vaultAuthorizationEpoch
+        try await AppleVault.authorizeManagement(); try requireVaultSession()
+        guard epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
+        UserDefaults.standard.set(enabled, forKey: vaultFaceIDKey)
+        vaultFaceIDEnabled = enabled; lockVaultAccess()
+    }
+    @Published private(set) var chatResetGeneration = UUID()
+    @Published private(set) var secureComposerRequest = UUID()
+    private var secureComposerRequested = false
+    func requestSecureComposer() { secureComposerRequested = true; secureComposerRequest = UUID() }
+    func consumeSecureComposerRequest() -> Bool { let requested = secureComposerRequested; secureComposerRequested = false; return requested }
     private var vaultSyncTask: Task<Void, Never>?
     private var initialRestoreComplete = false
     private var markerKey: String { "kelvin.sync." + session.account.id }
-    init(session: KelvinSession) { self.session = session; self.vault = AppleVault(accountScope: session.account.id) }
+    init(session: KelvinSession) { self.session = session; self.vault = AppleVault(accountScope: session.account.id); self.vaultFaceIDEnabled = UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) }
     private var marker: KelvinSyncMarker? { UserDefaults.standard.data(forKey: markerKey).flatMap { try? JSONDecoder().decode(KelvinSyncMarker.self, from: $0) } }
     private func saveMarker(_ revision: String, digest: String) throws { UserDefaults.standard.set(try kelvinCanonical(KelvinSyncMarker(revision: revision, digest: digest)), forKey: markerKey) }
     private func savePreferences(_ preferences: KelvinPreferences) throws { UserDefaults.standard.set(try kelvinCanonical(preferences), forKey: "kelvin.preferences." + session.account.id) }
@@ -156,7 +183,7 @@ enum KelvinLanguage {
         guard !busy, initialRestoreComplete, let store else { return }
         do { let w = try await store.createWorkspace(name); workspaces = await store.workspaces(); await select(w.id); scheduleCloudSync() } catch { status = error.localizedDescription }
     }
-    func newChat() { if !busy { conversation = nil } }
+    func newChat() { if !busy { conversation = nil; chatResetGeneration = UUID() } }
     func deleteChat(_ id: UUID) async {
         guard !busy, let w = workspace, let store else { return }
         do { try await store.deleteConversation(id, workspace: w); if conversation == id { conversation = nil }; try await refresh(w) } catch { status = error.localizedDescription }
@@ -212,18 +239,18 @@ enum KelvinLanguage {
         let item = try VaultItem(workspace: w, title: metadata.title, service: metadata.service, project: metadata.project, fields: fields)
         let known = try await vault.protectedValues() + item.protectedValues
         try TrustEngine.rejectSecrets([metadata.title, metadata.service, metadata.project] + fields.map(\.label), protectedValues: known)
-        try await AppleVault.authorizeManagement(); try Task.checkCancellation()
+        try await authorizeVaultAccess(); try Task.checkCancellation()
         guard workspace == w else { throw KelvinError.wrongWorkspace }
         guard !vaultCloudBusy else { throw KelvinError.denied }
         try vault.addItem(item); scheduleVaultSync(); return item.summary
     }
     func revealVaultField(_ item: UUID, field: UUID, workspace w: UUID) async throws -> String {
-        try await AppleVault.authorizeManagement(); try Task.checkCancellation()
+        try await authorizeVaultAccess(); try Task.checkCancellation()
         guard workspace == w else { throw KelvinError.wrongWorkspace }
         return try vault.revealField(item, field: field, workspace: w)
     }
     func searchVaultCards(_ query: String, workspace w: UUID, model: String?) async throws -> [VaultItemSummary] {
-        try await AppleVault.authorizeManagement(); try Task.checkCancellation()
+        try await authorizeVaultAccess(); try Task.checkCancellation()
         guard workspace == w else { throw KelvinError.wrongWorkspace }
         let items = try vault.listItems(workspace: w)
         let local = VaultSearch.rank(items, query: query)
@@ -268,15 +295,15 @@ enum KelvinLanguage {
         try TrustEngine.rejectSecrets([result.title,result.service,result.project], protectedValues: secrets)
         return result
     }
-    func listVaultItems(workspace w:UUID) async throws -> [VaultItemSummary] { guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.listItems(workspace:w) }
+    func listVaultItems(workspace w:UUID) async throws -> [VaultItemSummary] { try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.listItems(workspace:w) }
     func addVaultItem(workspace w:UUID, kind:VaultItem.Kind,title:String,username:String,secret:String) async throws {
-        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; guard !vaultCloudBusy else { throw KelvinError.denied }; try vault.addItem(VaultItem(workspace:w,kind:kind,title:title,username:username,secret:secret)); scheduleVaultSync()
+        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; guard !vaultCloudBusy else { throw KelvinError.denied }; try vault.addItem(VaultItem(workspace:w,kind:kind,title:title,username:username,secret:secret)); scheduleVaultSync()
     }
     func revealVaultItem(_ id:UUID,workspace w:UUID) async throws -> String {
-        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.revealItem(id,workspace:w)
+        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.revealItem(id,workspace:w)
     }
     func removeVaultItem(_ id:UUID,workspace w:UUID) async throws {
-        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; guard !vaultCloudBusy else { throw KelvinError.denied }; try vault.removeItem(id,workspace:w); scheduleVaultSync()
+        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; guard !vaultCloudBusy else { throw KelvinError.denied }; try vault.removeItem(id,workspace:w); scheduleVaultSync()
     }
     private func requireVaultSession() throws {
         try Task.checkCancellation()
@@ -362,15 +389,15 @@ enum KelvinLanguage {
         vaultCloudStatus = "Encrypted Vault synced"
     }
     func listVaultDocuments(workspace w: UUID) throws -> [VaultDocumentSummary] {
-        guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.listDocuments(workspace: w)
+        try requireVaultSession(); guard workspace == w, !vaultFaceIDEnabled || vaultAuthorized else { throw KelvinError.denied }; return try vault.listDocuments(workspace: w)
     }
     func addVaultDocument(_ document: VaultDocument) async throws {
-        try await AppleVault.authorizeManagement(); guard workspace == document.workspaceID else { throw KelvinError.wrongWorkspace }; try vault.addDocument(document)
+        try await authorizeVaultAccess(); guard workspace == document.workspaceID else { throw KelvinError.wrongWorkspace }; try vault.addDocument(document)
     }
     func revealVaultDocument(_ id: UUID, workspace w: UUID) async throws -> VaultDocument {
-        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.revealDocument(id, workspace: w)
+        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.revealDocument(id, workspace: w)
     }
     func removeVaultDocument(_ id: UUID, workspace w: UUID) async throws {
-        try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeDocument(id, workspace: w)
+        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeDocument(id, workspace: w)
     }
 }

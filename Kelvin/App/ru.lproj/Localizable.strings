@@ -353,3 +353,14 @@
 "Deletes Kelvin cloud chats, memory, encrypted vault, profile and sessions. Local account data on this device is removed where possible. Spyder ID, blockchain records and independent iCloud files are not deleted. Sign in within the last five minutes to proceed." = "Удаляются облачные чаты, память, зашифрованный сейф, профиль и сеансы Kelvin. Локальные данные этого аккаунта на устройстве удаляются по возможности. Spyder ID, записи блокчейна и отдельные файлы iCloud сохраняются. Для удаления необходимо войти в аккаунт не более пяти минут назад.";
 "A rename retires the previous name. The network enforces its cooldown and name limits. This is not a financial operation." = "При смене имени прежнее имя перестаёт быть активным. Сеть проверяет интервал и лимит смены имени. Это нефинансовая операция.";
 "For an identity created in Kelvin only. If you use Wallet, change your name there and refresh this profile. Never enter a Wallet recovery phrase here." = "Только для ID, созданного в Kelvin. Если используете Wallet, меняйте имя там, затем обновите профиль. Никогда не вводите здесь фразу восстановления Wallet.";
+
+// Kelvin 4.2
+"Enter protected value" = "Вставьте пароль";
+"Describe this password" = "Опишите назначение пароля";
+"Encrypted · hidden values" = "Зашифровано · значения скрыты";
+"Protected input" = "Защищённый ввод";
+"Unable to save protected attachment. Retry." = "Не удалось сохранить вложение. Повторите попытку.";
+"Face ID for Vault" = "Face ID для сейфа";
+"Vault protection" = "Защита сейфа";
+"Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled." = "При включении требуется одна разблокировка за сеанс. Шифрование Keychain остаётся включённым.";
+"Organizing protected card…" = "Создаю защищённую карточку…";

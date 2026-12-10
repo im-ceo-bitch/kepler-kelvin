@@ -300,3 +300,14 @@
 "Cloud snapshot missing — local data preserved" = "Cloud snapshot missing — local data preserved";
 "Session expired" = "Session expired";
 "Kelvin ID" = "Kelvin ID";
+
+// Kelvin 4.2
+"Enter protected value" = "Enter protected value";
+"Describe this password" = "Describe this password";
+"Encrypted · hidden values" = "Encrypted · hidden values";
+"Protected input" = "Protected input";
+"Unable to save protected attachment. Retry." = "Unable to save protected attachment. Retry.";
+"Face ID for Vault" = "Face ID for Vault";
+"Vault protection" = "Vault protection";
+"Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled." = "Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled.";
+"Organizing protected card…" = "Organizing protected card…";

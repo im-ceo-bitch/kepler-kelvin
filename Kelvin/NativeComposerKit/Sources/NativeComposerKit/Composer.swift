@@ -225,19 +225,30 @@
         if !attachments.isEmpty {
           thumbnails(size: thumb, removable: !configuration.inputLocked)
         }
-        HStack(alignment: .bottom, spacing: 4) {
+        HStack(alignment: .center, spacing: 4) {
           if menuAvailable {
-            action("plus", title: configuration.attachmentTitle) { toggleMenu() }
-              .frame(width: 44, height: 44)
-              .disabled(configuration.inputLocked || importing || isGenerating)
+            if configuration.inlineAttachmentMenu {
+              Menu {
+                ForEach(menuItems()) { item in Button(action: item.run) { Label(item.title, systemImage: item.icon) } }
+              } label: { Image(systemName: "plus").font(.system(size: 24, weight: .medium)).foregroundStyle(Color.primary).frame(width: 44, height: 44).contentShape(Rectangle()) }
+              .accessibilityLabel(configuration.attachmentTitle).disabled(configuration.inputLocked || importing || isGenerating)
+            } else {
+              action("plus", title: configuration.attachmentTitle) { toggleMenu() }
+                .frame(width: 44, height: 44).disabled(configuration.inputLocked || importing || isGenerating)
+            }
+          }
+          if configuration.secureEntry {
+            Image(systemName: "key.horizontal.fill").font(.system(size: 18, weight: .medium)).foregroundStyle(configuration.accent).accessibilityLabel(configuration.passwordTitle)
           }
           NativeText(text: $text, focused: $focused, height: $textHeight,
-                     placeholder: configuration.placeholder, expansion: 1,
+                     placeholder: configuration.placeholder, expansion: focused ? 1 : 0,
                      maxHeight: min(240, max(32, configuration.maxTextHeight)),
-                     privateInput: configuration.privateInput, locked: configuration.inputLocked)
-            .frame(height: max(36, min(textHeight, configuration.maxTextHeight)))
-            .frame(minHeight: 44)
+                     privateInput: configuration.privateInput, secureEntry: configuration.secureEntry, centeredSingleLine: true, singleLine: configuration.secureEntry, locked: configuration.inputLocked)
+            .id(configuration.secureEntry)
+            .frame(height: max(44, min(textHeight, configuration.maxTextHeight)))
             .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { if !configuration.inputLocked { focused = true } })
           Button(action: submitOrStop) {
             Image(systemName: isGenerating ? "stop.fill" : "arrow.up")
               .font(.system(size: 18, weight: .semibold))
@@ -256,6 +267,10 @@
       .background { Color.clear.modifier(ComposerGlass(radius: 27, enabled: configuration.useLiquidGlass)) }
       .padding(.horizontal, 20)
       .padding(.vertical, 4)
+      .contentShape(Rectangle())
+      .simultaneousGesture(DragGesture(minimumDistance: 18).onEnded { value in
+        if value.translation.height > 28 && abs(value.translation.height) > abs(value.translation.width) { focused = false; portal.dismiss() }
+      })
       .animation(motion, value: textHeight)
       .sheet(isPresented: $attachmentSheet, onDismiss: {
         let action = pendingSheetAction
@@ -477,11 +492,7 @@
       portal.animation = motion
       withAnimation(motion) { portal.panel = portal.panel == panel ? .none : panel }
     }
-    private func toggleMenu() {
-      if portal.panel == .menu {
-        portal.dismiss()
-        return
-      }
+    private func menuItems() -> [ComposerMenuAction] {
       var items: [ComposerMenuAction] = []
       if configuration.showCamera {
         items.append(
@@ -525,7 +536,7 @@
             }))
       }
       if configuration.showPassword {
-        items.append(.init(id: "password", icon: "lock.fill", title: configuration.passwordTitle, run: { portal.dismiss(); onPassword() }))
+        items.append(.init(id: "password", icon: "key.horizontal.fill", title: configuration.passwordTitle, run: { portal.dismiss(); onPassword() }))
       }
       if configuration.showPlugins {
         items.append(
@@ -536,6 +547,11 @@
               onPlugins()
             }))
       }
+      return items
+    }
+    private func toggleMenu() {
+      if portal.panel == .menu { portal.dismiss(); return }
+      let items = menuItems()
       guard !items.isEmpty else { return }
       if stableDockEnabled {
         pendingSheetAction = nil; sheetActions = items

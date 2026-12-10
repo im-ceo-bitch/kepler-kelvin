@@ -27,6 +27,8 @@
     public var haptics = true
     public var reportsTransitionFrames = false
     public var privateInput = false
+    public var secureEntry = false
+    public var inlineAttachmentMenu = false
     public var inputLocked = false
     public var microphoneSymbol = "mic"
     /// Use a discrete system menu for named providers instead of a continuous reasoning slider.

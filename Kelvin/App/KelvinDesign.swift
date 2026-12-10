@@ -227,6 +227,7 @@ enum KelvinVaultCategory: String, CaseIterable, Hashable {
     var title: String {
         switch self { case .passwords: return "Passwords"; case .accessKeys: return "Access keys"; case .documents: return "Documents"; case .notes: return "Secure notes" }
     }
+    var color: Color { switch self { case .passwords: return .blue; case .accessKeys: return .orange; case .documents: return .teal; case .notes: return .purple } }
     var symbol: String {
         switch self { case .passwords: return "lock"; case .accessKeys: return "key"; case .documents: return "doc.text"; case .notes: return "note.text" }
     }
@@ -239,7 +240,7 @@ struct KelvinVaultCategoryTile: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: category.symbol).font(.title2.weight(.medium)).foregroundStyle(KelvinDesign.accent(accent))
+                Image(systemName: category.symbol).font(.title2.weight(.medium)).foregroundStyle(category.color)
                 Text(LocalizedStringKey(category.title)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)

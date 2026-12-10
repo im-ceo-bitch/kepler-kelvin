@@ -4,8 +4,12 @@
   private final class PlaceholderTextView: UITextView {
     let hint = UILabel()
     var expansion: CGFloat = 0
+    var centeredSingleLine = false
     override func layoutSubviews() {
       super.layoutSubviews()
+      let line = font?.lineHeight ?? 22
+      let top = centeredSingleLine ? max(4, (bounds.height - line) / 2) : 4
+      if abs(textContainerInset.top - top) > 0.5 { textContainerInset = UIEdgeInsets(top: top, left: 0, bottom: 4, right: 0) }
       let w = min(bounds.width, max(0, hint.intrinsicContentSize.width))
       hint.frame = CGRect(
         x: (bounds.width - w) / 2 * (1 - expansion), y: textContainerInset.top, width: w,
@@ -21,6 +25,8 @@
     var expansion: Double
     var maxHeight: CGFloat
     var privateInput = false
+    var secureEntry = false
+    var centeredSingleLine = false
     var keyboardType: UIKeyboardType = .default
     var singleLine = false
     var locked = false
@@ -44,7 +50,8 @@
       v.accessibilityLabel = placeholder
       v.keyboardType = keyboardType
       if singleLine { v.returnKeyType = .done }
-      if privateInput {
+      v.isSecureTextEntry = secureEntry
+      if privateInput || secureEntry {
         v.autocorrectionType = .no; v.spellCheckingType = .no
         v.smartQuotesType = .no; v.smartDashesType = .no
         v.smartInsertDeleteType = .no; v.textContentType = nil
@@ -66,6 +73,7 @@
       if let v = v as? PlaceholderTextView {
         v.hint.text = placeholder
         v.expansion = CGFloat(ComposerMotion.clamp(expansion))
+        v.centeredSingleLine = centeredSingleLine && (text.isEmpty || secureEntry || !text.contains("\n") && height <= 44)
         v.hint.textAlignment = .natural
         v.refreshHint()
         v.setNeedsLayout()
@@ -87,10 +95,16 @@
       }
       c.measure(v)
     }
+    static func dismantleUIView(_ v: UITextView, coordinator: Coordinator) {
+      v.delegate = nil
+      if coordinator.parent.secureEntry { v.text = "" }
+      v.resignFirstResponder()
+    }
     final class Coordinator: NSObject, UITextViewDelegate {
       var parent: NativeText
       init(_ parent: NativeText) { self.parent = parent }
       func textView(_ v: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        if parent.secureEntry && ((v.text ?? "") as NSString).replacingCharacters(in: range, with: text).utf8.count > 8192 { return false }
         if parent.singleLine && text == "\n" && v.markedTextRange == nil {
           v.resignFirstResponder(); return false
         }
@@ -114,7 +128,7 @@
           ? 32
           : max(
             32,
-            v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude)).height)
+            v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude)).height - max(0, v.textContainerInset.top - 4))
         let scroll = fit > limit + 1
         if v.isScrollEnabled != scroll { v.isScrollEnabled = scroll }
         if abs(min(limit, fit) - parent.height) > 0.5 {
@@ -127,7 +141,7 @@
                 : max(
                   32,
                   v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude))
-                    .height))
+                    .height - max(0, v.textContainerInset.top - 4)))
             if abs(value - self.parent.height) > 0.5 { self.parent.height = value }
           }
         }

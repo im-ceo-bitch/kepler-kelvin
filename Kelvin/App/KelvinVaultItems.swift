@@ -8,6 +8,7 @@ import UIKit
     let workspace: UUID
     var request: VaultIntent? = nil
     var entryCategory: KelvinVaultCategory? = nil
+    var onAddCredential: (() -> Void)? = nil
     @Environment(\.scenePhase) private var scenePhase
     @State private var items: [VaultItemSummary] = []
     @State private var title = ""
@@ -36,7 +37,9 @@ import UIKit
     private func symbol(_ k: VaultItem.Kind) -> String { switch k { case .password: return "lock"; case .secureNote: return "note.text"; case .apiKey: return "key" } }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if !unlocked {
+            if !unlocked && !state.vaultFaceIDEnabled {
+                if notice.isEmpty { ProgressView().frame(maxWidth: .infinity).padding() } else { Button("Retry sync") { unlockEntry() }.kelvinGlass().disabled(unlocking) }
+            } else if !unlocked {
                 VStack(alignment: .leading, spacing: 12) {
                     Image(systemName: "lock.shield").font(.system(size: 34, weight: .medium)).foregroundStyle(Color.accentColor)
                     Text(LocalizedStringKey(entryCategory?.title ?? "Private Vault")).font(.title.weight(.semibold))
@@ -53,19 +56,19 @@ import UIKit
                 VStack(alignment: .leading, spacing: 16) {
                     HStack { Image(systemName: "shield.checkered").font(.title2); Spacer(); Label("On device", systemImage: "lock.fill").font(.caption) }
                     Text("Only yours.").font(.title2.weight(.semibold)); Text(LocalizedStringKey(state.vaultCloudEnabled ? "Credentials sync encrypted; documents stay local." : "Private items are stored on this device.")).font(.subheadline).foregroundStyle(.secondary)
-                    HStack { VStack(alignment: .leading) { Text("\(items.count + documents.count)").font(.title.weight(.semibold)); Text("Items").font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Lock") { lockVault() }.kelvinGlass() }
+                    HStack { VStack(alignment: .leading) { Text("\(items.count + documents.count)").font(.title.weight(.semibold)); Text("Items").font(.caption).foregroundStyle(.secondary) }; Spacer(); if state.vaultFaceIDEnabled { Button("Lock") { state.lockVaultAccess(); lockVault() }.kelvinGlass() } }
                 }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius))
                 LazyVGrid(columns:[GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     ForEach(VaultItem.Kind.allCases, id: \.self) { k in
                         Button { documentFilter = false; filter = filter == k ? nil : k } label: {
-                            VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: symbol(k)).font(.title2); Spacer(); Text("\(items.filter { $0.kind == k }.count)").font(.headline) }; Text(LocalizedStringKey(label(k))).font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(!documentFilter && filter == k ? Color.primary : Color.clear, lineWidth: 1) }
+                            VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: symbol(k)).font(.title2).foregroundStyle(k == .password ? KelvinVaultCategory.passwords.color : k == .apiKey ? KelvinVaultCategory.accessKeys.color : KelvinVaultCategory.notes.color); Spacer(); Text("\(items.filter { $0.kind == k }.count)").font(.headline) }; Text(LocalizedStringKey(label(k))).font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(!documentFilter && filter == k ? Color.primary : Color.clear, lineWidth: 1) }
                         }.buttonStyle(.plain)
                     }
                     Button { filter = nil; documentFilter.toggle() } label: {
-                        VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: "folder").font(.title2); Spacer(); Text("\(documents.count)").font(.headline) }; Text("Documents").font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(documentFilter ? Color.primary : Color.clear, lineWidth: 1) }
+                        VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: KelvinVaultCategory.documents.symbol).font(.title2).foregroundStyle(KelvinVaultCategory.documents.color); Spacer(); Text("\(documents.count)").font(.headline) }; Text("Documents").font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(documentFilter ? Color.primary : Color.clear, lineWidth: 1) }
                     }.buttonStyle(.plain)
                 }
-                HStack { Text(LocalizedStringKey(documentFilter ? "Documents" : filter.map(label) ?? "Recent items")).font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else { title = ""; username = ""; secret = ""; kind = filter ?? .password; adding = true } }.disabled(busy) }
+                HStack { Text(LocalizedStringKey(documentFilter ? "Documents" : filter.map(label) ?? "Recent items")).font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else if filter != .secureNote, let onAddCredential { onAddCredential() } else { title = ""; username = ""; secret = ""; kind = filter ?? .password; adding = true } }.disabled(busy || state.busy) }
                 TextField("Search Vault", text: $search).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
                 let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (search.isEmpty || !VaultSearch.rank([$0], query: search).isEmpty) }
                 if visible.isEmpty && !documentFilter && documents.isEmpty { Text("No protected items here yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12) }
@@ -87,9 +90,7 @@ import UIKit
             if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
         }
         .task {
-            if entryCategory != nil && !didRequestEntry {
-                didRequestEntry = true; unlockEntry()
-            }
+            if !didRequestEntry { didRequestEntry = true; if !state.vaultFaceIDEnabled || state.vaultAuthorized || entryCategory != nil { unlockEntry() } }
         }
         .sheet(isPresented: $adding, onDismiss: { secret = ""; username = ""; title = "" }) {
             NavigationStack { Form {
@@ -118,9 +119,11 @@ import UIKit
             Button("Delete", role: .destructive) { if let document = deletingDocument { perform { try await state.removeVaultDocument(document.id, workspace: workspace) } }; deletingDocument = nil }
             Button("Cancel", role: .cancel) { deletingDocument = nil }
         }
-        .onChange(of:scenePhase) { _, phase in if phase == .background { lockVault(); secret = "" } else if phase != .active { if revealed != nil { hide() }; previewDocument = nil } }
+        .onChange(of:scenePhase) { _, phase in if phase == .background { lockVault(); secret = "" } else if phase == .active { if !state.vaultFaceIDEnabled || state.vaultAuthorized { unlockEntry() } } else if phase != .active { if revealed != nil { hide() }; previewDocument = nil } }
+        .onChange(of: state.vaultFaceIDEnabled) { _, enabled in lockVault(); if !enabled { unlockEntry() } }
+        .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed && state.vaultFaceIDEnabled { lockVault() } }
         .onChange(of: state.vaultCloudGeneration) { _, _ in if unlocked { hide(); Task { await reload() } } }
-        .onDisappear { lockVault(); secret = "" }
+        .onDisappear { lockVault(); secret = ""; didRequestEntry = false }
         .confirmationDialog("Delete protected item?",isPresented:Binding(get:{deleting != nil},set:{if !$0 { deleting = nil }})) {
             Button("Delete",role:.destructive) { if let item = deleting { hide(); perform { try await state.removeVaultItem(item.id,workspace:workspace) } }; deleting = nil }
             Button("Cancel",role:.cancel) { deleting = nil }
@@ -143,7 +146,7 @@ import UIKit
         Task {
             defer { if generation == attempt { unlocking = false } }
             do {
-                try await AppleVault.authorizeManagement()
+                try await state.authorizeVaultAccess()
                 guard generation == attempt, scenePhase == .active, state.workspace == workspace else { return }
                 unlocked = true; filter = preferred; documentFilter = showDocuments
                 await reload()
@@ -281,7 +284,7 @@ struct VaultCardMetadata: Codable {
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 12) {
-                Image(systemName: "lock.shield.fill").font(.title2)
+                Image(systemName: item.kind == .password ? "lock" : item.kind == .apiKey ? "key" : "note.text").font(.title2).foregroundStyle(item.kind == .password ? KelvinVaultCategory.passwords.color : item.kind == .apiKey ? KelvinVaultCategory.accessKeys.color : KelvinVaultCategory.notes.color)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.title).font(.headline)
                     Text([item.serviceName ?? "",item.projectName ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
@@ -388,7 +391,7 @@ struct VaultCardMetadata: Codable {
     }
 }
 
-private enum SecureScreenshot {
+enum SecureScreenshot {
     struct Output: Sendable { let hint: String; let labels: [String]; let fields: [VaultSecretField] }
     static func read(_ data: Data) throws -> Output {
         let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesLanguageCorrection = false
