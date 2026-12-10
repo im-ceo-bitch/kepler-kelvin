@@ -187,7 +187,7 @@ private struct PassSIWCTokens: Decodable {
     let access_token:String; let refresh_token:String?; let id_token:String?; let token_type:String; let expires_in:Double; let scope:String?
 }
 private enum PassSIWCKeychain {
-    static let query:[String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.kelvin.ac.siwc.v1",kSecAttrAccount as String:"account"]
+    static var query:[String:Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.kelvin.ac.siwc.v1" + (UserDefaults.standard.string(forKey: "kelvin.identity.scope").map { "." + $0 } ?? ""),kSecAttrAccount as String:"account"] }
     private static var registrationQuery:[String:Any] { var q=query; q[kSecAttrAccount as String]="registration"; return q }
     private static func readData(_ base:[String:Any]) -> Data? {
         var q=base;q[kSecReturnData as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitOne;var out:CFTypeRef?
@@ -234,6 +234,7 @@ private enum PassSIWCKeychain {
     var email:String? {credential()?.email}
     var isBrowserPresenting: Bool { browser.isPresenting }
     func cancelLogin(){browser.cancel()}
+    func resetForKelvinIdentity(){ browser.cancel(); generation=UUID(); refreshJob?.cancel(); refreshJob=nil; models=[]; verifiedModel=nil; verifiedSubject=nil; forceRefresh=false; connectionStage="NOT_CHECKED" }
     private func random() throws -> String {var b=[UInt8](repeating:0,count:32);let status=b.withUnsafeMutableBytes{SecRandomCopyBytes(kSecRandomDefault,$0.count,$0.baseAddress!)};guard status==errSecSuccess else{throw PassChatGPTError(code:"AUTH_RANDOM_FAILURE")};return PassSIWCConfiguration.base64URL(Data(b))}
     private func hostID()->String {let key="kelvin.direct.siwc.host.v1";if let saved=UserDefaults.standard.string(forKey:key),saved.hasPrefix("urn:uuid:"),UUID(uuidString:String(saved.dropFirst(9))) != nil{return saved};let value="urn:uuid:"+UUID().uuidString.lowercased();UserDefaults.standard.set(value,forKey:key);return value}
     private func atStage<T>(_ stage:PassSIWCDiagnostics.Stage, _ work:() async throws -> T) async throws -> T {
@@ -273,17 +274,17 @@ private enum PassSIWCKeychain {
     }
     func signIn(preferredWindow: UIWindow? = nil) async throws -> String {
         guard !signingIn,refreshJob==nil else{throw PassChatGPTError(code:"STATE_BUSY")};signingIn=true;defer{signingIn=false}
-        let old=credential(),state=try random(),nonce=try random(),verifier=try random()
+        let identityGeneration=generation;let old=credential(),state=try random(),nonce=try random(),verifier=try random()
         let challenge=PassSIWCConfiguration.base64URL(Data(SHA256.hash(data:Data(verifier.utf8))))
         let (callback,pending)=try await atStage(.browser) { try await browser.open(clientID:old?.clientID ?? PassSIWCKeychain.registration() ?? PassSIWCConfiguration.dynamicClient,state:state,nonce:nonce,challenge:challenge,hostID:hostID(),idTokenHint:old?.idToken,preferredWindow:preferredWindow) }
         try Task.checkCancellation()
-        let registration=try await atStage(.registration) { try pending.registration(from:callback,state:state) }
+        guard generation==identityGeneration else { throw PassChatGPTError(code:"AUTH_EXPIRED") };let registration=try await atStage(.registration) { try pending.registration(from:callback,state:state) }
         let config=try PassSIWCConfiguration(clientID:registration.clientID,redirect:pending.redirect.absoluteString)
-        try await atStage(.keychain) { try PassSIWCKeychain.saveRegistration(config.clientID) }
+        guard generation==identityGeneration else { throw PassChatGPTError(code:"AUTH_EXPIRED") };try await atStage(.keychain) { try PassSIWCKeychain.saveRegistration(config.clientID) }
         let tokens=try await exchange(["grant_type":"authorization_code","client_id":config.clientID,"redirect_uri":config.redirect.absoluteString,"code_verifier":verifier,"code":registration.code,"resource":PassSIWCConfiguration.resource])
         guard let scope=tokens.scope,PassSIWCConfiguration.hasPlanScope(scope),let refresh=tokens.refresh_token,!refresh.isEmpty,let idToken=tokens.id_token else{throw PassChatGPTError(code:"PLAN_ACCESS_DENIED",diagnostic:"TOKEN_EXCHANGE · MISSING_REQUIRED_GRANT")}
         let (subject,email)=try await atStage(.identity) {try await verifyIdentity(idToken,config:config,nonce:nonce)};try Task.checkCancellation()
-        guard old==nil || old?.subject==subject else{throw PassChatGPTError(code:"ACCOUNT_MISMATCH")}
+        guard generation==identityGeneration else { throw PassChatGPTError(code:"AUTH_EXPIRED") };guard old==nil || old?.subject==subject else{throw PassChatGPTError(code:"ACCOUNT_MISMATCH")}
         let value=PassSIWCCredential(clientID:config.clientID,redirect:config.redirect.absoluteString,subject:subject,email:email,idToken:idToken,access:tokens.access_token,refresh:refresh,scope:scope,expiry:Date().addingTimeInterval(tokens.expires_in))
         // Persist validated credentials before network-dependent model discovery.
         try await atStage(.keychain) { try PassSIWCKeychain.save(value) };generation=UUID();verifiedModel=nil;verifiedSubject=nil;models=[];forceRefresh=false;UserDefaults.standard.set("direct",forKey:Self.selectionKey)

@@ -212,3 +212,25 @@
 "upper" = "Верхний регистр";
 "wrongWorkspace" = "Неверное рабочее пространство";
 "Русский" = "Русский";
+
+// Kelvin Identity
+"Continue with Google" = "Продолжить с Google";
+"Continue with Apple" = "Продолжить с Apple";
+"Your intelligence. Everywhere." = "Твой интеллект. Везде.";
+"Import existing local chats into this account" = "Перенести существующие локальные чаты в этот аккаунт";
+"Text syncs with Kelvin Cloud. Files stay on your device or your iCloud." = "Текст синхронизируется с Kelvin Cloud. Файлы остаются на устройстве или в iCloud.";
+"Attach file" = "Прикрепить файл";
+"Download from iCloud" = "Загрузить из iCloud";
+"Save to iCloud" = "Сохранить в iCloud";
+"Retry sync" = "Повторить синхронизацию";
+"Sync now" = "Синхронизировать сейчас";
+"Resolve sync conflict" = "Разрешить конфликт синхронизации";
+"Sign out" = "Выйти из аккаунта";
+"Keep cloud copy" = "Оставить облачную копию";
+"Keep this device's copy" = "Оставить копию устройства";
+"Choose which copy to keep. The other text copy will be replaced." = "Выберите копию. Другая текстовая копия будет заменена.";
+"Prepare file for export" = "Подготовить файл к экспорту";
+"Open / export file" = "Открыть / экспортировать файл";
+"Not shared with ChatGPT" = "Не передаётся ChatGPT";
+"Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault is excluded." = "Память синхронизируется с Kelvin Cloud. Только разрешённая память и недавние сообщения передаются ChatGPT при включении настроек. Сейф исключён.";
+"Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud." = "Чаты, память и настройки синхронизируются с Kelvin Cloud. Вложения сохраняйте в личный iCloud через карточки в чатах. Kelvin Cloud не хранит файлы.";

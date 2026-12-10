@@ -4,9 +4,10 @@ import Security
 import CryptoKit
 import LocalAuthentication
 public final class AppleVault: @unchecked Sendable {
-    private let service = "com.kelvin.ac.vault.v1"
+    private let service: String
+    private let accountScope: String?
     private let lock = NSLock()
-    public init() {}
+    public init(accountScope: String? = nil) { self.accountScope = accountScope; self.service = "com.kelvin.ac.vault.v1" + (accountScope.map { "." + $0 } ?? "") }
     private func query(_ account: String) -> [String: Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:account,kSecAttrSynchronizable as String:false] }
     private func read(_ account: String) throws -> Data { var q = query(account); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne; var out: CFTypeRef?; let status = SecItemCopyMatching(q as CFDictionary,&out); if status == errSecItemNotFound {throw KelvinError.noCredential}; guard status == errSecSuccess, let data = out as? Data else {throw KelvinError.denied}; return data }
     private func save(_ bytes: Data, account: String) throws { let q = query(account); let status = SecItemUpdate(q as CFDictionary,[kSecValueData as String:bytes] as CFDictionary); if status == errSecItemNotFound {var add = q; add[kSecValueData as String] = bytes; add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly; guard SecItemAdd(add as CFDictionary,nil) == errSecSuccess else {throw KelvinError.denied}} else if status != errSecSuccess {throw KelvinError.denied} }
@@ -60,7 +61,7 @@ public final class AppleVault: @unchecked Sendable {
     // Dedicated encrypted document directory. No iCloud copies, no document text in the model broker.
     private func documentDirectory(_ workspace: UUID) throws -> URL {
         let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        var folder = base.appendingPathComponent("Kelvin/PrivateDocuments/", isDirectory: true).appendingPathComponent(workspace.uuidString, isDirectory: true)
+        var folder = base.appendingPathComponent(accountScope.map { "Kelvin/Accounts/\($0)/PrivateDocuments/" } ?? "Kelvin/PrivateDocuments/", isDirectory: true).appendingPathComponent(workspace.uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues(); values.isExcludedFromBackup = true; try folder.setResourceValues(values)
         return folder

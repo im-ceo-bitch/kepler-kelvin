@@ -2,10 +2,14 @@ import SwiftUI
 import UIKit
 import NativeComposerKit
 import KelvinRichResponses
+import UniformTypeIdentifiers
 
 @MainActor struct KelvinInterfaceHost: View {
     private enum Page: Hashable { case chat, vault, you }
-    @StateObject private var state = AppState()
+    @StateObject private var state: AppState
+    @ObservedObject var identity: KelvinIdentity
+    @Environment(\.scenePhase) private var scenePhase
+    init(session: KelvinSession, identity: KelvinIdentity) { _state = StateObject(wrappedValue: AppState(session: session)); self.identity = identity }
     @State private var page: Page = .chat
     @State private var menu = false
     @State private var focused = false
@@ -25,7 +29,7 @@ import KelvinRichResponses
                         .navigationTitle("Vault").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton }; ToolbarItem(placement: .topBarTrailing) { Button { focused = false; storage = true } label: { Image(systemName: "key.horizontal") }.disabled(state.workspace == nil || state.busy) } }
                         .navigationDestination(isPresented: $storage) { ScrollView { if let w = state.workspace { VaultItemSections(state: state, workspace: w).padding(20) } }.navigationTitle("Private Vault").toolbar(.hidden, for: .tabBar).privacySensitive() }
                 }.toolbar(keyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Vault", systemImage: "lock.shield.fill") }.tag(Page.vault)
-                NavigationStack { KelvinSimpleSettings(state: state).navigationTitle("You").toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } } }.tabItem { Label("You", systemImage: "person.crop.circle.fill") }.tag(Page.you)
+                NavigationStack { KelvinSimpleSettings(state: state, identity: identity).navigationTitle("You").toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } } }.tabItem { Label("You", systemImage: "person.crop.circle.fill") }.tag(Page.you)
             }.onChange(of: page) { _, _ in focused = false; keyboard = false; storage = false }
         } menu: {
             VStack(alignment: .leading, spacing: 14) {
@@ -45,6 +49,9 @@ import KelvinRichResponses
         .tint(KelvinDesign.accent(accent)).preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
+        .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud() } } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await state.syncCloud() } } }
+        .onChange(of: state.sessionExpired) { _, expired in if expired { identity.expired() } }
         .alert("Kelvin", isPresented: Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })) { Button("OK") { state.status = "" } } message: { Text(state.status) }
     }
     private var menuButton: some View { Button { focused = false; menu = true } label: { Image(systemName: "line.3.horizontal") }.accessibilityLabel("Menu") }
@@ -84,6 +91,7 @@ struct KelvinAnswer: View {
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var privateIntent: VaultIntent?
+    @State private var filePicker = false
     private var model: String? { account.status().confirmedModel }
     private var config: ComposerConfiguration {
         var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text("Message Kelvin", locale: locale); c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = false; c.showFiles = false; c.showPlugins = false; c.showMicrophone = false; c.showModel = false; c.clearOnSend = false; c.inputLocked = state.busy || state.current?.localOnly == true; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
@@ -92,12 +100,14 @@ struct KelvinAnswer: View {
         NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardChanged) {
             ScrollViewReader { proxy in
                 ScrollView { LazyVStack(alignment: .leading, spacing: 18) {
+                    if state.workspace == nil { Text(state.cloudStatus).foregroundStyle(.secondary); Button("Retry sync") { Task { await state.syncCloud() } }.disabled(state.busy) }
                     if state.messages.isEmpty && pending == nil { Text("How can I help?").font(.largeTitle.weight(.semibold)).padding(.vertical, 16) }
                     if model == nil || connection { KelvinDirectSIWCCard(workspace: state.workspace, selectedModel: model.map { "direct/" + $0 }, enabled: !state.busy, select: { _ in connection = false }, autoSelect: true) }
                     else { Button { focused = false; connection = true } label: { HStack { Image("PassChatGPTMark").resizable().scaledToFit().frame(width: 23, height: 23); Text("ChatGPT"); Spacer(); Text(String((model ?? "").dropFirst(7))).font(.caption); Image(systemName: "chevron.right") }.kelvinCard() }.buttonStyle(.plain).disabled(state.busy) }
                     if state.current?.localOnly == true { Text("This archived private conversation is read-only.").foregroundStyle(.secondary) }
                     ForEach(state.messages) { message in
-                        if message.role == .user { bubble(message.text) } else { KelvinAnswer(text: message.text) }
+                        if !message.text.isEmpty { if message.role == .user { bubble(message.text) } else { KelvinAnswer(text: message.text) } }
+                        ForEach(message.attachments ?? []) { item in KelvinAttachmentRow(item: item, account: state.session.account.id) }
                     }
                     if let pending { bubble(pending); HStack { ProgressView(); Text("Waiting for ChatGPT…") }.foregroundStyle(.secondary) }
                     if !notice.isEmpty { Text(notice).font(.caption).textSelection(.enabled); Button("Copy diagnostics") { UIPasteboard.general.string = notice } }
@@ -109,7 +119,8 @@ struct KelvinAnswer: View {
             }
         } composer: {
             NativeComposer(text: $draft, attachments: $attachments, model: $modelIndex, focused: $focused, models: ["ChatGPT"], configuration: config, isGenerating: job != nil, onSend: { submission in send(submission.text) }, onStop: { stop() }, canSubmit: { submission in state.workspace != nil && !state.busy && job == nil && state.current?.localOnly != true && (model != nil || VaultIntent.detect(submission.text) != nil) && submission.attachments.isEmpty && !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 }).padding(.vertical, 6)
-        } bottomBar: { EmptyView() }
+        } bottomBar: { Button { focused = false; filePicker = true } label: { Label("Attach file", systemImage: "paperclip") }.disabled(state.busy || state.workspace == nil || state.current?.localOnly == true) }
+        .fileImporter(isPresented: $filePicker, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in if case .success(let urls) = result, let url = urls.first { Task { await state.addAttachment(url) } } }
         .sheet(item: $privateIntent) { intent in if let w = state.workspace { VaultIntentSheet(state: state, workspace: w, intent: intent) } }
         .onChange(of: state.workspace) { _, _ in draft = ""; notice = ""; attachments = [] }
         .onDisappear { focused = false; keyboardChanged(false); stop() }
@@ -133,6 +144,8 @@ struct KelvinAnswer: View {
 
 @MainActor private struct KelvinSimpleSettings: View {
     @ObservedObject var state: AppState
+    @ObservedObject var identity: KelvinIdentity
+    @State private var conflictDialog = false
     @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.defaultCode
     @AppStorage("kelvin.ui.accent") private var accent = "Black"
     @AppStorage("kelvin.ui.appearance") private var appearance = "System"
@@ -142,11 +155,20 @@ struct KelvinAnswer: View {
     @State private var creating = false
     var body: some View {
         Form {
+            Section("Kelvin ID") {
+                Text(state.session.account.email ?? state.session.account.provider.capitalized)
+                Text(state.cloudStatus).font(.caption).foregroundStyle(.secondary)
+                Button("Sync now") { Task { await state.syncCloud() } }.disabled(state.busy)
+                if state.cloudConflict { Button("Resolve sync conflict") { conflictDialog = true } }
+                if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red) }
+                Button("Sign out", role: .destructive) { Task { await state.syncCloud(); await identity.logout() } }.disabled(state.busy || identity.working)
+            }
+            Section("Storage") { Text("Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud.").font(.caption).foregroundStyle(.secondary) }
             Section("Memory and context") {
                 NavigationLink { KelvinMemoryPage(state: state) } label: { Label("Memory", systemImage: "brain") }
-                Toggle("Use approved memory in ChatGPT", isOn: $useMemory)
-                Toggle("Share recent chat history", isOn: $useHistory)
-                Text("Only approved relevant memory and recent messages are shared when enabled. Vault is always excluded.").font(.caption).foregroundStyle(.secondary)
+                Toggle("Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
+                Toggle("Share recent chat history", isOn: $useHistory).disabled(state.busy)
+                Text("Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault is excluded.").font(.caption).foregroundStyle(.secondary)
                 Picker("Context", selection: Binding(get: { state.workspace }, set: { id in if let id { Task { await state.select(id) } } })) { ForEach(state.workspaces) { w in Text(w.name).tag(Optional(w.id)) } }.disabled(state.busy)
                 Button("New context") { creating = true }.disabled(state.busy)
             }
@@ -155,8 +177,13 @@ struct KelvinAnswer: View {
                 Picker("Language", selection: $language) { Text("Русский").tag("ru"); Text("English").tag("en") }
                 Picker("Appearance", selection: $appearance) { ForEach(["System", "Light", "Dark"], id: \.self) { Text(LocalizedStringKey($0)).tag($0) } }
                 Picker("Accent color", selection: $accent) { ForEach(KelvinDesign.accents, id: \.0) { item in Text(LocalizedStringKey(item.0)).tag(item.0) } }
-            }
-        }.alert("New context", isPresented: $creating) { TextField("Name", text: $contextName); Button("Cancel", role: .cancel) { contextName = "" }; Button("Create") { let name = contextName; contextName = ""; Task { await state.addWorkspace(name) } } }
+            }.disabled(state.busy)
+        }.onChange(of: language) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+        .onChange(of: appearance) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+        .onChange(of: accent) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+        .onChange(of: useMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+        .onChange(of: useHistory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+        .confirmationDialog("Choose which copy to keep. The other text copy will be replaced.", isPresented: $conflictDialog, titleVisibility: .visible) { Button("Keep cloud copy", role: .destructive) { Task { await state.resolveCloud(useRemote: true) } }; Button("Keep this device's copy", role: .destructive) { Task { await state.resolveCloud(useRemote: false) } }; Button("Cancel", role: .cancel) {} }.alert("New context", isPresented: $creating) { TextField("Name", text: $contextName); Button("Cancel", role: .cancel) { contextName = "" }; Button("Create") { let name = contextName; contextName = ""; Task { await state.addWorkspace(name) } } }
     }
 }
 
@@ -173,7 +200,7 @@ struct KelvinAnswer: View {
         List {
             if state.memories.isEmpty { Text("No memories yet.").foregroundStyle(.secondary) }
             ForEach(state.memories) { record in
-                Button { id = record.id; draft = record.text; share = record.confirmed && record.shareWithModels; error = ""; editing = true } label: { VStack(alignment: .leading, spacing: 5) { Text(record.text).lineLimit(5); Text(record.confirmed && record.shareWithModels ? LocalizedStringKey("Approved for ChatGPT") : LocalizedStringKey("On device only")).font(.caption).foregroundStyle(.secondary) } }.buttonStyle(.plain).disabled(state.busy).swipeActions { Button("Delete", role: .destructive) { deleting = record }.disabled(state.busy) }
+                Button { id = record.id; draft = record.text; share = record.confirmed && record.shareWithModels; error = ""; editing = true } label: { VStack(alignment: .leading, spacing: 5) { Text(record.text).lineLimit(5); Text(record.confirmed && record.shareWithModels ? LocalizedStringKey("Approved for ChatGPT") : LocalizedStringKey("Not shared with ChatGPT")).font(.caption).foregroundStyle(.secondary) } }.buttonStyle(.plain).disabled(state.busy).swipeActions { Button("Delete", role: .destructive) { deleting = record }.disabled(state.busy) }
             }
         }.navigationTitle("Memory").toolbar { ToolbarItem(placement: .topBarTrailing) { Button { id = nil; draft = ""; share = false; error = ""; editing = true } label: { Image(systemName: "plus") }.disabled(state.workspace == nil || state.busy) } }
         .confirmationDialog("Delete memory?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) { Button("Delete", role: .destructive) { if let record = deleting { Task { await state.deleteMemory(record.id) } }; deleting = nil } }

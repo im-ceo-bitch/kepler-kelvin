@@ -20,11 +20,16 @@ public struct MemoryRecord: Codable, Identifiable, Sendable, Equatable {
         id = UUID(); self.workspaceID = workspaceID; self.category = category; self.text = text; self.source = source; self.confirmed = confirmed; self.confidence = confidence; self.shareWithModels = shareWithModels; createdAt = Date(); updatedAt = createdAt; revisions = []
     }
 }
+public struct KelvinAttachment: Codable, Identifiable, Equatable, Sendable {
+    public let id: UUID; public let name: String; public let byteCount: Int; public let type: String; public let sha256: String
+    public init(id: UUID = UUID(), name: String, byteCount: Int, type: String, sha256: String) { self.id = id; self.name = name; self.byteCount = byteCount; self.type = type; self.sha256 = sha256 }
+}
 public struct Message: Codable, Identifiable, Sendable, Equatable {
     public enum Role: String, Codable, Sendable { case user, assistant }
     public let id: UUID; public let role: Role; public let text: String; public let date: Date
     public var voiceTone: KelvinTone? = nil
-    public init(role: Role, text: String, voiceTone: KelvinTone? = nil) { id = UUID(); self.role = role; self.text = text; date = Date(); self.voiceTone = voiceTone }
+    public var attachments: [KelvinAttachment]? = nil
+    public init(role: Role, text: String, voiceTone: KelvinTone? = nil, attachments: [KelvinAttachment]? = nil) { id = UUID(); self.role = role; self.text = text; date = Date(); self.voiceTone = voiceTone; self.attachments = attachments }
 
 }
 public struct Conversation: Codable, Identifiable, Sendable, Equatable {

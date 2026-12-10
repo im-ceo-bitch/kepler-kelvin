@@ -17,5 +17,16 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.kelvin.ac.identity</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>kelvin-identity</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

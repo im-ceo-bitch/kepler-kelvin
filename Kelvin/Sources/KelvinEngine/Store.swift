@@ -12,6 +12,21 @@ public actor MemoryStore {
         try database.write(from:state,to:next); state = next
     }
     private func check(_ id: UUID) throws { guard state.workspaces.contains(where: {$0.id == id}) else { throw KelvinError.wrongWorkspace } }
+    // Account cloud payload excludes private archived chats and all vault/file bytes.
+    func cloudState() -> MemoryState { var copy = state; copy.conversations.removeAll { $0.localOnly == true }; return copy }
+    func restoreCloud(_ incoming: MemoryState) throws {
+        guard incoming.version == 1, !incoming.conversations.contains(where: { $0.localOnly == true }) else { throw KelvinError.invalidResponse }
+        let privateChats = state.conversations.filter { $0.localOnly == true }
+        var next = incoming
+        for w in state.workspaces where privateChats.contains(where: { $0.workspaceID == w.id }) && !next.workspaces.contains(where: { $0.id == w.id }) { next.workspaces.append(w) }
+        next.conversations += privateChats
+        try commit(next)
+    }
+    func appendAttachment(_ attachment: KelvinAttachment, conversation: UUID, workspace: UUID) throws {
+        try check(workspace)
+        guard let i = state.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.localOnly != true }) else { throw KelvinError.wrongWorkspace }
+        var next = state; next.conversations[i].messages.append(Message(role: .user, text: "", attachments: [attachment])); try commit(next)
+    }
     public func workspaces() -> [Workspace] { state.workspaces }
     public func createWorkspace(_ name: String) throws -> Workspace { guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 120 else { throw KelvinError.invalidInput }; let w = Workspace(name: name); var n = state; n.workspaces.append(w); try commit(n); return w }
     public func records(_ workspace: UUID) throws -> [MemoryRecord] { try check(workspace); return state.records.filter{$0.workspaceID == workspace} }

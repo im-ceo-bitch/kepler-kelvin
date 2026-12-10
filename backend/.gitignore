@@ -1,0 +1,4 @@
+wrangler.generated.json
+.wrangler/
+.dev.vars
+__pycache__/
