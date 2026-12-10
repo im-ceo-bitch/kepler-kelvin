@@ -94,16 +94,16 @@ enum KelvinSpyderConfiguration {
                         Button("Synchronize Identity Network") { run { let c = try await readyClient(); let p = try await c.synchronize(); notice = "Verified \(p.verifiedHeight) / \(p.advertisedHeight). Continue if synchronization is incomplete." } }
                         Button("Connect from trusted device") { run { let c = try await readyClient(); pairingKey = try await c.prepareTrustedDevice() } }
                     } footer: { Text("Existing identity: enroll this device with a trusted Spyder app. Do not enter your wallet recovery phrase in Kelvin.") }
-                    if let pairingKey {
+                    if let publicPairingKey = pairingKey {
                         Section("Pair this device") {
-                            Text(pairingKey).font(.caption.monospaced()).textSelection(.enabled)
-                            Button("Copy public device key") { UIPasteboard.general.string = pairingKey }
+                            Text(publicPairingKey).font(.caption.monospaced()).textSelection(.enabled)
+                            Button("Copy public device key") { UIPasteboard.general.string = publicPairingKey }
                             Text("Use a trusted Spyder app to register this public key with role kelvin and export its signed device certificate. No private key or recovery phrase is needed here.").font(.footnote)
                             TextEditor(text: $certificateJSON).frame(minHeight: 100).textInputAutocapitalization(.never).autocorrectionDisabled()
                             Button("Verify certificate and continue") { run {
                                 let c = try await readyClient()
                                 try await c.acceptTrustedCertificate(Data(certificateJSON.utf8), expectedIdentity: linkedID)
-                                certificateJSON = ""; pairingKey = nil
+                                certificateJSON = ""; self.pairingKey = nil
                                 try await signIn(c)
                             } }.disabled(certificateJSON.isEmpty)
                         }
