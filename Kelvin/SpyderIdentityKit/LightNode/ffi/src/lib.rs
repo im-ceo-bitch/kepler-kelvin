@@ -44,12 +44,15 @@ enum Query {
     ResolveName { name: String },
     SearchNames { prefix: String, limit: usize },
     PrepareNameClaim { name: String, identity_id: String },
-    AccountSetup { identity_id: String, device_key: String, controller_key: Option<String>, name: Option<String>, role: DeviceRole },
+    AccountSetup { identity_id: String, device_key: String, controller_key: Option<String>, name: Option<String>, role: DeviceRole, #[serde(default)] allow_rename: bool },
 }
 
 /// Read/prepare from an authenticated registry. A payload is never submitted here.
 /// Root authority preserves compatibility with independently rotated controllers.
 fn account_setup(registry: &IdentityRegistry, identity_id: String, device_key: String, controller_key: Option<String>, name: Option<String>, role: DeviceRole) -> Result<Value, String> {
+    account_setup_explicit(registry, identity_id, device_key, controller_key, name, role, false)
+}
+fn account_setup_explicit(registry: &IdentityRegistry, identity_id: String, device_key: String, controller_key: Option<String>, name: Option<String>, role: DeviceRole, allow_rename: bool) -> Result<Value, String> {
     if registry.chain_id() != "spider-names-devnet-1" { return Err("names network required".into()); }
     let valid_key = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     if !valid_key(&identity_id) || !valid_key(&device_key) || identity_id == device_key || controller_key.as_ref().is_some_and(|c| !valid_key(c) || c == &identity_id || c == &device_key) { return Err("invalid account keys".into()); }
@@ -65,7 +68,7 @@ fn account_setup(registry: &IdentityRegistry, identity_id: String, device_key: S
             Some(device) if !device.is_active() || device.role != role => ("device_blocked", None, record.next_sequence, None),
             Some(_) => {
                 // Restoring an existing name must never silently rename the account.
-                let available = if active_name.is_none() { label.as_ref().map(|n| registry.check_name_claim(&identity_id, n, next).is_ok()) } else { None };
+                let available = if active_name.is_none() || allow_rename { label.as_ref().map(|n| registry.check_name_claim(&identity_id, n, next).is_ok()) } else { None };
                 let op = if available == Some(true) { label.map(|name| Operation::NameClaim { name }) } else { None };
                 ("device_active", op, record.next_sequence, available)
             }
@@ -137,11 +140,11 @@ fn run(trusted: &[u8], untrusted: &[u8]) -> Result<Value, String> {
             // This is not an availability or finality guarantee; consensus decides.
             json!({"kind":"prepare_name_claim", "payload":payload, "signing_bytes_hex":signing_hex, "height":checkpoint.height, "requires_controller_signature":true})
         }
-        Some(Query::AccountSetup { identity_id, device_key, controller_key, name, role }) => {
+        Some(Query::AccountSetup { identity_id, device_key, controller_key, name, role, allow_rename }) => {
             let snapshot = proof.snapshot.ok_or("missing identity snapshot")?;
             node.require_recent(policy)?;
             let registry = node.verify_identity_snapshot(snapshot.as_bytes())?;
-            account_setup(&registry, identity_id, device_key, controller_key, name, role)?
+            account_setup_explicit(&registry, identity_id, device_key, controller_key, name, role, allow_rename)?
         }
 
     };
@@ -307,5 +310,14 @@ mod account_wire_tests {
         assert_eq!(restored["active_name"], "asis.spyder");
         assert!(restored["payload"].is_null());
         assert!(restored["name_available"].is_null());
+        let early = account_setup_explicit(&registry, id.into(), device.into(), None, Some("other".into()), DeviceRole::Wallet, true).unwrap();
+        assert_eq!(early["name_available"], false);
+        assert!(early["payload"].is_null());
+        for height in 11..=110 { registry.apply_height(height, &[]).unwrap(); }
+        let rename = account_setup_explicit(&registry, id.into(), device.into(), None, Some("other".into()), DeviceRole::Wallet, true).unwrap();
+        assert_eq!(rename["active_name"], "asis.spyder");
+        assert_eq!(rename["name_available"], true);
+        assert_eq!(rename["payload"]["operation"]["kind"], "name_claim");
+        assert_eq!(rename["payload"]["operation"]["name"], "other");
     }
 }

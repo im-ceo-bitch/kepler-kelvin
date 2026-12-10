@@ -6,6 +6,7 @@ import CryptoKit
 public struct SpyderKelvinProfile: Sendable {
     public let identityID: String
     public let domain: String?
+    public let deviceID: String
     public let stage: String
     public let height: UInt64
 }
@@ -89,7 +90,7 @@ public actor SpyderKelvinClient {
         }
         guard plan.stage == "device_active" else { throw SpyderKelvinError.setupRequired }
         if name != nil && plan.active_name == nil { throw IdentityError.invalid }
-        return .init(identityID: identity, domain: plan.active_name, stage: plan.stage, height: plan.height)
+        return .init(identityID: identity, domain: plan.active_name, deviceID: certificate.deviceID, stage: plan.stage, height: plan.height)
         #else
         throw SpyderKelvinError.unavailable
         #endif
@@ -109,6 +110,27 @@ public actor SpyderKelvinClient {
         throw SpyderKelvinError.unavailable
         #endif
     }
+    /// Explicit name change only; ordinary recovery never renames an identity.
+    public func changeDomain(expectedIdentity: String, expectedDomain: String?, name: String, phrase: String) async throws -> String {
+        #if canImport(SpyderIdentityLightFFI)
+        guard let cert = try await store.unlock(), cert.identityID == expectedIdentity else { throw SpyderKelvinError.wrongIdentity }
+        let label = try IdentityWire.label(name)
+        let plan = try await light.setup(identity: cert.identityID, device: cert.deviceID, requestedName: label, allowRename: true)
+        guard plan.stage == "device_active", plan.active_name == expectedDomain, plan.name_available == true,
+              plan.payload?.operation.kind == "name_claim" else { throw IdentityError.invalid }
+        let signed = try await store.signSetup(plan, phrase: phrase, network: configuration.network, requestedName: label)
+        return try await light.submit(signed)
+        #else
+        throw SpyderKelvinError.unavailable
+        #endif
+    }
+    public func lookupDomain(_ name: String) async throws -> VerifiedName? {
+        #if canImport(SpyderIdentityLightFFI)
+        return try await light.resolveName(name)
+        #else
+        throw SpyderKelvinError.unavailable
+        #endif
+    }
     public func synchronize() async throws -> IdentitySyncProgress {
         #if canImport(SpyderIdentityLightFFI)
         return try await light.synchronize()
@@ -122,7 +144,7 @@ public actor SpyderKelvinClient {
         guard certificate.identityID == expectedIdentity else { throw SpyderKelvinError.wrongIdentity }
         let plan = try await light.setup(identity: certificate.identityID, device: certificate.deviceID)
         guard plan.stage == "device_active" else { throw SpyderKelvinError.blocked }
-        return .init(identityID: certificate.identityID, domain: plan.active_name, stage: plan.stage, height: plan.height)
+        return .init(identityID: certificate.identityID, domain: plan.active_name, deviceID: certificate.deviceID, stage: plan.stage, height: plan.height)
         #else
         throw SpyderKelvinError.unavailable
         #endif

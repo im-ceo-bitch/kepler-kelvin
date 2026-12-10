@@ -74,6 +74,37 @@ enum KelvinSessionStore {
     func google() async { guard !working else { return }; working = true; error = ""; defer { working = false }; do { let verifier = try kelvinRandom(); let start: KelvinCloudAPI.GoogleStart = try await KelvinCloudAPI.post("google/start", KelvinCloudAPI.GoogleRequest(verifierHash: kelvinDigest(Data(verifier.utf8)))); guard start.url.scheme == "https", start.url.host == "accounts.google.com" else { throw KelvinError.denied }; let url = try await browser.google(start.url); let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []; guard let id = q.first(where: {$0.name == "id"})?.value, let code = q.first(where: {$0.name == "code"})?.value else { throw KelvinError.denied }; let value: KelvinSession = try await KelvinCloudAPI.post("google/exchange", KelvinCloudAPI.GoogleExchange(id: id, code: code, verifier: verifier)); try accept(value) } catch { self.error = error.localizedDescription } }
     func apple() async { guard !working else { return }; working = true; error = ""; defer { working = false }; do { let c: KelvinCloudAPI.Challenge = try await KelvinCloudAPI.post("apple/challenge", KelvinCloudAPI.Empty()); let token = try await browser.apple(nonce: c.nonce); let value: KelvinSession = try await KelvinCloudAPI.post("apple", KelvinCloudAPI.AppleExchange(id: c.id, token: token)); try accept(value) } catch { self.error = error.localizedDescription } }
     func logout() async { guard let session, !working else { return }; working = true; defer { working = false }; do { let _: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("logout", KelvinCloudAPI.Empty(), token: session.token) } catch let e as KelvinCloudError where e.status == 401 {} catch { self.error = error.localizedDescription; return }; do { try KelvinSessionStore.clear(); UserDefaults.standard.removeObject(forKey: "kelvin.identity.scope"); PassSIWCAccount.shared.resetForKelvinIdentity(); self.session = nil } catch { self.error = error.localizedDescription } }
+    func deleteCloudAccount() async -> Bool {
+        guard let current = session, !working else { return false }
+        working = true; error = ""; defer { working = false }
+        do {
+            try await AppleVault.authorizeManagement()
+            let result: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("account/delete", ["confirmation": "DELETE_KELVIN_ACCOUNT"], token: current.token)
+            guard result.ok else { throw KelvinError.invalidResponse }
+        } catch let failure as KelvinCloudError where failure.code == "FRESH_SIGN_IN_REQUIRED" {
+            error = "Sign out and sign in again before deleting this account."; return false
+        } catch { self.error = error.localizedDescription; return false }
+        // Account deletion has committed remotely. Never upload local data again with this account.
+        let account = current.account.id
+        var cleanupFailed = false
+        do { try KelvinSessionStore.clear() } catch { cleanupFailed = true }
+        PassSIWCAccount.shared.resetForKelvinIdentity()
+        for service in ["com.kelvin.ac.vault.v1." + account, "com.kelvin.ac.siwc.v1." + account] {
+            let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+            let result = SecItemDelete(query as CFDictionary)
+            if result != errSecSuccess && result != errSecItemNotFound { cleanupFailed = true }
+        }
+        let folder = KelvinAttachments.accountFolder(account)
+        if FileManager.default.fileExists(atPath: folder.path) {
+            do { try FileManager.default.removeItem(at: folder) } catch { cleanupFailed = true }
+        }
+        let defaults = UserDefaults.standard
+        for key in ["kelvin.sync.", "kelvin.preferences.", "kelvin.import."] { defaults.removeObject(forKey: key + account) }
+        defaults.removeObject(forKey: "kelvin.identity.scope")
+        importLocal = false; session = nil
+        error = cleanupFailed ? "Kelvin Cloud account deleted. Some local data could not be removed; contact support." : "Kelvin Cloud account deleted. Independent iCloud files and Spyder ID are unchanged."
+        return true
+    }
     func expired() { do { try KelvinSessionStore.clear(); UserDefaults.standard.removeObject(forKey: "kelvin.identity.scope"); PassSIWCAccount.shared.resetForKelvinIdentity(); session = nil; error = "Session expired. Sign in to restore Kelvin." } catch { self.error = error.localizedDescription } }
 }
 @MainActor private final class KelvinIdentityBrowser: NSObject, ASWebAuthenticationPresentationContextProviding, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {

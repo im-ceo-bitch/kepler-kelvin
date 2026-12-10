@@ -113,6 +113,13 @@ enum KelvinLanguage {
         } catch { status = error.localizedDescription }
     }
     private var scheduledSync: Task<Void, Never>?
+    func deleteCloudAccount(identity: KelvinIdentity) async {
+        guard !busy, !vaultCloudBusy, !loading else { return }
+        busy = true; vaultCloudBusy = true
+        scheduledSync?.cancel(); vaultSyncTask?.cancel()
+        defer { busy = false; vaultCloudBusy = false }
+        if await identity.deleteCloudAccount() { store = nil; initialRestoreComplete = false }
+    }
     func scheduleCloudSync() {
         scheduledSync?.cancel()
         scheduledSync = Task { @MainActor [weak self] in

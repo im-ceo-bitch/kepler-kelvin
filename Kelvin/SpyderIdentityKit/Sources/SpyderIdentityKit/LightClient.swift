@@ -33,7 +33,7 @@ public struct IdentityLightConfiguration: Decodable, Sendable {
 }
 public actor SpyderIdentityLightClient {
     private struct Query: Encodable, Sendable {
-        let kind: String; var identity_id: String? = nil; var device_key: String? = nil; var role: IdentityRole? = nil; var controller_key: String? = nil; var name: String? = nil
+        let kind: String; var identity_id: String? = nil; var device_key: String? = nil; var role: IdentityRole? = nil; var controller_key: String? = nil; var name: String? = nil; var allow_rename: Bool? = nil
     }
     private struct Trusted: Encodable {
         let anchor: SpyderCheckpointAnchor; let validators: IdentityLightConfiguration.Validators
@@ -135,10 +135,10 @@ public actor SpyderIdentityLightClient {
         }
         throw IdentitySyncFailure.noUsableSource
     }
-    public func setup(identity: String, device: String, role: IdentityRole = .kelvin, controller: String? = nil, requestedName: String? = nil) async throws -> VerifiedSetupState {
+    public func setup(identity: String, device: String, role: IdentityRole = .kelvin, controller: String? = nil, requestedName: String? = nil, allowRename: Bool = false) async throws -> VerifiedSetupState {
         _ = try IdentityWire.bytes(identity); _ = try IdentityWire.bytes(device); if let controller { _ = try IdentityWire.bytes(controller) }
         let name = try requestedName.map(IdentityWire.label)
-        let (v, cp) = try await query(Query(kind: "account_setup", identity_id: identity, device_key: device, role: role, controller_key: controller, name: name))
+        let (v, cp) = try await query(Query(kind: "account_setup", identity_id: identity, device_key: device, role: role, controller_key: controller, name: name, allow_rename: allowRename ? true : nil))
         guard v.kind == "account_setup", v.identity_id == identity, v.device_key == device, v.role == role, let stage = v.stage else { throw IdentityError.unverified }
         return VerifiedSetupState(identity_id: identity, device_key: device, role: role, height: v.height, stage: stage, active_name: v.active_name, name_available: v.name_available, payload: v.payload, network: try config.network, timestamp: cp.timestamp_ms, maxAge: config.max_age_ms, maxFuture: config.max_future_ms)
     }

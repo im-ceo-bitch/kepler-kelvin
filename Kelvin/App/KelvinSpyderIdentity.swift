@@ -45,6 +45,12 @@ enum KelvinSpyderConfiguration {
     @State private var notice = ""
     @State private var linkedID: String?
     @State private var domain: String?
+    @State private var profileHeight: UInt64?
+    @State private var verifiedDevice: String?
+    @State private var newDomain = ""
+    @State private var domainPhrase = ""
+    @State private var domainConsent = false
+    @State private var confirmDomain = false
     @State private var pairingKey: String?
     @State private var certificateJSON = ""
     let linking: Bool
@@ -62,9 +68,16 @@ enum KelvinSpyderConfiguration {
                 if let linkedID {
                     Section("Linked identity") {
                         Text(linkedID).font(.caption.monospaced()).textSelection(.enabled)
-                        if let domain { LabeledContent("Spyder domain", value: domain) }
-                        Button("Verify profile") { run { let c = try await readyClient(); let p = try await c.profile(expectedIdentity: linkedID); domain = p.domain; notice = "Verified at height \(p.height)" } }
+                        if let profileHeight {
+                            LabeledContent("Spyder domain", value: domain ?? "Not registered")
+                            LabeledContent("Verified height", value: String(profileHeight))
+                        }
+                        if let verifiedDevice { Text(verifiedDevice).font(.caption.monospaced()).textSelection(.enabled) }
+                        Button("Verify profile") { run { try await refreshProfile(linkedID) } }
                     }
+                }
+                if linking, let linkedID, profileHeight != nil, !recovering, phrase.isEmpty {
+                    domainSection(linkedID)
                 }
                 if recovering {
                     recoverySection
@@ -123,13 +136,45 @@ enum KelvinSpyderConfiguration {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) } }
             .interactiveDismissDisabled(working || !phrase.isEmpty)
             .task { if linking, let token = identity.session?.token { do { let link: KelvinSpyderLink = try await KelvinCloudAPI.request("spyder/profile", token: token); linkedID = link.identity_id } catch { notice = error.localizedDescription } } }
-            .onDisappear { phrase = ""; recoveryWords = ""; recoveryConsent = false; certificateJSON = "" }
+            .onDisappear { phrase = ""; recoveryWords = ""; recoveryConsent = false; certificateJSON = ""; domainPhrase = ""; domainConsent = false }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background && !working {
-                    phrase = ""; savedPhrase = false; recoveryWords = ""; recoveryConsent = false
+                    phrase = ""; savedPhrase = false; recoveryWords = ""; recoveryConsent = false; domainPhrase = ""; domainConsent = false
                 }
             }
         }
+    }
+    private func refreshProfile(_ linkedID: String) async throws {
+        profileHeight = nil; verifiedDevice = nil; domain = nil
+        let c = try await readyClient()
+        let p = try await c.profile(expectedIdentity: linkedID)
+        domain = p.domain; verifiedDevice = p.deviceID; profileHeight = p.height
+        notice = "Verified at height \(p.height)"
+    }
+    private func domainSection(_ linkedID: String) -> some View {
+        Section("Spyder domain") {
+            TextField("username.spyder", text: $newDomain).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Check name") { run {
+                let c = try await readyClient()
+                let label = try IdentityWire.label(newDomain) + ".spyder"
+                if let owner = try await c.lookupDomain(label) {
+                    notice = owner.identityID == linkedID ? "This name belongs to your identity." : "Name is already assigned."
+                } else { notice = "No active owner found. Consensus must still accept the claim or rename." }
+            } }
+            Text("For an identity created in Kelvin only. If you use Wallet, change your name there and refresh this profile. Never enter a Wallet recovery phrase here.").font(.footnote)
+            SecureField("Kelvin recovery words", text: $domainPhrase).privacySensitive().textInputAutocapitalization(.never).autocorrectionDisabled()
+            Toggle("This identity was created in Kelvin", isOn: $domainConsent)
+            Button(domain == nil ? "Register domain" : "Change domain") { confirmDomain = true }
+                .disabled(!domainConsent || domainPhrase.isEmpty || newDomain.isEmpty)
+        }.confirmationDialog("Confirm public name change", isPresented: $confirmDomain, titleVisibility: .visible) {
+            Button("Submit signed name operation") { run {
+                let words = domainPhrase; domainPhrase = ""; domainConsent = false
+                let c = try await readyClient()
+                _ = try await c.changeDomain(expectedIdentity: linkedID, expectedDomain: domain, name: newDomain, phrase: words)
+                profileHeight = nil; notice = "Submitted. Verify profile after finality; the previous name is not changed locally."
+            } }
+            Button("Cancel", role: .cancel) { domainPhrase = ""; domainConsent = false }
+        } message: { Text("A rename retires the previous name. The network enforces its cooldown and name limits. This is not a financial operation.") }
     }
     private var recoverySection: some View {
         Section(resumeCreation ? "Resume registration" : "Restore identity") {
@@ -164,7 +209,7 @@ enum KelvinSpyderConfiguration {
             let result = try await c.signIn(service: KelvinSpyderService<KelvinCloudAPI.ResultOK>(token: token), expectedIdentity: linkedID)
             guard result.ok else { throw KelvinError.denied }
             let link: KelvinSpyderLink = try await KelvinCloudAPI.request("spyder/profile", token: token)
-            linkedID = link.identity_id; phrase = ""; notice = "Spyder ID linked. Your Kelvin account and chats are unchanged."
+            linkedID = link.identity_id; phrase = ""; profileHeight = nil; notice = "Spyder ID linked. Your Kelvin account and chats are unchanged."
         } else {
             let session = try await c.signIn(service: KelvinSpyderService<KelvinSession>(token: nil))
             try identity.acceptSpyder(session); phrase = ""; dismiss()
