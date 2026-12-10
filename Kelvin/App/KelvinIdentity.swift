@@ -70,6 +70,7 @@ enum KelvinSessionStore {
     init() { if let existing = KelvinSessionStore.read() { activate(existing) } }
     private func activate(_ value: KelvinSession) { UserDefaults.standard.set(value.account.id, forKey: "kelvin.identity.scope"); let data = UserDefaults.standard.data(forKey: "kelvin.preferences." + value.account.id); (data.flatMap { try? JSONDecoder().decode(KelvinPreferences.self, from: $0) } ?? .defaults).apply(); PassSIWCAccount.shared.resetForKelvinIdentity(); session = value }
     private func accept(_ value: KelvinSession) throws { try KelvinSessionStore.save(value); if importLocal { UserDefaults.standard.set(true, forKey: "kelvin.import." + value.account.id) }; activate(value) }
+    func acceptSpyder(_ value: KelvinSession) throws { guard session == nil else { throw KelvinError.denied }; try accept(value) }
     func google() async { guard !working else { return }; working = true; error = ""; defer { working = false }; do { let verifier = try kelvinRandom(); let start: KelvinCloudAPI.GoogleStart = try await KelvinCloudAPI.post("google/start", KelvinCloudAPI.GoogleRequest(verifierHash: kelvinDigest(Data(verifier.utf8)))); guard start.url.scheme == "https", start.url.host == "accounts.google.com" else { throw KelvinError.denied }; let url = try await browser.google(start.url); let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []; guard let id = q.first(where: {$0.name == "id"})?.value, let code = q.first(where: {$0.name == "code"})?.value else { throw KelvinError.denied }; let value: KelvinSession = try await KelvinCloudAPI.post("google/exchange", KelvinCloudAPI.GoogleExchange(id: id, code: code, verifier: verifier)); try accept(value) } catch { self.error = error.localizedDescription } }
     func apple() async { guard !working else { return }; working = true; error = ""; defer { working = false }; do { let c: KelvinCloudAPI.Challenge = try await KelvinCloudAPI.post("apple/challenge", KelvinCloudAPI.Empty()); let token = try await browser.apple(nonce: c.nonce); let value: KelvinSession = try await KelvinCloudAPI.post("apple", KelvinCloudAPI.AppleExchange(id: c.id, token: token)); try accept(value) } catch { self.error = error.localizedDescription } }
     func logout() async { guard let session, !working else { return }; working = true; defer { working = false }; do { let _: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("logout", KelvinCloudAPI.Empty(), token: session.token) } catch let e as KelvinCloudError where e.status == 401 {} catch { self.error = error.localizedDescription; return }; do { try KelvinSessionStore.clear(); UserDefaults.standard.removeObject(forKey: "kelvin.identity.scope"); PassSIWCAccount.shared.resetForKelvinIdentity(); self.session = nil } catch { self.error = error.localizedDescription } }
@@ -89,7 +90,39 @@ enum KelvinSessionStore {
 }
 @MainActor struct KelvinIdentityGate: View {
     @StateObject private var identity = KelvinIdentity()
-    var body: some View { Group { if let session = identity.session { KelvinInterfaceHost(session: session, identity: identity).id(session.account.id) } else { VStack(spacing: 18) { Spacer(); KelvinWordmark().frame(maxWidth: 220); Text("Your intelligence. Everywhere.").foregroundStyle(.secondary); Spacer(); Button { Task { await identity.google() } } label: { HStack { Text("G").font(.headline); Text("Continue with Google").fontWeight(.semibold) }.frame(maxWidth: .infinity).padding(16).background(.regularMaterial, in: Capsule()).overlay { Capsule().strokeBorder(.secondary.opacity(0.25)) } }.buttonStyle(.plain); Button { Task { await identity.apple() } } label: { HStack { Image(systemName: "apple.logo"); Text("Continue with Apple").fontWeight(.semibold) }.foregroundStyle(.white).frame(maxWidth: .infinity).padding(16).background(.black, in: Capsule()) }.buttonStyle(.plain); if identity.working { ProgressView() }; if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }; if FileManager.default.fileExists(atPath: KelvinAttachments.legacyMemory.path) { Toggle("Import existing local chats into this account", isOn: $identity.importLocal).font(.footnote) }; Text("Text syncs with Kelvin Cloud. Files stay on your device or your iCloud.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) }.padding(24).disabled(identity.working) } } }
+    @State private var spyderSheet = false
+    var body: some View {
+        Group {
+            if let session = identity.session {
+                KelvinInterfaceHost(session: session, identity: identity).id(session.account.id)
+            } else {
+                loginContent.sheet(isPresented: $spyderSheet) { KelvinSpyderSheet(identity: identity, linking: false) }
+            }
+        }
+    }
+    private var loginContent: some View {
+        VStack(spacing: 18) {
+            Spacer(); KelvinWordmark().frame(maxWidth: 220)
+            Text("Your intelligence. Everywhere.").foregroundStyle(.secondary)
+            Spacer()
+            Button { spyderSheet = true } label: {
+                HStack { Image(systemName: "fingerprint"); Text("Continue with Spyder ID").fontWeight(.semibold) }
+                    .frame(maxWidth: .infinity).padding(16).foregroundStyle(.white).background(.black, in: Capsule())
+            }.buttonStyle(.plain)
+            Button { Task { await identity.google() } } label: {
+                HStack { Text("G").font(.headline); Text("Continue with Google").fontWeight(.semibold) }
+                    .frame(maxWidth: .infinity).padding(16).background(.regularMaterial, in: Capsule()).overlay { Capsule().strokeBorder(.secondary.opacity(0.25)) }
+            }.buttonStyle(.plain)
+            Button { Task { await identity.apple() } } label: {
+                HStack { Image(systemName: "apple.logo"); Text("Continue with Apple").fontWeight(.semibold) }
+                    .foregroundStyle(.white).frame(maxWidth: .infinity).padding(16).background(.black, in: Capsule())
+            }.buttonStyle(.plain)
+            if identity.working { ProgressView() }
+            if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+            if FileManager.default.fileExists(atPath: KelvinAttachments.legacyMemory.path) { Toggle("Import existing local chats into this account", isOn: $identity.importLocal).font(.footnote) }
+            Text("Text syncs with Kelvin Cloud. Files stay on your device or your iCloud.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }.padding(24).disabled(identity.working)
+    }
 }
 
 enum KelvinAttachments {

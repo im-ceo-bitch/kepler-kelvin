@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Authorize changes to Kelvin Vault credentials.</string>
+	<string>Authorize Spyder ID sign-in and changes to Kelvin Vault credentials.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

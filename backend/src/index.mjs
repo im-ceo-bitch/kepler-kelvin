@@ -127,9 +127,62 @@ async function putVaultCloud(req,env,u){
  if(result.meta.changes!==1)fail(409,'VAULT_SYNC_CONFLICT');
  return json({revision:next});
 }
+// Spyder Identity: network authority is independently verified by an operator-owned
+// Light Node service. Never accept a client-supplied height or root certificate alone.
+const spyHex=(s,n=32)=>typeof s==='string'&&s.length===n*2&&/^[0-9a-f]+$/.test(s);
+const spyBytes=s=>Uint8Array.from(s.match(/../g),v=>parseInt(v,16));
+const spyJoin=(...parts)=>{const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let i=0;for(const p of parts){out.set(p,i);i+=p.length}return out};
+const spyNumber=(n,len)=>{const v=new Uint8Array(len),d=new DataView(v.buffer);if(len===4)d.setUint32(0,n);else d.setBigUint64(0,BigInt(n));return v};
+const spyField=s=>{const v=enc.encode(s);return spyJoin(spyNumber(v.length,4),v)};
+const spyAudience='https://api.kelvin.ac';
+function spyConfig(env){
+ if(!str(env.SPYDER_VERIFIER_URL,512)||!str(env.SPYDER_VERIFIER_TOKEN,512)||env.SPYDER_VERIFIER_TOKEN.length<32||!spyHex(env.SPYDER_GENESIS_HASH))fail(503,'SPYDER_NOT_CONFIGURED');
+ let u;try{u=new URL(env.SPYDER_VERIFIER_URL)}catch{fail(503,'SPYDER_NOT_CONFIGURED')}
+ if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)fail(503,'SPYDER_NOT_CONFIGURED');
+ return {url:u.toString(),chain:'spider-names-devnet-1',genesis:env.SPYDER_GENESIS_HASH};
+}
+async function spyVerified(env,cfg,identity,device){return step('SPYDER_VERIFIER_UNAVAILABLE',async()=>{
+ const r=await fetch(cfg.url,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json','Authorization':'Bearer '+env.SPYDER_VERIFIER_TOKEN},body:JSON.stringify({chain_id:cfg.chain,genesis_hash:cfg.genesis,identity_id:identity,device_key:device,role:'kelvin'})});
+ if(r.status===403||r.status===404)fail(401,'SPYDER_DEVICE_NOT_ACTIVE');if(!r.ok)fail(503,'SPYDER_VERIFIER_UNAVAILABLE');
+ const raw=await r.text();if(raw.length>8192)fail(503,'SPYDER_VERIFIER_INVALID');const v=JSON.parse(raw);
+ if(v.chain_id!==cfg.chain||v.genesis_hash!==cfg.genesis||v.identity_id!==identity||v.device_key!==device||v.role!=='kelvin'||v.active!==true||!Number.isSafeInteger(v.height)||v.height<1||!Number.isSafeInteger(v.timestamp_ms)||v.timestamp_ms>Date.now()+30000||Date.now()-v.timestamp_ms>120000)fail(401,'SPYDER_DEVICE_NOT_VERIFIED');
+ return v;
+})}
+function spyMessage(c){return spyJoin(enc.encode('SPIDER/IDENTITY/SESSION/V1\0'),spyField(c.chain_id),spyBytes(c.genesis_hash),spyBytes(c.identity_id),spyBytes(c.device_key),Uint8Array.of(2),spyField(c.audience),spyBytes(c.nonce),spyNumber(c.issued_at,8),spyNumber(c.expires_at,8),spyNumber(c.minimum_height,8))}
+async function spyChallenge(req,env){const cfg=spyConfig(env),b=await body(req);if(!keys(b,['identity_id','device_key','role'])||!spyHex(b.identity_id)||!spyHex(b.device_key)||b.identity_id===b.device_key||b.role!=='kelvin')fail(400,'INVALID_SPYDER_DEVICE');
+ const link=req.headers.has('Authorization')?(await auth(req,env)).u.id:null;
+ const verified=await spyVerified(env,cfg,b.identity_id,b.device_key),issued=now(),nonce=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
+ const c={chain_id:cfg.chain,genesis_hash:cfg.genesis,identity_id:b.identity_id,device_key:b.device_key,role:'kelvin',audience:spyAudience,nonce,issued_at:issued,expires_at:issued+120,minimum_height:verified.height};
+ await env.DB.batch([stmt(env,'DELETE FROM kelvin_spyder_challenges WHERE expires<=?',issued),stmt(env,'INSERT INTO kelvin_spyder_challenges(nonce,payload,expires,link_user) VALUES(?,?,?,?)',nonce,JSON.stringify(c),c.expires_at,link)]);return json(c);
+}
+async function spyExchange(req,env){const cfg=spyConfig(env),b=await body(req);if(!keys(b,['challenge','signature'])||!spyHex(b?.challenge?.nonce)||!spyHex(b.signature,64))fail(400,'INVALID_SPYDER_PROOF');
+ const row=await stmt(env,'SELECT payload,link_user FROM kelvin_spyder_challenges WHERE nonce=? AND expires>?',b.challenge.nonce,now()).first();if(!row)fail(401,'CHALLENGE_EXPIRED');
+ const consumed=await stmt(env,'DELETE FROM kelvin_spyder_challenges WHERE nonce=? AND expires>?',b.challenge.nonce,now()).run();if(consumed.meta.changes!==1)fail(401,'CHALLENGE_EXPIRED');
+ const c=JSON.parse(row.payload),sent=b.challenge;if(!keys(sent,Object.keys(c))||Object.keys(c).some(k=>sent[k]!==c[k])||c.chain_id!==cfg.chain||c.genesis_hash!==cfg.genesis||c.audience!==spyAudience||c.expires_at<=now())fail(401,'SPYDER_CHALLENGE_MISMATCH');
+ const linked=req.headers.has('Authorization')?(await auth(req,env)).u.id:null;if(linked!==row.link_user)fail(401,'SPYDER_LINK_SESSION_MISMATCH');
+ const k=await crypto.subtle.importKey('raw',spyBytes(c.device_key),'Ed25519',false,['verify']).catch(()=>fail(401,'SPYDER_INVALID_KEY'));
+ if(!await crypto.subtle.verify('Ed25519',k,spyBytes(b.signature),spyMessage(c)))fail(401,'SPYDER_SIGNATURE_INVALID');
+ const v=await spyVerified(env,cfg,c.identity_id,c.device_key);if(v.height<c.minimum_height||c.expires_at<=now())fail(401,'SPYDER_STATE_STALE');
+ // Preserve existing Kelvin UUID when linking. Never merge an already-owned identity.
+ const existing=await stmt(env,'SELECT user_id FROM kelvin_spyder_links WHERE identity_id=?',c.identity_id).first();
+ if(linked){if(existing&&existing.user_id!==linked)fail(409,'SPYDER_ALREADY_LINKED');
+  const other=await stmt(env,'SELECT identity_id FROM kelvin_spyder_links WHERE user_id=?',linked).first();if(other&&other.identity_id!==c.identity_id)fail(409,'KELVIN_ALREADY_LINKED');
+  await stmt(env,'INSERT INTO kelvin_spyder_links(identity_id,user_id) VALUES(?,?) ON CONFLICT DO NOTHING',c.identity_id,linked).run();
+  const check=await stmt(env,'SELECT user_id FROM kelvin_spyder_links WHERE identity_id=?',c.identity_id).first();if(check?.user_id!==linked)fail(409,'SPYDER_ALREADY_LINKED');return json({ok:true});
+ }
+ // New account creation and link are atomic. Use an immutable identity, not its domain.
+ if(!existing){const id=crypto.randomUUID();await env.DB.batch([stmt(env,'INSERT INTO kelvin_identity_users(id,provider,subject,email,created_at) SELECT ?,?,?,NULL,? WHERE NOT EXISTS(SELECT 1 FROM kelvin_spyder_links WHERE identity_id=?) ON CONFLICT(provider,subject) DO NOTHING',id,'spyder',c.identity_id,now(),c.identity_id),stmt(env,'INSERT INTO kelvin_spyder_links(identity_id,user_id) SELECT ?,id FROM kelvin_identity_users WHERE provider=? AND subject=? ON CONFLICT DO NOTHING',c.identity_id,'spyder',c.identity_id)]);}
+ const account=await stmt(env,'SELECT u.id,u.email,u.provider FROM kelvin_spyder_links l JOIN kelvin_identity_users u ON u.id=l.user_id WHERE l.identity_id=?',c.identity_id).first();if(!account)fail(503,'SPYDER_ACCOUNT_READ_FAILED');return json(await issue(env,account));
+}
+async function spyProfile(req,env){const {u}=await auth(req,env);const link=await stmt(env,'SELECT identity_id FROM kelvin_spyder_links WHERE user_id=?',u.id).first();return json({identity_id:link?.identity_id??null});}
+
 export default {async fetch(req,env){try{const url=new URL(req.url),p=url.pathname,m=req.method;
  if(p==='/v1/identity/health'&&m==='GET'){await stmt(env,'SELECT id FROM kelvin_identity_users LIMIT 1').first();await dataKey(env);return json({ok:true,service:'kelvin-backend',database:true,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)})}
  if(p==='/v1/identity/provider-health'&&m==='GET')return await providerHealth();
+ if(p==='/v1/identity/spyder/status'&&m==='GET'){const cfg=spyConfig(env);return json({configured:true,chain_id:cfg.chain,genesis_hash:cfg.genesis})}
+ if(p==='/v1/identity/spyder/challenge'&&m==='POST')return await spyChallenge(req,env);
+ if(p==='/v1/identity/spyder/exchange'&&m==='POST')return await spyExchange(req,env);
+ if(p==='/v1/identity/spyder/profile'&&m==='GET')return await spyProfile(req,env);
  if(p==='/v1/identity/apple/challenge'&&m==='POST')return json(await challenge(env,'apple',null));
  if(p==='/v1/identity/apple'&&m==='POST'){const b=await body(req);if(!opaque(b?.id))fail(400,'INVALID_CHALLENGE');const c=await take(env,b.id,'apple');if(!c)fail(401,'CHALLENGE_EXPIRED');return json(await issue(env,await user(env,'apple',await verifyJWT(b.token,'apple',env,c.nonce))))}
  if(p==='/v1/identity/google/start'&&m==='POST'){const b=await body(req);if(!digest32(b?.verifierHash))fail(400,'INVALID_VERIFIER');if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET)fail(503,'GOOGLE_NOT_CONFIGURED');const c=await challenge(env,'google',b.verifierHash);const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');u.search=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:callback,response_type:'code',scope:'openid email profile',state:c.id,nonce:c.nonce,code_challenge:b.verifierHash,code_challenge_method:'S256',prompt:'select_account'});return json({url:u.toString()})}

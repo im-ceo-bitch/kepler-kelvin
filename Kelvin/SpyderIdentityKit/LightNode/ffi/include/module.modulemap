@@ -1,0 +1,4 @@
+module SpyderLightNodeFFI {
+    header "spyder_light_node.h"
+    export *
+}
