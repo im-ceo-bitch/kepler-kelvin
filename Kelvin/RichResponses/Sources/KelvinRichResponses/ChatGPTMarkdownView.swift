@@ -237,7 +237,7 @@
                         onAction(.copyCode(content))
                         copied = true
                     } label: {
-                        Group { if copied { Image(systemName: "checkmark") } else { ChatCopySymbol.image } }.font(
+                        Group { if copied { Image(systemName: "checkmark") } else { Image(systemName: "doc.on.doc") } }.font(
                             .system(size: 18)
                         ).frame(width: 26, height: 26)
                     }
