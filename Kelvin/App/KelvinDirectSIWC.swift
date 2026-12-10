@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import NativeComposerKit
 
 struct KelvinDirectSIWCFailure: LocalizedError {
     let error: PassChatGPTError
@@ -11,6 +12,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     let selectedModel: String?
     let enabled: Bool
     let select: (String) -> Void
+    var autoSelect = false
     @State private var status = PassChatGPTStatus(state: "unknown", code: "NOT_CHECKED", models: [])
     @State private var choice = ""
     @State private var diagnostic = ""
@@ -18,13 +20,17 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var generation = UUID()
     @State private var confirmDisconnect = false
     @State private var confirmConnect = false
-    private var account: PassSIWCAccount { .shared }
+    @ObservedObject private var account = PassSIWCAccount.shared
     private var busy: Bool { job != nil }
+    init(workspace: UUID?, selectedModel: String?, enabled: Bool, select: @escaping (String) -> Void, autoSelect: Bool = false) {
+        self.workspace = workspace; self.selectedModel = selectedModel; self.enabled = enabled
+        self.select = select; self.autoSelect = autoSelect
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: "circle.hexagongrid.fill").font(.system(size: 30, weight: .medium)).frame(width: 42, height: 42)
+                Image("PassChatGPTMark").resizable().scaledToFit().frame(width: 32, height: 32).frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("ChatGPT").font(.title3.weight(.semibold))
                     if status.verified { Label("Verified", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green) }
@@ -44,11 +50,12 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 }
                 Button("Check connection & models") { run(.verify) }.kelvinGlass().disabled(!enabled || busy)
                 if let model = status.confirmedModel, model == choice {
-                    KelvinPrimaryButton(title: selectedModel == "direct/" + model ? "Selected for text chat" : "Use in Kelvin chat") { select(model) }.disabled(!enabled || busy)
+                    KelvinPrimaryButton(title: autoSelect ? "Use in Vault chat" : (selectedModel == "direct/" + model ? "Selected for text chat" : "Use in Kelvin chat")) { select(model) }.disabled(!enabled || busy)
                 }
+                Button("Sign in again") { confirmConnect = true }.font(.subheadline).disabled(!enabled || busy)
                 Button("Disconnect direct account", role: .destructive) { confirmDisconnect = true }.font(.subheadline).disabled(!enabled || busy)
             }
-            if busy { ProgressView(); Button("Cancel", role: .cancel) { stop() }.kelvinGlass() }
+            if busy { HStack { ProgressView(); Text(account.connectionStage).font(.caption.monospaced()) }; Button("Cancel", role: .cancel) { stop() }.kelvinGlass() }
             if !diagnostic.isEmpty {
                 Text(diagnostic).font(.caption.monospaced()).textSelection(.enabled)
                 Button("Copy diagnostics") { UIPasteboard.general.string = diagnostic }.font(.caption).kelvinGlass()
@@ -57,6 +64,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         }.padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
             .task(id: workspace) { stop(); refresh() }
             .onDisappear { stop() }
+            .onChange(of: account.connectionStage) { _, _ in if !busy { refresh() } }
             .confirmationDialog("Connect ChatGPT directly?", isPresented: $confirmConnect, titleVisibility: .visible) {
                 Button("Continue securely") { run(.signIn) }; Button("Cancel", role: .cancel) {}
             } message: { Text("Sign in only on the official OpenAI page. This creates a separate local Kelvin authorization, not a copy of Spyder or Mac credentials.") }
@@ -69,12 +77,12 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         status = account.status()
         if !status.models.contains(choice) { choice = status.model ?? status.models.first ?? "" }
     }
-    private func stop() { generation = UUID(); job?.cancel(); job = nil; account.cancelLogin(); refresh() }
+    private func stop() { generation = UUID(); if let job { job.cancel(); account.cancelLogin() }; job = nil; refresh() }
     private func run(_ operation: Operation) {
         guard enabled, workspace != nil, !busy else { return }
         let id = UUID(); generation = id; diagnostic = ""
         job = Task { @MainActor in
-            defer { if generation == id { job = nil; refresh() } }
+            defer { if generation == id { job = nil; refresh(); if autoSelect, diagnostic.isEmpty, let model = status.confirmedModel { select(model) } } }
             do {
                 switch operation {
                 case .signIn:
@@ -89,7 +97,144 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             } catch is CancellationError { }
             catch {
                 guard generation == id, !Task.isCancelled else { return }
-                diagnostic = (error as? PassChatGPTError).map { $0.diagnostic ?? $0.code } ?? "OPERATION_NOT_AUTHORIZED"
+                diagnostic = (error as? PassChatGPTError).map { $0.diagnostic ?? (account.connectionStage + " · " + $0.code) } ?? "OPERATION_NOT_AUTHORIZED"
+            }
+        }
+    }
+}
+
+/// Separate Vault conversation surface. Nothing in this chat unlocks or exports the safe.
+@MainActor struct KelvinVaultChat: View {
+    @ObservedObject var state: AppState
+    @Binding var focused: Bool
+    @ObservedObject private var account = PassSIWCAccount.shared
+    @AppStorage("kelvin.ui.accent") private var accentName = "Black"
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var draft = ""
+    @State private var attachments: [ComposerAttachment] = []
+    @State private var composerModel = 0
+    @State private var selected: String?
+    @State private var showConnection = false
+    @State private var turns: [Turn] = []
+    @State private var pending: String?
+    @State private var job: Task<Void, Never>?
+    @State private var generation = UUID()
+    @State private var notice = ""
+    init(state: AppState, focused: Binding<Bool>) { self.state = state; self._focused = focused }
+    private struct Turn: Identifiable { let id = UUID(); let text: String; let user: Bool }
+    private var verified: String? { account.status().confirmedModel }
+    private var canCompose: Bool { state.workspace != nil && selected != nil && selected == verified && !showConnection && job == nil && pending == nil && state.activeCount == 0 }
+    private var config: ComposerConfiguration {
+        var c = ComposerConfiguration()
+        c.placeholder = "Message Vault"
+        c.accent = KelvinDesign.accent(accentName)
+        c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
+        c.showCamera = false; c.showPhotos = false; c.showFiles = false; c.showPlugins = false
+        c.showMicrophone = false; c.showModel = false
+        c.privateInput = true; c.clearOnSend = false; c.inputLocked = job != nil || pending != nil
+        c.sendTitle = "Send"; c.stopTitle = "Stop"; c.closeTitle = "Close"
+        return c
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if turns.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Image(systemName: "lock.shield").font(.system(size: 38, weight: .light)).padding(.bottom, 8)
+                                Text("Your private assistant.").font(.largeTitle.weight(.semibold)).tracking(-1)
+                                Text("Chat with ChatGPT. Your passwords, access keys and documents stay in Vault storage.").font(.subheadline).foregroundStyle(.secondary)
+                            }.padding(.vertical, 16)
+                        }
+                        if verified == nil || selected == nil || showConnection {
+                            KelvinDirectSIWCCard(workspace: state.workspace, selectedModel: selected.map { "direct/" + $0 }, enabled: state.workspace != nil && job == nil && pending == nil && state.activeCount == 0, select: { model in
+                                selected = model; showConnection = false; notice = ""
+                            }, autoSelect: true)
+                        } else {
+                            Button { focused = false; showConnection = true } label: {
+                                HStack(spacing: 10) {
+                                    Image("PassChatGPTMark").resizable().scaledToFit().frame(width: 24, height: 24)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("ChatGPT").font(.headline)
+                                        Text(String((selected ?? "").dropFirst(7))).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                }.padding(14).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 22))
+                            }.buttonStyle(.plain).disabled(job != nil || pending != nil)
+                        }
+                        ForEach(turns) { turn in
+                            HStack(alignment: .top) {
+                                if turn.user { Spacer(minLength: 34) }
+                                Text(turn.text).font(.body).textSelection(.enabled)
+                                    .padding(12).background(turn.user ? KelvinDesign.surface : Color.clear, in: RoundedRectangle(cornerRadius: 20))
+                                if !turn.user { Spacer(minLength: 16) }
+                            }.privacySensitive()
+                        }
+                        if job != nil { HStack { ProgressView(); Text("Waiting for ChatGPT…").foregroundStyle(.secondary) }.font(.subheadline) }
+                        if !notice.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(notice).font(.caption.monospaced()).textSelection(.enabled)
+                                Button("Copy diagnostics") { UIPasteboard.general.string = notice }.font(.caption)
+                            }
+                        }
+                        Color.clear.frame(height: 1).id("vault-chat-bottom")
+                    }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 12).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
+                }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+                .onChange(of: turns.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("vault-chat-bottom", anchor: .bottom) } }
+            }
+            if verified == nil { Text("Connect ChatGPT to send messages.").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
+            NativeComposer(text: $draft, attachments: $attachments, model: $composerModel, focused: $focused,
+                           models: ["ChatGPT"], configuration: config, isGenerating: job != nil,
+                           onSend: { submission in review(submission.text) }, onStop: { stop() },
+                           canSubmit: { submission in canCompose && submission.attachments.isEmpty && !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 })
+                .padding(.horizontal, 12).padding(.vertical, 8)
+        }
+        .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
+        .task { if selected == nil { selected = verified } }
+        .onDisappear { focused = false; stop(); pending = nil; draft = ""; attachments = [] }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { stop(); pending = nil; draft = ""; turns = []; notice = ""; attachments = []; focused = false }
+        }
+        .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            NavigationStack {
+                Form {
+                    Section { Text("Only the reviewed text below will be sent to OpenAI. Do not include passwords, recovery phrases, personal information or access tokens. Vault items and previous messages are not shared automatically.").font(.subheadline) }
+                    Section("Text to send") { Text(pending ?? "").textSelection(.enabled).privacySensitive() }
+                }.navigationTitle("Review message").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pending = nil } }
+                    ToolbarItem(placement: .confirmationAction) { Button("Send") { if let text = pending { pending = nil; send(text) } } }
+                }
+            }
+        }
+    }
+    private func review(_ input: String) {
+        guard canCompose else { return }
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= 2500 else { return }
+        guard PassCloudPrivacy.permits(text, secrets: []) && VaultIntent.detect(text) == nil else { notice = "Protected text blocked. Use the key icon to manage secrets locally."; return }
+        focused = false; pending = text
+    }
+    private func stop() { generation = UUID(); job?.cancel(); job = nil }
+    private func send(_ text: String) {
+        guard job == nil, let w = state.workspace, let model = selected, model == verified else { notice = "Check the ChatGPT connection first."; return }
+        let id = UUID(); generation = id; notice = ""
+        draft = ""; turns.append(Turn(text: text, user: true))
+        job = Task { @MainActor in
+            defer { if generation == id { job = nil } }
+            do {
+                let answer = try await state.vaultChatReply(text, model: model, workspace: w, requestID: id)
+                try Task.checkCancellation(); guard generation == id, state.workspace == w else { return }
+                turns.append(Turn(text: answer, user: false))
+            } catch is CancellationError { }
+            catch {
+                guard generation == id, !Task.isCancelled, state.workspace == w else { return }
+                notice = (error as? KelvinDirectSIWCFailure)?.errorDescription ?? "Request blocked or failed. Check your text and connection."
+                // Preserve the user's draft for explicit retry; never silently resend.
+                draft = text
             }
         }
     }

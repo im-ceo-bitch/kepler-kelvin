@@ -20,6 +20,15 @@ import FoundationNetworking
         let base=config.redirect.absoluteString
         let valid=try config.code(from:URL(string:base+"?code=abc%2B123&state=state")!,state:"state");check(valid=="abc+123","callback")
         for bad in [base+"?code=abc&state=bad",base+"?code=abc&code=def&state=state",base+"?state=state&error=access_denied",base+"?code=abc&state=state&client_id=evil",base+"?code=abc&state=state&iss=https://evil.example",base+"?code=abc&state=state#x","https://evil.example/auth/callback?code=abc&state=state","https://wallet.example.org/other?code=abc&state=state"] {check((try? config.code(from:URL(string:bad)!,state:"state"))==nil,"callback rejected")}
+        let loop = try PassSIWCConfiguration.loopback(port:1455)
+        let loopBase = loop.redirect.absoluteString
+        check(loop.matchesAttempt(URL(string:loopBase+"?state=state&code=abc")!,state:"state"),"correlated malformed registration")
+        check((try? loop.registration(from:URL(string:loopBase+"?state=state&code=abc")!,state:"state")) == nil,"correlation never accepts missing client ID")
+        check(loop.matchesAttempt(URL(string:loopBase+"?state=state&error=access_denied")!,state:"state"),"correlated denial")
+        check(!loop.matchesAttempt(URL(string:loopBase+"?state=wrong&code=abc")!,state:"state"),"unrelated state ignored")
+        check(!loop.matchesAttempt(URL(string:loopBase+"?state=state&state=state")!,state:"state"),"duplicate state ignored")
+        check(!loop.matchesAttempt(URL(string:"http://127.0.0.1:1456/auth/callback?state=state")!,state:"state"),"wrong port ignored")
+        check(!loop.matchesAttempt(URL(string:loopBase+"?state=state#fragment")!,state:"state"),"fragment ignored")
         check(!PassSIWCConfiguration.hasPlanScope("openid profile email"),"identity not inference")
         check(String(data:PassSIWCConfiguration.form(["code":"a+b c&d"]),encoding:.utf8)=="code=a%2Bb%20c%26d","form escaping")
         let modelData=Data(#"{"models":[{"slug":"gpt-test","visibility":"list"},{"slug":"hidden","visibility":"hidden"},{"slug":"../bad","visibility":"list"},{"slug":"gpt-test","visibility":"list"}]}"#.utf8)

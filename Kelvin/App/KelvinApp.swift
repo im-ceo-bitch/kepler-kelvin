@@ -785,6 +785,14 @@ extension AppState {
     func authorizeChatGPTManagement(for w: UUID) async throws {
         try await AppleVault.authorizeManagement(); guard workspace == w else { throw KelvinError.wrongWorkspace }
     }
+    func vaultChatReply(_ text: String, model: String, workspace w: UUID, requestID: UUID) async throws -> String {
+        guard workspace == w, VaultIntent.detect(text) == nil else { throw KelvinError.denied }
+        let protected = try await vault.protectedValues()
+        guard PassCloudPrivacy.permits(text, secrets: protected) else { throw KelvinError.denied }
+        try Task.checkCancellation()
+        guard workspace == w else { throw KelvinError.wrongWorkspace }
+        return try await chatGPTReply(text, model: "direct/" + model, workspace: w, requestID: requestID)
+    }
     private func chatGPTReply(_ text: String, model: String, workspace w: UUID, requestID: UUID) async throws -> String {
         guard text.utf8.count <= 4000 else { throw KelvinError.invalidInput }
         if model.hasPrefix("direct/") {

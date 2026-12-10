@@ -707,10 +707,28 @@ private struct KelvinMacIllustration: View {
     let navigate: (KelvinNativeRoute) -> Void
     let panel: (KelvinHostSection) -> Void
     @Environment(\.locale) private var locale
+    @State private var storagePresented = false
+    @State private var chatFocused = false
     var body: some View {
-        KelvinNativePage(title: "Vault", navigate: navigate) {
-            Button { panel(.vaultAccess) } label: { Image(systemName: "key.horizontal").frame(width: 36, height: 36) }.accessibilityLabel("Saved model access")
-        } content: {
+        NavigationStack {
+            KelvinVaultChat(state: state, focused: $chatFocused)
+                .id(state.workspace)
+                .navigationTitle("Vault").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { KelvinNativeMenu(navigate: navigate) }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { chatFocused = false; storagePresented = true } label: { Image(systemName: "key.horizontal").frame(width: 36, height: 36) }.accessibilityLabel("Open private Vault storage")
+                    }
+                }
+                .navigationDestination(isPresented: $storagePresented) {
+                    storagePage.toolbar(.hidden, for: .tabBar)
+                }
+        }
+        .onChange(of: state.workspace) { _, _ in storagePresented = false }
+    }
+    private var storagePage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
             KelvinPageTitle(title: "Vault", subtitle: nativeCopy(locale, "Only yours. Always protected.", "Только твоё. Всегда под защитой.", "Faqat seniki. Har doim himoyalangan."))
             if let workspace = state.workspace {
                 VaultItemSections(state: state, workspace: workspace).id(workspace)
@@ -719,7 +737,10 @@ private struct KelvinMacIllustration: View {
                 KelvinNativeTile(title: "AI Access", detail: "Saved model access", symbol: "key.horizontal") { panel(.vaultAccess) }
                 KelvinNativeTile(title: "Permissions", detail: "Privacy & data", symbol: "shield.lefthalf.filled") { panel(.account) }
             }
-        }
+            }.padding(.horizontal, KelvinDesign.pageInset).padding(.top, 8).padding(.bottom, 20)
+                .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
+        }.scrollIndicators(.hidden).background(KelvinDesign.dashboardBackground.ignoresSafeArea())
+            .navigationTitle("Vault").navigationBarTitleDisplayMode(.inline)
     }
 }
 

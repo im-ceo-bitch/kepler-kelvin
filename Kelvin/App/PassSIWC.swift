@@ -99,10 +99,11 @@ private final class PassSIWCNoRedirect: NSObject, URLSessionTaskDelegate, @unche
                 var result:Result<(URL,PassSIWCConfiguration),Error>?
                 if let config=self.config,let url=try? config.httpCallback(buffer) {
                     do {_=try config.registration(from:url,state:self.expectedState);result = .success((url,config))}
-                    catch let e as PassChatGPTError where e.code=="AUTH_CANCELLED" {result = .failure(e)}
+                    catch let e as PassChatGPTError where config.matchesAttempt(url,state:self.expectedState) {result = .failure(PassSIWCDiagnostics.local(.browser,e))}
                     catch {}
                 }
-                let accepted=result != nil
+                let accepted: Bool
+                if case .success? = result { accepted = true } else { accepted = false }
                 let text=accepted ? "Return to Kelvin." : "Invalid callback."
                 let reply="HTTP/1.1 \(accepted ? "200 OK" : "400 Bad Request")\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: \(text.utf8.count)\r\n\r\n\(text)"
                 // Consume a valid callback exactly once, before any asynchronous write completes.
@@ -154,7 +155,8 @@ private enum PassSIWCKeychain {
 }
 
 /// Single mobile account. Tokens never enter the vault, bridge, chat history or diagnostics.
-@MainActor final class PassSIWCAccount {
+@MainActor final class PassSIWCAccount: ObservableObject {
+    @Published private(set) var connectionStage = "NOT_CHECKED"
     static let shared=PassSIWCAccount()
     static let selectionKey="kelvin.direct.chatgpt.route.v1"
     private let browser=PassSIWCBrowser()
@@ -177,6 +179,7 @@ private enum PassSIWCKeychain {
     private func random() throws -> String {var b=[UInt8](repeating:0,count:32);let status=b.withUnsafeMutableBytes{SecRandomCopyBytes(kSecRandomDefault,$0.count,$0.baseAddress!)};guard status==errSecSuccess else{throw PassChatGPTError(code:"AUTH_RANDOM_FAILURE")};return PassSIWCConfiguration.base64URL(Data(b))}
     private func hostID()->String {let key="kelvin.direct.siwc.host.v1";if let saved=UserDefaults.standard.string(forKey:key),saved.hasPrefix("urn:uuid:"),UUID(uuidString:String(saved.dropFirst(9))) != nil{return saved};let value="urn:uuid:"+UUID().uuidString.lowercased();UserDefaults.standard.set(value,forKey:key);return value}
     private func atStage<T>(_ stage:PassSIWCDiagnostics.Stage, _ work:() async throws -> T) async throws -> T {
+        connectionStage = stage.rawValue
         do {return try await work()} catch is CancellationError {throw CancellationError()} catch {if Task.isCancelled {throw CancellationError()};throw PassSIWCDiagnostics.local(stage,error)}
     }
     private func errorBody(_ bytes:URLSession.AsyncBytes) async throws -> Data {
@@ -186,7 +189,7 @@ private enum PassSIWCKeychain {
         let (bytes,response)=try await session.bytes(for:request)
         guard let http=response as? HTTPURLResponse else{throw PassChatGPTError(code:"NETWORK_FAILURE")}
         if allowEmpty && http.statusCode==204{return Data()}
-        guard http.statusCode==200 else{let body=(try? await errorBody(bytes)) ?? Data();try Task.checkCancellation();throw PassSIWCDiagnostics.http(stage,status:http.statusCode,body:body)}
+        guard http.statusCode==200 else{let body=(try? await errorBody(bytes)) ?? Data();try Task.checkCancellation();let failure=PassSIWCDiagnostics.http(stage,status:http.statusCode,body:body);let requestID=http.value(forHTTPHeaderField:"x-request-id").flatMap { $0.range(of:"^req_[A-Za-z0-9_-]{1,100}$",options:.regularExpression) == nil ? nil : $0 };throw PassChatGPTError(code:failure.code,diagnostic:[failure.diagnostic,requestID].compactMap{$0}.joined(separator:" · "))}
         guard response.expectedContentLength<=Int64(limit) else{throw PassChatGPTError(code:"INVALID_SERVER_RESPONSE",diagnostic:stage.rawValue+" · HTTP 200 · BODY_TOO_LARGE")};var data=Data();for try await byte in bytes {try Task.checkCancellation();guard data.count<limit else{throw PassChatGPTError(code:"INVALID_SERVER_RESPONSE",diagnostic:stage.rawValue+" · HTTP 200 · BODY_TOO_LARGE")};data.append(byte)};return data
     }
     private func exchange(_ form:[String:String]) async throws -> PassSIWCTokens {
@@ -214,18 +217,18 @@ private enum PassSIWCKeychain {
         guard !signingIn,refreshJob==nil else{throw PassChatGPTError(code:"STATE_BUSY")};signingIn=true;defer{signingIn=false}
         let old=credential(),state=try random(),nonce=try random(),verifier=try random()
         let challenge=PassSIWCConfiguration.base64URL(Data(SHA256.hash(data:Data(verifier.utf8))))
-        let (callback,pending)=try await browser.open(clientID:old?.clientID ?? PassSIWCKeychain.registration() ?? PassSIWCConfiguration.dynamicClient,state:state,nonce:nonce,challenge:challenge,hostID:hostID(),idTokenHint:old?.idToken)
+        let (callback,pending)=try await atStage(.browser) { try await browser.open(clientID:old?.clientID ?? PassSIWCKeychain.registration() ?? PassSIWCConfiguration.dynamicClient,state:state,nonce:nonce,challenge:challenge,hostID:hostID(),idTokenHint:old?.idToken) }
         try Task.checkCancellation()
-        let registration=try pending.registration(from:callback,state:state)
+        let registration=try await atStage(.registration) { try pending.registration(from:callback,state:state) }
         let config=try PassSIWCConfiguration(clientID:registration.clientID,redirect:pending.redirect.absoluteString)
-        try PassSIWCKeychain.saveRegistration(config.clientID)
+        try await atStage(.keychain) { try PassSIWCKeychain.saveRegistration(config.clientID) }
         let tokens=try await exchange(["grant_type":"authorization_code","client_id":config.clientID,"redirect_uri":config.redirect.absoluteString,"code_verifier":verifier,"code":registration.code,"resource":PassSIWCConfiguration.resource])
         guard let scope=tokens.scope,PassSIWCConfiguration.hasPlanScope(scope),let refresh=tokens.refresh_token,!refresh.isEmpty,let idToken=tokens.id_token else{throw PassChatGPTError(code:"PLAN_ACCESS_DENIED",diagnostic:"TOKEN_EXCHANGE · MISSING_REQUIRED_GRANT")}
         let (subject,email)=try await atStage(.identity) {try await verifyIdentity(idToken,config:config,nonce:nonce)};try Task.checkCancellation()
         guard old==nil || old?.subject==subject else{throw PassChatGPTError(code:"ACCOUNT_MISMATCH")}
         let value=PassSIWCCredential(clientID:config.clientID,redirect:config.redirect.absoluteString,subject:subject,email:email,idToken:idToken,access:tokens.access_token,refresh:refresh,scope:scope,expiry:Date().addingTimeInterval(tokens.expires_in))
         // Persist validated credentials before network-dependent model discovery.
-        try PassSIWCKeychain.save(value);generation=UUID();verifiedModel=nil;verifiedSubject=nil;models=[];forceRefresh=false;UserDefaults.standard.set("direct",forKey:Self.selectionKey)
+        try await atStage(.keychain) { try PassSIWCKeychain.save(value) };generation=UUID();verifiedModel=nil;verifiedSubject=nil;models=[];forceRefresh=false;UserDefaults.standard.set("direct",forKey:Self.selectionKey)
         return try await verifySaved(preferred:UserDefaults.standard.string(forKey:"kelvin.direct.chatgpt.selected.v1"))
     }
 
@@ -270,15 +273,16 @@ private enum PassSIWCKeychain {
             // A rejected catalog token can be renewed once, without a new browser sign-in.
             forceRefresh=true;value=try await fresh();available=try await catalog(value)
         }
-        if let preferred, !available.contains(preferred) { throw PassChatGPTError(code:"MODEL_UNAVAILABLE") }
+        try Task.checkCancellation(); guard id == generation else { throw PassChatGPTError(code:"AUTH_EXPIRED") }; models = available
+        if let preferred, !available.contains(preferred) { throw PassChatGPTError(code:"MODEL_UNAVAILABLE", diagnostic:"MODEL_CATALOG · SELECTED_MODEL_UNAVAILABLE") }
         guard let model=preferred ?? available.first else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
         _=try await atStage(.inference) {try await response("Reply with exactly OK.",model:model,value:value)};try Task.checkCancellation();guard id==generation,credential()?.subject==value.subject else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
-        models=available;verifiedModel=model;verifiedSubject=value.subject;return model
+        models=available;verifiedModel=model;verifiedSubject=value.subject;connectionStage="VERIFIED";return model
     }
     func status() -> PassChatGPTStatus {
         guard let c=credential() else{return .init(state:"disconnected",code:"DISCONNECTED",models:[])}
         if let model=verifiedModel,verifiedSubject==c.subject,!forceRefresh,c.expiry.timeIntervalSinceNow>90 {return .init(state:"connected",code:"VERIFIED",models:models,model:model)}
-        return .init(state:"unknown",code:"TEST_REQUIRED",models:[])
+        return .init(state:"unknown",code:"TEST_REQUIRED",models:models)
     }
     func ask(model:String,prompt:String,operation:UUID) async throws -> PassChatGPTStatus {
         let id=generation;let value=try await fresh();guard verifiedModel==model,verifiedSubject==value.subject else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
@@ -287,7 +291,7 @@ private enum PassSIWCKeychain {
     }
     func signOut() async throws {
         guard !signingIn else{throw PassChatGPTError(code:"STATE_BUSY")};let pending=refreshJob; if let pending {_ = try? await pending.value}
-        let old=credential();let registered=hasRegistration;generation=UUID();refreshJob=nil;verifiedModel=nil;verifiedSubject=nil;models=[];try PassSIWCKeychain.remove();UserDefaults.standard.set("direct",forKey:Self.selectionKey)
+        let old=credential();let registered=hasRegistration;generation=UUID();refreshJob=nil;verifiedModel=nil;verifiedSubject=nil;models=[];try PassSIWCKeychain.remove();UserDefaults.standard.set("direct",forKey:Self.selectionKey);connectionStage="DISCONNECTED"
         guard let old else{if registered {throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")};return}
         // Discover the official revocation endpoint. Do not send a token to an arbitrary host.
         do {let data=try await checkedData(URLRequest(url:URL(string:"https://auth.openai.com/.well-known/openid-configuration")!),stage:.revocation);guard let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],obj["issuer"] as? String==PassSIWCConfiguration.issuer,let raw=obj["revocation_endpoint"] as? String,let c=URLComponents(string:raw),c.scheme=="https",c.host=="auth.openai.com",c.user==nil,c.password==nil,c.port==nil,c.query==nil,c.fragment==nil,let url=c.url else{throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")};var req=URLRequest(url:url);req.httpMethod="POST";req.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type");req.httpBody=PassSIWCConfiguration.form(["token":old.refresh,"token_type_hint":"refresh_token","client_id":old.clientID]);_=try await checkedData(req,stage:.revocation,allowEmpty:true)} catch {throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")}

@@ -1,0 +1,81 @@
+#if os(iOS)
+  import SwiftUI
+  import UIKit
+  import ImageIO
+  public struct ComposerConfiguration {
+    public var placeholder = "Отправить сообщение"
+    public var modelPrefix = "6.2"
+    public var accent = Color(red: 0, green: 0.64, blue: 0.95)
+    public var lightSurface = Color(white: 0.94)
+    public var darkSurface = Color(white: 0.12)
+    public var useLiquidGlass = true
+    public var showCamera = true
+    public var showPhotos = true
+    public var includeVideos = false
+    public var showFiles = true
+    public var showPlugins = true
+    public var showMicrophone = true
+    public var showModel = true
+    public var builtInCamera = false
+    public var builtInRecording = false
+    public var clearOnSend = true
+    public var dismissKeyboardOnSend = true
+    public var haptics = true
+    /// Host opt-in for private local search; never use a composer for secret entry.
+    public var privateInput = false
+    /// Host can freeze the submitted draft while keeping Stop available.
+    public var inputLocked = false
+    public var importLimits = ComposerImportLimits()
+    public var response: Double = 0.36
+    public var damping: Double = 0.86
+    public var thumbnailSize: CGFloat = 120
+    public var maxTextHeight: CGFloat = 120
+    public var cameraTitle = "Камера"
+    public var photoTitle = "Фото"
+    public var fileTitle = "Файлы"
+    public var pluginTitle = "Плагины"
+    public var closeTitle = "Закрыть"
+    public var voiceTitle = "Голосовой ввод"
+    public var sendTitle = "Отправить"
+    public var stopTitle = "Остановить"
+    public var attachmentTitle = "Вложения"
+    public init() {}
+  }
+  public struct ComposerAttachment: Identifiable {
+    public let id: UUID
+    public var name: String
+    public var data: Data { didSet { preview = Self.thumbnail(data) } }
+    public private(set) var preview: UIImage?
+    public var image: UIImage? { UIImage(data: data) }
+    public init(id: UUID = UUID(), name: String, data: Data) {
+      self.id = id
+      self.name = name
+      self.data = data
+      self.preview = Self.thumbnail(data)
+    }
+    private static func thumbnail(_ data: Data) -> UIImage? {
+      guard
+        let source = CGImageSourceCreateWithData(
+          data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+        let cg = CGImageSourceCreateThumbnailAtIndex(
+          source, 0,
+          [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 480, kCGImageSourceShouldCacheImmediately: true,
+          ] as CFDictionary)
+      else { return nil }
+      return UIImage(cgImage: cg)
+    }
+  }
+  public struct ComposerSubmission {
+    public let text: String
+    public let attachments: [ComposerAttachment]
+    public let model: Int
+    public init(text: String, attachments: [ComposerAttachment], model: Int) {
+      self.text = text
+      self.attachments = attachments
+      self.model = model
+    }
+  }
+#endif

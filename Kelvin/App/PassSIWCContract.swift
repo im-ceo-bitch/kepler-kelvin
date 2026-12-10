@@ -48,6 +48,16 @@ struct PassSIWCConfiguration: Equatable, Sendable {
         return (code,issued)
     }
     func code(from callback: URL, state: String) throws -> String { try registration(from:callback,state:state).code }
+    /// Correlate a malformed response with this attempt without accepting its code.
+    func matchesAttempt(_ callback: URL, state: String) -> Bool {
+        guard !state.isEmpty, let a = URLComponents(url: callback, resolvingAgainstBaseURL: false),
+              let b = URLComponents(url: redirect, resolvingAgainstBaseURL: false),
+              a.scheme == b.scheme, a.host == b.host, a.port == b.port, a.percentEncodedPath == b.percentEncodedPath,
+              a.user == nil, a.password == nil, a.fragment == nil else { return false }
+        let states = (a.queryItems ?? []).filter { $0.name == "state" }
+        return states.count == 1 && states[0].value == state
+    }
+
     /// Only accept a browser GET to this attempt's exact loopback callback; no arbitrary proxying.
     func httpCallback(_ data: Data) throws -> URL {
         guard data.count <= 32768, let text=String(data:data,encoding:.utf8), let end=text.range(of:"\r\n\r\n"), end.upperBound == text.endIndex else {throw PassChatGPTError(code:"INVALID_CALLBACK")}
@@ -236,7 +246,7 @@ struct PassSIWCResponseParser {
 /// Only structured, bounded error codes are shown. Never display server messages,
 /// request bodies, URLs, headers, authorization codes, or token values.
 enum PassSIWCDiagnostics {
-    enum Stage: String { case tokenExchange = "TOKEN_EXCHANGE", refresh = "TOKEN_REFRESH", identity = "ID_TOKEN", catalog = "MODEL_CATALOG", inference = "MODEL_RESPONSE", registration = "REGISTRATION", revocation = "REVOCATION" }
+    enum Stage: String { case browser = "OAUTH_CALLBACK", keychain = "KEYCHAIN_SAVE", tokenExchange = "TOKEN_EXCHANGE", refresh = "TOKEN_REFRESH", identity = "ID_TOKEN", catalog = "MODEL_CATALOG", inference = "MODEL_RESPONSE", registration = "REGISTRATION", revocation = "REVOCATION" }
     static func safeCode(_ value: String?) -> String? {
         guard let value, value.utf8.count <= 64,
               value.range(of: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$", options: .regularExpression) != nil,
