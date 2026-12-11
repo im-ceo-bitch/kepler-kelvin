@@ -72,10 +72,16 @@ struct KelvinIconButton: View {
     let symbol: String
     let label: String
     var prominent = false
+    @AppStorage("kelvin.ui.accent") private var accent = "Black"
     let action: () -> Void
     var body: some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(minWidth: 28, minHeight: 28) }
-            .buttonBorderShape(.circle).controlSize(.large).kelvinGlass(prominent: prominent).accessibilityLabel(LocalizedStringKey(label))
+        Button { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45); action() } label: {
+            Image(systemName: symbol).font(.system(size: 22, weight: .medium))
+                .frame(width: KelvinDesign.target, height: KelvinDesign.target)
+                .foregroundStyle(prominent ? KelvinDesign.accentLabel(accent) : Color.accentColor)
+                .modifier(KelvinCircleGlass(prominent: prominent, accent: KelvinDesign.accent(accent)))
+                .contentShape(Circle())
+        }.buttonStyle(.plain).accessibilityLabel(LocalizedStringKey(label))
     }
 }
 
@@ -296,5 +302,77 @@ struct KelvinVaultCategoryTile: View {
                 .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: KelvinDesign.radius))
         }.buttonStyle(.plain)
+    }
+}
+
+
+private struct KelvinCircleGlass: ViewModifier {
+    var prominent: Bool
+    var accent: Color
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), !reduced {
+            content.glassEffect(.regular.tint(prominent ? accent : nil).interactive(), in: Circle())
+        } else {
+            content.background(prominent ? accent : KelvinDesign.surface, in: Circle())
+        }
+    }
+}
+
+// Native UITextField clear control and keyboard behavior, with Apple's public glass material.
+struct KelvinGlassSearch: View {
+    let prompt: String
+    @Binding var text: String
+    var autoFocus = false
+    var onSubmit: () -> Void = {}
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(.secondary)
+            KelvinNativeSearchText(prompt: prompt, text: $text, autoFocus: autoFocus, onSubmit: onSubmit)
+        }.padding(.horizontal, 14).frame(height: 46).overlayGlassCapsule()
+    }
+}
+private struct KelvinNativeSearchText: UIViewRepresentable {
+    let prompt: String
+    @Binding var text: String
+    let autoFocus: Bool
+    let onSubmit: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> UITextField {
+        let field = SearchTextField()
+        field.autoFocus = autoFocus
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.clearButtonMode = .whileEditing
+        field.returnKeyType = .search
+        field.autocorrectionType = .no
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+    func updateUIView(_ field: UITextField, context: Context) {
+        context.coordinator.parent = self
+        field.placeholder = prompt; field.accessibilityLabel = prompt
+        if field.text != text { field.text = text }
+    }
+    final class SearchTextField: UITextField {
+        var autoFocus = false
+        private var didFocus = false
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if autoFocus && !didFocus && window != nil {
+                didFocus = true
+                DispatchQueue.main.async { [weak self] in guard let self, self.window != nil else { return }; self.becomeFirstResponder() }
+            }
+        }
+    }
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: KelvinNativeSearchText
+        init(_ parent: KelvinNativeSearchText) { self.parent = parent }
+        @objc func changed(_ field: UITextField) { parent.text = field.text ?? "" }
+        func textFieldShouldClear(_ textField: UITextField) -> Bool { parent.text = ""; return true }
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool { parent.onSubmit(); textField.resignFirstResponder(); return true }
     }
 }

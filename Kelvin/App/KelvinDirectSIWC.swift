@@ -51,9 +51,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 Image("PassChatGPTMark").resizable().scaledToFit().frame(width: 32, height: 32).frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("ChatGPT").font(.title3.weight(.semibold))
-                    if status.verified { Label("Verified", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green) }
+                    if status.verified { Label("Connected", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green) }
                     else if busy { Text("Connecting securely…").font(.caption).foregroundStyle(.secondary) }
-                    else { Text(LocalizedStringKey(account.connected ? "Account saved · test required" : "Sign in with your ChatGPT account")).font(.caption).foregroundStyle(.secondary) }
+                    else { Text(LocalizedStringKey(account.connected ? (account.requiresConsent ? "Sign in again" : "Restoring connection…") : "Sign in with your ChatGPT account")).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
             }
@@ -66,25 +66,29 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     Text("Model").font(.headline)
                     VStack(spacing: 0) {
                         ForEach(status.models, id: \.self) { model in
-                            Button { choice = model } label: {
+                            Button { choice = model; account.selectModel(model); refresh() } label: {
                                 HStack(spacing: 12) {
                                     Text(model.hasPrefix("openai/") ? String(model.dropFirst(7)) : model).font(.subheadline).foregroundStyle(.primary)
                                     Spacer()
                                     if choice == model { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
                                 }.frame(minHeight: 48).padding(.horizontal, 12).contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityAddTraits(choice == model ? .isSelected : [])
+                            }.buttonStyle(.plain).disabled(account.isRestoring).accessibilityAddTraits(choice == model ? .isSelected : [])
                             if model != status.models.last { Divider().padding(.horizontal, 12) }
                         }
                     }.background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 16)).disabled(busy || !enabled)
                 }
-                KelvinPrimaryButton(title: status.models.isEmpty ? "Check connection & models" : "Verify selected model") { run(.verify) }.disabled(!enabled || busy)
+                if account.requiresConsent {
+                    KelvinPrimaryButton(title: "Sign in again") { run(.signIn) }.disabled(!enabled || busy)
+                } else {
+                    Button("Refresh models") { Task { await account.restoreConnection(force: true); refresh() } } .kelvinGlass().disabled(!enabled || busy || account.isRestoring)
+                }
                 if autoSelect, let model = status.confirmedModel, model == choice {
                     KelvinPrimaryButton(title: "Use selected model") { select(model) }.disabled(!enabled || busy)
                 }
                 DisclosureGroup("Connection settings") {
                     Text("Access and limits depend on your ChatGPT plan and eligibility.").font(.caption).foregroundStyle(.secondary)
-                    Button("Sign in again") { run(.signIn) }.font(.subheadline).disabled(!enabled || busy)
-                    Button("Disconnect direct account", role: .destructive) { confirmDisconnect = true }.font(.subheadline).disabled(!enabled || busy)
+                    Button("Sign in again") { run(.signIn) }.font(.subheadline).disabled(!enabled || busy || account.isRestoring)
+                    Button("Disconnect direct account", role: .destructive) { confirmDisconnect = true }.font(.subheadline).disabled(!enabled || busy || account.isRestoring)
                 }.font(.subheadline)
             }
             if busy { HStack { ProgressView(); Text(LocalizedStringKey(account.connectionStage)).font(.caption.monospaced()) }; Button("Cancel", role: .cancel) { stop() }.kelvinGlass() }
@@ -100,6 +104,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             .onAppear { refresh() }
             .onChange(of: workspace) { _, _ in stop() }
             .onDisappear { if !account.isBrowserPresenting { stop() } }
+            .onChange(of: account.connectionRevision) { _, _ in if !busy { refresh() } }
             .onChange(of: account.connectionStage) { _, _ in if !busy { refresh() } }
             .confirmationDialog("Disconnect direct account?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
                 Button("Disconnect", role: .destructive) { run(.signOut) }; Button("Cancel", role: .cancel) {}
@@ -108,7 +113,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     private enum Operation { case signIn, verify, signOut }
     private func refresh() {
         status = account.status()
-        if !status.models.contains(choice) { choice = status.model ?? status.models.first ?? "" }
+        choice = status.model ?? status.models.first ?? ""
     }
     private func stop() { generation = UUID(); if let job { job.cancel(); account.cancelLogin() }; job = nil; refresh() }
     private func run(_ operation: Operation) {

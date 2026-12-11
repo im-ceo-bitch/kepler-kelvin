@@ -61,3 +61,18 @@ enum PassCloudPrivacy {
         return true
     }
 }
+
+/// Keychain-only model catalog. A snapshot is usable only for the same verified account/client.
+struct PassSIWCModelSnapshot: Codable {
+    let subject: String
+    let clientID: String
+    let models: [String]
+    let limits: [String: Int]
+    let selected: String
+    let checkedAt: Date
+    var requiresConsent: Bool? = nil
+    func matches(subject: String, clientID: String) -> Bool {
+        self.subject == subject && self.clientID == clientID && !models.isEmpty && models.count <= 80 &&
+        models.allSatisfy(PassChatGPTStatus.validModel) && models.contains(selected)
+    }
+}

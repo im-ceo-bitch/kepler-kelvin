@@ -100,3 +100,80 @@ public enum OverlayMotion {
         }
     }
 }
+
+
+/// Stable route identities, independent of display strings and chat titles.
+public enum KelvinTab: String, CaseIterable, Hashable, Sendable {
+    case kelvin, passwords, account
+}
+
+public enum KelvinNavigationSelection: Equatable, Hashable, Sendable {
+    case tab(KelvinTab)
+    case chat(String)
+
+    public var activeTab: KelvinTab {
+        switch self {
+        case .tab(let tab): return tab
+        case .chat: return .kelvin
+        }
+    }
+
+    public func isChatSelected(_ id: String) -> Bool { self == .chat(id) }
+
+    /// Selecting the already active bottom tab preserves the current chat.
+    /// The sidebar wordmark is a separate action that intentionally opens home.
+    public func selectingTab(_ tab: KelvinTab) -> Self {
+        activeTab == tab ? self : .tab(tab)
+    }
+}
+
+public struct KelvinSidebarChat: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let isPinned: Bool
+    public init(id: String, title: String, isPinned: Bool = false) {
+        self.id = id; self.title = title; self.isPinned = isPinned
+    }
+}
+
+public extension OverlayConfiguration {
+    /// Preserve the existing display-link physics. Widen only the sidebar's text area
+    /// to match the reference, while reserving an independent trailing dismiss target.
+    static var kelvinReference: Self {
+        var value = Self.reference
+        value.menuWidthFraction = 0.90
+        value.minimumDismissWidth = 44
+        return value
+    }
+}
+
+public struct KelvinTabItem: Identifiable, Sendable {
+    public var id: KelvinTab
+    public var title: String
+    public var symbol: String
+    public var selectedSymbol: String
+    public init(_ id: KelvinTab, title: String, symbol: String, selectedSymbol: String? = nil) {
+        self.id = id; self.title = title; self.symbol = symbol; self.selectedSymbol = selectedSymbol ?? symbol
+    }
+    public static var standard: [Self] { [
+        .init(.kelvin, title: "Kelvin", symbol: "house", selectedSymbol: "house.fill"),
+        .init(.passwords, title: "Kelvin.passwords", symbol: "lock.shield", selectedSymbol: "lock.shield.fill"),
+        .init(.account, title: "Kelvin ID", symbol: "person.crop.circle", selectedSymbol: "person.crop.circle.fill")
+    ] }
+
+    /// Keep the three product destinations in canonical order even when a host
+    /// supplies custom symbols, translated titles, duplicate or missing items.
+    public static func canonical(_ items: [Self]) -> [Self] {
+        standard.map { fallback in items.first { $0.id == fallback.id } ?? fallback }
+    }
+}
+
+
+/// Dimensions derived from the three-slot reference. Only the track is invisible.
+public enum KelvinTabBarMetrics {
+    public static let trackOpacity: Double = 0
+    public static let maximumWidth: Double = 258
+    public static let indicatorHeight: Double = 44
+    public static let indicatorInset: Double = 8
+    public static let hitHeight: Double = 48
+}

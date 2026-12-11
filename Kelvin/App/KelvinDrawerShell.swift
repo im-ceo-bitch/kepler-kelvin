@@ -204,7 +204,7 @@ import QuartzCore
                     guard abs(x) > y * 1.25 else { rejected = true; return }
                     let start = direction == .leftToRight ? Double(value.startLocation.x) : Double(width - value.startLocation.x)
                     if !driver.active {
-                        guard configuration.edgeSwipeEnabled, start <= max(0, configuration.edgeWidth), x > 0 else { rejected = true; return }
+                        guard configuration.edgeSwipeEnabled, (configuration.edgeWidth >= Double(width) || start <= max(0, configuration.edgeWidth)), x > 0 else { rejected = true; return }
                     } else if driver.progress >= 0.999 && x > 0 { rejected = true; return }
                     dragOrigin = driver.progress
                     driver.beginDrag()
@@ -237,7 +237,7 @@ public struct OverlaySidebarRow: View {
     let systemImage: String?
     let style: OverlaySidebarRowStyle
     let action: () -> Void
-    @ScaledMetric(relativeTo: .title2) private var primarySize = 23.0
+    @ScaledMetric(relativeTo: .title2) private var primarySize = 24.0
     @ScaledMetric(relativeTo: .body) private var secondarySize = 17.0
     public init(_ title: String, systemImage: String? = nil,
                 style: OverlaySidebarRowStyle = .secondary, action: @escaping () -> Void) {
@@ -248,7 +248,7 @@ public struct OverlaySidebarRow: View {
             HStack(alignment: .center, spacing: style == .primary ? 16 : 10) {
                 if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: style == .primary ? primarySize * 0.95 : secondarySize, weight: .medium))
+                        .font(.system(size: style == .primary ? primarySize : secondarySize, weight: .medium))
                         .frame(width: style == .primary ? 26 : 18)
                         .accessibilityHidden(true)
                 }
@@ -259,7 +259,7 @@ public struct OverlaySidebarRow: View {
             }
             .foregroundStyle(.primary)
             .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, minHeight: style == .primary ? 54 : 46, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: style == .primary ? 56 : 46, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -315,3 +315,105 @@ public extension View {
         } menu: { sidebar } closedControls: { EmptyView() } openControls: { EmptyView() }
     }
 }
+
+#if os(iOS)
+private struct KelvinPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+/// Three icons, zero-opacity track, visible moving glass selection. The host owns routing.
+/// iOS 26 uses the public Liquid Glass renderer; iOS 17–25 use material + geometry animation.
+@MainActor public struct KelvinGlassTabBar: View {
+    private let items: [KelvinTabItem]
+    private let selection: KelvinTab
+    private let onSelect: (KelvinTab) -> Void
+    @Namespace private var indicator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    public init(items: [KelvinTabItem] = KelvinTabItem.standard, selection: KelvinTab,
+                onSelect: @escaping (KelvinTab) -> Void) {
+        self.items = KelvinTabItem.canonical(items); self.selection = selection; self.onSelect = onSelect
+    }
+    public var body: some View {
+        chrome
+            .frame(maxWidth: CGFloat(KelvinTabBarMetrics.maximumWidth))
+            .background {
+                // Do not apply opacity to chrome or indicator; only the track.
+                Capsule().fill(Color.primary)
+                    .opacity(KelvinTabBarMetrics.trackOpacity)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 20).padding(.bottom, 5)
+            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: selection)
+            .accessibilityIdentifier("kelvinTabBar")
+    }
+    @ViewBuilder private var chrome: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            GlassEffectContainer(spacing: CGFloat(KelvinTabBarMetrics.maximumWidth)) { nativeRow }
+        } else { fallbackRow }
+        #else
+        fallbackRow
+        #endif
+    }
+    #if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    private var nativeRow: some View {
+        HStack(spacing: 0) {
+            ForEach(items) { item in
+                tabButton(item) {
+                    if selection == item.id {
+                        Color.clear
+                            .glassEffect(.regular.tint(Color.primary.opacity(0.08)).interactive(), in: Capsule())
+                            .glassEffectID("kelvin.active.tab", in: indicator)
+                            .glassEffectTransition(.matchedGeometry)
+                    }
+                }
+            }
+        }
+    }
+    #endif
+    private var fallbackRow: some View {
+        HStack(spacing: 0) {
+            ForEach(items) { item in
+                tabButton(item) {
+                    if selection == item.id {
+                        Capsule().fill(Color.primary.opacity(reduceTransparency ? 0.16 : 0.10))
+                            .background {
+                                if !reduceTransparency { Capsule().fill(.regularMaterial) }
+                            }
+                            .matchedGeometryEffect(id: "kelvin.active.tab", in: indicator)
+                    }
+                }
+            }
+        }
+    }
+    private func tabButton<Indicator: View>(_ item: KelvinTabItem,
+                                             @ViewBuilder background: () -> Indicator) -> some View {
+        let selected = selection == item.id
+        return Button {
+            if !selected { UISelectionFeedbackGenerator().selectionChanged(); onSelect(item.id) }
+        } label: {
+            Image(systemName: selected ? item.selectedSymbol : item.symbol)
+                .font(.system(size: 22, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                .frame(maxWidth: .infinity).frame(height: CGFloat(KelvinTabBarMetrics.indicatorHeight))
+                .background { background().padding(.horizontal, CGFloat(KelvinTabBarMetrics.indicatorInset)) }
+                .frame(minHeight: CGFloat(KelvinTabBarMetrics.hitHeight))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(KelvinPressStyle())
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("kelvinTab.\(item.id.rawValue)")
+    }
+}
+
+#endif

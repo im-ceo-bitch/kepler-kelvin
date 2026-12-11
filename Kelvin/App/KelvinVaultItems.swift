@@ -73,13 +73,13 @@ import UIKit
                 }
                 HStack { Text(LocalizedStringKey(documentFilter ? "Documents" : filter.map(label) ?? "Recent items")).font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else if filter != .secureNote, let onAddCredential { onAddCredential() } else { title = ""; username = ""; secret = ""; kind = filter ?? .password; adding = true } }.disabled(busy || state.busy) }
                 if documentFilter {
-                    TextField("Search Vault", text: $search).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
+                    KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault"), text: $search)
                 } else {
-                    HStack {
-                        TextField(KelvinLanguage.text("Describe credential"), text: $search).submitLabel(.search).onSubmit { semanticSearch() }
-                        if semanticJob != nil { Button { semanticJob?.cancel(); semanticJob = nil } label: { Image(systemName: "xmark.circle") } }
-                        else { Button { semanticSearch() } label: { Image(systemName: "magnifyingglass") }.disabled(search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.busy) }
-                    }.padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
+                    HStack(spacing: 8) {
+                        KelvinGlassSearch(prompt: KelvinLanguage.text("Describe credential"), text: $search) { semanticSearch() }
+                        if semanticJob != nil { KelvinIconButton(symbol: "xmark", label: "Cancel") { semanticJob?.cancel(); semanticJob = nil } }
+                        else { KelvinIconButton(symbol: "arrow.right", label: "Search Vault") { semanticSearch() }.disabled(search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.busy) }
+                    }
                     Text(KelvinLanguage.text("AI search uses credential descriptions, never secret values.")).font(.caption).foregroundStyle(.secondary)
                     if !semanticNotice.isEmpty { Text(semanticNotice).font(.caption).foregroundStyle(.secondary) }
                 }

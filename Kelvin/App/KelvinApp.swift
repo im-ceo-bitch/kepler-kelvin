@@ -41,7 +41,13 @@ enum KelvinLanguage {
     func openChat(_ id: UUID) async {
         guard !busy, let w = workspace, let store else { return }
         busy = true; defer { busy = false }
-        do { try await setChats(store, workspace: w, preferred: id) } catch { status = error.localizedDescription }
+        do {
+            if let legacy = conversations.first(where: { $0.id == id }), legacy.archived && !legacy.localOnly && !cloudConflict && !sessionExpired {
+                try await store.updateConversation(id, workspace: w, archived: false)
+                scheduleCloudSync()
+            }
+            try await setChats(store, workspace: w, preferred: id)
+        } catch { status = error.localizedDescription }
     }
     var reachedChatLimit: Bool { !ConversationPolicy.permits(messages.count) }
     var chatReadOnly: Bool { current?.localOnly == true || current?.archived == true }
@@ -50,12 +56,12 @@ enum KelvinLanguage {
         busy = true; defer { busy = false }
         do { let new = try await store.continueConversation(id, workspace: w, through: through); conversation = new.id; try await refresh(w) } catch { status = error.localizedDescription }
     }
-    func editChat(_ id: UUID, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) async {
+    func editChat(_ id: UUID, title: String? = nil, pinned: Bool? = nil) async {
         guard !busy, !sessionExpired, !cloudConflict, let w = workspace, let store else { return }
         busy = true; defer { busy = false }
         do {
             if let title { try TrustEngine.rejectSecrets([title], protectedValues: try await vault.protectedValues()) }
-            try await store.updateConversation(id, workspace: w, title: title, pinned: pinned, archived: archived)
+            try await store.updateConversation(id, workspace: w, title: title, pinned: pinned)
             try await refresh(w)
         } catch { status = error.localizedDescription }
     }
