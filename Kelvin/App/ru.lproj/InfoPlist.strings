@@ -1,1 +1,3 @@
 "NSFaceIDUsageDescription" = "Подтвердите вход через Spyder ID или доступ к защищённому хранилищу Kelvin.";
+"NSMicrophoneUsageDescription" = "Kelvin использует микрофон для преобразования вашей речи в текст сообщения.";
+"NSSpeechRecognitionUsageDescription" = "Kelvin распознаёт речь для голосового ввода сообщений.";

@@ -9,7 +9,7 @@
     public var lightSurface = Color(white: 0.94)
     public var darkSurface = Color(white: 0.12)
     public var useLiquidGlass = true
-    /// Stable text-chat dock with an attachment sheet. Requires showModel and showMicrophone to be false.
+    /// Stable text-chat dock with an attachment sheet. Requires showModel to be false; supports native dictation.
     public var useStableChatDock = false
     public var showCamera = true
     public var showPhotos = true
@@ -22,6 +22,19 @@
     public var showModel = true
     public var builtInCamera = false
     public var builtInRecording = false
+    /// Set false to route the microphone to the host's existing onVoice callback.
+    public var builtInDictation = true
+    public var dictationLocale = Locale.current
+    /// Change on conversation/edited-message switch to cancel a stale voice session.
+    public var dictationContextID: String? = nil
+    /// Prefer on-device recognition. Explicit opt-in to Apple server recognition if unavailable locally.
+    public var allowsNetworkDictation = false
+    public var dictationPreviewMaxHeight: CGFloat = 220
+    public var dictationTitle = "Голосовой ввод"
+    public var dictationRevealTitle = "Показать текст диктовки"
+    public var dictationHideTitle = "Скрыть текст диктовки"
+    public var dictationFinishTitle = "Завершить диктовку"
+    public var dictationWaitingTitle = "Распознавание речи…"
     public var clearOnSend = true
     public var dismissKeyboardOnSend = true
     public var haptics = true

@@ -1,1 +1,3 @@
 "NSFaceIDUsageDescription" = "Authorize Spyder ID sign-in and changes to Kelvin Vault credentials.";
+"NSMicrophoneUsageDescription" = "Kelvin uses the microphone to turn your speech into editable text in chat.";
+"NSSpeechRecognitionUsageDescription" = "Kelvin uses speech recognition to transcribe your voice into a message.";

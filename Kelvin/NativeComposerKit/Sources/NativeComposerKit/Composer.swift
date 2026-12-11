@@ -84,6 +84,9 @@
     let onVoiceRecording: (URL) -> Void
     let canSubmit: (ComposerSubmission) -> Bool
     @StateObject private var recorder = ComposerRecorder()
+    @StateObject private var dictation = ComposerDictation()
+    @State private var revealDictation = false
+    @State private var pendingDictationSend = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @Environment(\.accessibilityReduceTransparency) private var reducedTransparency
     @Environment(\.colorScheme) private var scheme
@@ -106,7 +109,7 @@
       !configuration.inputLocked && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || configuration.hasProtectedAttachment)
     }
     private var expanded: Bool { focused || !attachments.isEmpty || !text.isEmpty }
-    private var stableDockEnabled: Bool { configuration.useStableChatDock && !configuration.showModel && !configuration.showMicrophone }
+    private var stableDockEnabled: Bool { configuration.useStableChatDock && !configuration.showModel }
     private var motion: Animation {
       reducedMotion
         ? .easeOut(duration: 0.12)
@@ -231,6 +234,7 @@
               Menu {
                 ForEach(menuItems()) { item in Button(action: item.run) { Label(item.title, systemImage: item.icon) } }
               } label: { Image(systemName: "plus").font(.system(size: 24, weight: .medium)).foregroundStyle(Color.primary).frame(width: 44, height: 44).contentShape(Rectangle()) }
+              .simultaneousGesture(TapGesture().onEnded { softImpact(0.4) })
               .accessibilityLabel(configuration.attachmentTitle).disabled(configuration.inputLocked || importing || isGenerating)
             } else {
               action("plus", title: configuration.attachmentTitle) { toggleMenu() }
@@ -249,6 +253,12 @@
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { if !configuration.inputLocked { focused = true } })
+          if configuration.showMicrophone && !configuration.privateInput && !configuration.secureEntry && !configuration.hasProtectedAttachment && !isGenerating {
+            action(configuration.microphoneSymbol, title: configuration.voiceTitle) { beginVoice() }
+              .frame(width: 44, height: 44)
+              .disabled(configuration.inputLocked || importing || dictation.pending)
+          }
+          if !configuration.showMicrophone || ready || isGenerating {
           Button(action: submitOrStop) {
             Image(systemName: isGenerating ? "stop.fill" : "arrow.up")
               .font(.system(size: 18, weight: .semibold))
@@ -261,6 +271,7 @@
           }.buttonStyle(.plain)
             .accessibilityLabel(isGenerating ? configuration.stopTitle : configuration.sendTitle)
             .disabled(!isGenerating && (!ready || importing || !canSubmit(.init(text: text, attachments: attachments, model: currentModel))))
+          }
         }
       }
       .padding(4)
@@ -300,21 +311,29 @@
         }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
       }
     }
-    @ViewBuilder private var animatedSurface: some View {
-      if stableDockEnabled { stableSurface } else {
-      morphSurface
+    @ViewBuilder private var normalSurface: some View {
+      if stableDockEnabled { stableSurface } else { morphSurface }
+    }
+    private var animatedSurface: some View {
+      ZStack(alignment: .bottom) {
+        normalSurface
+          .opacity(dictation.active ? 0 : 1)
+          .allowsHitTesting(!dictation.active && !dictation.pending)
+          .accessibilityHidden(dictation.active)
+          .frame(height: dictation.active ? 0 : nil)
+          .clipped()
+        if dictation.active { dictationPanel.transition(.opacity) }
+      }
       .background {
         GeometryReader { proxy in
-          Color.clear.onAppear { availableWidth = proxy.size.width }.onChange(of: proxy.size.width)
-          { _, w in availableWidth = w }
+          Color.clear.onAppear { availableWidth = proxy.size.width }.onChange(of: proxy.size.width) { _, w in availableWidth = w }
         }
       }
-      .animation(motion, value: expanded).animation(motion, value: attachments.count).animation(
-        motion, value: textHeight
-      ).animation(motion, value: portal.panel).animation(motion, value: ready).animation(
-        motion, value: isGenerating
-      ).animation(motion, value: recorder.active)
-      }
+      .animation(motion, value: expanded).animation(motion, value: attachments.count)
+      .animation(motion, value: textHeight).animation(motion, value: portal.panel)
+      .animation(motion, value: ready).animation(motion, value: isGenerating)
+      .animation(motion, value: recorder.active).animation(motion, value: dictation.active)
+      .animation(motion, value: revealDictation)
     }
     private var pickerSurface: some View {
       animatedSurface
@@ -366,6 +385,8 @@
       .accessibilityAction(.escape) {
         if portal.panel != .none {
           portal.dismiss()
+        } else if dictation.active || dictation.pending {
+          cancelDictation()
         } else if recorder.active {
           recorder.cancel()
         } else {
@@ -382,6 +403,36 @@
           portal.dismiss()
         }
       }
+      .onChange(of: configuration.dictationContextID) { _, _ in
+        dictation.cancel(); pendingDictationSend = false; revealDictation = false
+      }
+      .onChange(of: pendingDictationSend) { _, send in
+        if send {
+          pendingDictationSend = false
+          if !isGenerating && !configuration.privateInput && !configuration.secureEntry && !configuration.hasProtectedAttachment { submitOrStop() }
+        }
+      }
+      .onChange(of: configuration.inputLocked) { _, locked in
+        if locked { dictation.cancel(); pendingDictationSend = false; revealDictation = false }
+      }
+      .onChange(of: configuration.showMicrophone) { _, visible in
+        if !visible { dictation.cancel(); pendingDictationSend = false; revealDictation = false }
+      }
+      .onChange(of: isGenerating) { _, generating in
+        if generating { dictation.cancel(); pendingDictationSend = false; revealDictation = false }
+      }
+      .onChange(of: dictation.active) { _, active in if active { focused = false; softImpact(0.55) } }
+      .onChange(of: text) { _, new in
+        if (dictation.active || dictation.pending) && new != dictation.draft.original {
+          dictation.cancel()
+        }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
+        if let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+           raw == AVAudioSession.InterruptionType.began.rawValue {
+          if !configuration.privateInput && !configuration.secureEntry { dictation.interrupt() } else { dictation.cancel() }
+        }
+      }
       .onAppear {
         recorder.onError = { message in
           error = message
@@ -392,12 +443,14 @@
         importTask?.cancel()
         importing = false
         recorder.cancel()
+        dictation.cancel(); pendingDictationSend = false; revealDictation = false
         recorder.onError = { _ in }
         portal.dismiss()
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background {
           if configuration.privateInput { importTask?.cancel(); photos = []; restorePickerFocus = false }
+          dictation.cancel(); pendingDictationSend = false; revealDictation = false
           recorder.cancel()
           pendingSheetAction = nil; attachmentSheet = false
           portal.dismiss()
@@ -423,7 +476,7 @@
         transitionPart: .text
       ).opacity(recorder.active ? 0 : 1)
       placed(
-        action("plus", title: configuration.attachmentTitle) { toggleMenu() }.anchorPreference(
+        action("plus", title: configuration.attachmentTitle) { softImpact(0.4); toggleMenu() }.anchorPreference(
           key: PlusAnchor.self, value: .bounds
         ) { $0 }, g.plus
       ).opacity(menuAvailable && !recorder.active ? 1 : 0).disabled(
@@ -476,7 +529,7 @@
       let sized = view.frame(width: CGFloat(f.width), height: CGFloat(f.height))
       return Group {
         if let transitionPart {
-          sized.composerTransitionFrame(transitionPart, enabled: configuration.reportsTransitionFrames && !recorder.active)
+          sized.composerTransitionFrame(transitionPart, enabled: configuration.reportsTransitionFrames && !recorder.active && !dictation.active)
         } else { sized }
       }.position(x: CGFloat(f.midX), y: CGFloat(f.midY))
     }
@@ -571,7 +624,7 @@
       guard ready, !importing else { return }
       let payload = ComposerSubmission(text: text, attachments: attachments, model: currentModel)
       guard canSubmit(payload) else { return }
-      if configuration.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+      softImpact(0.65)
       portal.dismiss()
       onSend(payload)
       withAnimation(motion) {
@@ -608,15 +661,101 @@
         }
       }
     }
+    private func softImpact(_ intensity: CGFloat = 0.5) {
+      guard configuration.haptics else { return }
+      UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: intensity)
+    }
     private func beginVoice() {
-      guard !configuration.inputLocked else { return }
-      guard configuration.builtInRecording else {
-        onVoice()
-        return
-      }
+      guard !configuration.inputLocked, !configuration.privateInput, !configuration.secureEntry, !configuration.hasProtectedAttachment, !isGenerating, !importing, !dictation.active, !dictation.pending, !recorder.active, !recorder.pending else { return }
       portal.dismiss()
       focusBeforeVoice = focused
-      recorder.start()
+      if configuration.builtInRecording {
+        softImpact(); recorder.start(); return
+      }
+      guard configuration.builtInDictation else { softImpact(); onVoice(); return }
+      focused = false
+      revealDictation = !text.isEmpty
+      dictation.start(original: text, locale: configuration.dictationLocale,
+        allowsNetwork: configuration.allowsNetworkDictation, haptics: configuration.haptics,
+        onFinish: { value, send in
+          withAnimation(motion) { text = value; revealDictation = false }
+          if send { pendingDictationSend = true }
+        }, onError: { message in error = message })
+    }
+    private func cancelDictation() {
+      softImpact()
+      dictation.cancel()
+      revealDictation = false
+    }
+    private var dictationPreviewHeight: CGFloat {
+      let width = max(1, availableWidth - 72)
+      let font = UIFont.preferredFont(forTextStyle: .body)
+      let size = (dictation.draft.text as NSString).boundingRect(
+        with: CGSize(width: width, height: .greatestFiniteMagnitude),
+        options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil)
+      return min(max(40, configuration.dictationPreviewMaxHeight), max(32, ceil(size.height) + 10))
+    }
+    private var dictationPanel: some View {
+      VStack(spacing: 0) {
+        if !attachments.isEmpty {
+          thumbnails(size: min(thumb, 76), removable: false).frame(height: min(thumb, 76))
+            .padding(8).allowsHitTesting(false)
+        }
+        if revealDictation {
+          ScrollViewReader { proxy in
+            ScrollView {
+              VStack(alignment: .leading, spacing: 0) {
+                if dictation.draft.text.isEmpty {
+                  Text(configuration.dictationTitle).foregroundStyle(.secondary)
+                } else {
+                  (Text(dictation.draft.stableText).foregroundColor(.secondary) +
+                   Text(dictation.draft.changing).foregroundColor(configuration.accent))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Color.clear.frame(height: 1).id("dictationEnd")
+              }.font(.body).padding(.horizontal, 16).padding(.top, 8)
+            }.onChange(of: dictation.draft.hypothesis) { _, _ in proxy.scrollTo("dictationEnd", anchor: .bottom) }
+              .onAppear { proxy.scrollTo("dictationEnd", anchor: .bottom) }
+          }.frame(height: dictationPreviewHeight)
+        }
+        HStack(spacing: 2) {
+          Button(action: cancelDictation) {
+            Image(systemName: "xmark").font(.system(size: 17, weight: .medium))
+              .foregroundStyle(.primary).frame(width: 32, height: 32)
+              .background(.primary.opacity(0.07), in: Circle()).frame(width: 44, height: 44)
+          }.buttonStyle(.plain).accessibilityLabel(configuration.closeTitle)
+          Button {
+            softImpact(0.4)
+            withAnimation(motion) { revealDictation.toggle() }
+          } label: {
+            ComposerWave(levels: dictation.levels).foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityLabel(revealDictation ? configuration.dictationHideTitle : configuration.dictationRevealTitle)
+          Button {
+            softImpact(0.55); dictation.finish(send: false)
+          } label: {
+            Group {
+              if dictation.finishing { ProgressView().controlSize(.small) }
+              else { Image(systemName: "stop.fill").font(.system(size: 14, weight: .semibold)) }
+            }.frame(width: 32, height: 32).background(.primary.opacity(0.07), in: Circle())
+              .frame(width: 44, height: 44)
+          }.buttonStyle(.plain).disabled(dictation.finishing).accessibilityLabel(configuration.dictationFinishTitle)
+          Button {
+            dictation.finish(send: true)
+          } label: {
+            Image(systemName: "arrow.up").font(.system(size: 18, weight: .semibold))
+              .foregroundStyle(configuration.sendForeground).frame(width: 32, height: 32)
+              .background(configuration.accent, in: Circle()).frame(width: 44, height: 44)
+          }.buttonStyle(.plain).disabled(dictation.finishing || isGenerating || importing)
+            .accessibilityLabel(configuration.sendTitle)
+        }.padding(.horizontal, 1).frame(height: 46)
+      }
+      .padding(4)
+      .background { Color.clear.modifier(ComposerGlass(radius: 27, enabled: configuration.useLiquidGlass)) }
+      .padding(.horizontal, 20)
+      .padding(.vertical, 4)
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel(dictation.finishing ? configuration.dictationWaitingTitle : configuration.dictationTitle)
     }
     private var voiceBar: some View {
       HStack(spacing: 4) {

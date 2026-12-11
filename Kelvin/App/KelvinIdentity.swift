@@ -101,7 +101,7 @@ enum KelvinSessionStore {
             do { try FileManager.default.removeItem(at: folder) } catch { cleanupFailed = true }
         }
         let defaults = UserDefaults.standard
-        for key in ["kelvin.sync.", "kelvin.preferences.", "kelvin.import."] { defaults.removeObject(forKey: key + account) }
+        for key in ["kelvin.sync.", "kelvin.preferences.", "kelvin.import.", "kelvin.forma.collection."] { defaults.removeObject(forKey: key + account) }
         defaults.removeObject(forKey: "kelvin.identity.scope")
         importLocal = false; session = nil
         error = cleanupFailed ? "Kelvin Cloud account deleted. Some local data could not be removed; contact support." : "Kelvin Cloud account deleted. Independent iCloud files and Spyder ID are unchanged."

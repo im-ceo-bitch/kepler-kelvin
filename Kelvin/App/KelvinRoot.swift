@@ -25,7 +25,7 @@ import AVFoundation
     var body: some View {
         NavigationOverlay(isPresented: $menu) {
             TabView(selection: $page) {
-                NavigationStack { KelvinSimpleChat(state: state, focused: $focused, keyboardChanged: { keyboard = $0 }, formaActive: page == .chat && !menu && !launch, openVault: { page = .vault }).navigationTitle("").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton }; ToolbarItem(placement: .topBarTrailing) { Button { focused = false; state.newChat() } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat").disabled(state.busy) } } }
+                NavigationStack { KelvinSimpleChat(state: state, focused: $focused, keyboardChanged: { keyboard = $0 }, formaActive: page == .chat && !menu && !launch, openVault: { page = .vault }, openMenu: { focused = false; menu = true }).toolbar(.hidden, for: .navigationBar) }
                     .toolbar(keyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin", systemImage: "waveform") }.tag(Page.chat)
                 NavigationStack {
                     ScrollView {
@@ -329,6 +329,7 @@ struct KelvinAnswer: View {
     let keyboardChanged: (Bool) -> Void
     let formaActive: Bool
     let openVault: () -> Void
+    let openMenu: () -> Void
     @ObservedObject private var account = PassSIWCAccount.shared
     @AppStorage("kelvin.ui.accent") private var accent = "Black"
     @AppStorage("kelvin.context.memory") private var useMemory = false
@@ -342,13 +343,15 @@ struct KelvinAnswer: View {
     @State private var modelIndex = 0
     @State private var connection = false
     @State private var formaSettings = false
+    @State private var formaCollection = KelvinFormaCollection()
+    @Environment(\.accessibilityReduceTransparency) private var reduceHeaderTransparency
     @State private var pending: String?
     @State private var notice = ""
     @State private var recentReply: UUID?
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var live = KelvinLiveReply()
-    @State private var speech = KelvinAnswerSpeech()
+    @StateObject private var speech = KelvinAnswerSpeech()
     @State private var retrying = false
     @State private var followLive = true
     @State private var secretMode = false
@@ -364,10 +367,11 @@ struct KelvinAnswer: View {
     @State private var filePicker = false
     private var model: String? { account.status().confirmedModel }
     private var config: ComposerConfiguration {
-        var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text(secretMode ? "Enter protected value" : hasStaged ? "Describe this password" : "Message Kelvin", locale: locale); c.secureEntry = secretMode; c.privateInput = secretMode; c.inlineAttachmentMenu = true; c.dismissKeyboardOnSend = false; c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = hasStaged; c.useStableChatDock = true; c.showFiles = !hasStaged && !secretMode; c.fileTitle = KelvinLanguage.text("Attach file", locale: locale); c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale); c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = false; c.showModel = false; c.clearOnSend = false; c.inputLocked = state.busy || photoJob != nil || state.workspace == nil || state.chatReadOnly || state.reachedChatLimit; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
+        var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text(secretMode ? "Enter protected value" : hasStaged ? "Describe this password" : "Message Kelvin", locale: locale); c.secureEntry = secretMode; c.privateInput = secretMode; c.inlineAttachmentMenu = true; c.dismissKeyboardOnSend = false; c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = hasStaged; c.useStableChatDock = true; c.showFiles = !hasStaged && !secretMode; c.fileTitle = KelvinLanguage.text("Attach file", locale: locale); c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale); c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = !secretMode && !hasStaged && formaActive && !formaSettings && !connection; c.showModel = false; c.builtInDictation = true; c.builtInRecording = false; c.dictationLocale = Locale(identifier: locale.identifier.hasPrefix("ru") ? "ru-RU" : "en-US"); c.voiceTitle = locale.identifier.hasPrefix("ru") ? "Голосовой ввод" : "Dictation"; if !locale.identifier.hasPrefix("ru") { c.dictationTitle = "Dictation"; c.dictationRevealTitle = "Show transcript"; c.dictationHideTitle = "Hide transcript"; c.dictationFinishTitle = "Finish dictation"; c.dictationWaitingTitle = "Recognizing speech…" }; c.allowsNetworkDictation = false; c.haptics = true; c.dictationContextID = [String(describing: state.session.account.id), state.workspace?.uuidString ?? "", state.conversation?.uuidString ?? "", state.chatResetGeneration.uuidString, c.dictationLocale.identifier, formaActive && !formaSettings && !connection ? "visible" : "hidden", secretMode ? "secret" : hasStaged ? "protected" : "chat"].joined(separator: "|"); c.clearOnSend = false; c.inputLocked = state.busy || photoJob != nil || state.workspace == nil || state.chatReadOnly || state.reachedChatLimit; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
     }
     private var headerFormaState: KelvinFormaState {
         if !notice.isEmpty { return .alert }
+        if speech.speaking != nil { return .speaking }
         if hasStaged && job != nil { return .working }
         if pending != nil || job != nil || state.busy { return .thinking }
         if let last = state.messages.last, recentReply == last.id {
@@ -375,26 +379,53 @@ struct KelvinAnswer: View {
         }
         return .idle
     }
+    private let formaHeaderHeight: CGFloat = 130
+    private func showFormaSettings() {
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
+        focused = false; formaSettings = true
+    }
     private var formaHeader: some View {
         VStack(spacing: 0) {
-            KelvinFormaAvatar(state: headerFormaState, size: 88, active: formaActive && !connection && !formaSettings, interactive: true)
-            Button { focused = false; formaSettings = true } label: {
-                Text("Kelvin").font(.headline).padding(.horizontal, 18).padding(.vertical, 8)
-                    .background(.thinMaterial, in: Capsule())
-            }.buttonStyle(.plain).accessibilityLabel("Customize Kelvin")
-            Button { focused = false; connection = true } label: {
-                HStack(spacing: 4) {
-                    if model == nil { Circle().fill(.orange).frame(width: 6, height: 6) }
-                    Text("ChatGPT").font(.caption)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                }.foregroundStyle(.secondary).padding(.top, 5).padding(.bottom, 8)
-            }.buttonStyle(.plain).disabled(state.busy || job != nil)
-        }.frame(maxWidth: .infinity).background(.regularMaterial)
+            HStack(alignment: .top) {
+                KelvinIconButton(symbol: "line.3.horizontal", label: "Menu", action: openMenu)
+                Spacer(minLength: 8)
+                VStack(spacing: 2) {
+                    Button(action: showFormaSettings) {
+                        KelvinFormaAvatar(state: headerFormaState, size: 70, active: formaActive && !connection && !formaSettings, character: formaCollection.selected)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Customize Kelvin")
+                    Button(action: showFormaSettings) {
+                        Text(formaCollection.selected.name).font(.headline).lineLimit(1).padding(.horizontal, 15).padding(.vertical, 7)
+                    }.buttonStyle(.plain).overlayGlassCapsule().accessibilityLabel("Character name")
+                    Button { focused = false; connection = true } label: {
+                        HStack(spacing: 4) {
+                            if model == nil { Circle().fill(.orange).frame(width: 5, height: 5) }
+                            Text("ChatGPT").font(.caption2)
+                            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                        }.foregroundStyle(.secondary).padding(.top, 3)
+                    }.buttonStyle(.plain).disabled(state.busy || job != nil)
+                }.frame(maxWidth: 200)
+                Spacer(minLength: 8)
+                KelvinIconButton(symbol: "square.and.pencil", label: "New chat") { focused = false; state.newChat() }.disabled(state.busy)
+            }.padding(.horizontal, 20).padding(.top, 4)
+            Spacer(minLength: 0)
+        }
+        .frame(height: formaHeaderHeight, alignment: .top)
+        .background(alignment: .top) {
+            // Public SwiftUI material with a gradient alpha mask: scroll content remains underneath.
+            Rectangle().fill(.regularMaterial)
+                .overlay { if reduceHeaderTransparency { KelvinDesign.background } }
+                .mask(alignment: .top) {
+                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.35), .init(color: .black.opacity(0.8), location: 0.62), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+                }
+                .frame(height: formaHeaderHeight + 28)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
     }
     var body: some View {
         NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardChanged) {
             VStack(spacing: 0) {
-                formaHeader
                 ScrollViewReader { proxy in
                 ScrollView { LazyVStack(alignment: .leading, spacing: 18) {
                     if state.workspace == nil { Text(LocalizedStringKey(state.cloudStatus)).foregroundStyle(.secondary); Button("Retry sync") { Task { await state.syncCloud() } }.disabled(state.busy) }
@@ -445,7 +476,7 @@ struct KelvinAnswer: View {
                         }
                     }
                     Color.clear.frame(height: 1).id("end")
-                }.padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity) }.scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
+                }.padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity) }.contentMargins(.top, formaHeaderHeight, for: .scrollContent).scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
                 .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in if job != nil { followLive = false } })
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height < 80
@@ -458,7 +489,7 @@ struct KelvinAnswer: View {
                     try? await Task.sleep(for: .milliseconds(250)); if !Task.isCancelled { pagingReady = true }
                 }
                 }
-            }
+            }.overlay(alignment: .top) { formaHeader }
         } composer: {
             VStack(spacing: 4) {
                 if hasStaged {
@@ -485,7 +516,10 @@ struct KelvinAnswer: View {
             }
         } bottomBar: { EmptyView() }
         .sheet(isPresented: $formaSettings) {
-            KelvinFormaSettings()
+            KelvinFormaSettings(collection: formaCollection) { updated in
+                updated.save(account: state.session.account.id)
+                formaCollection = updated
+            }
         }
         .sheet(isPresented: $connection) {
             NavigationStack {
@@ -500,7 +534,7 @@ struct KelvinAnswer: View {
         .onChange(of: photo) { _, item in if let item { readProtectedPhoto(item) } }
         .onChange(of: state.chatResetGeneration) { _, _ in stop(); draft = ""; attachments = []; notice = ""; recentReply = nil; clearStaging() }
         .onChange(of: state.secureComposerRequest) { _, _ in handleSecureRequest() }
-        .onAppear { handleSecureRequest() }
+        .onAppear { handleSecureRequest(); formaCollection = KelvinFormaCollection.load(account: state.session.account.id) }
         .onChange(of: formaActive) { _, active in if active { handleSecureRequest() } }
         .onChange(of: state.busy) { _, busy in if !busy { handleSecureRequest() } }
         .task(id: recentReply) {

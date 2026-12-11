@@ -1,3 +1,7 @@
+# NativeComposerKit 0.4.0 — Kelvin integration
+
+Merged the original 0.4.0 dictation engine into Kelvin’s secure stable dock, retaining all host callbacks, protected attachments, private text entry, and keyboard behavior. Main chat uses local speech recognition (ru-RU or en-US); network recognition remains disabled. The microphone is intentionally disabled in protected entry, vault, inactive chat and during generation. Changing account/chat/workspace, opening navigation or character settings, or backgrounding cancels the active session without sending. A telephone/audio interruption preserves recognized text when still in the normal chat. Cancel preserves the existing typed draft; stop commits transcription to the draft; send follows existing host validation. Native glass and soft haptics are retained. See Docs/Dictation-QA.md for reference behavior and device QA. Swift package logic tests and iOS-target syntax parsing do not replace an Xcode/device build.
+
 # Обновление 0.3.0 — motion QA candidate
 
 Обратносуместимые добавления: `ComposerConfiguration.reportsTransitionFrames` (по умолчанию false), публичные `ComposerTransitionPart` и `ComposerTransitionFrames` для координации send-перехода с чатом. `NativeComposerHost` дополнительно учитывает docked keyboard в своем UIWindow; позиция Composer по-прежнему управляется safe area iOS. Haptic при принятом send/stop зависит от `configuration.haptics`. 17 pure Swift тестов прошли, iOS UI не проверен. Остальная документация ниже относится к исходному 0.2.0.

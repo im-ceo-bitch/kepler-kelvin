@@ -28,5 +28,9 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Kelvin uses the microphone to turn your speech into editable text in chat.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Kelvin uses speech recognition to transcribe your voice into a message.</string>
 </dict>
 </plist>
