@@ -123,8 +123,6 @@ import QuartzCore
                 // Menu and its scroll state persist across transitions.
                 menu
                     .frame(width: menuWidth, height: geometry.size.height, alignment: .topLeading)
-                    .clipped()
-                    .contentShape(Rectangle())
                     .opacity(f.menuOpacity)
                     .blur(radius: motion && !reduceTransparency && p > 0 ? max(0, configuration.menuBlur) * (1 - f.menuFocus) : 0)
                     .offset(x: motion ? -sign * max(0, configuration.menuTravel) * (1 - f.menuPosition) : 0)
@@ -140,6 +138,16 @@ import QuartzCore
                     .offset(y: motion ? 6 * (1 - f.originalControls) : 0)
                     .allowsHitTesting(!driver.active)
                     .accessibilityHidden(driver.active)
+
+                // Full-width soft fade, including the physical bottom safe area.
+                // Do not clip a second material rectangle to the narrower menu column.
+                LinearGradient(colors: [.clear, (scheme == .dark ? Color.black : Color.white).opacity(0.52)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 90)
+                    .frame(maxWidth: .infinity)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .opacity(f.controls)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
 
                 openControls
                     .opacity(f.controls)

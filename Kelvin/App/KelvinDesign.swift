@@ -72,13 +72,15 @@ struct KelvinIconButton: View {
     let symbol: String
     let label: String
     var prominent = false
+    var haptics = true
+    var neutral = false
     @AppStorage("kelvin.ui.accent") private var accent = "Black"
     let action: () -> Void
     var body: some View {
-        Button { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45); action() } label: {
+        Button { if haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45) }; action() } label: {
             Image(systemName: symbol).font(.system(size: 22, weight: .medium))
                 .frame(width: KelvinDesign.target, height: KelvinDesign.target)
-                .foregroundStyle(prominent ? KelvinDesign.accentLabel(accent) : Color.accentColor)
+                .foregroundStyle(prominent ? KelvinDesign.accentLabel(accent) : (neutral ? Color.primary : KelvinDesign.accent(accent)))
                 .modifier(KelvinCircleGlass(prominent: prominent, accent: KelvinDesign.accent(accent)))
                 .contentShape(Circle())
         }.buttonStyle(.plain).accessibilityLabel(LocalizedStringKey(label))

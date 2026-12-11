@@ -29,18 +29,11 @@ import AVFoundation
         var config = OverlayConfiguration.kelvinReference
         config.edgeWidth = .greatestFiniteMagnitude
         config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch
-        config.hapticsEnabled = true
+        config.hapticsEnabled = false
         return config
     }
-    private var tab: KelvinTab { switch page { case .chat: return .kelvin; case .vault: return .passwords; case .you: return .account } }
-    private var tabs: some View {
-        KelvinGlassTabBar(items: [.init(.kelvin, title: "Kelvin", symbol: "waveform"), .init(.passwords, title: "Kelvin.passwords", symbol: "lock.shield.fill"), .init(.account, title: "Kelvin ID", symbol: "person.crop.circle.fill")], selection: tab) { selected in
-            switch selected { case .kelvin: page = .chat; case .passwords: page = .vault; case .account: page = .you }
-        }
-    }
     private func rootChrome<V: View>(_ view: V, page root: Page) -> some View {
-        view.toolbar(.hidden, for: .tabBar)
-            .onAppear { visibleRoots.insert(root) }
+        view.onAppear { visibleRoots.insert(root) }
             .onDisappear { visibleRoots.remove(root) }
     }
     var body: some View {
@@ -48,26 +41,30 @@ import AVFoundation
             TabView(selection: $page) {
                 NavigationStack {
                     rootChrome(KelvinSimpleChat(state: state, focused: $focused, keyboardChanged: { keyboard = $0 }, formaActive: page == .chat && !menu && !launch, openVault: { page = .vault }, openMenu: { focused = false; menu = true }).toolbar(.hidden, for: .navigationBar), page: .chat)
-                }.tabItem { Label("Kelvin", systemImage: "waveform") }.tag(Page.chat)
+                }.toolbar(keyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin", systemImage: "waveform") }.tag(Page.chat)
                 NavigationStack {
                     rootChrome(ScrollView {
                         if let w = state.workspace {
-                            VaultItemSections(state: state, workspace: w, onAddCredential: { page = .chat; state.requestSecureComposer() }).id(w).padding(20)
+                            VaultItemSections(state: state, workspace: w, rootDashboard: true).id(w).padding(.horizontal, 20).padding(.vertical, 12)
                         } else { ProgressView().padding(20) }
-                    }.navigationTitle("Private Vault").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }.privacySensitive(), page: .vault)
+                    }.navigationTitle("Kelvin.passwords").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) { menuButton }
+                        ToolbarItem(placement: .principal) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                KelvinWordmark(width: 72)
+                                Text("passwords").font(.system(size: 12, weight: .bold)).foregroundStyle(.primary)
+                            }.accessibilityElement(children: .ignore).accessibilityLabel("Kelvin passwords")
+                        }
+                    }.privacySensitive(), page: .vault)
                 }.tabItem { Label("Vault", systemImage: "lock.shield.fill") }.tag(Page.vault)
                 NavigationStack {
                     rootChrome(KelvinSimpleSettings(state: state, identity: identity).navigationTitle("You").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .you)
                 }.tabItem { Label("You", systemImage: "person.crop.circle.fill") }.tag(Page.you)
-            }.toolbar(.hidden, for: .tabBar)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    let show = !keyboard && !systemKeyboard && !focused && visibleRoots.contains(page)
-                    tabs.opacity(show ? 1 : 0).frame(height: show ? 53 : 0).clipped().allowsHitTesting(show).accessibilityHidden(!show)
-                }
+            }
                 .onChange(of: page) { _, _ in focused = false; keyboard = false }
         } menu: {
-            KelvinConversationMenu(state: state, accent: accent, onOpen: { page = .chat; menu = false }, searchPresented: $sidebarSearch, chatSelected: page == .chat, onHome: { page = .chat; menu = false }, onVault: { page = .vault; menu = false }, onAccount: { page = .you; menu = false })
+            KelvinConversationMenu(state: state, accent: accent, onOpen: { page = .chat; menu = false }, searchPresented: $sidebarSearch, chatSelected: page == .chat, onDismiss: { menu = false }, onHome: { page = .chat; menu = false }, onVault: { page = .vault; menu = false }, onAccount: { page = .you; menu = false })
         } closedControls: { EmptyView() } openControls: {
             HStack {
                 Button { state.newChat(); page = .chat; sidebarSearch = false; menu = false } label: {
@@ -75,7 +72,7 @@ import AVFoundation
                         .foregroundStyle(KelvinDesign.accentLabel(accent)).background(KelvinDesign.accent(accent), in: Capsule())
                 }.buttonStyle(.plain).disabled(state.busy)
                 Spacer()
-                KelvinIconButton(symbol: "magnifyingglass", label: "Search conversations") { sidebarSearch.toggle() }
+                KelvinIconButton(symbol: "magnifyingglass", label: "Search conversations", neutral: true) { sidebarSearch.toggle() }
             }.padding(.horizontal, 30).padding(.bottom, 6)
         }
         .onChange(of: menu) { _, opened in if !opened { sidebarSearch = false; UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) } }
@@ -92,7 +89,12 @@ import AVFoundation
         .onChange(of: state.sessionExpired) { _, expired in if expired { identity.expired() } }
         .alert("Kelvin", isPresented: Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })) { Button("OK") { state.status = "" } } message: { Text(state.status) }
     }
-    private var menuButton: some View { KelvinIconButton(symbol: "line.3.horizontal", label: "Menu") { focused = false; menu = true } }
+    private var menuButton: some View {
+        // System toolbar provides the glass surround; do not nest another glass circle.
+        Button { focused = false; menu = true } label: {
+            Image(systemName: "line.3.horizontal").font(.system(size: 22, weight: .medium))
+        }.accessibilityLabel("Menu")
+    }
 }
 
 // Sidebar owns paging/search state; changing a query never changes the active transcript.
@@ -104,11 +106,12 @@ import AVFoundation
     @State private var results: [ConversationSummary] = []
     @Binding var searchPresented: Bool
     let chatSelected: Bool
+    let onDismiss: () -> Void
     let onHome: () -> Void
     let onVault: () -> Void
     let onAccount: () -> Void
-    init(state: AppState, accent: String, onOpen: @escaping () -> Void, searchPresented: Binding<Bool>, chatSelected: Bool, onHome: @escaping () -> Void, onVault: @escaping () -> Void, onAccount: @escaping () -> Void) {
-        self.state = state; self.accent = accent; self.onOpen = onOpen; self._searchPresented = searchPresented; self.chatSelected = chatSelected; self.onHome = onHome; self.onVault = onVault; self.onAccount = onAccount
+    init(state: AppState, accent: String, onOpen: @escaping () -> Void, searchPresented: Binding<Bool>, chatSelected: Bool, onDismiss: @escaping () -> Void, onHome: @escaping () -> Void, onVault: @escaping () -> Void, onAccount: @escaping () -> Void) {
+        self.state = state; self.accent = accent; self.onOpen = onOpen; self._searchPresented = searchPresented; self.chatSelected = chatSelected; self.onDismiss = onDismiss; self.onHome = onHome; self.onVault = onVault; self.onAccount = onAccount
     }
     @State private var limit = ConversationPolicy.pageSize
     @State private var renameTarget: ConversationSummary?
@@ -121,6 +124,7 @@ import AVFoundation
     var body: some View {
         VStack(spacing: 0) {
             if searchPresented { KelvinGlassSearch(prompt: KelvinLanguage.text("Search conversations"), text: $query, autoFocus: true).padding(.horizontal, 24).padding(.vertical, 8) }
+            GeometryReader { viewport in
             ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
                 KelvinWordmark(width: 132).padding(.top, 22).padding(.bottom, 18)
@@ -138,10 +142,11 @@ import AVFoundation
                         .id(limit).onAppear { let previous = limit; DispatchQueue.main.async { if limit == previous { limit += ConversationPolicy.pageSize } } }
                 }
             }.padding(.horizontal, 24).padding(.bottom, 88)
+                .frame(minHeight: viewport.size.height, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: onDismiss).accessibilityHidden(true) }
             }.scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(.regularMaterial).mask { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom) }.frame(height: 78).allowsHitTesting(false)
+            }
         }
         .onChange(of: searchPresented) { _, visible in if !visible { query = "" } }
         .task(id: SearchKey(query: query, revision: state.historyRevision)) {
@@ -164,18 +169,25 @@ import AVFoundation
         .sheet(item: $share) { item in KelvinChatShareSheet(text: item.text) }
     }
     private func chatRow(_ chat: ConversationSummary) -> some View {
-        Button { Task { await state.openChat(chat.id); if state.conversation == chat.id { onOpen() } } } label: {
-            HStack(spacing: 8) {
+        HStack(spacing: 8) {
+            Button { Task { await state.openChat(chat.id); if state.conversation == chat.id { onOpen() } } } label: {
                 Text(chat.title).font(.system(size: 17)).lineLimit(2).foregroundStyle(.primary)
-                Spacer(minLength: 4)
-                if chatSelected && chat.id == state.conversation { Image(systemName: "checkmark.circle").font(.system(size: 19, weight: .medium)).foregroundStyle(.primary) }
-            }.frame(minHeight: 48).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(state.busy).contextMenu {
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 8).padding(.horizontal, 4)
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }.buttonStyle(.plain).disabled(state.busy).layoutPriority(1).contextMenu {
             Button { renameText = chat.title; renameTarget = chat } label: { Label("Rename chat", systemImage: "pencil") }
             Button { Task { await state.editChat(chat.id, pinned: !chat.pinned) } } label: { Label(LocalizedStringKey(chat.pinned ? "Unpin chat" : "Pin chat"), systemImage: chat.pinned ? "pin.slash" : "pin") }
             if !chat.localOnly { Button { Task { do { share = SharePayload(text: try await state.shareChat(chat.id)) } catch { state.status = error.localizedDescription } } } label: { Label("Share chat", systemImage: "square.and.arrow.up") } }
             Button(role: .destructive) { deleteTarget = chat } label: { Label("Delete", systemImage: "trash") }
         }
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onDismiss).accessibilityHidden(true)
+                .frame(minWidth: 8, minHeight: 48)
+            if chatSelected && chat.id == state.conversation {
+                Image(systemName: "checkmark.circle").font(.system(size: 19, weight: .medium)).foregroundStyle(.primary)
+                    .onTapGesture(perform: onDismiss).accessibilityHidden(true)
+            }
+        }.frame(minHeight: 48)
     }
     private func remove(forget: Bool) { if let id = deleteTarget?.id { deleteTarget = nil; Task { await state.deleteChat(id, forgetContext: forget) } } }
 }
@@ -427,7 +439,7 @@ struct KelvinAnswer: View {
         }
         return .idle
     }
-    private let formaHeaderHeight: CGFloat = 130
+    private let formaHeaderHeight: CGFloat = 144
     private func showFormaSettings() {
         UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
         focused = false; formaSettings = true
@@ -435,11 +447,11 @@ struct KelvinAnswer: View {
     private var formaHeader: some View {
         VStack(spacing: 0) {
             HStack(alignment: .top) {
-                KelvinIconButton(symbol: "line.3.horizontal", label: "Menu", action: openMenu)
+                KelvinIconButton(symbol: "line.3.horizontal", label: "Menu", haptics: false, action: openMenu)
                 Spacer(minLength: 8)
                 VStack(spacing: 2) {
                     Button(action: showFormaSettings) {
-                        KelvinFormaAvatar(state: headerFormaState, size: 70, active: formaActive && !connection && !formaSettings, character: formaCollection.selected)
+                        KelvinFormaAvatar(state: headerFormaState, size: 84, active: formaActive && !connection && !formaSettings, character: formaCollection.selected)
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("Customize Kelvin")
                     Button(action: showFormaSettings) {

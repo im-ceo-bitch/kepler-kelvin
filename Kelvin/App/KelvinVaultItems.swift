@@ -9,6 +9,7 @@ import UIKit
     var request: VaultIntent? = nil
     var entryCategory: KelvinVaultCategory? = nil
     var onAddCredential: (() -> Void)? = nil
+    var rootDashboard = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var items: [VaultItemSummary] = []
     @State private var title = ""
@@ -38,8 +39,46 @@ import UIKit
     @State private var deletingDocument: VaultDocumentSummary?
     private func label(_ k: VaultItem.Kind) -> String { switch k { case .password: return "Passwords"; case .secureNote: return "Secure notes"; case .apiKey: return "Access keys" } }
     private func symbol(_ k: VaultItem.Kind) -> String { switch k { case .password: return "lock"; case .secureNote: return "note.text"; case .apiKey: return "key" } }
+    private var searchQuery: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func localMatch(_ item: VaultItemSummary) -> Bool {
+        if searchQuery.isEmpty { return true }
+        let metadata = [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", label(item.kind)] + item.fields.map(\.label)
+        return metadata.contains { $0.localizedCaseInsensitiveContains(searchQuery) }
+    }
+    private var addMenu: some View {
+        Menu {
+            Button { startAdding(.password) } label: { Label("Password", systemImage: "lock") }
+            Button { startAdding(.secureNote) } label: { Label("Secure note", systemImage: "note.text") }
+            Button { startAdding(.apiKey) } label: { Label("Access key", systemImage: "key") }
+            Button { importingDocument = true } label: { Label("Document", systemImage: "doc.text") }
+        } label: {
+            Image(systemName: "plus").font(.system(size: 22, weight: .medium))
+                .accessibilityLabel("Add protected item")
+        }.disabled(!unlocked || busy || state.busy)
+    }
+    private func startAdding(_ selected: VaultItem.Kind) {
+        guard unlocked, !busy else { return }
+        title = ""; username = ""; secret = ""; kind = selected; adding = true
+    }
+    private func categoryTile(_ category: KelvinVaultCategory, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: category.symbol).font(.title2.weight(.medium)).foregroundStyle(category.color)
+                    Spacer()
+                    Text("\(count)").font(.headline).monospacedDigit()
+                }
+                Text(LocalizedStringKey(category.title)).font(.subheadline.weight(.medium))
+                    .lineLimit(2).frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
+            }.foregroundStyle(.primary)
+                .padding(16).frame(maxWidth: .infinity, minHeight: 106, alignment: .topLeading)
+                .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous).strokeBorder(selected ? Color.primary.opacity(0.5) : Color.clear, lineWidth: 1) }
+                .contentShape(RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             if !unlocked && !state.vaultFaceIDEnabled {
                 if notice.isEmpty { ProgressView().frame(maxWidth: .infinity).padding() } else { Button("Retry sync") { unlockEntry() }.kelvinGlass().disabled(unlocking) }
             } else if !unlocked {
@@ -56,51 +95,71 @@ import UIKit
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack { Image(systemName: "shield.checkered").font(.title2); Spacer(); Label("On device", systemImage: "lock.fill").font(.caption) }
-                    Text("Only yours.").font(.title2.weight(.semibold)); Text(LocalizedStringKey(state.vaultCloudEnabled ? "Credentials sync encrypted; documents stay local." : "Private items are stored on this device.")).font(.subheadline).foregroundStyle(.secondary)
-                    HStack { VStack(alignment: .leading) { Text("\(items.count + documents.count)").font(.title.weight(.semibold)); Text("Items").font(.caption).foregroundStyle(.secondary) }; Spacer(); if state.vaultFaceIDEnabled { Button("Lock") { state.lockVaultAccess(); lockVault() }.kelvinGlass() } }
-                }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius))
-                LazyVGrid(columns:[GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    ForEach(VaultItem.Kind.allCases, id: \.self) { k in
-                        Button { documentFilter = false; filter = filter == k ? nil : k } label: {
-                            VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: symbol(k)).font(.title2).foregroundStyle(k == .password ? KelvinVaultCategory.passwords.color : k == .apiKey ? KelvinVaultCategory.accessKeys.color : KelvinVaultCategory.notes.color); Spacer(); Text("\(items.filter { $0.kind == k }.count)").font(.headline) }; Text(LocalizedStringKey(label(k))).font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(!documentFilter && filter == k ? Color.primary : Color.clear, lineWidth: 1) }
-                        }.buttonStyle(.plain)
-                    }
-                    Button { filter = nil; documentFilter.toggle() } label: {
-                        VStack(alignment: .leading, spacing: 12) { HStack { Image(systemName: KelvinVaultCategory.documents.symbol).font(.title2).foregroundStyle(KelvinVaultCategory.documents.color); Spacer(); Text("\(documents.count)").font(.headline) }; Text("Documents").font(.subheadline.weight(.medium)) }.kelvinCard().overlay { RoundedRectangle(cornerRadius: KelvinDesign.radius).strokeBorder(documentFilter ? Color.primary : Color.clear, lineWidth: 1) }
-                    }.buttonStyle(.plain)
+                KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault"), text: $search) { semanticSearch() }
+                if !searchQuery.isEmpty && !documentFilter && semanticJob == nil {
+                    Text("AI search uses credential descriptions, never secret values.").font(.caption).foregroundStyle(.secondary)
                 }
-                HStack { Text(LocalizedStringKey(documentFilter ? "Documents" : filter.map(label) ?? "Recent items")).font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else if filter != .secureNote, let onAddCredential { onAddCredential() } else { title = ""; username = ""; secret = ""; kind = filter ?? .password; adding = true } }.disabled(busy || state.busy) }
-                if documentFilter {
-                    KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault"), text: $search)
-                } else {
-                    HStack(spacing: 8) {
-                        KelvinGlassSearch(prompt: KelvinLanguage.text("Describe credential"), text: $search) { semanticSearch() }
-                        if semanticJob != nil { KelvinIconButton(symbol: "xmark", label: "Cancel") { semanticJob?.cancel(); semanticJob = nil } }
-                        else { KelvinIconButton(symbol: "arrow.right", label: "Search Vault") { semanticSearch() }.disabled(search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.busy) }
+                if semanticJob != nil || !semanticNotice.isEmpty {
+                    HStack {
+                        if semanticJob != nil { ProgressView().controlSize(.small) }
+                        Text(semanticNotice).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        if semanticJob != nil { Button("Cancel") { semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }.font(.caption) }
                     }
-                    Text(KelvinLanguage.text("AI search uses credential descriptions, never secret values.")).font(.caption).foregroundStyle(.secondary)
-                    if !semanticNotice.isEmpty { Text(semanticNotice).font(.caption).foregroundStyle(.secondary) }
                 }
-                let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (semanticIDs?.contains($0.id) ?? true) }
-                if visible.isEmpty && semanticIDs == nil && !documentFilter && documents.isEmpty { Text("No protected items here yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12) }
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Image(systemName: "shield.checkered").font(.title2)
+                        Spacer()
+                        Label(LocalizedStringKey(state.vaultCloudEnabled ? "Encrypted Vault" : "On device"), systemImage: "lock.fill").font(.caption)
+                    }
+                    Text("Only yours.").font(.title2.weight(.semibold))
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(items.count + documents.count)").font(.title.weight(.semibold)).monospacedDigit()
+                        Text("Items").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        if state.vaultFaceIDEnabled { Button("Lock") { state.lockVaultAccess(); lockVault() }.kelvinGlass() }
+                    }
+                }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    categoryTile(.passwords, count: items.filter { $0.kind == .password }.count, selected: !documentFilter && filter == .password) { documentFilter = false; filter = filter == .password ? nil : .password }
+                    categoryTile(.notes, count: items.filter { $0.kind == .secureNote }.count, selected: !documentFilter && filter == .secureNote) { documentFilter = false; filter = filter == .secureNote ? nil : .secureNote }
+                    categoryTile(.accessKeys, count: items.filter { $0.kind == .apiKey }.count, selected: !documentFilter && filter == .apiKey) { documentFilter = false; filter = filter == .apiKey ? nil : .apiKey }
+                    categoryTile(.documents, count: documents.count, selected: documentFilter) { filter = nil; documentFilter.toggle() }
+                }
+                HStack {
+                    Text(LocalizedStringKey(documentFilter ? "Documents" : filter.map(label) ?? "Recent items")).font(.title3.weight(.semibold))
+                    Spacer()
+                    if !rootDashboard { addMenu }
+                }
+                let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (semanticIDs?.contains($0.id) ?? localMatch($0)) }
+                let visibleDocuments = documents.filter { (documentFilter || filter == nil) && (searchQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(searchQuery)) }
+                if visible.isEmpty && visibleDocuments.isEmpty && semanticJob == nil {
+                    VStack(spacing: 8) {
+                        Image(systemName: searchQuery.isEmpty ? "lock.shield" : "magnifyingglass").font(.title2).foregroundStyle(.tertiary)
+                        Text(LocalizedStringKey(searchQuery.isEmpty ? "No protected items here yet." : "No matching protected items.")).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }.frame(maxWidth: .infinity).padding(.vertical, 16)
+                }
                 ForEach(visible) { item in
                     SecureVaultNativeCard(state: state, item: item)
                         .contextMenu { Button("Delete", role: .destructive) { deleting = item } }
                 }
                 if documentFilter || filter == nil {
-                    if documentFilter && documents.isEmpty { Text("Keep PDF files and images in your private space.").font(.subheadline).foregroundStyle(.secondary) }
-                    ForEach(documents.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { document in
+                    ForEach(visibleDocuments) { document in
                         HStack(spacing: 10) {
                             Button { openDocument(document) } label: { HStack { Image(systemName: "doc.text").font(.title2); VStack(alignment: .leading, spacing: 4) { Text(document.title).font(.headline); Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "lock").font(.caption) } }.buttonStyle(.plain).disabled(busy)
                             Button { deletingDocument = document } label: { Image(systemName: "trash").font(.body).frame(width: 44, height: 44) }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Delete").disabled(busy)
                         }.kelvinCard()
                     }
-                    Button { importingDocument = true } label: { Label("Add a document", systemImage: "plus") }.kelvinGlass().disabled(busy)
                 }
             }
             if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
+        }
+        .toolbar {
+            if rootDashboard && unlocked {
+                ToolbarItem(placement: .topBarTrailing) { addMenu }
+            }
         }
         .task {
             if !didRequestEntry { didRequestEntry = true; if !state.vaultFaceIDEnabled || state.vaultAuthorized || entryCategory != nil { unlockEntry() } }
@@ -175,17 +234,17 @@ import UIKit
         case .savePassword: kind = .password; filter = .password; adding = true
         case .saveAccess: kind = .apiKey; filter = .apiKey; adding = true
         case .saveNote: kind = .secureNote; filter = .secureNote; adding = true
-        case .saveDocument: documentFilter = true; filter = nil
+        case .saveDocument: documentFilter = true; filter = nil; importingDocument = true
         case .browse, nil: break
         }
     }
     private func reload() async { do { items = try await state.listVaultItems(workspace:workspace); documents = try state.listVaultDocuments(workspace: workspace); if !unlocked { items = []; documents = [] } } catch { notice = "Vault unavailable" } }
     private func semanticSearch() {
-        guard semanticJob == nil, unlocked, !documentFilter, !state.busy else { return }
+        guard semanticJob == nil, unlocked, !documentFilter, !state.busy, !items.isEmpty else { return }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
         guard let model = PassSIWCAccount.shared.status().confirmedModel else { semanticNotice = KelvinLanguage.text("Connect ChatGPT to send messages."); return }
-        semanticIDs = []; semanticNotice = KelvinLanguage.text("Searching Vault by meaning…")
+        semanticIDs = nil; semanticNotice = KelvinLanguage.text("Searching Vault by meaning…")
         semanticJob = Task { @MainActor in
             do {
                 let result = try await state.searchVaultCards(query, workspace: workspace, model: model, persist: false)
