@@ -19,16 +19,12 @@ import Foundation
         for key in ["fields", "serviceName", "projectName"] { legacyDictionary.removeValue(forKey: key) }
         let decodedLegacy = try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: legacyDictionary))
         precondition(decodedLegacy.secret == legacy.secret && decodedLegacy.summary.fields.first?.id == legacy.id)
-        precondition(VaultIntent.detect("Найди мне ключи Google-аутентификации от Kelvin") == .browse)
-        precondition(VaultIntent.detect("Найди в сейфе") == .browse)
-        precondition(VaultIntent.detect("Запомни пароль от iPhone 123456") == .savePassword)
-        precondition(VaultIntent.detect("Запомни API ключ") == .saveAccess)
-        precondition(VaultIntent.detect("Привет") == nil)
-        precondition(VaultIntent.detect("Сохрани Client Secret") == .savePassword || VaultIntent.detect("Сохрани Client Secret") == .saveAccess)
-        precondition(VaultSearch.rank([legacy.summary, item.summary], query: "Найди мне ключи Google-аутентификации от Kelvin").first?.id == item.id)
-        precondition(VaultSearch.rank([legacy.summary, item.summary], query: "Покажи гугл авторизация келвин").first?.id == item.id)
-        precondition(VaultSearch.rank([legacy.summary, item.summary], query: "Найди Cloudflare в сейфе").isEmpty)
-        precondition(VaultSearch.rank([item.summary], query: secretB).isEmpty)
+        // The old keyword router and ranker are intentionally removed. The model
+        // selects numbered safe candidates; the app validates every returned index.
+        let picked = try VaultSemanticSelection.decision(#"{"outcome":"match","indices":[1],"reply":"Ключи Google для Kelvin."}"#, count: 2)
+        precondition(picked.indices.map { [legacy.summary, item.summary][$0].id } == [item.id])
+        let noMatch = try VaultSemanticSelection.decision(#"{"outcome":"none","indices":[],"reply":"Нет точного совпадения."}"#, count: 2)
+        precondition(noMatch.indices.isEmpty)
         do { try TrustEngine.rejectSecrets(["value: " + secretB], protectedValues: item.protectedValues); fatalError("secret accepted") } catch KelvinError.denied {}
         do { _ = try VaultItem(workspace: workspace, title: "Invalid", service: "", project: "", fields: []); fatalError("empty accepted") } catch KelvinError.invalidInput {}
         let repeated = VaultSecretField(label: "API Key", value: secretB)
@@ -70,6 +66,6 @@ import Foundation
         let genericPrompt = try ChatContext.prompt(input: "Продолжим", history: [referenceMessage], memory: [], language: "ru")
         precondition(!genericPrompt.contains(iphone.id.uuidString) && !genericPrompt.contains("vaultCardIDs"))
         print("Protected model contract, slot count, metadata revision and reference isolation: 9 checks passed")
-        print("15 original vault checks plus 11 cloud merge/privacy checks passed")
+        print("Vault model selection, storage and cloud merge/privacy checks passed")
     }
 }

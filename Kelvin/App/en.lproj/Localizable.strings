@@ -475,3 +475,5 @@
 "Always on" = "Always on";
 
 "Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context." = "Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context.";
+
+

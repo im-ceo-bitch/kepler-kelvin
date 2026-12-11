@@ -28,6 +28,9 @@ import UIKit
     @State private var unlocking = false
     @State private var didRequestEntry = false
     @State private var search = ""
+    @State private var semanticIDs: Set<UUID>?
+    @State private var semanticNotice = ""
+    @State private var semanticJob: Task<Void, Never>?
     @State private var documents: [VaultDocumentSummary] = []
     @State private var documentFilter = false
     @State private var importingDocument = false
@@ -69,9 +72,19 @@ import UIKit
                     }.buttonStyle(.plain)
                 }
                 HStack { Text(LocalizedStringKey(documentFilter ? "Documents" : filter.map(label) ?? "Recent items")).font(.title3.weight(.semibold)); Spacer(); KelvinIconButton(symbol: "plus", label: "Add protected item", prominent: true) { if documentFilter { importingDocument = true } else if filter != .secureNote, let onAddCredential { onAddCredential() } else { title = ""; username = ""; secret = ""; kind = filter ?? .password; adding = true } }.disabled(busy || state.busy) }
-                TextField("Search Vault", text: $search).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
-                let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (search.isEmpty || !VaultSearch.rank([$0], query: search).isEmpty) }
-                if visible.isEmpty && !documentFilter && documents.isEmpty { Text("No protected items here yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12) }
+                if documentFilter {
+                    TextField("Search Vault", text: $search).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
+                } else {
+                    HStack {
+                        TextField(KelvinLanguage.text("Describe credential"), text: $search).submitLabel(.search).onSubmit { semanticSearch() }
+                        if semanticJob != nil { Button { semanticJob?.cancel(); semanticJob = nil } label: { Image(systemName: "xmark.circle") } }
+                        else { Button { semanticSearch() } label: { Image(systemName: "magnifyingglass") }.disabled(search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.busy) }
+                    }.padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
+                    Text(KelvinLanguage.text("AI search uses credential descriptions, never secret values.")).font(.caption).foregroundStyle(.secondary)
+                    if !semanticNotice.isEmpty { Text(semanticNotice).font(.caption).foregroundStyle(.secondary) }
+                }
+                let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (semanticIDs?.contains($0.id) ?? true) }
+                if visible.isEmpty && semanticIDs == nil && !documentFilter && documents.isEmpty { Text("No protected items here yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12) }
                 ForEach(visible) { item in
                     SecureVaultNativeCard(state: state, item: item)
                         .contextMenu { Button("Delete", role: .destructive) { deleting = item } }
@@ -122,6 +135,9 @@ import UIKit
         .onChange(of:scenePhase) { _, phase in if phase == .background { lockVault(); secret = "" } else if phase == .active { if !state.vaultFaceIDEnabled || state.vaultAuthorized { unlockEntry() } } else if phase != .active { if revealed != nil { hide() }; previewDocument = nil } }
         .onChange(of: state.vaultFaceIDEnabled) { _, enabled in lockVault(); if !enabled { unlockEntry() } }
         .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed && state.vaultFaceIDEnabled { lockVault() } }
+        .onChange(of: search) { _, _ in semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
+        .onChange(of: documentFilter) { _, _ in search = ""; semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
+        .onChange(of: filter) { _, _ in semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
         .onChange(of: state.vaultCloudGeneration) { _, _ in if unlocked { hide(); Task { await reload() } } }
         .onDisappear { lockVault(); secret = ""; didRequestEntry = false }
         .confirmationDialog("Delete protected item?",isPresented:Binding(get:{deleting != nil},set:{if !$0 { deleting = nil }})) {
@@ -164,7 +180,25 @@ import UIKit
         }
     }
     private func reload() async { do { items = try await state.listVaultItems(workspace:workspace); documents = try state.listVaultDocuments(workspace: workspace); if !unlocked { items = []; documents = [] } } catch { notice = "Vault unavailable" } }
-    private func lockVault() { unlocked = false; unlocking = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
+    private func semanticSearch() {
+        guard semanticJob == nil, unlocked, !documentFilter, !state.busy else { return }
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        guard let model = PassSIWCAccount.shared.status().confirmedModel else { semanticNotice = KelvinLanguage.text("Connect ChatGPT to send messages."); return }
+        semanticIDs = []; semanticNotice = KelvinLanguage.text("Searching Vault by meaning…")
+        semanticJob = Task { @MainActor in
+            do {
+                let result = try await state.searchVaultCards(query, workspace: workspace, model: model, persist: false)
+                try Task.checkCancellation()
+                guard unlocked, scenePhase == .active, search.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
+                semanticIDs = Set(result.map(\.id)); semanticNotice = result.isEmpty ? KelvinLanguage.text("No precise match. Describe the credential more specifically.") : ""
+                semanticJob = nil
+            } catch {
+                if !Task.isCancelled { semanticNotice = KelvinLanguage.text("Request blocked or failed. Check your text and connection."); semanticJob = nil }
+            }
+        }
+    }
+    private func lockVault() { semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; unlocked = false; unlocking = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
     private func hide() { generation = UUID(); timer?.cancel(); timer = nil; revealed = nil; revealID = nil }
     private func perform(_ operation:@escaping @MainActor () async throws -> Void) { busy = true; Task { defer {busy = false}; do {try await operation(); notice = ""; await reload()} catch {notice = "Operation not authorized or unavailable"} } }
     private func openDocument(_ document: VaultDocumentSummary) {

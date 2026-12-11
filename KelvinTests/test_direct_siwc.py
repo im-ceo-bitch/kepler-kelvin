@@ -26,8 +26,23 @@ class MobileSIWC(unittest.TestCase):
         # Working context is not tied to optional global history consent.
         app=(B/'KelvinApp.swift').read_text()
         reply=app.split('    func reply(',1)[1].split('    func vaultChatReply(',1)[0]
-        self.assertIn('let history = inheritedHistory + originalHistory', reply)
+        self.assertIn('let history = inheritedHistory + projectedVaultDialogue(originalHistory', reply)
         self.assertIn('history: history, useMemory: useMemory && !webSearch, useRelated: useRelatedHistory && !webSearch', reply)
+    def test_semantic_vault_wiring(self):
+        app=(B/'KelvinApp.swift').read_text()
+        for name in ('KelvinRoot.swift','KelvinDirectSIWC.swift','KelvinVaultItems.swift'):
+            view=(B/name).read_text()
+            self.assertNotIn('VaultIntent.detect(', view)
+            self.assertNotIn('VaultSearch.rank(', view)
+        search=app.split('    func searchVaultCards(',1)[1].split('    func correctVaultCard(',1)[0]
+        self.assertIn('VaultSemanticSelection.shortlist',search)
+        self.assertIn('VaultSemanticSelection.decision',search)
+        self.assertIn('let decision =', search)
+        self.assertNotIn('matches.prefix(20)',search)
+        self.assertNotIn('VaultSearch.rank(', search)
+        self.assertIn('projectedVaultDialogue(vaultMessages', app)
+        self.assertIn('Verified existing record in Vault', app)
+        self.assertIn('safeIDs.contains($0.id)', app)
     def test_portable_contract(self):
         swift=shutil.which('swiftc')
         if not swift:self.skipTest('Swift unavailable')

@@ -21,3 +21,32 @@ Unpack this overlay, deploy Kelvin backend (snapshot validation changed, no new 
 
 ## Local verification
 Swift parser over all app/core/engine files; Linux typecheck of extracted protected AppState methods against matching stub Apple APIs; VaultChecks; CloudMemoryChecks; CoreChecks; Node backend identity suite. Full Xcode/iOS SDK typecheck, actual model calls, biometrics, and device acceptance checks require TestFlight/macOS and were not run here.
+
+## Follow-up: verified active-dialogue receipts and semantic Vault search
+
+The previous context planner deliberately excluded protected attachment turns and
+Vault-card messages, including successful save confirmations. That caused the
+model to lose the result of a local save when asked a short follow-up. The active
+dialogue now projects checked, ephemeral Vault metadata and local receipts into
+model context without secret values or record identifiers. The existing exclusion
+of protected turns from cross-chat retrieval and memory extraction stays in place.
+A locked/unavailable/deleted reference is not presented as a verified existing item.
+
+The old Vault keyword router and ranker were removed. Ordinary messages are routed
+by the connected model; explicit protected input remains a separate native action.
+The Vault search evaluates all privacy-eligible summaries in bounded batches,
+reduces model-selected candidates and makes one final global model decision. The
+model may select up to three cards (one by default), return no match, or request
+clarification. The app validates indices, caps, duplicate IDs and current records;
+no keyword fallback and no generic concatenation of per-batch matches. The manual
+credential search uses the same semantic selection on explicit submission. Document
+filename browsing is unchanged. Account-wide memory still uses a bounded lexical
+candidate shortlist followed by model selection, but that shortlist is no longer
+used as a fallback if model selection fails. A scalable vector index is not included.
+
+Tests: portable Swift core, Vault, Infinite Context, 100-card mocked-provider
+pipeline, SIWC transport/contract, backend, and Swift syntax. Actual provider
+semantic quality, Apple SDK compilation, Face ID and physical-device integration
+require TestFlight. Large Vaults may require multiple provider calls; metadata is
+sent to the connected model, never protected values. This cumulative patch is based
+on `kepler-kelvin-main 19.zip` and `01-05-final-build-fix`.

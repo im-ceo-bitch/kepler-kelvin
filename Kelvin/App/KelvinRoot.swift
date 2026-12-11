@@ -479,7 +479,7 @@ struct KelvinAnswer: View {
                     guard state.workspace != nil, !state.busy, photoJob == nil, job == nil, !state.chatReadOnly, !state.reachedChatLimit, submission.attachments.isEmpty else { return false }
                     if secretMode { return !submission.text.isEmpty && submission.text.utf8.count <= 8192 }
                     if hasStaged { return model != nil && (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secureHint.isEmpty) && submission.text.utf8.count <= 2500 }
-                    return !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 && (model != nil || VaultIntent.detect(submission.text) != nil)
+                    return !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 && model != nil
                 }).padding(.vertical, 6)
 
             }
@@ -603,10 +603,6 @@ struct KelvinAnswer: View {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if hasStaged { saveProtected(text); return }
         guard !text.isEmpty else { return }
-        // Explicit raw-secret save commands are intercepted locally for privacy, not used for search/classification.
-        if let intent = VaultIntent.detect(text), intent == .savePassword || intent == .saveAccess {
-            draft = ""; beginSecureInput(); return
-        }
         guard let model else { notice = KelvinLanguage.text("Connect ChatGPT to send messages."); return }
         let id = UUID(); generation = id; draft = ""; focused = false; pending = text; notice = ""; recentReply = nil; followLive = true; speech.stop(); live.begin(id)
         job = Task { @MainActor in

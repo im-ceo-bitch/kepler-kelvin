@@ -237,7 +237,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         }
     }
     private func canSubmit(_ submission: ComposerSubmission) -> Bool {
-        let localIntent = VaultIntent.detect(submission.text) != nil || !secure.fields.isEmpty
+        let localIntent = !secure.fields.isEmpty
         let localAllowed = state.workspace != nil && job == nil && localIntent
         let hasContent = !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secure.fields.isEmpty
         return !state.busy && (canCompose || localAllowed) && submission.attachments.isEmpty && hasContent && submission.text.utf8.count <= 2500
@@ -290,7 +290,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             NavigationStack {
                 Form {
-                    Section { Text("Only the reviewed text below will be sent to OpenAI. Do not include passwords, recovery phrases, personal information or access tokens. Vault items and previous messages are not shared automatically.").font(.subheadline) }
+                    Section { Text("The reviewed text, safe context of this Vault conversation and relevant credential metadata may be sent to ChatGPT. Protected values never leave the Vault. Do not enter secrets in ordinary chat.").font(.subheadline) }
                     Section("Text to send") { Text(pending ?? "").textSelection(.enabled).privacySensitive() }
                 }.navigationTitle("Review message").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -304,7 +304,6 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!text.isEmpty || !secure.fields.isEmpty), text.utf8.count <= 2500 else { return }
         if !secure.fields.isEmpty { saveProtected(text); return }
-        if let intent = VaultIntent.detect(text), intent == .savePassword || intent == .saveAccess { draft = ""; focused = false; secure.capture = true; return }
         guard canCompose else { notice = "Check the ChatGPT connection first."; return }
         guard PassCloudPrivacy.permits(text, secrets: []) else { notice = "Protected text blocked. Use the key icon to manage secrets locally."; return }
         focused = false; pending = text

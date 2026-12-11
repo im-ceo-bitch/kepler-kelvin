@@ -44,34 +44,6 @@ public struct VaultSecretField: Codable, Equatable, Sendable, Identifiable {
     public init(id: UUID = UUID(), label: String = "Password", value: String = "") { self.id = id; self.label = label; self.value = value }
 }
 public struct VaultFieldSummary: Equatable, Sendable, Identifiable { public let id: UUID; public let label: String }
-public enum VaultSearch {
-    public static func terms(_ input: String) -> Set<String> {
-        let stop: Set<String> = ["найди","найти","покажи","открой","достань","мне","мой","мои","для","от","из","в","сейфе","сейф","хранилище","find","show","open","retrieve","my","for","the","in","vault","ключи","ключ","пароли","пароль","password","passwords","keys","key","access","данные"]
-        let words = input.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 1 && !stop.contains($0) }
-        return Set(words.map { word in
-            if word.hasPrefix("аутентификац") || word.hasPrefix("авторизац") || ["oauth","authentication","auth","login","signin"].contains(word) { return "oauth" }
-            if ["гугл","google"].contains(word) { return "google" }
-            if ["келвин","kelvin"].contains(word) { return "kelvin" }
-            return word
-        })
-    }
-    public static func rank(_ items: [VaultItemSummary], query: String) -> [VaultItemSummary] {
-        let tokens = terms(query)
-        guard !tokens.isEmpty else { return items }
-        var ranked: [(item: VaultItemSummary, score: Int)] = []
-        for item in items {
-            let metadata = [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue] + item.fields.map(\.label)
-            let score = terms(metadata.joined(separator: " ")).intersection(tokens).count
-            if score > 0 { ranked.append((item, score)) }
-        }
-        ranked.sort { lhs, rhs in
-            if lhs.score == rhs.score { return lhs.item.title < rhs.item.title }
-            return lhs.score > rhs.score
-        }
-        return ranked.map { $0.item }
-    }
-}
-
 /// The document payload is never represented as a chat attachment or a memory record.
 public struct VaultDocument: Codable, Sendable, Equatable {
     public static let maximumBytes = 10 * 1024 * 1024
@@ -99,22 +71,10 @@ public struct VaultDocumentSummary: Sendable, Equatable, Identifiable {
     public let createdAt: Date
 }
 
-/// Explicit private commands are routed before a chat message can be persisted or sent.
+/// UI actions, selected explicitly or by the model, never by keyword matching.
 public enum VaultIntent: String, Identifiable, Sendable {
     case savePassword, saveAccess, saveNote, saveDocument, browse
     public var id: String { rawValue }
-    public static func detect(_ text: String) -> Self? {
-        let s = text.lowercased()
-        let vault = ["vault", "сейф", "хранилищ"].contains { s.contains($0) }
-        let save = ["save", "store", "сохрани", "запиши", "положи", "добавь", "запомни"].contains { s.contains($0) }
-        let find = ["find", "open", "show", "retrieve", "найди", "открой", "покажи", "достань"].contains { s.contains($0) }
-        let secret = ["password", "пароль", "пароли", "парол", "api key", "api-ключ", "ключ", "client id", "client secret", "токен", "credentials", "secret"].contains { s.contains($0) }
-        guard (vault || secret), save || find else { return nil }
-        if find { return .browse }
-        if ["document", "pdf", "документ", "файл"].contains(where: { s.contains($0) }) { return .saveDocument }
-        if ["api key", "api-ключ", "ключ", "token", "токен", "client id", "client secret", "credentials"].contains(where: { s.contains($0) }) { return .saveAccess }
-        return secret ? .savePassword : .saveNote
-    }
 }
 
 // Cloud v1 syncs immutable credential cards, not documents, provider tokens or memory.
