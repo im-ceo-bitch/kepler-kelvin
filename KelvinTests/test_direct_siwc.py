@@ -40,7 +40,12 @@ class MobileSIWC(unittest.TestCase):
             self.assertNotIn('directReply(', block, name)
             self.assertNotIn('account.ask(', block, name)
             self.assertNotIn('PassSIWCAccount', block, name)
-        self.assertIn('LocalVaultIntelligence.ranker(query)', app)
+        self.assertIn('LocalVaultSearch.cards(items, query: query)', app)
+        self.assertIn('LocalVaultSearch.documents(documents, query: query)', app)
+        search=(ROOT/'Kelvin/Sources/KelvinEngine/VaultItem.swift').read_text().split('enum LocalVaultSearch {',1)[1]
+        self.assertEqual(search.count('LocalVaultIntelligence.ranker(query)'), 2)
+        for forbidden in ('directReply(', 'account.ask(', 'PassSIWCAccount', 'URLSession', '.secret', '.protectedValues', '.bytes'):
+            self.assertNotIn(forbidden, search)
         self.assertNotIn('projectedVaultDialogue(vaultMessages', app)
         self.assertNotIn('Verified existing record in Vault', app)
         reply=app.split('    func vaultChatReply(',1)[1].split('    private func directReply(',1)[0]
@@ -56,6 +61,18 @@ class MobileSIWC(unittest.TestCase):
         self.assertNotIn('func classificationPrompt(',core)
         self.assertIn('NLEmbedding.sentenceEmbedding',core)
         self.assertNotIn('URLSession',core)
+    def test_local_vault_search_release(self):
+        swift=shutil.which('swiftc')
+        if not swift: self.skipTest('Swift unavailable')
+        core=ROOT/'Kelvin/Core'
+        sources=[core/(name+'.swift') for name in ('Domain','Provider','MemoryPackage','ExecutionDomain')]
+        sources += [ROOT/'Kelvin/Sources/KelvinEngine/VaultItem.swift', ROOT/'KelvinTests/LocalVaultSearchChecks.swift']
+        with tempfile.TemporaryDirectory() as tmp:
+            exe=Path(tmp)/'vault-search'
+            subprocess.run([swift,'-swift-version','5','-O',*map(str,sources),'-o',str(exe)],check=True,timeout=120)
+            result=subprocess.check_output([str(exe)],text=True,timeout=10)
+            print(result.strip())
+            self.assertIn('14 LocalVaultSearch checks passed',result)
     def test_portable_contract(self):
         swift=shutil.which('swiftc')
         if not swift:self.skipTest('Swift unavailable')

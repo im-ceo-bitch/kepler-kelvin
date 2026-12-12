@@ -161,3 +161,38 @@ public struct VaultCloudSnapshot: Codable, Equatable, Sendable {
 extension VaultItem {
     public var cloudID: VaultCloudID { .init(workspaceID: workspaceID, id: id) }
 }
+
+// Rank only local, non-secret summary fields. Keep type inference small for the
+// iOS Release compiler and preserve deterministic ordering and the ten-result cap.
+enum LocalVaultSearch {
+    static func cards(_ items: [VaultItemSummary], query: String) -> [VaultItemSummary] {
+        let rank: ([String]) -> Int = LocalVaultIntelligence.ranker(query)
+        var ranked: [(item: VaultItemSummary, score: Int)] = []
+        for item in items {
+            var fields: [String] = [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue]
+            for field in item.fields { fields.append(field.label) }
+            let score: Int = rank(fields)
+            if score > 0 { ranked.append((item: item, score: score)) }
+        }
+        ranked.sort { left, right in
+            if left.score != right.score { return left.score > right.score }
+            return left.item.id.uuidString < right.item.id.uuidString
+        }
+        return ranked.prefix(10).map { $0.item }
+    }
+
+    static func documents(_ items: [VaultDocumentSummary], query: String) -> [VaultDocumentSummary] {
+        let rank: ([String]) -> Int = LocalVaultIntelligence.ranker(query)
+        var ranked: [(item: VaultDocumentSummary, score: Int)] = []
+        for item in items {
+            let fields: [String] = [item.title, item.cardTitle ?? "", item.caption ?? "", item.resolvedCategory.rawValue]
+            let score: Int = rank(fields)
+            if score > 0 { ranked.append((item: item, score: score)) }
+        }
+        ranked.sort { left, right in
+            if left.score != right.score { return left.score > right.score }
+            return left.item.id.uuidString < right.item.id.uuidString
+        }
+        return ranked.prefix(10).map { $0.item }
+    }
+}

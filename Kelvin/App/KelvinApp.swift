@@ -550,14 +550,13 @@ import Combine
         try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
         guard workspace == w else { throw KelvinError.wrongWorkspace }
         let items = try vault.listItems(workspace: w)
-        let rank = LocalVaultIntelligence.ranker(query)
-        let ranked = items.map { item in
-            (item, rank([item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue] + item.fields.map(\.label)))
-        }.filter { $0.1 > 0 }.sorted { $0.1 == $1.1 ? $0.0.id.uuidString < $1.0.id.uuidString : $0.1 > $1.1 }
-        let result = Array(ranked.prefix(10).map { $0.0 })
+        let result: [VaultItemSummary] = LocalVaultSearch.cards(items, query: query)
         if persist {
             let reply = result.isEmpty ? KelvinLanguage.text("No matching records.") : KelvinLanguage.format("Matching records: %lld. Choose the relevant card.", Int64(result.count))
-            try await persistVaultExchange(Message(role: .user, text: query), Message(role: .assistant, text: reply, vaultCardIDs: result.isEmpty ? nil : result.map(\.id)), workspace: w, privateChat: true)
+            let cardIDs: [UUID]? = result.isEmpty ? nil : result.map { $0.id }
+            let user = Message(role: .user, text: query)
+            let assistant = Message(role: .assistant, text: reply, vaultCardIDs: cardIDs)
+            try await persistVaultExchange(user, assistant, workspace: w, privateChat: true)
         }
         return result
     }
@@ -741,9 +740,7 @@ import Combine
     }
     func searchPassDocuments(_ query: String, workspace w: UUID, model: String?) async throws -> [VaultDocumentSummary] {
         let documents = try await loadPassDocuments(workspace: w)
-        let rank = LocalVaultIntelligence.ranker(query)
-        let ranked = documents.map { doc in (doc, rank([doc.title, doc.cardTitle ?? "", doc.caption ?? "", doc.resolvedCategory.rawValue])) }.filter { $0.1 > 0 }.sorted { $0.1 == $1.1 ? $0.0.id.uuidString < $1.0.id.uuidString : $0.1 > $1.1 }
-        return Array(ranked.prefix(10).map { $0.0 })
+        return LocalVaultSearch.documents(documents, query: query)
     }
     func searchPassVault(_ query: String, workspace w: UUID, model: String?) async throws {
         try await authorizeVaultAccess()
