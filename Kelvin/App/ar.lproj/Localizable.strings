@@ -744,3 +744,7 @@
 "Matching records: %lld. Choose the relevant card." = "السجلات المطابقة: %lld. اختر البطاقة المعنية.";
 "Local device forgotten. Restore with your recovery words or a trusted device." = "تم نسيان الجهاز المحلي. استعد الوصول باستخدام كلمات الاسترداد أو جهاز موثوق.";
 "Operation submitted. Continue after network finality; your identity has not yet been signed in." = "تم إرسال العملية. تابع بعد تحقق نهائية الشبكة؛ لم تسجل الدخول بهويتك بعد.";
+
+"Privacy Policy" = "سياسة الخصوصية";
+"Terms of Use" = "شروط الاستخدام";
+"I accept the Privacy Policy and Terms of Use" = "أوافق على سياسة الخصوصية وشروط الاستخدام";

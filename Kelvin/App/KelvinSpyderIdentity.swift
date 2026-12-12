@@ -81,6 +81,7 @@ enum KelvinSpyderConfiguration {
                         Text("Google and Apple sign-in remain available.").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                if linking { KelvinLegalLinks() }
                 if let linkedID {
                     Section("Linked identity") {
                         Text(verbatim: linkedID).environment(\.layoutDirection, .leftToRight).font(.caption.monospaced()).textSelection(.enabled)
@@ -253,12 +254,13 @@ enum KelvinSpyderConfiguration {
             let link: KelvinSpyderLink = try await KelvinCloudAPI.request("spyder/profile", token: token)
             linkedID = link.identity_id; clearSensitiveInput(); profileHeight = nil; notice = KelvinLanguage.text("Spyder ID linked. Your Kelvin account and chats are unchanged.")
         } else {
+            guard identity.legalConsent else { throw KelvinError.denied }
             let session = try await c.signIn(service: KelvinSpyderService<KelvinSession>(token: nil))
             try identity.acceptSpyder(session); clearSensitiveInput(); dismiss()
         }
     }
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
-        guard !working else { return }; working = true; notice = ""
+        guard !working, linking || identity.legalConsent else { return }; working = true; notice = ""
         Task { defer { working = false; if scenePhase == .background { clearSensitiveInput() } }; do { try await action() } catch let IdentitySyncFailure.needsSynchronization(progress) {
             notice = KelvinLanguage.format("Verified %@ / %@. Continue to synchronize.", String(progress.verifiedHeight), String(progress.advertisedHeight))
         } catch SpyderKelvinError.awaitingFinality { notice = KelvinLanguage.text("Operation submitted. Continue after network finality; your identity has not yet been signed in.") }

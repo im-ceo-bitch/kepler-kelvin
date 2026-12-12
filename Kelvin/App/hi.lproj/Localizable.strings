@@ -744,3 +744,7 @@
 "Matching records: %lld. Choose the relevant card." = "मेल खाने वाले रिकॉर्ड: %lld। संबंधित कार्ड चुनें।";
 "Local device forgotten. Restore with your recovery words or a trusted device." = "स्थानीय डिवाइस भुला दिया गया। रिकवरी शब्द या विश्वसनीय डिवाइस से पहुँच बहाल करें।";
 "Operation submitted. Continue after network finality; your identity has not yet been signed in." = "ऑपरेशन भेजा गया। नेटवर्क पर अंतिम पुष्टि के बाद जारी रखें; आपकी पहचान से अभी साइन इन नहीं हुआ है।";
+
+"Privacy Policy" = "गोपनीयता नीति";
+"Terms of Use" = "उपयोग की शर्तें";
+"I accept the Privacy Policy and Terms of Use" = "मैं गोपनीयता नीति और उपयोग की शर्तों को स्वीकार करता हूँ";

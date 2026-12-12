@@ -829,6 +829,7 @@ struct KelvinAnswer: View {
                 }
                 if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red) }
             }
+            KelvinLegalLinks()
             Section {
                 Button("Sign out", role: .destructive) { logoutDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
                 Button(LocalizedStringKey(state.session.isLocal ? "Delete local profile" : "Delete Kelvin Cloud account"), role: .destructive) { deleteAccountDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
@@ -893,6 +894,7 @@ struct KelvinAnswer: View {
                 if !state.session.isLocal { NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) } }
                 NavigationLink { accountPage } label: { KelvinSettingsRow(title: "Account details", symbol: "person.crop.circle.fill", color: .red) }
             }
+            KelvinLegalLinks()
         }.kelvinSettingsList().kelvinSettingsPage("Privacy")
         .onChange(of: useMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
         .onChange(of: useRelatedHistory) { _, _ in if !state.busy { state.scheduleCloudSync() } }

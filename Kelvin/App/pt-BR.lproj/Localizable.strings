@@ -744,3 +744,7 @@
 "Matching records: %lld. Choose the relevant card." = "Registros encontrados: %lld. Escolha o cartão correspondente.";
 "Local device forgotten. Restore with your recovery words or a trusted device." = "Dispositivo local esquecido. Restaure o acesso com as palavras de recuperação ou um dispositivo confiável.";
 "Operation submitted. Continue after network finality; your identity has not yet been signed in." = "Operação enviada. Continue após a finalização na rede; sua identidade ainda não foi autenticada.";
+
+"Privacy Policy" = "Política de privacidade";
+"Terms of Use" = "Termos de uso";
+"I accept the Privacy Policy and Terms of Use" = "Aceito a Política de privacidade e os Termos de uso";

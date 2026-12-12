@@ -744,3 +744,7 @@
 "Matching records: %lld. Choose the relevant card." = "Topilgan yozuvlar: %lld. Tegishli kartani tanlang.";
 "Local device forgotten. Restore with your recovery words or a trusted device." = "Mahalliy qurilma unutildi. Tiklash so‘zlari yoki ishonchli qurilma yordamida kirishni tiklang.";
 "Operation submitted. Continue after network finality; your identity has not yet been signed in." = "Amal yuborildi. Tarmoqda yakuniy tasdiqdan keyin davom eting; identifikatoringiz orqali hali kirilmagan.";
+
+"Privacy Policy" = "Maxfiylik siyosati";
+"Terms of Use" = "Foydalanish shartlari";
+"I accept the Privacy Policy and Terms of Use" = "Maxfiylik siyosati va Foydalanish shartlarini qabul qilaman";

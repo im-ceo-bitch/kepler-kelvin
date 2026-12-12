@@ -744,3 +744,7 @@
 "Matching records: %lld. Choose the relevant card." = "Catatan yang cocok: %lld. Pilih kartu yang sesuai.";
 "Local device forgotten. Restore with your recovery words or a trusted device." = "Perangkat lokal dilupakan. Pulihkan akses dengan kata pemulihan atau perangkat tepercaya.";
 "Operation submitted. Continue after network finality; your identity has not yet been signed in." = "Operasi dikirim. Lanjutkan setelah finalitas jaringan; identitas Anda belum masuk.";
+
+"Privacy Policy" = "Kebijakan Privasi";
+"Terms of Use" = "Ketentuan Penggunaan";
+"I accept the Privacy Policy and Terms of Use" = "Saya menyetujui Kebijakan Privasi dan Ketentuan Penggunaan";

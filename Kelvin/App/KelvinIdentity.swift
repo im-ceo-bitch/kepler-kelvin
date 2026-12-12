@@ -181,6 +181,7 @@ enum KelvinSessionStore {
     @Published var working = false
     @Published var error = ""
     @Published var importLocal = false
+    @Published var legalConsent = false
     private let browser = KelvinIdentityBrowser()
     @Published private(set) var installationReady = false
     private var validating = false
@@ -209,9 +210,9 @@ enum KelvinSessionStore {
         } catch { /* Temporary network failure is not proof of session expiry. */ }
     }
     private func activate(_ value: KelvinSession) { UserDefaults.standard.set(value.account.id, forKey: "kelvin.identity.scope"); let data = UserDefaults.standard.data(forKey: "kelvin.preferences." + value.account.id); (data.flatMap { try? JSONDecoder().decode(KelvinPreferences.self, from: $0) } ?? .defaults).apply(); PassSIWCAccount.shared.resetForKelvinIdentity(); session = value }
-    private func accept(_ value: KelvinSession) throws { guard installationReady, session == nil else { throw KelvinError.denied }; try KelvinSessionStore.save(value); if importLocal { UserDefaults.standard.set(true, forKey: "kelvin.import." + value.account.id) }; activate(value) }
+    private func accept(_ value: KelvinSession) throws { guard installationReady, session == nil, legalConsent else { throw KelvinError.denied }; try KelvinSessionStore.save(value); KelvinLegalDocument.recordAcceptance(account: value.account.id); legalConsent = false; if importLocal { UserDefaults.standard.set(true, forKey: "kelvin.import." + value.account.id) }; activate(value) }
     func startLocal() {
-        guard installationReady, session == nil, !working else { return }
+        guard installationReady, session == nil, !working, legalConsent else { return }
         do {
             // Keep the same local scope if the user returns to this device-only profile.
             let key = "kelvin.identity.local.id"
@@ -238,12 +239,12 @@ enum KelvinSessionStore {
         return (value, credential.code)
     }
     func google() async {
-        guard installationReady, session == nil, !working else { return }
+        guard installationReady, session == nil, !working, legalConsent else { return }
         working = true; error = ""; defer { working = false }
         do { let value = try await googleSession(); try accept(value) } catch { self.error = error.localizedDescription }
     }
     func apple() async {
-        guard installationReady, session == nil, !working else { return }
+        guard installationReady, session == nil, !working, legalConsent else { return }
         working = true; error = ""; defer { working = false }
         do { let value = try await appleSession(); try accept(value.session) } catch { self.error = error.localizedDescription }
     }
@@ -260,7 +261,7 @@ enum KelvinSessionStore {
         UserDefaults.standard.removeObject(forKey: "kelvin.identity.scope")
         PassSIWCAccount.shared.resetForKelvinIdentity()
         KelvinMarkdownCache.shared.clear()
-        importLocal = false; session = nil
+        importLocal = false; legalConsent = false; session = nil
         do { try KelvinSessionStore.completePendingSignout() }
         catch { error = KelvinLanguage.text("Unable to clear local credentials. Unlock your device and retry."); installationReady = false }
     }
@@ -340,6 +341,7 @@ enum KelvinSessionStore {
 @MainActor struct KelvinIdentityGate: View {
     @StateObject private var identity = KelvinIdentity()
     @State private var spyderSheet = false
+    @State private var legalDocument: KelvinLegalDocument?
     @Environment(\.scenePhase) private var phase
     @State private var authorizedAccount: String?
     @State private var authorizing = false
@@ -367,6 +369,9 @@ enum KelvinSessionStore {
                 }
             } else {
                 loginContent.sheet(isPresented: $spyderSheet) { KelvinSpyderSheet(identity: identity, linking: false) }
+                    .sheet(item: $legalDocument) { document in
+                        NavigationStack { KelvinLegalPage(document: document).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { legalDocument = nil } } } }
+                    }
             }
         }
         .onChange(of: phase) { _, value in
@@ -396,7 +401,8 @@ enum KelvinSessionStore {
             Text("Your protected personal space.").foregroundStyle(.secondary)
             Spacer(minLength: 32)
 
-            Button { spyderSheet = true } label: {
+            VStack(spacing: 12) {
+                Button { guard identity.legalConsent else { return }; spyderSheet = true } label: {
                 HStack { Image(systemName: "fingerprint"); Text("Continue with Spyder ID").fontWeight(.semibold) }
                     .frame(maxWidth: .infinity).padding(16).foregroundStyle(.white).background(.black, in: Capsule())
             }.buttonStyle(.plain)
@@ -408,10 +414,29 @@ enum KelvinSessionStore {
                 HStack { Image(systemName: "apple.logo"); Text("Continue with Apple").fontWeight(.semibold) }
                     .foregroundStyle(.white).frame(maxWidth: .infinity).padding(16).background(.black, in: Capsule())
             }.buttonStyle(.plain)
+            }.disabled(!identity.legalConsent || identity.working)
+                .opacity(identity.legalConsent ? 1 : 0.45)
+            VStack(alignment: .leading, spacing: 12) {
+                Button { identity.legalConsent.toggle() } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: identity.legalConsent ? "checkmark.square.fill" : "square")
+                            .font(.title2).foregroundStyle(identity.legalConsent ? Color.accentColor : Color.secondary)
+                        Text("I accept the Privacy Policy and Terms of Use").font(.subheadline).foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(identity.legalConsent ? .isSelected : [])
+                ForEach(KelvinLegalDocument.allCases) { document in
+                    Button { legalDocument = document } label: {
+                        HStack { Text(LocalizedStringKey(document.title)); Spacer(); Image(systemName: "chevron.forward").font(.caption) }
+                            .font(.footnote.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                }
+            }
             if identity.working { ProgressView() }
             if !identity.error.isEmpty { Text(LocalizedStringKey(identity.error)).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
             if FileManager.default.fileExists(atPath: KelvinAttachments.legacyMemory.path) { Toggle("Import existing local chats into this account", isOn: $identity.importLocal).font(.footnote) }
-            Button("Continue without an account") { identity.startLocal() }.font(.footnote.weight(.medium)).padding(.top, 4)
+            Button("Continue without an account") { identity.startLocal() }.font(.footnote.weight(.medium)).padding(.top, 4).disabled(!identity.legalConsent || identity.working).opacity(identity.legalConsent ? 1 : 0.45)
             Text("No account or internet required. Your Vault stays on this device.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }.padding(24).frame(maxWidth: 460).frame(maxWidth: .infinity) }.disabled(identity.working)
     }
@@ -528,5 +553,106 @@ enum KelvinVaultCrypto {
         guard data.count <= VaultCloudSnapshot.maximumBytes + 28 else { throw KelvinError.invalidResponse }
         let bytes = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: payloadKey(root, account), authenticating: payloadAAD(account, remote.revision))
         return try JSONDecoder().decode(VaultCloudSnapshot.self, from: bytes).validated()
+    }
+}
+
+// Local legal documents: available before authentication and without an internet connection.
+enum KelvinLegalDocument: String, CaseIterable, Identifiable {
+    case privacy, terms
+    var id: String { rawValue }
+    static let version = "1.0"
+    var title: String { self == .privacy ? "Privacy Policy" : "Terms of Use" }
+    var symbol: String { self == .privacy ? "lock.shield" : "doc.text" }
+    static func recordAcceptance(account: String, defaults: UserDefaults = .standard, date: Date = Date()) {
+        // Per-account local receipt. This is not a server-side or external-AI consent record.
+        defaults.set(["privacyVersion": version, "termsVersion": version, "acceptedAt": ISO8601DateFormatter().string(from: date)], forKey: "kelvin.legal.acceptance." + account)
+    }
+    func sections(russian: Bool) -> [(String, String)] {
+        switch (self, russian) {
+        case (.privacy, false): return [
+            ("Scope", "This policy explains how Kelvin handles information in its device-only profile, Kelvin Cloud, protected Vault, account sign-in and optional service connections."),
+            ("Account and sessions", "When you sign in, Kelvin uses an account identifier, sign-in method and, where supplied, email address from Apple or Google. Spyder ID uses public identity and device information and signed proofs. Kelvin Cloud maintains account and session records to authenticate you, restore access, manage devices and revoke sessions. A device-only profile does not require a cloud account."),
+            ("Protected Vault", "Passwords, notes, protected documents and related search and organization operations are handled locally. Kelvin uses protected device storage and offers optional Face ID protection. If you enable encrypted Vault synchronization, encrypted records are sent to Kelvin Cloud. Keep your recovery information safe. Local processing does not mean that every feature of Kelvin works without a network."),
+            ("Cloud and attachments", "Cloud accounts synchronize ordinary chat history, memory, contexts and preferences with Kelvin Cloud. Attachments saved to your private iCloud use Apple CloudKit. Data you deliberately export or share is handled by the destination you choose. Cloud storage and service connections are separate from Vault processing."),
+            ("ChatGPT and other services", "Connecting ChatGPT is optional. Kelvin presents a review step for ordinary messages sent from the main Kelvin Pass chat. The text you confirm may be sent to OpenAI; a connection test may send a fixed verification message. Other chat features may use chat context or approved memory depending on your settings. Do not include passwords, recovery phrases or other confidential information in external AI messages. OpenAI, Apple and Google handle information under their own policies. The checkbox at sign-in does not authorize sending personal data to external AI."),
+            ("Spyder ID and public information", "Spyder ID can involve verification against a blockchain network. Public identity identifiers, device public keys and registered names may be visible on that network and may not be erasable. Kelvin processes recovery words locally during supported recovery or registration flows and does not intentionally upload or retain those words. Do not share them with any other party."),
+            ("Permissions and controls", "Microphone and speech recognition permissions are used for voice input. Face ID is optional; Kelvin receives an authentication result, not your biometric template. You can manage permissions in iOS Settings and disconnect optional services or change memory and sync settings inside Kelvin."),
+            ("Retention and deletion", "Account and synchronized data are maintained while the account is in use. Sign out to revoke the current session or use account settings to revoke other sessions. To request account deletion, open Settings, My profile, Delete Kelvin Cloud account and confirm your identity. Device-only profiles can be deleted there as well. Account deletion does not automatically erase independent Spyder network records, provider histories, separately saved iCloud files or exported copies. Manage those directly with the relevant service. Backups and service logs may follow separate retention schedules."),
+            ("Security and your choices", "Kelvin uses security controls to protect stored data and account access. No storage or network system is risk-free. You can stop using optional services, revoke system permissions or delete your profile. Existing data sent to another provider is subject to that provider’s deletion controls."),
+        ]
+        case (.privacy, true): return [
+            ("Область действия", "Политика объясняет, как Kelvin обрабатывает информацию в локальном профиле, Kelvin Cloud, защищённом Vault, при входе в аккаунт и подключении дополнительных сервисов."),
+            ("Аккаунт и сессии", "При входе Kelvin использует идентификатор аккаунта, способ авторизации и, если предоставлен, адрес электронной почты от Apple или Google. Spyder ID использует публичные сведения об идентификаторе и устройстве, а также подписанные доказательства. Kelvin Cloud хранит записи аккаунта и сессий для авторизации, восстановления доступа, управления устройствами и отзыва сессий. Локальный профиль не требует облачного аккаунта."),
+            ("Защищённое хранилище Vault", "Пароли, заметки, защищённые документы, их поиск и организация обрабатываются локально. Kelvin использует защищённое хранилище устройства и предлагает дополнительную защиту Face ID. Если включить зашифрованную синхронизацию Vault, зашифрованные записи передаются в Kelvin Cloud. Храните данные восстановления в безопасном месте. Локальная обработка не означает, что все функции Kelvin работают без сети."),
+            ("Облако и вложения", "Облачные аккаунты синхронизируют обычную историю чатов, память, контексты и настройки с Kelvin Cloud. Вложения, сохранённые в личном iCloud, используют Apple CloudKit. Данные, которые вы намеренно экспортируете или отправляете, обрабатываются выбранным получателем. Облачное хранение и подключения сервисов отделены от обработки Vault."),
+            ("ChatGPT и другие сервисы", "Подключение ChatGPT необязательно. В основном чате Kelvin Pass перед отправкой обычного сообщения отображается экран проверки текста. Подтверждённый текст может быть передан OpenAI; тест подключения может отправить фиксированное проверочное сообщение. Другие функции чатов могут использовать контекст или одобренную память в зависимости от настроек. Не вводите пароли, фразы восстановления и другую конфиденциальную информацию в сообщения внешнему ИИ. OpenAI, Apple и Google обрабатывают информацию согласно своим политикам. Галочка при входе не разрешает передачу персональных данных внешнему ИИ."),
+            ("Spyder ID и публичные сведения", "Spyder ID может использовать проверку в блокчейн-сети. Публичные идентификаторы, открытые ключи устройств и зарегистрированные имена могут быть видны в сети и не подлежать удалению. Kelvin обрабатывает слова восстановления локально при поддерживаемом восстановлении или регистрации и не предусматривает их загрузку или хранение. Не передавайте эти слова другим лицам."),
+            ("Разрешения и управление", "Разрешения на микрофон и распознавание речи используются для голосового ввода. Face ID необязателен; Kelvin получает результат авторизации, а не биометрический шаблон. Разрешениями можно управлять в настройках iOS, а дополнительными сервисами, памятью и синхронизацией — в Kelvin."),
+            ("Хранение и удаление", "Данные аккаунта и синхронизации сохраняются во время использования аккаунта. Выход отзывает текущую сессию; другие сессии можно отозвать в настройках. Для удаления аккаунта откройте Настройки, Мой профиль, Удалить аккаунт Kelvin Cloud и подтвердите личность. Там же можно удалить локальный профиль. Удаление аккаунта не стирает автоматически независимые записи сети Spyder, историю у сторонних поставщиков, отдельно сохранённые файлы iCloud или экспортированные копии. Управляйте ими в соответствующих сервисах. Резервные копии и служебные журналы могут иметь отдельные сроки хранения."),
+            ("Безопасность и выбор", "Kelvin использует меры защиты данных и доступа к аккаунту. Ни одна система хранения или передачи данных не исключает все риски. Можно отказаться от дополнительных сервисов, отозвать системные разрешения или удалить профиль. Уже переданные другому поставщику данные удаляются согласно правилам этого поставщика."),
+        ]
+        case (.terms, false): return [
+            ("Using Kelvin", "These terms apply to Kelvin, including the device-only profile, account services, Vault and optional integrations. By accepting the terms and continuing you agree to use Kelvin in accordance with them. If you do not accept, do not continue."),
+            ("Your account", "Use sign-in credentials and devices you are authorized to use. Keep your device, credentials and recovery information secure. You are responsible for actions performed with your account; use the device and session controls if you suspect unauthorized access."),
+            ("Your content and permitted use", "You retain your rights to the information you provide. Use Kelvin only for lawful purposes and do not attempt to compromise another account, distribute malicious content or interfere with the service. Only upload or share content that you have permission to use."),
+            ("Vault and recovery", "Kelvin is a tool for managing information, not a guarantee against data loss. Maintain independent secure backups of critical information and recovery words. If you lose access to a device or recovery material, some protected data may be unrecoverable. Spyder ID features in Kelvin are identity features, not a financial wallet or investment service."),
+            ("Optional third-party services", "Apple, Google, OpenAI, iCloud and the Spyder network are separate services with their own conditions and availability. You choose whether to connect them. AI outputs may contain errors; independently verify important information. Do not rely on generated answers as a substitute for professional advice."),
+            ("Availability and updates", "Features may depend on device capabilities, connectivity or external services and may change. Keep your app updated and review new documents when provided. Material changes to the documents should be presented before a new acceptance is requested."),
+            ("Ending use", "You may stop using Kelvin, disconnect integrations, sign out or delete your profile from settings. Deleting a profile does not automatically remove information held by independent providers or on a public blockchain."),
+            ("Applicable rights", "Nothing in these terms is intended to exclude mandatory consumer or privacy rights. The separate Privacy Policy explains how information is processed."),
+        ]
+        case (.terms, true): return [
+            ("Использование Kelvin", "Эти условия относятся к Kelvin, включая локальный профиль, сервисы аккаунта, Vault и дополнительные интеграции. Принимая условия и продолжая, вы соглашаетесь использовать Kelvin в соответствии с ними. Если вы не согласны, не продолжайте."),
+            ("Ваш аккаунт", "Используйте только те учётные данные и устройства, которыми вы имеете право пользоваться. Защищайте устройство, данные входа и восстановления. Вы отвечаете за действия с вашим аккаунтом; при подозрении на несанкционированный доступ используйте управление устройствами и сессиями."),
+            ("Ваши данные и допустимое использование", "Вы сохраняете права на предоставленную информацию. Используйте Kelvin только в законных целях. Не пытайтесь получить несанкционированный доступ к чужим аккаунтам, распространять вредоносные материалы или нарушать работу сервиса. Загружайте и передавайте только те материалы, на использование которых у вас есть разрешение."),
+            ("Vault и восстановление", "Kelvin — инструмент управления информацией, а не гарантия от потери данных. Создавайте независимые защищённые резервные копии критически важной информации и слов восстановления. При утрате устройства или данных восстановления доступ к части защищённой информации может быть невозможен. Функции Spyder ID в Kelvin относятся к идентификации, а не к финансовому кошельку или инвестиционным услугам."),
+            ("Дополнительные сторонние сервисы", "Apple, Google, OpenAI, iCloud и сеть Spyder — отдельные сервисы со своими условиями и доступностью. Вы самостоятельно решаете, подключать ли их. Ответы ИИ могут содержать ошибки; проверяйте важную информацию самостоятельно. Не используйте ответы ИИ вместо профессиональной консультации."),
+            ("Доступность и обновления", "Функции могут зависеть от возможностей устройства, подключения к сети и внешних сервисов, а также изменяться. Обновляйте приложение и изучайте новые документы при их появлении. Существенные изменения документов следует представить до запроса нового согласия."),
+            ("Прекращение использования", "Вы можете прекратить пользоваться Kelvin, отключить интеграции, выйти из аккаунта или удалить профиль в настройках. Удаление профиля не приводит автоматически к удалению информации у независимых поставщиков или в публичном блокчейне."),
+            ("Применимые права", "Эти условия не направлены на ограничение обязательных прав потребителей или прав на защиту персональных данных. Обработка информации описана в отдельной Политике конфиденциальности."),
+        ]
+        }
+    }
+}
+
+struct KelvinLegalLinks: View {
+    var body: some View {
+        Section {
+            ForEach(KelvinLegalDocument.allCases) { document in
+                NavigationLink { KelvinLegalPage(document: document) } label: {
+                    KelvinSettingsRow(title: document.title, symbol: document.symbol, color: .gray)
+                }
+            }
+        }
+    }
+}
+
+struct KelvinLegalPage: View {
+    let document: KelvinLegalDocument
+    @State private var russian = KelvinLanguage.code == "ru"
+    private var documentTitle: String {
+        document == .privacy ? (russian ? "Политика конфиденциальности" : "Privacy Policy") : (russian ? "Условия использования" : "Terms of Use")
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Picker(selection: $russian) {
+                    Text(verbatim: "English").tag(false)
+                    Text(verbatim: "Русский").tag(true)
+                } label: { Text(verbatim: russian ? "Язык документа" : "Document language") }
+                    .pickerStyle(.segmented)
+                Image(systemName: document.symbol).font(.system(size: 36, weight: .light))
+                Text(verbatim: documentTitle).font(.largeTitle.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: (russian ? "Версия " : "Version ") + KelvinLegalDocument.version).font(.subheadline).foregroundStyle(.secondary)
+                ForEach(document.sections(russian: russian).indices, id: \.self) { index in
+                    let section = document.sections(russian: russian)[index]
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: section.0).font(.headline)
+                        Text(verbatim: section.1).font(.body).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.padding(24).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
+                .environment(\.layoutDirection, .leftToRight).textSelection(.enabled)
+        }.kelvinSettingsPage(document.title)
     }
 }

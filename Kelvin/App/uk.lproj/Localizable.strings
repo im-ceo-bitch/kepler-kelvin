@@ -744,3 +744,7 @@
 "Matching records: %lld. Choose the relevant card." = "Знайдено записів: %lld. Виберіть потрібну картку.";
 "Local device forgotten. Restore with your recovery words or a trusted device." = "Локальний пристрій забуто. Відновіть доступ за допомогою слів відновлення або довіреного пристрою.";
 "Operation submitted. Continue after network finality; your identity has not yet been signed in." = "Операцію надіслано. Продовжте після фіналізації в мережі; вхід за вашою ідентичністю ще не виконано.";
+
+"Privacy Policy" = "Політика конфіденційності";
+"Terms of Use" = "Умови використання";
+"I accept the Privacy Policy and Terms of Use" = "Я приймаю Політику конфіденційності та Умови використання";
