@@ -44,7 +44,7 @@ struct VaultSearchDecision: Decodable {
 enum VaultDialogueContext {
     static func project(_ history: [Message], receipt: (UUID) -> String?, permits: (String) -> Bool) -> [Message] {
         history.compactMap { turn in
-            guard (turn.attachments ?? []).isEmpty else { return nil }
+            guard (turn.attachments ?? []).isEmpty, (turn.vaultDocumentIDs ?? []).isEmpty else { return nil }
             if (turn.protectedAttachmentCount ?? 0) > 0 {
                 // The input was reviewed on save; never include any attachment values or identifiers.
                 let label = "[Protected attachment supplied locally; values withheld]"

@@ -34,6 +34,7 @@ import UIKit
     @State private var semanticJob: Task<Void, Never>?
     @State private var documents: [VaultDocumentSummary] = []
     @State private var documentFilter = false
+    @State private var documentCategory: VaultDocumentCategory?
     @State private var importingDocument = false
     @State private var previewDocument: VaultDocument?
     @State private var deletingDocument: VaultDocumentSummary?
@@ -118,7 +119,7 @@ import UIKit
                         Text("\(items.count + documents.count)").font(.title.weight(.semibold)).monospacedDigit()
                         Text("Items").font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        if state.vaultFaceIDEnabled { Button("Lock") { state.lockVaultAccess(); lockVault() }.kelvinGlass() }
+
                     }
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
                     .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
@@ -134,7 +135,13 @@ import UIKit
                     if !rootDashboard { addMenu }
                 }
                 let visible = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (semanticIDs?.contains($0.id) ?? localMatch($0)) }
-                let visibleDocuments = documents.filter { (documentFilter || filter == nil) && (searchQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(searchQuery)) }
+                if documentFilter {
+                    Picker("Category", selection: $documentCategory) {
+                        Text("All files").tag(Optional<VaultDocumentCategory>.none)
+                        ForEach(VaultDocumentCategory.allCases, id: \.self) { category in Text(KelvinLanguage.text(category.rawValue.capitalized)).tag(Optional(category)) }
+                    }.pickerStyle(.menu)
+                }
+                let visibleDocuments = documents.filter { (documentFilter || filter == nil) && $0.matches(searchQuery) && (!documentFilter || documentCategory == nil || $0.resolvedCategory == documentCategory) }
                 if visible.isEmpty && visibleDocuments.isEmpty && semanticJob == nil {
                     VStack(spacing: 8) {
                         Image(systemName: searchQuery.isEmpty ? "lock.shield" : "magnifyingglass").font(.title2).foregroundStyle(.tertiary)
@@ -148,7 +155,7 @@ import UIKit
                 if documentFilter || filter == nil {
                     ForEach(visibleDocuments) { document in
                         HStack(spacing: 10) {
-                            Button { openDocument(document) } label: { HStack { Image(systemName: "doc.text").font(.title2); VStack(alignment: .leading, spacing: 4) { Text(document.title).font(.headline); Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "lock").font(.caption) } }.buttonStyle(.plain).disabled(busy)
+                            Button { openDocument(document) } label: { HStack { Image(systemName: "doc.text").font(.title2); VStack(alignment: .leading, spacing: 4) { Text(document.cardTitle ?? document.title).font(.headline); Text(document.title).font(.caption).foregroundStyle(.secondary); Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "lock").font(.caption) } }.buttonStyle(.plain).disabled(busy)
                             Button { deletingDocument = document } label: { Image(systemName: "trash").font(.body).frame(width: 44, height: 44) }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Delete").disabled(busy)
                         }.kelvinCard()
                     }
@@ -167,26 +174,24 @@ import UIKit
         .sheet(isPresented: $adding, onDismiss: { secret = ""; username = ""; title = "" }) {
             NavigationStack { Form {
                 Section { KelvinChoiceField(title: "Type", symbol: "square.stack", selection: $kind, options: VaultItem.Kind.allCases.map { ($0, label($0)) }); TextField("Name",text:$title); TextField("Username (optional)",text:$username).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("Secret",text:$secret).textInputAutocapitalization(.never).autocorrectionDisabled() }
-                Section { Text("This entry stays in the local Keychain. Device authentication is required to save or reveal it.").font(.footnote).foregroundStyle(.secondary) }
+                Section { Text("This entry stays in the local Keychain. You can enable app entry protection in Privacy settings.").font(.footnote).foregroundStyle(.secondary) }
             }.navigationTitle("Protected item").navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { adding = false }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { let t = title,u = username,s = secret,k = kind; secret = ""; perform { try await state.addVaultItem(workspace:workspace,kind:k,title:t,username:u,secret:s); adding = false } }.disabled(title.isEmpty || secret.isEmpty || busy) }
             }.interactiveDismissDisabled(busy) }
         }
         
-        .fileImporter(isPresented: $importingDocument, allowedContentTypes: [.pdf, .png, .jpeg]) { result in
+        .fileImporter(isPresented: $importingDocument, allowedContentTypes: [.item]) { result in
             do {
                 let url = try result.get(); let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let type = url.pathExtension.lowercased() == "pdf" ? "application/pdf" : url.pathExtension.lowercased() == "png" ? "image/png" : "image/jpeg"
+                let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
                 let file = try FileHandle(forReadingFrom: url); defer { try? file.close() }
                 let bytes = try file.read(upToCount: VaultDocument.maximumBytes + 1) ?? Data()
                 let document = try VaultDocument(workspace: workspace, title: url.lastPathComponent, mediaType: type, bytes: bytes)
                 guard unlocked else { return }; perform { try await state.addVaultDocument(document) }
-            } catch { notice = "Choose a supported PDF or image under 10 MB." }
+            } catch { notice = "Choose a file under 50 MB." }
         }
-        .sheet(isPresented: Binding(get: { previewDocument != nil }, set: { if !$0 { previewDocument = nil } })) {
-            NavigationStack { Group { if let document = previewDocument { if document.mediaType == "application/pdf" { KelvinVaultPDF(data: document.bytes) } else if let image = UIImage(data: document.bytes) { Image(uiImage: image).resizable().scaledToFit().padding() } else { Text("Unable to open document") } } else { Color.clear } }.privacySensitive().navigationTitle("Private document").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { previewDocument = nil } } } }
-        }
+        .fullScreenCover(item: $previewDocument) { document in KelvinPassDocumentViewer(document: document) }
         .confirmationDialog("Delete this private document?", isPresented: Binding(get: { deletingDocument != nil }, set: { if !$0 { deletingDocument = nil } })) {
             Button("Delete", role: .destructive) { if let document = deletingDocument { perform { try await state.removeVaultDocument(document.id, workspace: workspace) } }; deletingDocument = nil }
             Button("Cancel", role: .cancel) { deletingDocument = nil }
@@ -197,6 +202,7 @@ import UIKit
         .onChange(of: search) { _, _ in semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
         .onChange(of: documentFilter) { _, _ in search = ""; semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
         .onChange(of: filter) { _, _ in semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
+        .onChange(of: state.vaultDocumentGeneration) { _, _ in if unlocked { Task { await reload() } } }
         .onChange(of: state.vaultCloudGeneration) { _, _ in if unlocked { hide(); Task { await reload() } } }
         .onDisappear { lockVault(); secret = ""; didRequestEntry = false }
         .confirmationDialog("Delete protected item?",isPresented:Binding(get:{deleting != nil},set:{if !$0 { deleting = nil }})) {
@@ -240,7 +246,7 @@ import UIKit
     }
     private func reload() async { do { items = try await state.listVaultItems(workspace:workspace); documents = try state.listVaultDocuments(workspace: workspace); if !unlocked { items = []; documents = [] } } catch { notice = "Vault unavailable" } }
     private func semanticSearch() {
-        guard semanticJob == nil, unlocked, !documentFilter, !state.busy, !items.isEmpty else { return }
+        guard semanticJob == nil, unlocked, !state.passOfflineMode, !documentFilter, !state.busy, !items.isEmpty else { return }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
         guard let model = PassSIWCAccount.shared.status().confirmedModel else { semanticNotice = KelvinLanguage.text("Connect ChatGPT to send messages."); return }

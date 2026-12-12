@@ -543,3 +543,32 @@
 "Document" = "Document";
 
 "No matching protected items." = "No matching protected items.";
+
+// Kelvin Pass 1.0
+"Start using Kelvin Pass" = "Start using Kelvin Pass";
+"No account or internet required. Your Vault stays on this device." = "No account or internet required. Your Vault stays on this device.";
+"Already have a Kelvin account?" = "Already have a Kelvin account?";
+"Hide existing account options" = "Hide existing account options";
+"Existing accounts retain their original sync settings. A local profile does not sync or transfer data between devices." = "Existing accounts retain their original sync settings. A local profile does not sync or transfer data between devices.";
+"Face ID at app entry" = "Face ID at app entry";
+"Off by default. When enabled, unlock once on entry or return from background. Cards do not require another prompt during the session." = "Off by default. When enabled, unlock once on entry or return from background. Cards do not require another prompt during the session.";
+"Allow AI to organize file metadata" = "Allow AI to organize file metadata";
+"Optional. File names, titles and descriptions that pass privacy checks may be sent to ChatGPT for search and categorization. File contents and protected values are never sent. Do not include secrets in descriptions you wish to share." = "Optional. File names, titles and descriptions that pass privacy checks may be sent to ChatGPT for search and categorization. File contents and protected values are never sent. Do not include secrets in descriptions you wish to share.";
+"Use offline mode" = "Use offline mode";
+"Use ChatGPT" = "Use ChatGPT";
+"Search on device" = "Search on device";
+"Organize files with ChatGPT" = "Organize files with ChatGPT";
+"All files" = "All files";
+"Archives" = "Archives";
+"Work" = "Work";
+"Travel" = "Travel";
+"Finance" = "Finance";
+"Recovery" = "Recovery";
+"File unavailable" = "File unavailable";
+"Unable to update category." = "Unable to update category.";
+"File organization complete." = "File organization complete.";
+"Files saved locally. AI organization unavailable." = "Files saved locally. AI organization unavailable.";
+"AI organization unavailable. Your files remain saved." = "AI organization unavailable. Your files remain saved.";
+"Choose a file under 50 MB." = "Choose a file under 50 MB.";
+"Could not save files. Check available storage and the 50 MB per-file limit." = "Could not save files. Check available storage and the 50 MB per-file limit.";
+"This entry stays in the local Keychain. You can enable app entry protection in Privacy settings." = "This entry stays in the local Keychain. You can enable app entry protection in Privacy settings.";

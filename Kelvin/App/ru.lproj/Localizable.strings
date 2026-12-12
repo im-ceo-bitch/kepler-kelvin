@@ -601,3 +601,51 @@
 "Document" = "Документ";
 
 "No matching protected items." = "Ничего не найдено.";
+
+"Unlock Kelvin Pass" = "Разблокировать Kelvin Pass";
+"Unlock" = "Разблокировать";
+"Device authentication at app entry" = "Защита при входе в приложение";
+"Unlock once when opening Kelvin. Your cards can be viewed without another Face ID prompt during this session." = "Подтвердите вход в Kelvin один раз. В течение сеанса карточки открываются без повторного Face ID.";
+"Your private files and their descriptions are encrypted on this device. They are not sent to ChatGPT. You control when you export a copy." = "Ваши файлы и описания зашифрованы на устройстве и не передаются ChatGPT. Вы сами решаете, когда экспортировать копию.";
+"Connect your intelligence" = "Подключите интеллект";
+"Connect ChatGPT to organize and search permitted Vault information. You can also save files and notes without AI." = "Подключите ChatGPT для поиска и организации разрешённых данных сейфа. Файлы и заметки можно сохранять без ИИ.";
+"Go, Plus, Pro, Business or Enterprise recommended. Free access may vary; paid plans do not guarantee connection." = "Рекомендуются Go, Plus, Pro, Business или Enterprise. Доступ на бесплатном тарифе может быть ограничен. Платная подписка не гарантирует подключение.";
+"Go, Plus, Pro, Business and Enterprise may offer broader access. Free accounts may be harder to connect. Availability depends on eligibility and account settings; a paid plan does not guarantee connection. Your local files stay on this device." = "Go, Plus, Pro, Business и Enterprise могут предоставлять более широкий доступ. Бесплатные аккаунты иногда сложнее подключить. Доступ зависит от настроек и разрешений аккаунта; платная подписка не гарантирует подключение. Ваши локальные файлы остаются на устройстве.";
+"Connecting ChatGPT" = "Подключаем ChatGPT";
+"Checking your account and available models…" = "Проверяем аккаунт и доступные модели…";
+"Load older items" = "Загрузить предыдущие записи";
+"Saving privately…" = "Сохраняем в сейф…";
+"Save image" = "Сохранить изображение";
+"Save to Files" = "Скачать в Файлы";
+"Share a copy" = "Поделиться копией";
+"File actions" = "Действия с файлом";
+"Preview unavailable. You can save or share the original file." = "Предпросмотр недоступен. Вы можете скачать оригинал или поделиться им.";
+
+// Kelvin Pass 1.0
+"Start using Kelvin Pass" = "Начать пользоваться Kelvin Pass";
+"No account or internet required. Your Vault stays on this device." = "Не нужны аккаунт и интернет. Ваш сейф остаётся на этом устройстве.";
+"Already have a Kelvin account?" = "Уже есть аккаунт Kelvin?";
+"Hide existing account options" = "Скрыть варианты входа";
+"Existing accounts retain their original sync settings. A local profile does not sync or transfer data between devices." = "Существующие аккаунты сохраняют прежние настройки синхронизации. Локальный профиль не синхронизируется между устройствами.";
+"Face ID at app entry" = "Face ID при входе в приложение";
+"Off by default. When enabled, unlock once on entry or return from background. Cards do not require another prompt during the session." = "По умолчанию выключено. При включении подтверждайте вход один раз после открытия приложения или возврата из фонового режима. Карточки не требуют повторной проверки.";
+"Allow AI to organize file metadata" = "Разрешить ИИ организовывать метаданные файлов";
+"Optional. File names, titles and descriptions that pass privacy checks may be sent to ChatGPT for search and categorization. File contents and protected values are never sent. Do not include secrets in descriptions you wish to share." = "Необязательно. Названия файлов, заголовки и описания, прошедшие проверку, могут отправляться в ChatGPT для поиска и категоризации. Содержимое файлов и защищённые значения не отправляются. Не указывайте секреты в описаниях, которыми разрешаете делиться.";
+"Use offline mode" = "Перейти в офлайн-режим";
+"Use ChatGPT" = "Использовать ChatGPT";
+"Search on device" = "Поиск на устройстве";
+"Organize files with ChatGPT" = "Организовать файлы с ChatGPT";
+"All files" = "Все файлы";
+"Archives" = "Архивы";
+"Work" = "Работа";
+"Travel" = "Поездки";
+"Finance" = "Финансы";
+"Recovery" = "Восстановление";
+"File unavailable" = "Файл недоступен";
+"Unable to update category." = "Не удалось изменить категорию.";
+"File organization complete." = "Организация файлов завершена.";
+"Files saved locally. AI organization unavailable." = "Файлы сохранены локально. ИИ-классификация недоступна.";
+"AI organization unavailable. Your files remain saved." = "ИИ-классификация недоступна. Ваши файлы сохранены.";
+"Choose a file under 50 MB." = "Выберите файл размером до 50 МБ.";
+"Could not save files. Check available storage and the 50 MB per-file limit." = "Не удалось сохранить файлы. Проверьте свободное место и лимит 50 МБ на файл.";
+"This entry stays in the local Keychain. You can enable app entry protection in Privacy settings." = "Запись сохраняется в локальном Keychain. Защиту входа можно включить в настройках конфиденциальности.";

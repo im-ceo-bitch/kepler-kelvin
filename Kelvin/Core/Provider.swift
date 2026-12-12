@@ -57,7 +57,7 @@ public enum GlobalContextSelection {
         return 3 * exact.count + fuzzy
     }
     public static func safeTurn(_ message: Message) -> Bool {
-        !message.text.isEmpty && (message.protectedAttachmentCount ?? 0) == 0 && (message.vaultCardIDs ?? []).isEmpty && (message.attachments ?? []).isEmpty
+        !message.text.isEmpty && (message.protectedAttachmentCount ?? 0) == 0 && (message.vaultCardIDs ?? []).isEmpty && (message.vaultDocumentIDs ?? []).isEmpty && (message.attachments ?? []).isEmpty
     }
     public static func memory(query: String, records: [MemoryRecord], workspace: UUID, before: Date? = nil, permits: @escaping (String) -> Bool) -> [MemoryRecord] {
         let q = terms(query)

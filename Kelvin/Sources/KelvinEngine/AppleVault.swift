@@ -152,26 +152,65 @@ public final class AppleVault: @unchecked Sendable {
         guard document.workspaceID == workspace, document.id.uuidString == url.deletingPathExtension().lastPathComponent, document.bytes.count <= VaultDocument.maximumBytes else { throw KelvinError.denied }
         return document
     }
-    public func addDocument(_ document: VaultDocument) throws {
-        lock.lock(); defer { lock.unlock() }
-        let folder = try documentDirectory(document.workspaceID)
-        let existing = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "kvdoc" }
-        guard existing.count < 50 else { throw KelvinError.budgetExceeded }
-        let cipher = try documentCipher(document.workspaceID, create: existing.isEmpty)
-        let url = folder.appendingPathComponent(document.id.uuidString).appendingPathExtension("kvdoc")
-        let encrypted = try cipher.seal(JSONEncoder().encode(document))
+    private func summaryURL(_ url: URL) -> URL { url.deletingPathExtension().appendingPathExtension("kvmeta") }
+    private func writeSummary(_ summary: VaultDocumentSummary, url: URL, cipher: AppleCipher) throws {
+        let data = try cipher.seal(JSONEncoder().encode(summary))
         #if os(iOS) || os(tvOS) || os(watchOS)
-        try encrypted.write(to: url, options: [.atomic, .completeFileProtection])
+        try data.write(to: summaryURL(url), options: [.atomic, .completeFileProtection])
         #else
-        try encrypted.write(to: url, options: [.atomic])
+        try data.write(to: summaryURL(url), options: [.atomic])
         #endif
+    }
+    private func readSummary(_ url: URL, workspace: UUID, cipher: AppleCipher) throws -> VaultDocumentSummary {
+        if let data = try? Data(contentsOf: summaryURL(url)),
+           let summary = try? JSONDecoder().decode(VaultDocumentSummary.self, from: cipher.open(data)),
+           summary.id.uuidString == url.deletingPathExtension().lastPathComponent { return summary }
+        let summary = try decodeDocument(url, workspace: workspace, cipher: cipher).summary
+        try? writeSummary(summary, url: url, cipher: cipher)
+        return summary
+    }
+    func categorizeDocument(_ id: UUID, workspace: UUID, category: VaultDocumentCategory) throws {
+        lock.lock(); defer { lock.unlock() }
+        let url = try documentDirectory(workspace).appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc")
+        guard FileManager.default.fileExists(atPath: url.path) else { throw KelvinError.missingRecord }
+        let cipher = try documentCipher(workspace, create: false)
+        var summary = try readSummary(url, workspace: workspace, cipher: cipher)
+        summary.category = category
+        try writeSummary(summary, url: url, cipher: cipher)
+    }
+    public func addDocument(_ document: VaultDocument) throws { try addDocuments([document]) }
+    public func addDocuments(_ documents: [VaultDocument]) throws {
+        guard let workspace = documents.first?.workspaceID, !documents.isEmpty, documents.count <= 10,
+              documents.allSatisfy({ $0.workspaceID == workspace }), Set(documents.map(\.id)).count == documents.count else { throw KelvinError.invalidInput }
+        lock.lock(); defer { lock.unlock() }
+        let folder = try documentDirectory(workspace)
+        let existing = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "kvdoc" }
+        let cipher = try documentCipher(workspace, create: existing.isEmpty)
+        var written: [URL] = []
+        do {
+            for document in documents {
+                let url = folder.appendingPathComponent(document.id.uuidString).appendingPathExtension("kvdoc")
+                guard !FileManager.default.fileExists(atPath: url.path) else { throw KelvinError.invalidInput }
+                let encrypted = try cipher.seal(JSONEncoder().encode(document))
+                #if os(iOS) || os(tvOS) || os(watchOS)
+                try encrypted.write(to: url, options: [.atomic, .completeFileProtection])
+                #else
+                try encrypted.write(to: url, options: [.atomic])
+                #endif
+                written.append(url)
+                try writeSummary(document.summary, url: url, cipher: cipher)
+            }
+        } catch {
+            for url in written { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: summaryURL(url)) }
+            throw error
+        }
     }
     public func listDocuments(workspace: UUID) throws -> [VaultDocumentSummary] {
         lock.lock(); defer { lock.unlock() }
         let folder = try documentDirectory(workspace)
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "kvdoc" }
         guard !files.isEmpty else { return [] }; let cipher = try documentCipher(workspace, create: false)
-        return try files.map { try decodeDocument($0, workspace: workspace, cipher: cipher).summary }.sorted { $0.createdAt > $1.createdAt }
+        return try files.map { try readSummary($0, workspace: workspace, cipher: cipher) }.sorted { $0.createdAt > $1.createdAt }
     }
     public func revealDocument(_ id: UUID, workspace: UUID) throws -> VaultDocument {
         lock.lock(); defer { lock.unlock() }
@@ -182,6 +221,7 @@ public final class AppleVault: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let url = try documentDirectory(workspace).appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc")
         try FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: summaryURL(url))
     }
     public func memoryCipher(existingStore: Bool) throws -> AppleCipher {lock.lock(); defer{lock.unlock()}; let name = "memory-encryption-key"; do {let data = try read(name); guard data.count == 32 else {throw KelvinError.denied}; return AppleCipher(key:SymmetricKey(data:data))} catch KelvinError.noCredential {guard !existingStore else {throw KelvinError.denied}; let key = SymmetricKey(size:.bits256); try save(key.withUnsafeBytes{Data($0)},account:name); return AppleCipher(key:key)} }
 }

@@ -3,7 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Authorize Spyder ID sign-in and changes to Kelvin Vault credentials.</string>
+	<string>Unlock your private Kelvin Pass vault.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo to store privately in Kelvin Pass.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save an exported copy of a private image to your photo library.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

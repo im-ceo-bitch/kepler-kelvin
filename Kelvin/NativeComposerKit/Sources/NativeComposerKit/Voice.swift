@@ -186,4 +186,110 @@
       ) { parent.completion((info[.originalImage] as? UIImage)?.jpegData(compressionQuality: 0.9)) }
     }
   }
+  // Opt-in compact camera sheet; the previous system camera remains available to other hosts.
+  private final class ComposerCaptureSession: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
+    let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "NativeComposerKit.camera", qos: .userInitiated)
+    private let output = AVCapturePhotoOutput()
+    private var input: AVCaptureDeviceInput?
+    private var completion: ((Data?) -> Void)?
+    @Published private(set) var ready = false
+    @Published private(set) var failed = false
+    @Published private(set) var capturing = false
+    private var visible = false
+    func start() {
+      visible = true
+      queue.async { [self] in
+        if input == nil {
+          session.beginConfiguration(); session.sessionPreset = .photo
+          guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+                let camera = try? AVCaptureDeviceInput(device: device), session.canAddInput(camera), session.canAddOutput(output) else {
+            session.commitConfiguration(); DispatchQueue.main.async { self.failed = true }; return
+          }
+          session.addInput(camera); input = camera; session.addOutput(output); session.commitConfiguration()
+        }
+        if !session.isRunning { session.startRunning() }
+        let running = session.isRunning
+        DispatchQueue.main.async { self.ready = running; self.failed = !running }
+      }
+    }
+    func stop() {
+      visible = false; ready = false
+      queue.async { [self] in completion = nil; if session.isRunning { session.stopRunning() } }
+    }
+    func flip() {
+      guard ready, !capturing else { return }
+      ready = false
+      queue.async { [self] in
+        guard let old = input else { DispatchQueue.main.async { self.failed = true }; return }
+        let position: AVCaptureDevice.Position = old.device.position == .back ? .front : .back
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position), let replacement = try? AVCaptureDeviceInput(device: device) else { DispatchQueue.main.async { self.ready = true }; return }
+        session.beginConfiguration(); session.removeInput(old)
+        if session.canAddInput(replacement) { session.addInput(replacement); input = replacement }
+        else if session.canAddInput(old) { session.addInput(old) }
+        session.commitConfiguration(); DispatchQueue.main.async { self.ready = true }
+      }
+    }
+    func take(_ result: @escaping (Data?) -> Void) {
+      guard ready, !capturing else { return }; capturing = true
+      queue.async { [self] in
+        guard session.isRunning else { DispatchQueue.main.async { self.capturing = false; self.failed = true }; return }
+        completion = result
+        let settings = output.availablePhotoCodecTypes.contains(.jpeg) ? AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg]) : AVCapturePhotoSettings()
+        if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+        output.capturePhoto(with: settings, delegate: self)
+      }
+    }
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+      let raw = error == nil ? photo.fileDataRepresentation() : nil
+      let jpeg = raw.flatMap { data in data.starts(with: [255,216,255]) ? data : UIImage(data: data)?.jpegData(compressionQuality: 0.9) }
+      queue.async { [self] in
+        let callback = completion; completion = nil
+        DispatchQueue.main.async { self.capturing = false; guard self.visible else { return }; if let jpeg { callback?(jpeg) } else { self.failed = true } }
+      }
+    }
+  }
+  private final class ComposerCameraPreviewView: UIView {
+    override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+    var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+  }
+  private struct ComposerCameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+    func makeUIView(context: Context) -> ComposerCameraPreviewView {
+      let view = ComposerCameraPreviewView(); view.previewLayer.session = session; view.previewLayer.videoGravity = .resizeAspectFill
+      if let connection = view.previewLayer.connection, connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+      return view
+    }
+    func updateUIView(_ uiView: ComposerCameraPreviewView, context: Context) {
+      if let connection = uiView.previewLayer.connection, connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+    }
+  }
+  struct ComposerCompactCamera: View {
+    let completion: (Data?) -> Void
+    @StateObject private var capture = ComposerCaptureSession()
+    @Environment(\.scenePhase) private var phase
+    var body: some View {
+      ZStack(alignment: .bottom) {
+        Color.black.ignoresSafeArea()
+        ComposerCameraPreview(session: capture.session).ignoresSafeArea()
+        if capture.failed {
+          Text("Camera unavailable").foregroundStyle(.white).padding().background(.black.opacity(0.65), in: Capsule()).frame(maxHeight: .infinity)
+        } else if !capture.ready {
+          ProgressView().tint(.white).frame(maxHeight: .infinity)
+        }
+        HStack {
+          Button { capture.stop(); completion(nil) } label: { Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 48, height: 48).background(.black.opacity(0.45), in: Circle()) }
+            .accessibilityLabel("Close camera")
+          Spacer()
+          Button { capture.take(completion) } label: {
+            ZStack { Circle().strokeBorder(.white, lineWidth: 3).frame(width: 66, height: 66); Circle().fill(.white).frame(width: 54, height: 54) }
+          }.accessibilityLabel("Take photo").disabled(!capture.ready || capture.capturing)
+          Spacer()
+          Button { capture.flip() } label: { Image(systemName: "camera.rotate").font(.system(size: 20, weight: .medium)).frame(width: 48, height: 48).background(.black.opacity(0.45), in: Circle()) }
+            .accessibilityLabel("Switch camera").disabled(!capture.ready || capture.capturing)
+        }.buttonStyle(.plain).foregroundStyle(.white).padding(.horizontal, 24).padding(.bottom, 16)
+      }.onAppear { capture.start() }.onDisappear { capture.stop() }
+        .onChange(of: phase) { _, next in if next == .background { capture.stop(); completion(nil) } }
+    }
+  }
 #endif

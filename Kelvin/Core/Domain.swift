@@ -48,6 +48,7 @@ public struct Message: Codable, Identifiable, Sendable, Equatable {
     public var attachments: [KelvinAttachment]? = nil
     // Only opaque Vault record IDs and a count; never ciphertext or secret values.
     public var vaultCardIDs: [UUID]? = nil
+    public var vaultDocumentIDs: [UUID]? = nil
     public var protectedAttachmentCount: Int? = nil
     public init(id: UUID = UUID(), role: Role, text: String, date: Date = Date(), voiceTone: KelvinTone? = nil, attachments: [KelvinAttachment]? = nil, vaultCardIDs: [UUID]? = nil, protectedAttachmentCount: Int? = nil) { self.id = id; self.role = role; self.text = text; self.date = date; self.voiceTone = voiceTone; self.attachments = attachments; self.vaultCardIDs = vaultCardIDs; self.protectedAttachmentCount = protectedAttachmentCount }
 

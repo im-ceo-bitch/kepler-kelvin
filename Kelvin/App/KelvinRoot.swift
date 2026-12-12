@@ -40,8 +40,8 @@ import AVFoundation
         NavigationOverlay(isPresented: $menu, configuration: drawerConfig) {
             TabView(selection: $page) {
                 NavigationStack {
-                    rootChrome(KelvinSimpleChat(state: state, focused: $focused, keyboardChanged: { keyboard = $0 }, formaActive: page == .chat && !menu && !launch, openVault: { page = .vault }, openMenu: { focused = false; menu = true }).toolbar(.hidden, for: .navigationBar), page: .chat)
-                }.toolbar(keyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin", systemImage: "waveform") }.tag(Page.chat)
+                    rootChrome(KelvinVaultChat(state: state, focused: $focused, keyboardVisibilityChanged: { keyboard = $0 }, openStorage: { _ in page = .vault }).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .chat)
+                }.toolbar(keyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin Pass", systemImage: "message") }.tag(Page.chat)
                 NavigationStack {
                     rootChrome(ScrollView {
                         if let w = state.workspace {
@@ -64,29 +64,31 @@ import AVFoundation
             }
                 .onChange(of: page) { _, _ in focused = false; keyboard = false }
         } menu: {
-            KelvinConversationMenu(state: state, accent: accent, onOpen: { page = .chat; menu = false }, searchPresented: $sidebarSearch, chatSelected: page == .chat, onDismiss: { menu = false }, onHome: { page = .chat; menu = false }, onVault: { page = .vault; menu = false }, onAccount: { page = .you; menu = false })
-        } closedControls: { EmptyView() } openControls: {
-            HStack {
-                Button { state.newChat(); page = .chat; sidebarSearch = false; menu = false } label: {
-                    Label("New chat", systemImage: "square.and.pencil").font(.system(size: 17, weight: .semibold)).padding(.horizontal, 20).frame(height: 48)
-                        .foregroundStyle(KelvinDesign.accentLabel(accent)).background(KelvinDesign.accent(accent), in: Capsule())
-                }.buttonStyle(.plain).disabled(state.busy)
-                Spacer()
-                KelvinIconButton(symbol: "magnifyingglass", label: "Search conversations", neutral: true) { sidebarSearch.toggle() }
-            }.padding(.horizontal, 30).padding(.bottom, 6)
-        }
+            VStack(alignment: .leading, spacing: 12) {
+                KelvinWordmark(width: 132).padding(.top, 22).padding(.bottom, 18)
+                OverlaySidebarRow("Kelvin Pass", systemImage: "house", style: .primary) { page = .chat; menu = false }
+                OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary) { page = .vault; menu = false }
+                OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary) { page = .you; menu = false }
+                Spacer(minLength: 20)
+                VStack(alignment: .leading, spacing: 10) {
+                    Image(systemName: "checkmark.shield").font(.title2)
+                    Text("Secured by Kelvin Pass").font(.headline)
+                    Text("Your private files and their descriptions are encrypted on this device. They are not sent to ChatGPT. You control when you export a copy.").font(.subheadline).foregroundStyle(.secondary)
+                }.padding(.bottom, 24)
+            }.padding(.horizontal, 24).frame(maxWidth: .infinity, alignment: .leading)
+        } closedControls: { EmptyView() } openControls: { EmptyView() }
         .onChange(of: menu) { _, opened in if !opened { sidebarSearch = false; UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in systemKeyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in systemKeyboard = false }
-        .task { await PassSIWCAccount.shared.restoreConnection() }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await PassSIWCAccount.shared.restoreConnection() } } }
+        .task { if !state.passOfflineMode { await PassSIWCAccount.shared.restoreConnection() } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active && !state.passOfflineMode { Task { await PassSIWCAccount.shared.restoreConnection() } } }
         .tint(KelvinDesign.accent(accent)).preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
         .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud() } } }
         .onDisappear { KelvinMarkdownCache.shared.clear() }
-        .onChange(of: state.sessionExpired) { _, expired in if expired { identity.expired() } }
+
         .alert("Kelvin", isPresented: Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })) { Button("OK") { state.status = "" } } message: { Text(state.status) }
     }
     private var menuButton: some View {
@@ -771,8 +773,10 @@ struct KelvinAnswer: View {
             if matches("My profile") { KelvinSettingsGroup { link("My profile", "person.crop.circle.fill", .red) { accountPage } } }
             if ["Kelvin Cloud", "Devices", "Privacy"].contains(where: matches) {
                 KelvinSettingsGroup {
-                    link("Kelvin Cloud", "icloud.fill", .cyan) { cloudPage }
-                    link("Devices", "iphone.and.arrow.forward", .orange) { KelvinAccountSessionsPage(token: state.session.token) }
+                    if !state.session.isLocal {
+                        link("Kelvin Cloud", "icloud.fill", .cyan) { cloudPage }
+                        link("Devices", "iphone.and.arrow.forward", .orange) { KelvinAccountSessionsPage(token: state.session.token) }
+                    }
                     link("Privacy", "lock.shield.fill", .gray) { privacyPage }
                 }
             }
@@ -806,13 +810,15 @@ struct KelvinAnswer: View {
             Section {
                 LabeledContent("Account", value: state.session.account.email ?? state.session.account.id).textSelection(.enabled)
                 LabeledContent("Sign-in method", value: state.session.account.provider.capitalized)
+                if !state.session.isLocal {
                 Button { spyderAccountSheet = true } label: { KelvinSettingsRow(title: "Spyder ID", symbol: "fingerprint", color: .gray) }
                 NavigationLink { KelvinAccountSessionsPage(token: state.session.token) } label: { KelvinSettingsRow(title: "Active sessions", symbol: "iphone.and.arrow.forward", color: .orange) }
+                }
                 if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red) }
             }
             Section {
                 Button("Sign out", role: .destructive) { logoutDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
-                Button("Delete Kelvin Cloud account", role: .destructive) { deleteAccountDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
+                if !state.session.isLocal { Button("Delete Kelvin Cloud account", role: .destructive) { deleteAccountDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working) }
             }
         }.kelvinSettingsList().kelvinSettingsPage("My profile")
         .sheet(isPresented: $spyderAccountSheet) { KelvinSpyderSheet(identity: identity, linking: true) }
@@ -851,14 +857,19 @@ struct KelvinAnswer: View {
         List {
             Section { KelvinSettingsHeader(symbol: "lock.shield.fill", color: .gray, title: "Your data under your control", detail: "Manage access to personal information.") }
             Section {
-                KelvinSettingsToggle(title: "Face ID for Vault", isOn: Binding(get: { state.vaultFaceIDEnabled }, set: { value in
+                Toggle(isOn: Binding(get: { state.vaultFaceIDEnabled }, set: { enabled in
                     vaultProtectionChanging = true
                     Task { @MainActor in
                         defer { vaultProtectionChanging = false }
-                        do { try await state.setVaultFaceID(value) } catch { state.status = KelvinLanguage.text("Authentication was not completed.") }
+                        do { try await state.setVaultFaceID(enabled) }
+                        catch { state.status = KelvinLanguage.text("Authentication was not completed.") }
                     }
-                })).disabled(vaultProtectionChanging || state.busy)
-            } header: { Text("Vault protection") } footer: { Text("Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled.") }
+                })) { Label("Face ID at app entry", systemImage: "faceid") }.disabled(vaultProtectionChanging)
+                if vaultProtectionChanging { ProgressView() }
+            } header: { Text("Vault protection") } footer: { Text("Off by default. When enabled, unlock once on entry or return from background. Cards do not require another prompt during the session.") }
+            Section {
+                Toggle("Allow AI to organize file metadata", isOn: Binding(get: { state.documentIntelligenceEnabled }, set: { state.setDocumentIntelligence($0) }))
+            } footer: { Text("Optional. File names, titles and descriptions that pass privacy checks may be sent to ChatGPT for search and categorization. File contents and protected values are never sent. Do not include secrets in descriptions you wish to share.") }
             Section {
                 KelvinSettingsToggle(title: "Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
                 HStack { Text("Current chat context"); Spacer(); Text("Always on").foregroundStyle(.secondary) }
@@ -866,7 +877,7 @@ struct KelvinAnswer: View {
                 KelvinSettingsToggle(title: "Suggest memories from chats", isOn: $suggestMemory).disabled(state.busy || !useMemory)
             } header: { Text("Memory and context") } footer: { Text("Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context.") }
             Section {
-                NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) }
+                if !state.session.isLocal { NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) } }
                 NavigationLink { accountPage } label: { KelvinSettingsRow(title: "Account details", symbol: "person.crop.circle.fill", color: .red) }
             }
         }.kelvinSettingsList().kelvinSettingsPage("Privacy")

@@ -45,30 +45,60 @@ public struct VaultSecretField: Codable, Equatable, Sendable, Identifiable {
 }
 public struct VaultFieldSummary: Equatable, Sendable, Identifiable { public let id: UUID; public let label: String }
 /// The document payload is never represented as a chat attachment or a memory record.
-public struct VaultDocument: Codable, Sendable, Equatable {
-    public static let maximumBytes = 10 * 1024 * 1024
+public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
+    public static let maximumBytes = 50 * 1024 * 1024
     public let id: UUID
     public let workspaceID: UUID
+    // Original filename; a user-entered card title is separate and optional.
     public let title: String
     public let mediaType: String
     public let bytes: Data
     public let createdAt: Date
-    public init(workspace: UUID, title: String, mediaType: String, bytes: Data) throws {
-        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, title.utf8.count <= 255,
+    public var cardTitle: String? = nil
+    public var caption: String? = nil
+    public init(workspace: UUID, title: String, mediaType: String, bytes: Data, cardTitle: String? = nil, caption: String? = nil) throws {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let heading = cardTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != ".", name != "..", name.utf8.count <= 255,
+              !name.contains("/"), !name.contains("\\"), !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               !bytes.isEmpty, bytes.count <= Self.maximumBytes,
-              ["application/pdf", "image/png", "image/jpeg"].contains(mediaType) else { throw KelvinError.invalidInput }
-        let valid = mediaType == "application/pdf" ? bytes.starts(with: Data("%PDF-".utf8)) : mediaType == "image/png" ? bytes.starts(with: [137,80,78,71,13,10,26,10]) : bytes.starts(with: [255,216,255])
-        guard valid else { throw KelvinError.invalidInput }
-        self.id = UUID(); self.workspaceID = workspace; self.title = title; self.mediaType = mediaType; self.bytes = bytes; self.createdAt = Date()
+              !mediaType.isEmpty, mediaType.utf8.count <= 255,
+              (heading?.utf8.count ?? 0) <= 1000, (description?.utf8.count ?? 0) <= 16000 else { throw KelvinError.invalidInput }
+        // Preserve the legacy signature checks. Other file types are opaque, never executable.
+        if mediaType == "application/pdf", !bytes.starts(with: Data("%PDF-".utf8)) { throw KelvinError.invalidInput }
+        if mediaType == "image/png", !bytes.starts(with: [137,80,78,71,13,10,26,10]) { throw KelvinError.invalidInput }
+        if mediaType == "image/jpeg", !bytes.starts(with: [255,216,255]) { throw KelvinError.invalidInput }
+        self.id = UUID(); self.workspaceID = workspace; self.title = name; self.mediaType = mediaType; self.bytes = bytes; self.createdAt = Date()
+        self.cardTitle = heading.flatMap { $0.isEmpty ? nil : $0 }
+        self.caption = description.flatMap { $0.isEmpty ? nil : $0 }
     }
-    public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt) }
+    public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt, cardTitle: cardTitle, caption: caption) }
 }
-public struct VaultDocumentSummary: Sendable, Equatable, Identifiable {
+public enum VaultDocumentCategory: String, Codable, Sendable, CaseIterable {
+    case photos, documents, archives, other, work, personal, travel, finance, identity, recovery
+    static func inferred(_ mediaType: String, name: String) -> Self {
+        if mediaType.hasPrefix("image/") { return .photos }
+        let ext = (name as NSString).pathExtension.lowercased()
+        if ["zip", "rar", "7z", "tar", "gz"].contains(ext) { return .archives }
+        if mediaType.hasPrefix("text/") || ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "pages", "numbers", "key"].contains(ext) { return .documents }
+        return .other
+    }
+}
+public struct VaultDocumentSummary: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let title: String
     public let mediaType: String
     public let byteCount: Int
     public let createdAt: Date
+    public var cardTitle: String? = nil
+    public var caption: String? = nil
+    public var category: VaultDocumentCategory? = nil
+    public var resolvedCategory: VaultDocumentCategory { category ?? .inferred(mediaType, name: title) }
+    public func matches(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return q.isEmpty || [title, cardTitle ?? "", caption ?? "", resolvedCategory.rawValue].contains { $0.localizedCaseInsensitiveContains(q) }
+    }
 }
 
 /// UI actions, selected explicitly or by the model, never by keyword matching.

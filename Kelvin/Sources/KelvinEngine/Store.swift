@@ -277,7 +277,10 @@ public actor MemoryStore {
         try check(workspace)
         guard user.role == .user, assistant.role == .assistant, !user.text.isEmpty, !assistant.text.isEmpty,
               user.text.utf8.count <= 200_000, assistant.text.utf8.count <= 200_000,
-              user.vaultCardIDs == nil, assistant.protectedAttachmentCount == nil,
+              user.vaultCardIDs == nil, user.vaultDocumentIDs == nil, assistant.protectedAttachmentCount == nil,
+              (assistant.vaultDocumentIDs == nil || privateChat),
+              (assistant.vaultDocumentIDs?.count ?? 0) <= 20,
+              Set(assistant.vaultDocumentIDs ?? []).count == (assistant.vaultDocumentIDs?.count ?? 0),
               (user.protectedAttachmentCount.map { (1...12).contains($0) } ?? true),
               (assistant.vaultCardIDs?.count ?? 0) <= 20,
               Set(assistant.vaultCardIDs ?? []).count == (assistant.vaultCardIDs?.count ?? 0) else { throw KelvinError.invalidInput }

@@ -364,7 +364,13 @@
         isPresented: $filePicker, allowedContentTypes: [.item], allowsMultipleSelection: true,
         onCompletion: importFiles
       )
-      .fullScreenCover(isPresented: $cameraPicker) {
+      .sheet(isPresented: Binding(get: { cameraPicker && configuration.compactCamera }, set: { if !$0 { cameraPicker = false } })) {
+        ComposerCompactCamera { data in
+          cameraPicker = false
+          if let data { append(data, name: "Camera.jpg") }
+        }.presentationDetents([.fraction(0.60)]).presentationDragIndicator(.hidden).presentationCornerRadius(30)
+      }
+      .fullScreenCover(isPresented: Binding(get: { cameraPicker && !configuration.compactCamera }, set: { if !$0 { cameraPicker = false } })) {
         ComposerCamera { data in
           cameraPicker = false
           if let data { append(data, name: "Camera.jpg") }
@@ -449,7 +455,7 @@
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background {
-          if configuration.privateInput { importTask?.cancel(); photos = []; restorePickerFocus = false }
+          if configuration.privateInput { importTask?.cancel(); photos = []; restorePickerFocus = false; cameraPicker = false; photoPicker = false; filePicker = false }
           dictation.cancel(); pendingDictationSend = false; revealDictation = false
           recorder.cancel()
           pendingSheetAction = nil; attachmentSheet = false

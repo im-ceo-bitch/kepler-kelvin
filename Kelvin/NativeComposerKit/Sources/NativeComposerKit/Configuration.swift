@@ -21,6 +21,7 @@
     public var showMicrophone = true
     public var showModel = true
     public var builtInCamera = false
+    public var compactCamera = false
     public var builtInRecording = false
     /// Set false to route the microphone to the host's existing onVoice callback.
     public var builtInDictation = true
