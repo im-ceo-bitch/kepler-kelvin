@@ -1,0 +1,29 @@
+# Kelvin Pass — Private Intelligence 2.0 / Blocks 01–04
+
+Cumulative overlay for `kepler-kelvin-main 3.zip` (base commit 04fd9a0eabe5ac446529be718d95cd9ee7aa41e3) or the previous 01–02 overlay. The latest versions of all earlier overlay files are included. Do not upload two pending update archives at once.
+
+## Block 03 — Interface
+- Empty Vault chat landing contains two cards only: black Private Intelligence introduction and ChatGPT connection/verified model management. The four storage categories live on the Vault tab, not the welcome screen. Existing chat timeline, attachment composer and navigation are preserved.
+- Vault summary card is black with white text; counts, category filters, search and recents remain functional. Scroll spacing, navigation-bar background and composer backing are adjusted without replacing NativeComposerKit.
+- The privacy copy is deliberately limited to protected values and file contents: the existing reviewed-message / permitted-metadata pathways have not been replaced. Do not advertise zero metadata disclosure before Block 05 and network tests. Optional encrypted cloud storage remains supported.
+
+## Block 04 — Lifecycle
+- Normal Kelvin sessions have no local age check. Backend issues `expiresAt: null`; migration 0006 converts existing valid tokens to a persistent compatibility sentinel, deletes already expired tokens (does not resurrect them), and keeps the existing schema. The sentinel is explicitly exempt from clock checks. Old clients should be updated too, because old Keychain records may contain a prior finite expiry date.
+- Explicit logout, account deletion and manual or security revocation still terminate access. Spyder device revocation checks and short-lived OAuth/Spyder challenge lifetimes are unchanged. ChatGPT provider token refresh/expiry is not altered.
+- Sign out uses the account management path, stops scheduled sync, requests server revocation for cloud accounts, cancels provider connection, clears local tokens and account scope, and returns to the authorization gate. Vault contents stay encrypted and account-scoped; local unsynced changes are not silently deleted. If server revocation cannot be confirmed, show the error and allow retry; offline local profiles can log out directly.
+- Delete account uses device-owner authorization plus fresh Google/Apple/Spyder authentication (no preliminary logout), compares the account identity, and calls the existing server deletion route with the fresh proof. Google/Apple exchanges carrying a current bearer are server-bound to the same existing account; a mismatched provider identity cannot create a new profile during this flow. The existing five-minute freshness check is a destructive-operation security check, not a normal login timer. The server deletes the Kelvin account and cascades all Kelvin sessions and stored data; local profile deletion works without the backend.
+- Local cleanup removes account-scoped Keychain data, encrypted account directory, account-specific preferences and local profile ID as applicable. Pending cleanup markers are retried before restoring a session. Independent Spyder ID, its trusted device identity, other accounts, independently exported files and iCloud copies are not destroyed. Locally cached data on other offline devices cannot be remotely erased by this change. If the provider or network fails before deletion is confirmed, the account is not treated as deleted locally. A lost response after a committed server deletion is not fully recoverable as an idempotent operation in this version.
+- The prior installation binding and login buttons are retained. Spyder production configuration remains disabled in the supplied source. Real network anchor and verifier configuration are required to validate sign-in or Spyder reauthentication. The app does not revoke Apple provider grants via Apple's token-revocation endpoint: that needs an additional server integration; do not consider App Store account-deletion compliance fully verified.
+
+## Deployment order
+1. Upload only the cumulative ZIP to repository root and run `Unpack Kelvin update` (or allow its configured trigger).
+2. Run `Deploy Kelvin Backend`; confirm migration 0006 and backend health before shipping the client. It changes currently valid session expiry semantics and does not change account IDs.
+3. Separately replace `.github/workflows/testflight.yml` with the supplied Apple Silicon YAML (do not place it in the update ZIP). Existing signing secrets, bundle ID, team, provisioning profile and build-number reservation logic preserved. Workflow verifies arm64 runner, selects installed Xcode 26.x (prefers 26.6), checks iOS SDK, builds the Rust XCFramework before Swift package resolution, then archives/uploads iOS TestFlight. No changes to Intel workflow.
+4. Manually verify new install vs upgrade, normal relaunch, logout (including failed network request), same and different provider identity at deletion, cancellation, local profile deletion, Spyder reauthentication with live config, deletion of two active Kelvin sessions, dark/light UI and scroll/keyboard layout on iPhone.
+
+## Checks run
+- Node backend: 40/40 tests passed, including migration, old issuance timestamp, rejection of previously expired tokens, revocation, account cascade, Apple reauth account mismatch and correct account deletion.
+- Swift portable CoreChecks: all reported checks passed, including nine installation-binding policy checks.
+- Swift frontend parse: changed app Swift sources parsed; **not** an Apple SDK typecheck/build.
+- Existing Python test discovery: 10 tests passed, including local transport and SIWC contracts. YAML parse and bash syntax passed. Original unpack workflow executed against clean and previous-overlay checkouts.
+- Xcode archive, App Store Connect upload, real providers, live D1 migration and on-device visual behavior not run in Linux. Block 05 privacy/release validation is still pending.

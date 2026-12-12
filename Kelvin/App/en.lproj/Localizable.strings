@@ -572,3 +572,34 @@
 "Choose a file under 50 MB." = "Choose a file under 50 MB.";
 "Could not save files. Check available storage and the 50 MB per-file limit." = "Could not save files. Check available storage and the 50 MB per-file limit.";
 "This entry stays in the local Keychain. You can enable app entry protection in Privacy settings." = "This entry stays in the local Keychain. You can enable app entry protection in Privacy settings.";
+
+// Private Intelligence 03–04
+"Private intelligence." = "Private intelligence.";
+"Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents." = "Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents.";
+"Only reviewed messages and permitted metadata may be shared with connected AI." = "Only reviewed messages and permitted metadata may be shared with connected AI.";
+"ChatGPT connected" = "ChatGPT connected";
+"Connect ChatGPT for reviewed messages. You can save files and notes without AI." = "Connect ChatGPT for reviewed messages. You can save files and notes without AI.";
+"Vault works without AI." = "Vault works without AI.";
+"Delete local profile" = "Delete local profile";
+"Delete local profile?" = "Delete local profile?";
+"Permanently deletes this device-only profile and its Vault. Exported copies are unchanged." = "Permanently deletes this device-only profile and its Vault. Exported copies are unchanged.";
+"Deletes your Kelvin account, cloud data, Vault and all Kelvin sessions. Confirm your identity to continue. Independent Spyder ID and exported files are unchanged." = "Deletes your Kelvin account, cloud data, Vault and all Kelvin sessions. Confirm your identity to continue. Independent Spyder ID and exported files are unchanged.";
+"Unable to clear local credentials. Unlock your device and retry." = "Unable to clear local credentials. Unlock your device and retry.";
+"Kelvin account deleted. Unlock your device to finish local cleanup." = "Kelvin account deleted. Unlock your device to finish local cleanup.";
+"Kelvin account deleted. Independent iCloud files and Spyder ID are unchanged." = "Kelvin account deleted. Independent iCloud files and Spyder ID are unchanged.";
+"Session revoked. Sign in to restore Kelvin." = "Session revoked. Sign in to restore Kelvin.";
+
+"Only the message you explicitly approve is sent to ChatGPT. Vault metadata and previous Vault messages stay out of model requests." = "Only the message you explicitly approve is sent to ChatGPT. Vault metadata and previous Vault messages stay out of model requests.";
+"Organize file metadata on device" = "Organize file metadata on device";
+"File names, titles, descriptions and search queries are processed on your device, never by external AI." = "File names, titles, descriptions and search queries are processed on your device, never by external AI.";
+"Organize files on device" = "Organize files on device";
+"Search runs on your device, without ChatGPT." = "Search runs on your device, without ChatGPT.";
+"Search Vault on device" = "Search Vault on device";
+"Save as private note" = "Save as private note";
+"Local search failed." = "Local search failed.";
+"Files saved locally. Local organization unavailable." = "Files saved locally. Local organization unavailable.";
+"Local organization unavailable. Your files remain saved." = "Local organization unavailable. Your files remain saved.";
+
+"Kelvin account deleted. Remove Kelvin from Sign in with Apple in Apple Account settings if authorization remains." = "Kelvin account deleted. Remove Kelvin from Sign in with Apple in Apple Account settings if authorization remains.";
+
+"Encrypted Vault sync is enabled. It is separate from ChatGPT." = "Encrypted Vault sync is enabled. It is separate from ChatGPT.";

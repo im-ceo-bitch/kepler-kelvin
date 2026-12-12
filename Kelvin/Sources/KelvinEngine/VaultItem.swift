@@ -97,7 +97,7 @@ public struct VaultDocumentSummary: Codable, Sendable, Equatable, Identifiable {
     public var resolvedCategory: VaultDocumentCategory { category ?? .inferred(mediaType, name: title) }
     public func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return q.isEmpty || [title, cardTitle ?? "", caption ?? "", resolvedCategory.rawValue].contains { $0.localizedCaseInsensitiveContains(q) }
+        return q.isEmpty || LocalVaultIntelligence.score(q, [title, cardTitle ?? "", caption ?? "", resolvedCategory.rawValue]) > 0
     }
 }
 

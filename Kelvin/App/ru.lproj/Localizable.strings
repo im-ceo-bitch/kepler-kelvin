@@ -649,3 +649,52 @@
 "Choose a file under 50 MB." = "Выберите файл размером до 50 МБ.";
 "Could not save files. Check available storage and the 50 MB per-file limit." = "Не удалось сохранить файлы. Проверьте свободное место и лимит 50 МБ на файл.";
 "This entry stays in the local Keychain. You can enable app entry protection in Privacy settings." = "Запись сохраняется в локальном Keychain. Защиту входа можно включить в настройках конфиденциальности.";
+
+"Your protected personal space." = "Твоё защищённое личное пространство.";
+"Continue without an account" = "Продолжить без аккаунта";
+"Unable to prepare secure storage. Unlock your device and retry." = "Не удалось подготовить защищённое хранилище. Разблокируйте устройство и повторите.";
+"Unable to clear expired session. Unlock your device and retry." = "Не удалось очистить истёкший сеанс. Разблокируйте устройство и повторите.";
+"Spyder Light Node is missing from this build." = "В этой сборке отсутствует Spyder Light Node.";
+"Spyder Identity network has not been provisioned." = "Сеть Spyder Identity ещё не настроена.";
+"Google and Apple sign-in remain available." = "Вход через Google и Apple остаётся доступным.";
+"Confirm three recovery words before registering." = "Подтвердите три слова восстановления перед регистрацией.";
+"Word %lld" = "Слово %lld";
+"Forget local Spyder device" = "Забыть локальное устройство Spyder";
+"Forget local Spyder device?" = "Забыть локальное устройство Spyder?";
+"Forget this device" = "Забыть это устройство";
+"This removes only the Kelvin device credential. It does not revoke the device on-chain or delete your Spyder ID. You need recovery words or a trusted device to reconnect." = "Удаляется только ключ устройства Kelvin. Spyder ID и запись устройства в блокчейне сохраняются. Для повторного подключения нужны слова восстановления или доверенное устройство.";
+"Session expired. Sign in to restore Kelvin." = "Сеанс истёк. Войдите снова, чтобы восстановить Kelvin.";
+
+// Private Intelligence 03–04
+"Private intelligence." = "Защищённый интеллект.";
+"Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents." = "Пароли, ключи доступа и содержимое файлов защищены в сейфе. Внешние модели ИИ не получают защищённые значения и содержимое файлов.";
+"Only reviewed messages and permitted metadata may be shared with connected AI." = "Подключённому ИИ могут передаваться только проверенные сообщения и разрешённые метаданные.";
+"ChatGPT connected" = "ChatGPT подключён";
+"Connect ChatGPT for reviewed messages. You can save files and notes without AI." = "Подключите ChatGPT для работы с проверенными сообщениями. Файлы и заметки можно сохранять без ИИ.";
+"Vault works without AI." = "Сейф работает и без ИИ.";
+"Delete local profile" = "Удалить локальный профиль";
+"Delete local profile?" = "Удалить локальный профиль?";
+"Permanently deletes this device-only profile and its Vault. Exported copies are unchanged." = "Безвозвратно удаляет локальный профиль и его сейф. Экспортированные копии не затрагиваются.";
+"Deletes your Kelvin account, cloud data, Vault and all Kelvin sessions. Confirm your identity to continue. Independent Spyder ID and exported files are unchanged." = "Удаляет аккаунт Kelvin, облачные данные, сейф и все сеансы Kelvin. Подтвердите личность. Независимый Spyder ID и экспортированные файлы не затрагиваются.";
+"Unable to clear local credentials. Unlock your device and retry." = "Не удалось очистить локальные данные входа. Разблокируйте устройство и повторите попытку.";
+"Kelvin account deleted. Unlock your device to finish local cleanup." = "Аккаунт Kelvin удалён. Разблокируйте устройство для завершения локальной очистки.";
+"Kelvin account deleted. Independent iCloud files and Spyder ID are unchanged." = "Аккаунт Kelvin удалён. Независимые файлы iCloud и Spyder ID не затронуты.";
+"Session revoked. Sign in to restore Kelvin." = "Сеанс отозван. Войдите снова, чтобы восстановить доступ к Kelvin.";
+
+"Session revoked" = "Сеанс отозван";
+"REAUTH_ACCOUNT_MISMATCH" = "Выбран другой аккаунт. Подтвердите вход в текущий аккаунт Kelvin.";
+
+"Only the message you explicitly approve is sent to ChatGPT. Vault metadata and previous Vault messages stay out of model requests." = "В ChatGPT отправляется только сообщение, которое вы явно подтвердили. Метаданные сейфа и его предыдущие сообщения не передаются модели.";
+"Organize file metadata on device" = "Организовывать файлы на устройстве";
+"File names, titles, descriptions and search queries are processed on your device, never by external AI." = "Имена файлов, заголовки, описания и поисковые запросы обрабатываются на устройстве, без внешнего ИИ.";
+"Organize files on device" = "Организовать файлы на устройстве";
+"Search runs on your device, without ChatGPT." = "Поиск выполняется на устройстве, без ChatGPT.";
+"Search Vault on device" = "Искать в сейфе на устройстве";
+"Save as private note" = "Сохранить как защищённую заметку";
+"Local search failed." = "Локальный поиск не выполнен.";
+"Files saved locally. Local organization unavailable." = "Файлы сохранены. Локальная организация недоступна.";
+"Local organization unavailable. Your files remain saved." = "Локальная организация недоступна. Файлы сохранены.";
+
+"Kelvin account deleted. Remove Kelvin from Sign in with Apple in Apple Account settings if authorization remains." = "Аккаунт Kelvin удалён. Если разрешение Apple осталось активным, удалите Kelvin в настройках «Вход с Apple» своего аккаунта Apple.";
+
+"Encrypted Vault sync is enabled. It is separate from ChatGPT." = "Включена зашифрованная синхронизация сейфа. Она не связана с ChatGPT.";

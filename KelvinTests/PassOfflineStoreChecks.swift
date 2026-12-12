@@ -20,7 +20,7 @@ private struct FixtureCipher: DataCipher {
         let local = try await reopened.privateTranscript(w.id); precondition(local.last?.vaultDocumentIDs == [id])
         let cloud = await reopened.cloudState(); precondition(cloud.conversations.isEmpty)
         let projected = VaultDialogueContext.project(local, receipt: { _ in nil }, permits: { _ in true })
-        precondition(!projected.contains { $0.text == "LOCAL_ONLY_RECEIPT" })
+        precondition(projected.isEmpty)
         precondition(!GlobalContextSelection.safeTurn(response))
         do { _ = try await store.appendVaultExchange(user: request, assistant: response, conversation: nil, workspace: w.id, privateChat: false); fatalError("private reference allowed in ordinary chat") } catch KelvinError.invalidInput {}
         var duplicate = response; duplicate.vaultDocumentIDs = [id,id]

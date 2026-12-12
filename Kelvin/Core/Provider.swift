@@ -59,6 +59,21 @@ public enum GlobalContextSelection {
     public static func safeTurn(_ message: Message) -> Bool {
         !message.text.isEmpty && (message.protectedAttachmentCount ?? 0) == 0 && (message.vaultCardIDs ?? []).isEmpty && (message.vaultDocumentIDs ?? []).isEmpty && (message.attachments ?? []).isEmpty
     }
+    // Remove both sides of a protected exchange, even in legacy mixed chats.
+    public static func safeHistory(_ history: [Message]) -> [Message] {
+        var excluded = Set(history.filter { !safeTurn($0) }.map(\.id))
+        var lastUser: UUID?
+        for turn in history {
+            if turn.role == .user { lastUser = turn.id }
+            else if !safeTurn(turn), let user = turn.replyToID ?? lastUser { excluded.insert(user) }
+        }
+        lastUser = nil
+        for turn in history {
+            if turn.role == .user { lastUser = turn.id }
+            else if let user = turn.replyToID ?? lastUser, excluded.contains(user) { excluded.insert(turn.id) }
+        }
+        return history.filter { !excluded.contains($0.id) && safeTurn($0) }
+    }
     public static func memory(query: String, records: [MemoryRecord], workspace: UUID, before: Date? = nil, permits: @escaping (String) -> Bool) -> [MemoryRecord] {
         let q = terms(query)
         let eligible = records.filter { record in

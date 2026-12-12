@@ -204,7 +204,7 @@ public actor MemoryStore {
             for chat in state.conversations where chat.workspaceID == workspace && chat.deletedAt == nil && chat.localOnly != true && chat.vaultOnly != true && !excluded.contains(chat.id) {
                 try Task.checkCancellation()
                 let titleScore = GlobalContextSelection.score(chat.title, terms: terms)
-                let messages = chat.messages
+                let messages = GlobalContextSelection.safeHistory(chat.messages)
                 var index = 0
                 while index < messages.count {
                     if index % 32 == 0 { try Task.checkCancellation() }

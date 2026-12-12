@@ -56,16 +56,15 @@ import Foundation
         precondition(corrected.summary.id == iphone.id && corrected.protectedValues == iphone.protectedValues && corrected.kind == .password)
         var invalidCorrection = corrected; invalidCorrection.fields?[0].value = "CHANGED"
         do { _ = try oldPhone.merged(with: .init(items: [invalidCorrection], deleted: [])); fatalError("changed secret accepted") } catch KelvinError.invalidInput {} catch KelvinError.denied {}
-        let attachmentPrompt = try VaultAIContract.classificationPrompt(description: "Это пароль от 13 минии", hint: "Apple", labels: ["Password"], context: "user: Речь про iPhone 13 mini")
-        precondition(attachmentPrompt.contains("13 минии") && attachmentPrompt.contains("iPhone 13 mini") && attachmentPrompt.contains("attachments"))
-        precondition(!attachmentPrompt.contains("DEMO-246810") && !attachmentPrompt.contains(iphone.id.uuidString))
+        precondition(LocalVaultIntelligence.score("найди пароль от айфона 13 минии", [corrected.title, "password"]) > 0)
+        precondition(LocalVaultIntelligence.score("найди пароль от айфона 13 минии", [iphone.title, "password"]) == 0)
         let classification = try VaultAIContract.decode(VaultCardMetadata.self, answer: #"{"title":"Пароль от iPhone 13 mini","service":"Apple","project":"Личное","purpose":"Разблокировка iPhone 13 mini","kind":"password","fieldLabels":["Password"],"question":null}"#)
         try VaultAIContract.validate(classification, slotCount: 1)
         do { try VaultAIContract.validate(classification, slotCount: 2); fatalError("wrong slot count accepted") } catch KelvinError.invalidResponse {}
         let referenceMessage = Message(role: .assistant, text: "Saved", vaultCardIDs: [iphone.id])
         let genericPrompt = try ChatContext.prompt(input: "Продолжим", history: [referenceMessage], memory: [], language: "ru")
         precondition(!genericPrompt.contains(iphone.id.uuidString) && !genericPrompt.contains("vaultCardIDs"))
-        print("Protected model contract, slot count, metadata revision and reference isolation: 9 checks passed")
+        print("Local metadata contract, slot count, metadata revision and reference isolation: 9 checks passed")
         print("Vault model selection, storage and cloud merge/privacy checks passed")
     }
 }

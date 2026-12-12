@@ -26,7 +26,7 @@ async function step(code, operation, status=503){
 }
 // Workers with older compatibility dates reject redirect:'error' before any HTTP request.
 // manual + explicit rejection works on both old and new Workers and never forwards secrets.
-const providerURLs={APPLE_KEYS:'https://appleid.apple.com/auth/keys',GOOGLE_KEYS:'https://www.googleapis.com/oauth2/v3/certs',GOOGLE_TOKEN:'https://oauth2.googleapis.com/token'};
+const providerURLs={APPLE_KEYS:'https://appleid.apple.com/auth/keys',APPLE_TOKEN:'https://appleid.apple.com/auth/token',APPLE_REVOKE:'https://appleid.apple.com/auth/revoke',GOOGLE_KEYS:'https://www.googleapis.com/oauth2/v3/certs',GOOGLE_TOKEN:'https://oauth2.googleapis.com/token'};
 async function providerFetch(stage, options={}) {
  const code=stage==='GOOGLE_TOKEN'?'GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE':stage+'_UNAVAILABLE';
  return step(code,async()=>{
@@ -63,7 +63,7 @@ async function verifyJWT(token,provider,env,nonce){
  if(!audience||p.aud!==audience)fail(401,prefix+'_AUDIENCE_MISMATCH');
  if(!(apple?p.iss==='https://appleid.apple.com':['https://accounts.google.com','accounts.google.com'].includes(p.iss)))fail(401,prefix+'_ISSUER_MISMATCH');
  if(!Number.isFinite(p.exp)||p.exp<=now()||!Number.isFinite(p.iat)||p.iat>now()+60||p.iat<now()-900)fail(401,prefix+'_TOKEN_EXPIRED');
- if(p.nonce!==nonce)fail(401,prefix+'_NONCE_MISMATCH');
+ if(nonce!==null&&p.nonce!==nonce)fail(401,prefix+'_NONCE_MISMATCH');
  const jwks=await providerKeys(prefix+'_KEYS');
  const key=jwks.find(k=>k?.kid===h.kid&&k.kty==='RSA'&&(!k.alg||k.alg==='RS256')&&(!k.use||k.use==='sig')&&jwtPart(k.n)&&jwtPart(k.e));
  if(!key)fail(401,prefix+'_SIGNING_KEY_NOT_FOUND');
@@ -77,13 +77,21 @@ async function user(env,provider,p){return step('IDENTITY_ACCOUNT_WRITE_FAILED',
  await stmt(env,'INSERT INTO kelvin_identity_users(id,provider,subject,email,created_at) VALUES(?,?,?,?,?) ON CONFLICT(provider,subject) DO UPDATE SET email=COALESCE(excluded.email,kelvin_identity_users.email)',id,provider,p.sub,email,now()).run();
  const account=await stmt(env,'SELECT id,email,provider FROM kelvin_identity_users WHERE provider=? AND subject=?',provider,p.sub).first();if(!account||!uuid(account.id))fail(503,'IDENTITY_ACCOUNT_READ_FAILED');return account;
 })}
+// Reauthentication is bound to the currently authenticated account. A different
+// Google/Apple identity must never create a new account as a side effect of deletion.
+async function providerAccount(req,env,provider,claims){
+ if(!req.headers.has('Authorization'))return await user(env,provider,claims);
+ const {u}=await auth(req,env);
+ const match=await stmt(env,'SELECT id FROM kelvin_identity_users WHERE id=? AND provider=? AND subject=?',u.id,provider,claims.sub).first();
+ if(!match)fail(403,'REAUTH_ACCOUNT_MISMATCH');return u;
+}
 async function issue(env,u,device=null){return step('IDENTITY_SESSION_WRITE_FAILED',async()=>{
  const token=random(),digest=await hash(token),issued=now();
- await env.DB.batch([stmt(env,'INSERT INTO kelvin_identity_sessions(digest,user_id,expires) VALUES(?,?,?)',digest,u.id,issued+30*86400),stmt(env,'INSERT INTO kelvin_session_security(digest,public_id,method,issued_at,identity_id,device_key,verified_at) VALUES(?,?,?,?,?,?,?)',digest,crypto.randomUUID(),device?'spyder':u.provider,issued,device?.identity_id??null,device?.device_key??null,device?issued:null)]);return {token,account:u};
+ await env.DB.batch([stmt(env,'INSERT INTO kelvin_identity_sessions(digest,user_id,expires) VALUES(?,?,?)',digest,u.id,253402300799),stmt(env,'INSERT INTO kelvin_session_security(digest,public_id,method,issued_at,identity_id,device_key,verified_at) VALUES(?,?,?,?,?,?,?)',digest,crypto.randomUUID(),device?'spyder':u.provider,issued,device?.identity_id??null,device?.device_key??null,device?issued:null)]);return {token,account:u,expiresAt:null};
 })}
 async function auth(req,env){
  const token=req.headers.get('Authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];if(!token)fail(401,'SIGN_IN_REQUIRED');const digest=await hash(token);
- const read=()=>stmt(env,'SELECT u.id,u.email,u.provider,m.method,m.issued_at,m.identity_id,m.device_key,m.verified_at FROM kelvin_identity_sessions s JOIN kelvin_identity_users u ON u.id=s.user_id LEFT JOIN kelvin_session_security m ON m.digest=s.digest WHERE s.digest=? AND s.expires>?',digest,now()).first();
+ const read=()=>stmt(env,'SELECT u.id,u.email,u.provider,m.method,m.issued_at,m.identity_id,m.device_key,m.verified_at FROM kelvin_identity_sessions s JOIN kelvin_identity_users u ON u.id=s.user_id LEFT JOIN kelvin_session_security m ON m.digest=s.digest WHERE s.digest=? AND (s.expires=253402300799 OR s.expires>?)',digest,now()).first();
  let row=await read();if(!row)fail(401,'SESSION_EXPIRED');
  if(!row.method && row.provider==='spyder')fail(401,'SESSION_EXPIRED');
  if(row.method==='spyder' && now()-row.verified_at>=60){
@@ -94,13 +102,40 @@ async function auth(req,env){
  return {u:{id:row.id,email:row.email,provider:row.provider},digest,issued:row.issued_at??0};
 }
 async function listSessions(env,u,digest){
- const rows=await stmt(env,'SELECT m.public_id AS id,m.method,m.issued_at,s.expires,m.device_key, s.digest=? AS current FROM kelvin_identity_sessions s JOIN kelvin_session_security m ON m.digest=s.digest WHERE s.user_id=? AND s.expires>? ORDER BY m.issued_at DESC LIMIT 100',digest,u.id,now()).all();
+ const rows=await stmt(env,'SELECT m.public_id AS id,m.method,m.issued_at,CASE WHEN s.expires=253402300799 THEN NULL ELSE s.expires END AS expires,m.device_key, s.digest=? AS current FROM kelvin_identity_sessions s JOIN kelvin_session_security m ON m.digest=s.digest WHERE s.user_id=? AND (s.expires=253402300799 OR s.expires>?) ORDER BY m.issued_at DESC LIMIT 100',digest,u.id,now()).all();
  return json({sessions:rows.results.map(r=>({...r,current:!!r.current}))});
 }
 async function revokeSession(req,env,u,digest){const b=await body(req);if(!keys(b,['id'])||typeof b.id!=='string'||!(/^[a-f0-9]{32}$/.test(b.id)||uuid(b.id)))fail(400,'INVALID_SESSION_ID');
  const r=await stmt(env,'DELETE FROM kelvin_identity_sessions WHERE user_id=? AND digest<>? AND digest IN (SELECT digest FROM kelvin_session_security WHERE public_id=?)',u.id,digest,b.id).run();if(r.meta.changes!==1)fail(404,'SESSION_NOT_FOUND');return json({ok:true});}
-async function deleteCloudAccount(req,env,u,digest,issued){const b=await body(req);if(!keys(b,['confirmation'])||b.confirmation!=='DELETE_KELVIN_ACCOUNT')fail(400,'CONFIRMATION_REQUIRED');if(issued<=0||now()-issued>300)fail(403,'FRESH_SIGN_IN_REQUIRED');
- const r=await env.DB.batch([stmt(env,'DELETE FROM kelvin_identity_challenges WHERE user_id=?',u.id),stmt(env,'DELETE FROM kelvin_identity_users WHERE id=? AND EXISTS(SELECT 1 FROM kelvin_identity_sessions WHERE digest=? AND user_id=? AND expires>?)',u.id,digest,u.id,now())]);if(r[1].meta.changes!==1)fail(401,'SESSION_EXPIRED');return json({ok:true});}
+// The authorization code is single-use, supplied only on confirmed account deletion.
+// Match the token's signed Apple subject against this authenticated Kelvin account.
+// Apple recommends fulfilling deletion even if revocation is unavailable (TN3194).
+async function revokeAppleForDeletion(env,u,code){
+ if(!str(code,4096)||!str(env.APPLE_CLIENT_SECRET,4096))return false;
+ try{
+  const account=await stmt(env,'SELECT subject FROM kelvin_identity_users WHERE id=? AND provider=?',u.id,'apple').first();
+  if(!account)return false;
+  const client_id='com.kelvin.ac',client_secret=env.APPLE_CLIENT_SECRET;
+  const post=(stage,form)=>providerFetch(stage,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:new URLSearchParams(form),signal:AbortSignal.timeout(8000)});
+  const exchange=await post('APPLE_TOKEN',{client_id,client_secret,code,grant_type:'authorization_code'});
+  if(!exchange.ok)return false;
+  const tokens=await exchange.json();
+  // The token endpoint is authenticated with our client secret. Verify its signed ID token
+  // and subject; nonce checking remains mandatory for the original login challenge.
+  const claims=await verifyJWT(tokens.id_token,'apple',env,null);
+  if(claims.sub!==account.subject)return false;
+  const refresh=str(tokens.refresh_token,8192),access=str(tokens.access_token,8192);
+  if(!refresh&&!access)return false;
+  const revoked=await post('APPLE_REVOKE',{client_id,client_secret,token:refresh?tokens.refresh_token:tokens.access_token,token_type_hint:refresh?'refresh_token':'access_token'});
+  return revoked.ok;
+ }catch{return false;}
+}
+async function deleteCloudAccount(req,env,u,digest,issued){
+ const b=await body(req);if(!keys(b,['confirmation','appleCode'])||b.confirmation!=='DELETE_KELVIN_ACCOUNT')fail(400,'CONFIRMATION_REQUIRED');if(issued<=0||now()-issued>300)fail(403,'FRESH_SIGN_IN_REQUIRED');
+ if(b.appleCode!==undefined&&(u.provider!=='apple'||!str(b.appleCode,4096)))fail(400,'INVALID_APPLE_CODE');
+ const appleRevoked=u.provider==='apple'?await revokeAppleForDeletion(env,u,b.appleCode):undefined;
+ const r=await env.DB.batch([stmt(env,'DELETE FROM kelvin_identity_challenges WHERE user_id=?',u.id),stmt(env,'DELETE FROM kelvin_identity_users WHERE id=? AND EXISTS(SELECT 1 FROM kelvin_identity_sessions WHERE digest=? AND user_id=? AND (expires=253402300799 OR expires>?))',u.id,digest,u.id,now())]);if(r[1].meta.changes!==1)fail(401,'SESSION_EXPIRED');return json({ok:true,appleRevoked});}
+
 async function challenge(env,provider,verifierHash){return step('IDENTITY_CHALLENGE_WRITE_FAILED',async()=>{
  const id=random(),nonce=random();await env.DB.batch([stmt(env,'DELETE FROM kelvin_identity_challenges WHERE expires<?',now()),stmt(env,'INSERT INTO kelvin_identity_challenges(id,provider,nonce,verifier_hash,expires) VALUES(?,?,?,?,?)',id,provider,nonce,verifierHash,now()+600)]);return {id,nonce};
 })}
@@ -231,10 +266,10 @@ export default {async fetch(req,env){try{const url=new URL(req.url),p=url.pathna
  if(p==='/v1/identity/spyder/exchange'&&m==='POST')return await spyExchange(req,env);
  if(p==='/v1/identity/spyder/profile'&&m==='GET')return await spyProfile(req,env);
  if(p==='/v1/identity/apple/challenge'&&m==='POST')return json(await challenge(env,'apple',null));
- if(p==='/v1/identity/apple'&&m==='POST'){const b=await body(req);if(!opaque(b?.id))fail(400,'INVALID_CHALLENGE');const c=await take(env,b.id,'apple');if(!c)fail(401,'CHALLENGE_EXPIRED');return json(await issue(env,await user(env,'apple',await verifyJWT(b.token,'apple',env,c.nonce))))}
+ if(p==='/v1/identity/apple'&&m==='POST'){const b=await body(req);if(!opaque(b?.id))fail(400,'INVALID_CHALLENGE');const c=await take(env,b.id,'apple');if(!c)fail(401,'CHALLENGE_EXPIRED');return json(await issue(env,await providerAccount(req,env,'apple',await verifyJWT(b.token,'apple',env,c.nonce))))}
  if(p==='/v1/identity/google/start'&&m==='POST'){const b=await body(req);if(!digest32(b?.verifierHash))fail(400,'INVALID_VERIFIER');if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET)fail(503,'GOOGLE_NOT_CONFIGURED');const c=await challenge(env,'google',b.verifierHash);const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');u.search=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:callback,response_type:'code',scope:'openid email profile',state:c.id,nonce:c.nonce,code_challenge:b.verifierHash,code_challenge_method:'S256',prompt:'select_account'});return json({url:u.toString()})}
  if(p==='/v1/identity/google/callback'&&m==='GET'){const id=url.searchParams.get('state'),code=url.searchParams.get('code');if(!opaque(id)||!str(code,4096))return redirect(`${scheme}?error=cancelled`);const c=await findChallenge(env,id,'google');if(!c)return redirect(`${scheme}?error=expired`);return redirect(`${scheme}?${new URLSearchParams({id,code})}`)}
- if(p==='/v1/identity/google/exchange'&&m==='POST'){const b=await body(req);if(!opaque(b?.id)||!digest32(b.verifier)||!str(b.code,4096))fail(400,'INVALID_EXCHANGE');const c=await findChallenge(env,b.id,'google');if(!c||c.verifier_hash!==await hash(b.verifier))fail(401,'INVALID_VERIFIER');if(!await take(env,b.id,'google'))fail(401,'CHALLENGE_EXPIRED');const tokens=await step('GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE',async()=>{const response=await providerFetch('GOOGLE_TOKEN',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:new URLSearchParams({code:b.code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,redirect_uri:callback,grant_type:'authorization_code',code_verifier:b.verifier})});if(!response.ok){if(response.status>=500||response.status===429)fail(503,'GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE');let error;try{error=(await response.json())?.error}catch{};if(error==='invalid_client'||error==='unauthorized_client')fail(503,'GOOGLE_CLIENT_CONFIGURATION_INVALID');if(error==='invalid_grant')fail(401,'GOOGLE_AUTHORIZATION_CODE_INVALID');fail(401,'GOOGLE_EXCHANGE_FAILED')}return response.json()});return json(await issue(env,await user(env,'google',await verifyJWT(tokens?.id_token,'google',env,c.nonce))))}
+ if(p==='/v1/identity/google/exchange'&&m==='POST'){const b=await body(req);if(!opaque(b?.id)||!digest32(b.verifier)||!str(b.code,4096))fail(400,'INVALID_EXCHANGE');const c=await findChallenge(env,b.id,'google');if(!c||c.verifier_hash!==await hash(b.verifier))fail(401,'INVALID_VERIFIER');if(!await take(env,b.id,'google'))fail(401,'CHALLENGE_EXPIRED');const tokens=await step('GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE',async()=>{const response=await providerFetch('GOOGLE_TOKEN',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:new URLSearchParams({code:b.code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,redirect_uri:callback,grant_type:'authorization_code',code_verifier:b.verifier})});if(!response.ok){if(response.status>=500||response.status===429)fail(503,'GOOGLE_TOKEN_ENDPOINT_UNAVAILABLE');let error;try{error=(await response.json())?.error}catch{};if(error==='invalid_client'||error==='unauthorized_client')fail(503,'GOOGLE_CLIENT_CONFIGURATION_INVALID');if(error==='invalid_grant')fail(401,'GOOGLE_AUTHORIZATION_CODE_INVALID');fail(401,'GOOGLE_EXCHANGE_FAILED')}return response.json()});return json(await issue(env,await providerAccount(req,env,'google',await verifyJWT(tokens?.id_token,'google',env,c.nonce))))}
  if(p.startsWith('/v1/identity/')){const {u,digest,issued}=await auth(req,env);if(p==='/v1/identity/sessions'&&m==='GET')return await listSessions(env,u,digest);if(p==='/v1/identity/sessions/revoke'&&m==='POST')return await revokeSession(req,env,u,digest);if(p==='/v1/identity/account/delete'&&m==='POST')return await deleteCloudAccount(req,env,u,digest,issued);if(p==='/v1/identity/me'&&m==='GET')return json(u);if(p==='/v1/identity/logout'&&m==='POST'){await stmt(env,'DELETE FROM kelvin_identity_sessions WHERE digest=?',digest).run();return json({ok:true})}if(p==='/v1/identity/vault'&&m==='GET')return await getVaultCloud(env,u);if(p==='/v1/identity/vault'&&m==='PUT')return await putVaultCloud(req,env,u);if(p==='/v1/identity/snapshot'&&m==='GET')return await getSnapshot(env,u,req.headers.get("X-Kelvin-Revision"));if(p==='/v1/identity/snapshot'&&m==='PUT')return await putSnapshot(req,env,u)}return json({error:'NOT_FOUND'},404)
  }catch(e){if(!(e instanceof Failure))console.error('Kelvin Identity unexpected request failure',req.method,new URL(req.url).pathname.startsWith('/v1/identity/')?'identity':'other');return json({error:e instanceof Failure?e.message:'INTERNAL_ERROR'},e instanceof Failure?e.status:500)}}};
 export {validSnapshot,verifyJWT};

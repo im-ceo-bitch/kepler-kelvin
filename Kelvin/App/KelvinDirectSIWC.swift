@@ -185,7 +185,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage }
     private var verified: String? { state.passOfflineMode ? nil : account.status().confirmedModel }
     private var matchingLocalCredentials: [VaultItemSummary] {
-        localCredentials.filter { item in localQuery.isEmpty || [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? ""].contains { $0.localizedCaseInsensitiveContains(localQuery) } }
+        localCredentials.filter { item in localQuery.isEmpty || LocalVaultIntelligence.score(localQuery, [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue] + item.fields.map(\.label)) > 0 }
     }
     private var dnsUnavailable: Bool { notice.contains("DNS_LOOKUP_FAILED") }
     private var canCompose: Bool { state.workspace != nil && selected != nil && selected == verified && !showConnection && job == nil && pending == nil && state.activeCount == 0 }
@@ -205,26 +205,34 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: "lock.shield").font(.system(size: 34, weight: .medium)).foregroundStyle(KelvinDesign.accent(accentName))
-                Text("Your private space.").font(.title.weight(.semibold))
-                Text("Manage passwords, access keys and private documents.").font(.subheadline).foregroundStyle(.secondary)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(KelvinVaultCategory.allCases, id: \.self) { category in
-                    KelvinVaultCategoryTile(category: category) { focused = false; openStorage(category) }
-                        .disabled(state.workspace == nil || state.busy || job != nil || !secure.fields.isEmpty)
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: "lock.shield.fill").font(.system(size: 34, weight: .medium))
+                Text("Private intelligence.").font(.title.weight(.semibold))
+                Text("Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents.")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.78))
+                Text("Only the message you explicitly approve is sent to ChatGPT. Vault metadata and previous Vault messages stay out of model requests.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.72))
+                if state.vaultCloudEnabled { Text("Encrypted Vault sync is enabled. It is separate from ChatGPT.").font(.caption).foregroundStyle(.white.opacity(0.72)) }
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                .foregroundStyle(.white)
+                .background(Color.black, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+                .accessibilityIdentifier("kelvin.pass.welcome")
+            VStack(alignment: .leading, spacing: 12) {
+                Image("PassChatGPTMark").resizable().scaledToFit().frame(width: 36, height: 36)
+                Text(LocalizedStringKey(verified == nil ? "Connect your intelligence" : "ChatGPT connected")).font(.title3.weight(.semibold))
+                if let model = verified {
+                    Label(model.hasPrefix("openai/") ? String(model.dropFirst(7)) : model, systemImage: "checkmark.circle.fill")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Text("Connect ChatGPT for reviewed messages. You can save files and notes without AI.").font(.subheadline).foregroundStyle(.secondary)
                 }
-            }
-            if verified == nil {
-                VStack(alignment: .leading, spacing: 12) {
-                    Image("PassChatGPTMark").resizable().scaledToFit().frame(width: 36, height: 36)
-                    Text("Connect your intelligence").font(.title3.weight(.semibold))
-                    Text("Connect ChatGPT to organize and search permitted Vault information. You can also save files and notes without AI.").font(.subheadline).foregroundStyle(.secondary)
-                    KelvinPrimaryButton(title: "Continue with ChatGPT") { focused = false; showConnection = true }.disabled(state.workspace == nil || state.busy)
-                    Text("Go, Plus, Pro, Business or Enterprise recommended. Free access may vary; paid plans do not guarantee connection.").font(.caption).foregroundStyle(.secondary)
-                }.padding(18).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 24))
-            }
+                KelvinPrimaryButton(title: verified != nil || account.connected ? "Connection settings" : "Continue with ChatGPT") {
+                    focused = false; showConnection = true
+                }.disabled(state.workspace == nil || state.busy || job != nil || pending != nil || savingFiles)
+                Text("Vault works without AI.").font(.caption).foregroundStyle(.secondary)
+            }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+                .accessibilityIdentifier("kelvin.pass.connection")
         }
     }
     private func messageRow(_ turn: Message) -> some View {
@@ -291,7 +299,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     if job != nil { KelvinLiveReplyRow(live: live) }
                     if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
                     Color.clear.frame(height: 1).id("vault-chat-bottom")
-                }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 12)
+                }.padding(.horizontal, KelvinDesign.pageInset).padding(.top, 18).padding(.bottom, 24)
                     .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
             }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
                 .onChange(of: timeline.count) { _, _ in
@@ -320,7 +328,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                            onPassword: { focused = false; secure.capture = true },
                            onStop: { stop() }, canSubmit: { submission in canSubmit(submission) })
                 .padding(.vertical, 6)
-        }
+        }.background(KelvinDesign.dashboardBackground)
     }
     private func reloadDocuments() async {
         guard let w = state.workspace else { documents = []; return }
@@ -352,10 +360,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 }
                 try await state.savePassDocuments(values, workspace: w)
                 if state.workspace == w { attachments = []; draft = ""; cardTitle = ""; await reloadDocuments() }
-                // Save is complete before any optional network call. AI failure never retries or deletes the file.
-                if state.documentIntelligenceEnabled, let model = verified {
-                    do { try await state.organizePassDocuments(Set(values.map(\.id)), workspace: w, model: model); await reloadDocuments() }
-                    catch { notice = "Files saved locally. AI organization unavailable." }
+                // Save completes before optional local categorization; failures never delete the file.
+                if state.documentIntelligenceEnabled {
+                    do { try await state.organizePassDocuments(Set(values.map(\.id)), workspace: w); await reloadDocuments() }
+                    catch { notice = "Files saved locally. Local organization unavailable." }
                 }
             } catch { notice = "Could not save files. Check available storage and the 50 MB per-file limit." }
         }
@@ -373,8 +381,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     if account.status().confirmedModel != nil {
                         Button { state.setPassOfflineMode(!state.passOfflineMode) } label: { Label(LocalizedStringKey(state.passOfflineMode ? "Use ChatGPT" : "Use offline mode"), systemImage: state.passOfflineMode ? "sparkles" : "wifi.slash") }
                     }
-                    if state.documentIntelligenceEnabled, verified != nil {
-                        Button { organizeExisting() } label: { Label("Organize files with ChatGPT", systemImage: "sparkles") }
+                    if state.documentIntelligenceEnabled {
+                        Button { organizeExisting() } label: { Label("Organize files on device", systemImage: "sparkles") }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }.disabled(state.workspace == nil || state.busy || job != nil || savingFiles)
             }
@@ -415,6 +423,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             }.presentationDetents([.large]).presentationDragIndicator(.visible)
         }
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
+        .toolbarBackground(KelvinDesign.dashboardBackground, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .task { selected = verified; await reloadDocuments() }
         .onChange(of: state.vaultDocumentGeneration) { _, _ in Task { await reloadDocuments() } }
         .fullScreenCover(item: $preview) { document in KelvinPassDocumentViewer(document: document) }
@@ -430,8 +440,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             NavigationStack {
                 Form {
-                    Section { Text("The reviewed text, safe context of this Vault conversation and relevant credential metadata may be sent to ChatGPT. Protected values never leave the Vault. Do not enter secrets in ordinary chat.").font(.subheadline) }
+                    Section { Text("Only the reviewed text below will be sent to OpenAI. Do not include passwords, recovery phrases, personal information or access tokens. Vault items and previous messages are not shared automatically.").font(.subheadline) }
                     Section("Text to send") { Text(pending ?? "").textSelection(.enabled).privacySensitive() }
+                    Section { Button("Search Vault on device") { if let text = pending { pending = nil; searchLocally(text) } }; Button("Save as private note") { if let text = pending { pending = nil; saveOfflineNote(text) } } }
                 }.navigationTitle("Review message").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pending = nil } }
@@ -441,21 +452,38 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         }
     }
     private func organizeExisting() {
-        guard job == nil, let w = state.workspace, let model = verified else { return }
+        guard job == nil, let w = state.workspace else { return }
         job = Task { @MainActor in
             defer { job = nil }
-            do { try await state.organizePassDocuments(workspace: w, model: model); await reloadDocuments(); notice = "File organization complete." }
-            catch { if !Task.isCancelled { notice = "AI organization unavailable. Your files remain saved." } }
+            do { try await state.organizePassDocuments(workspace: w); await reloadDocuments(); notice = "File organization complete." }
+            catch { if !Task.isCancelled { notice = "Local organization unavailable. Your files remain saved." } }
         }
     }
     private func review(_ input: String) {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!text.isEmpty || !secure.fields.isEmpty), text.utf8.count <= 2500 else { return }
         if !secure.fields.isEmpty { saveProtected(text); return }
+        // Local actions are resolved before any network review; no provider sees the query.
+        switch LocalVaultIntelligence.route(text) {
+        case .search: searchLocally(text); return
+        case .correct: focused = false; privateIntent = .browse; return
+        case .capture: secure.capture = true; return
+        case .note: privateIntent = .saveNote; return
+        case .document: privateIntent = .saveDocument; return
+        case .chat: break
+        }
         if verified == nil { saveOfflineNote(text); return }
         guard canCompose else { notice = "Check the ChatGPT connection first."; return }
-        guard PassCloudPrivacy.permits(text, secrets: []) else { notice = "Protected text blocked. Use the key icon to manage secrets locally."; return }
         focused = false; pending = text
+    }
+    private func searchLocally(_ text: String) {
+        guard job == nil, let w = state.workspace else { return }
+        focused = false; notice = ""
+        job = Task { @MainActor in
+            defer { job = nil }
+            do { try await state.searchPassVault(text, workspace: w, model: nil); draft = "" }
+            catch { if !Task.isCancelled { notice = "Local search failed." } }
+        }
     }
     private func stop() { generation = UUID(); live.reset(); speech.stop(); job?.cancel(); job = nil }
     private func saveOfflineNote(_ text: String) {
@@ -472,25 +500,12 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private func saveProtected(_ text: String) {
         guard job == nil, let w = state.workspace else { return }
-        if verified == nil {
-            let fields = secure.fields
-            job = Task { @MainActor in
-                defer { job = nil }
-                do {
-                    var metadata = VaultCardMetadata(); metadata.title = KelvinLanguage.code == "ru" ? "Защищённая запись" : "Protected entry"; metadata.kind = fields.allSatisfy { $0.label == "Password" } ? VaultItem.Kind.password.rawValue : VaultItem.Kind.apiKey.rawValue
-                    _ = try await state.saveVaultCard(workspace: w, metadata: metadata, fields: fields, description: text, privateChat: true)
-                    secure.clearDraft(); draft = ""
-                } catch { notice = "Unable to save protected entry." }
-            }
-            return
-        }
-        guard let model = verified else { return }
         let id = UUID(); generation = id; notice = ""; focused = false; live.begin(id)
         job = Task { @MainActor in
             defer { if generation == id { job = nil; live.reset() } }
             do {
                 var fields = secure.fields
-                let metadata = try await state.classifyVaultCard(description: text, hint: secure.hint, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: w, model: model, privateChat: true)
+                let metadata = try await state.classifyVaultCard(description: text, hint: secure.hint, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: w, model: nil, privateChat: true)
                 try Task.checkCancellation(); guard generation == id else { return }
                 if let question = metadata.question, !question.isEmpty {
                     try await state.appendVaultClarification(text, question: question, count: fields.count, stagedValues: fields.map(\.value), workspace: w, privateChat: true)
@@ -509,26 +524,16 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         job = Task { @MainActor in
             defer { if generation == id { job = nil; live.reset() } }
             do {
-                let route = try await state.vaultRoute(text, model: model, privateChat: true)
-                try Task.checkCancellation(); guard generation == id else { return }
-                switch route.action {
-                case .chat:
-                    let capture = PassResponseCapture()
-                    let answer = try await state.vaultChatReply(text, model: model, workspace: w, requestID: id, onEvent: { event in capture.receive(event); Task { @MainActor in live.receive(event, id: id) } })
-                    try Task.checkCancellation(); try await state.appendPrivateChat(text, answer: answer, workspace: w, info: capture.snapshot())
-                case .search: try await state.searchPassVault(text, workspace: w, model: model)
-                case .correct: try await state.correctVaultCard(text, model: model, privateChat: true)
-                case .capture: secure.capture = true
-                case .note: privateIntent = .saveNote
-                case .document: privateIntent = .saveDocument
-                }
+                let capture = PassResponseCapture()
+                let answer = try await state.vaultChatReply(text, model: model, workspace: w, requestID: id, onEvent: { event in capture.receive(event); Task { @MainActor in live.receive(event, id: id) } })
+                try Task.checkCancellation(); try await state.appendPrivateChat(text, answer: answer, workspace: w, info: capture.snapshot())
             } catch is CancellationError { }
             catch { if generation == id && !Task.isCancelled { notice = "Request blocked or failed. Check your text and connection."; draft = text } }
         }
     }
 }
 
-// Local-only attachment cards. File bytes never enter model history; metadata may be shared only with explicit settings consent.
+// Local-only attachment cards. Neither file bytes nor metadata enter model history.
 @MainActor private struct KelvinPassDocumentCard: View {
     @ObservedObject var state: AppState
     let workspace: UUID

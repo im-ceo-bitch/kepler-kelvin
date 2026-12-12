@@ -76,3 +76,14 @@ public struct ConversationSummary: Identifiable, Equatable, Sendable {
     public let id: UUID; public let title: String; public let count: Int; public let lastActivity: Date; public let pinned: Bool; public let archived: Bool; public let localOnly: Bool
     public init(_ chat: Conversation) { id = chat.id; title = chat.title; count = chat.messages.count; lastActivity = chat.messages.last?.date ?? .distantPast; pinned = chat.pinned == true; archived = chat.archived == true; localOnly = chat.localOnly == true }
 }
+
+// Pure installation binding policy. A missing or mismatched marker never restores a bound session.
+public enum KelvinInstallationPolicy {
+    public static func mayRestore(marker: UUID?, binding: UUID?, migrated: Bool, previousScope: String?, account: String?) -> Bool {
+        guard let account, previousScope == account else { return false }
+        if let marker, let binding { return marker == binding }
+        // One-time migration of installations predating the marker. Both the sandbox
+        // scope and old Keychain account must agree; a fresh install has no scope.
+        return marker == nil && binding == nil && !migrated
+    }
+}

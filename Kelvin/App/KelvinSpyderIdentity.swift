@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Security
 import SpyderIdentityKit
 
 private struct KelvinSpyderChallengeRequest: Encodable {
@@ -19,14 +20,25 @@ struct KelvinSpyderLink: Decodable { let identity_id: String? }
 struct KelvinSpyderStatus: Decodable { let configured: Bool; let chain_id: String; let genesis_hash: String }
 
 enum KelvinSpyderConfiguration {
+    static var issue: String? {
+        guard SpyderKelvinClient.nativeAvailable else { return "Spyder Light Node is missing from this build." }
+        guard let url = Bundle.main.url(forResource: "SpyderIdentityNetwork", withExtension: "json"),
+              let bytes = try? Data(contentsOf: url), let root = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any], root["enabled"] as? Bool == true else { return "Spyder Identity network has not been provisioned." }
+        return nil
+    }
     static func data() throws -> Data {
-        guard SpyderKelvinClient.nativeAvailable,
+        guard issue == nil,
               let url = Bundle.main.url(forResource: "SpyderIdentityNetwork", withExtension: "json") else { throw SpyderKelvinError.unavailable }
         let data = try Data(contentsOf: url)
         if let root = try JSONSerialization.jsonObject(with: data) as? [String: Any], root["enabled"] as? Bool == false { throw SpyderKelvinError.unavailable }
         return data
     }
     static func client() throws -> SpyderKelvinClient { try SpyderKelvinClient(trustedConfiguration: data()) }
+    static func forgetLocalDevice() throws {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.spyder.identitykit.v1.com.kelvin.ac.kelvin"]
+        let result = SecItemDelete(q as CFDictionary)
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw KelvinError.denied }
+    }
 }
 
 @MainActor struct KelvinSpyderSheet: View {
@@ -36,6 +48,9 @@ enum KelvinSpyderConfiguration {
     @State private var client: SpyderKelvinClient?
     @State private var phrase = ""
     @State private var savedPhrase = false
+    @State private var verificationPositions: [Int] = []
+    @State private var verificationAnswers = ["", "", ""]
+    @State private var forgetDevice = false
     @State private var recovering = false
     @State private var resumeCreation = false
     @State private var recoveryWords = ""
@@ -61,8 +76,9 @@ enum KelvinSpyderConfiguration {
                 Section {
                     Label("Spyder ID", systemImage: "fingerprint").font(.title2.weight(.semibold))
                     Text("Identity only. No wallet, balance or financial transactions.").font(.footnote).foregroundStyle(.secondary)
-                    if (try? KelvinSpyderConfiguration.data()) == nil {
-                        Text("Spyder Identity is not available on this build. Google and Apple sign-in remain available.").font(.footnote).foregroundStyle(.secondary)
+                    if let issue = KelvinSpyderConfiguration.issue {
+                        Text(LocalizedStringKey(issue)).font(.footnote).foregroundStyle(.secondary)
+                        Text("Google and Apple sign-in remain available.").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 if let linkedID {
@@ -85,7 +101,7 @@ enum KelvinSpyderConfiguration {
                     Section {
                         Button(linking ? "Link trusted Spyder device" : "Continue with Spyder ID") { run { try await signIn(try await readyClient()) } }
                         if linkedID == nil {
-                            Button("Create new Spyder ID") { run { let c = try await readyClient(); phrase = try await c.generateNewPhrase(); savedPhrase = false; pairingKey = nil } }
+                            Button("Create new Spyder ID") { run { let c = try await readyClient(); phrase = try await c.generateNewPhrase(); savedPhrase = false; verificationPositions = Array((0..<24).shuffled().prefix(3)).sorted(); verificationAnswers = ["", "", ""]; pairingKey = nil } }
                         }
                         Button("Recover Kelvin-created Spyder ID") { recoveryWords = ""; recoveryConsent = false; resumeCreation = false; recovering = true; pairingKey = nil }
                         if linkedID == nil {
@@ -93,6 +109,7 @@ enum KelvinSpyderConfiguration {
                         }
                         Button("Synchronize Identity Network") { run { let c = try await readyClient(); let p = try await c.synchronize(); notice = "Verified \(p.verifiedHeight) / \(p.advertisedHeight). Continue if synchronization is incomplete." } }
                         Button("Connect from trusted device") { run { let c = try await readyClient(); pairingKey = try await c.prepareTrustedDevice() } }
+                        if !linking { Button("Forget local Spyder device", role: .destructive) { forgetDevice = true } }
                     } footer: { Text("Existing identity: enroll this device with a trusted Spyder app. Do not enter your wallet recovery phrase in Kelvin.") }
                     if let publicPairingKey = pairingKey {
                         Section("Pair this device") {
@@ -110,9 +127,16 @@ enum KelvinSpyderConfiguration {
                     }
                 } else {
                     Section("New identity recovery phrase") {
-                        Text(phrase).font(.body.monospaced()).privacySensitive()
+                        if !savedPhrase { Text(phrase).font(.body.monospaced()).privacySensitive() }
                         Text("Write the 24 words offline. Anyone with these words can control the identity and potentially derived financial keys. Kelvin does not save the phrase.").font(.footnote)
                         Toggle("I have saved the recovery words offline", isOn: $savedPhrase)
+                        if savedPhrase {
+                            Text("Confirm three recovery words before registering.").font(.footnote)
+                            ForEach(verificationPositions.indices, id: \.self) { index in
+                                SecureField("Word \(verificationPositions[index] + 1)", text: $verificationAnswers[index])
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
+                            }
+                        }
                     }
                     Section("Public name (optional)") {
                         TextField("username.spyder", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -124,25 +148,44 @@ enum KelvinSpyderConfiguration {
                             let p = try await c.advanceNewIdentity(phrase: phrase, name: requested.isEmpty ? nil : requested)
                             domain = p.domain
                             try await signIn(c)
-                        } }.disabled(!savedPhrase)
+                        } }.disabled(!phraseConfirmed)
                     } footer: { Text("Registration and device enrollment are separate, free blockchain operations. Continue after each operation is finalized.") }
                 }
                 if working { ProgressView() }
                 if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
             }
             .disabled(working)
+            .confirmationDialog("Forget local Spyder device?", isPresented: $forgetDevice, titleVisibility: .visible) {
+                Button("Forget this device", role: .destructive) { run {
+                    try await AppleVault.authorizeManagement()
+                    try KelvinSpyderConfiguration.forgetLocalDevice()
+                    client = nil; pairingKey = nil; certificateJSON = ""; notice = "Local device forgotten. Restore with your recovery words or a trusted device."
+                } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("This removes only the Kelvin device credential. It does not revoke the device on-chain or delete your Spyder ID. You need recovery words or a trusted device to reconnect.") }
+            .overlay { if scenePhase != .active { KelvinDesign.background.ignoresSafeArea().overlay { KelvinWordmark(width: 120) } } }
             .navigationTitle(linking ? "Spyder account" : "Spyder ID")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) } }
             .interactiveDismissDisabled(working || !phrase.isEmpty)
             .task { if linking, let token = identity.session?.token { do { let link: KelvinSpyderLink = try await KelvinCloudAPI.request("spyder/profile", token: token); linkedID = link.identity_id } catch { notice = error.localizedDescription } } }
-            .onDisappear { phrase = ""; recoveryWords = ""; recoveryConsent = false; certificateJSON = ""; domainPhrase = ""; domainConsent = false }
+            .onDisappear { clearSensitiveInput(); certificateJSON = "" }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background && !working {
-                    phrase = ""; savedPhrase = false; recoveryWords = ""; recoveryConsent = false; domainPhrase = ""; domainConsent = false
+                    clearSensitiveInput()
                 }
             }
         }
+    }
+    private var phraseConfirmed: Bool {
+        let words = phrase.split(whereSeparator: \.isWhitespace).map(String.init)
+        return savedPhrase && words.count == 24 && verificationPositions.count == 3 && verificationPositions.enumerated().allSatisfy { index, position in
+            words[position] == verificationAnswers[index].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+    }
+    private func clearSensitiveInput() {
+        phrase = ""; savedPhrase = false; verificationPositions = []; verificationAnswers = ["", "", ""]
+        recoveryWords = ""; recoveryConsent = false; domainPhrase = ""; domainConsent = false
     }
     private func refreshProfile(_ linkedID: String) async throws {
         profileHeight = nil; verifiedDevice = nil; domain = nil
@@ -193,8 +236,7 @@ enum KelvinSpyderConfiguration {
         }
     }
     private func readyClient() async throws -> SpyderKelvinClient {
-        if let client { return client }
-        let c = try KelvinSpyderConfiguration.client()
+        let c = try client ?? KelvinSpyderConfiguration.client()
         let status: KelvinSpyderStatus = try await KelvinCloudAPI.request("spyder/status")
         guard status.configured,
               let root = try JSONSerialization.jsonObject(with: KelvinSpyderConfiguration.data()) as? [String: Any],
@@ -209,16 +251,17 @@ enum KelvinSpyderConfiguration {
             let result = try await c.signIn(service: KelvinSpyderService<KelvinCloudAPI.ResultOK>(token: token), expectedIdentity: linkedID)
             guard result.ok else { throw KelvinError.denied }
             let link: KelvinSpyderLink = try await KelvinCloudAPI.request("spyder/profile", token: token)
-            linkedID = link.identity_id; phrase = ""; profileHeight = nil; notice = "Spyder ID linked. Your Kelvin account and chats are unchanged."
+            linkedID = link.identity_id; clearSensitiveInput(); profileHeight = nil; notice = "Spyder ID linked. Your Kelvin account and chats are unchanged."
         } else {
             let session = try await c.signIn(service: KelvinSpyderService<KelvinSession>(token: nil))
-            try identity.acceptSpyder(session); phrase = ""; dismiss()
+            try identity.acceptSpyder(session); clearSensitiveInput(); dismiss()
         }
     }
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
         guard !working else { return }; working = true; notice = ""
-        Task { defer { working = false }; do { try await action() } catch let IdentitySyncFailure.needsSynchronization(progress) {
+        Task { defer { working = false; if scenePhase == .background { clearSensitiveInput() } }; do { try await action() } catch let IdentitySyncFailure.needsSynchronization(progress) {
             notice = "Verified \(progress.verifiedHeight) / \(progress.advertisedHeight). Continue to synchronize."
-        } catch { notice = error.localizedDescription } }
+        } catch SpyderKelvinError.awaitingFinality { notice = "Operation submitted. Continue after network finality; your identity has not yet been signed in." }
+        catch { notice = error.localizedDescription } }
     }
 }

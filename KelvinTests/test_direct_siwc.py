@@ -26,7 +26,7 @@ class MobileSIWC(unittest.TestCase):
         # Working context is not tied to optional global history consent.
         app=(B/'KelvinApp.swift').read_text()
         reply=app.split('    func reply(',1)[1].split('    func vaultChatReply(',1)[0]
-        self.assertIn('let history = inheritedHistory + projectedVaultDialogue(originalHistory', reply)
+        self.assertIn('let history = projectedVaultDialogue(inheritedHistory', reply)
         self.assertIn('history: history, useMemory: useMemory && !webSearch, useRelated: useRelatedHistory && !webSearch', reply)
     def test_semantic_vault_wiring(self):
         app=(B/'KelvinApp.swift').read_text()
@@ -34,15 +34,28 @@ class MobileSIWC(unittest.TestCase):
             view=(B/name).read_text()
             self.assertNotIn('VaultIntent.detect(', view)
             self.assertNotIn('VaultSearch.rank(', view)
-        search=app.split('    func searchVaultCards(',1)[1].split('    func correctVaultCard(',1)[0]
-        self.assertIn('VaultSemanticSelection.shortlist',search)
-        self.assertIn('VaultSemanticSelection.decision',search)
-        self.assertIn('let decision =', search)
-        self.assertNotIn('matches.prefix(20)',search)
-        self.assertNotIn('VaultSearch.rank(', search)
-        self.assertIn('projectedVaultDialogue(vaultMessages', app)
-        self.assertIn('Verified existing record in Vault', app)
-        self.assertIn('safeIDs.contains($0.id)', app)
+        operations = ('vaultRoute', 'searchVaultCards', 'correctVaultCard', 'editVaultMetadata', 'classifyVaultCard', 'organizePassDocuments', 'searchPassDocuments', 'searchPassVault')
+        for name in operations:
+            block = app.split('    func '+name+'(', 1)[1].split('\n    func ', 1)[0].split('\n    private func ', 1)[0]
+            self.assertNotIn('directReply(', block, name)
+            self.assertNotIn('account.ask(', block, name)
+            self.assertNotIn('PassSIWCAccount', block, name)
+        self.assertIn('LocalVaultIntelligence.ranker(query)', app)
+        self.assertNotIn('projectedVaultDialogue(vaultMessages', app)
+        self.assertNotIn('Verified existing record in Vault', app)
+        reply=app.split('    func vaultChatReply(',1)[1].split('    private func directReply(',1)[0]
+        self.assertIn('directReply(text,', reply)
+        self.assertNotIn('vaultMessages', reply)
+        view=(B/'KelvinDirectSIWC.swift').read_text()
+        send=view.split('    private func send(_ text: String)',1)[1].split('\n}',1)[0]
+        self.assertNotIn('vaultRoute(',send)
+        self.assertIn('state.vaultChatReply(text',send)
+        self.assertIn('Button("Search Vault on device")',view)
+        self.assertIn('Button("Save as private note")',view)
+        core=(ROOT/'Kelvin/Core/ExecutionDomain.swift').read_text()
+        self.assertNotIn('func classificationPrompt(',core)
+        self.assertIn('NLEmbedding.sentenceEmbedding',core)
+        self.assertNotIn('URLSession',core)
     def test_portable_contract(self):
         swift=shutil.which('swiftc')
         if not swift:self.skipTest('Swift unavailable')

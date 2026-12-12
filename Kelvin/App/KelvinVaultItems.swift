@@ -29,6 +29,7 @@ import UIKit
     @State private var unlocking = false
     @State private var didRequestEntry = false
     @State private var search = ""
+    @State private var editingMetadata: VaultItemSummary?
     @State private var semanticIDs: Set<UUID>?
     @State private var semanticNotice = ""
     @State private var semanticJob: Task<Void, Never>?
@@ -44,7 +45,7 @@ import UIKit
     private func localMatch(_ item: VaultItemSummary) -> Bool {
         if searchQuery.isEmpty { return true }
         let metadata = [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", label(item.kind)] + item.fields.map(\.label)
-        return metadata.contains { $0.localizedCaseInsensitiveContains(searchQuery) }
+        return LocalVaultIntelligence.score(searchQuery, metadata) > 0
     }
     private var addMenu: some View {
         Menu {
@@ -98,7 +99,7 @@ import UIKit
             } else {
                 KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault"), text: $search) { semanticSearch() }
                 if !searchQuery.isEmpty && !documentFilter && semanticJob == nil {
-                    Text("AI search uses credential descriptions, never secret values.").font(.caption).foregroundStyle(.secondary)
+                    Text("Search runs on your device, without ChatGPT.").font(.caption).foregroundStyle(.secondary)
                 }
                 if semanticJob != nil || !semanticNotice.isEmpty {
                     HStack {
@@ -122,7 +123,9 @@ import UIKit
 
                     }
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+                    .foregroundStyle(.white).environment(\.colorScheme, .dark)
+                    .background(Color.black, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+                    .accessibilityIdentifier("kelvin.vault.summary")
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     categoryTile(.passwords, count: items.filter { $0.kind == .password }.count, selected: !documentFilter && filter == .password) { documentFilter = false; filter = filter == .password ? nil : .password }
                     categoryTile(.notes, count: items.filter { $0.kind == .secureNote }.count, selected: !documentFilter && filter == .secureNote) { documentFilter = false; filter = filter == .secureNote ? nil : .secureNote }
@@ -150,7 +153,7 @@ import UIKit
                 }
                 ForEach(visible) { item in
                     SecureVaultNativeCard(state: state, item: item)
-                        .contextMenu { Button("Delete", role: .destructive) { deleting = item } }
+                        .contextMenu { Button("Edit") { editingMetadata = item }; Button("Delete", role: .destructive) { deleting = item } }
                 }
                 if documentFilter || filter == nil {
                     ForEach(visibleDocuments) { document in
@@ -181,6 +184,9 @@ import UIKit
             }.interactiveDismissDisabled(busy) }
         }
         
+        .sheet(item: $editingMetadata) { item in
+            KelvinVaultMetadataEditor(state: state, item: item) { Task { await reload() } }
+        }
         .fileImporter(isPresented: $importingDocument, allowedContentTypes: [.item]) { result in
             do {
                 let url = try result.get(); let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -246,14 +252,13 @@ import UIKit
     }
     private func reload() async { do { items = try await state.listVaultItems(workspace:workspace); documents = try state.listVaultDocuments(workspace: workspace); if !unlocked { items = []; documents = [] } } catch { notice = "Vault unavailable" } }
     private func semanticSearch() {
-        guard semanticJob == nil, unlocked, !state.passOfflineMode, !documentFilter, !state.busy, !items.isEmpty else { return }
+        guard semanticJob == nil, unlocked, !documentFilter, !state.busy, !items.isEmpty else { return }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
-        guard let model = PassSIWCAccount.shared.status().confirmedModel else { semanticNotice = KelvinLanguage.text("Connect ChatGPT to send messages."); return }
         semanticIDs = nil; semanticNotice = KelvinLanguage.text("Searching Vault by meaning…")
         semanticJob = Task { @MainActor in
             do {
-                let result = try await state.searchVaultCards(query, workspace: workspace, model: model, persist: false)
+                let result = try await state.searchVaultCards(query, workspace: workspace, model: nil, persist: false)
                 try Task.checkCancellation()
                 guard unlocked, scenePhase == .active, search.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
                 semanticIDs = Set(result.map(\.id)); semanticNotice = result.isEmpty ? KelvinLanguage.text("No precise match. Describe the credential more specifically.") : ""
@@ -263,7 +268,7 @@ import UIKit
             }
         }
     }
-    private func lockVault() { semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; unlocked = false; unlocking = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
+    private func lockVault() { semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; editingMetadata = nil; unlocked = false; unlocking = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
     private func hide() { generation = UUID(); timer?.cancel(); timer = nil; revealed = nil; revealID = nil }
     private func perform(_ operation:@escaping @MainActor () async throws -> Void) { busy = true; Task { defer {busy = false}; do {try await operation(); notice = ""; await reload()} catch {notice = "Operation not authorized or unavailable"} } }
     private func openDocument(_ document: VaultDocumentSummary) {
@@ -548,5 +553,46 @@ enum SecureScreenshot {
             do { try await state.configureVaultCloud(code: code, restoring: restore) }
             catch { if !Task.isCancelled { notice = "Vault setup failed. Check the recovery code, existing cloud Vault and connection. Local data preserved." } }
         }
+    }
+}
+
+
+@MainActor private struct KelvinVaultMetadataEditor: View {
+    @ObservedObject var state: AppState
+    let item: VaultItemSummary
+    let onSave: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String
+    @State private var service: String
+    @State private var project: String
+    @State private var purpose: String
+    @State private var saving = false
+    @State private var failed = false
+    init(state: AppState, item: VaultItemSummary, onSave: @escaping () -> Void) {
+        self.state = state; self.item = item; self.onSave = onSave
+        _title = State(initialValue: item.title); _service = State(initialValue: item.serviceName ?? "")
+        _project = State(initialValue: item.projectName ?? ""); _purpose = State(initialValue: item.purpose ?? "")
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: $title)
+                TextField("Service", text: $service)
+                TextField("Project", text: $project)
+                TextField("Purpose", text: $purpose)
+                if failed { Text("Unable to save protected entry.").foregroundStyle(.secondary) }
+            }.navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                    ToolbarItem(placement: .confirmationAction) { Button("Save") {
+                        saving = true
+                        Task { @MainActor in
+                            defer { saving = false }
+                            do { try await state.editVaultMetadata(item.id, workspace: item.workspaceID, title: title, service: service, project: project, purpose: purpose); onSave(); dismiss() }
+                            catch { failed = true }
+                        }
+                    }.disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+                }.interactiveDismissDisabled(saving)
+        }.privacySensitive()
     }
 }

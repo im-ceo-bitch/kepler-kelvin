@@ -73,7 +73,7 @@ import AVFoundation
                 VStack(alignment: .leading, spacing: 10) {
                     Image(systemName: "checkmark.shield").font(.title2)
                     Text("Secured by Kelvin Pass").font(.headline)
-                    Text("Your private files and their descriptions are encrypted on this device. They are not sent to ChatGPT. You control when you export a copy.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents.").font(.subheadline).foregroundStyle(.secondary)
                 }.padding(.bottom, 24)
             }.padding(.horizontal, 24).frame(maxWidth: .infinity, alignment: .leading)
         } closedControls: { EmptyView() } openControls: { EmptyView() }
@@ -87,6 +87,7 @@ import AVFoundation
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
         .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud() } } }
+        .onChange(of: state.sessionExpired) { _, expired in if expired && identity.session == state.session && !identity.working { identity.expired() } }
         .onDisappear { KelvinMarkdownCache.shared.clear() }
 
         .alert("Kelvin", isPresented: Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })) { Button("OK") { state.status = "" } } message: { Text(state.status) }
@@ -583,7 +584,7 @@ struct KelvinAnswer: View {
                 NativeComposer(text: secretMode ? $secretDraft : $draft, attachments: $attachments, model: $modelIndex, focused: $focused, models: ["ChatGPT"], configuration: config, isGenerating: job != nil, onSend: { submission in send(submission.text) }, onPassword: { beginSecureInput() }, onPhotos: { focused = false; photoPicker = true }, onStop: { stop() }, onFiles: { focused = false; filePicker = true }, canSubmit: { submission in
                     guard state.workspace != nil, !state.busy, photoJob == nil, job == nil, !state.chatReadOnly, !state.reachedChatLimit, submission.attachments.isEmpty else { return false }
                     if secretMode { return !submission.text.isEmpty && submission.text.utf8.count <= 8192 }
-                    if hasStaged { return model != nil && (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secureHint.isEmpty) && submission.text.utf8.count <= 2500 }
+                    if hasStaged { return (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secureHint.isEmpty) && submission.text.utf8.count <= 2500 }
                     return !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 && model != nil
                 }).padding(.vertical, 6)
 
@@ -671,13 +672,13 @@ struct KelvinAnswer: View {
         }
     }
     private func saveProtected(_ text: String) {
-        guard let model, let workspace = state.workspace, hasStaged else { return }
+        guard let workspace = state.workspace, hasStaged else { return }
         let id = UUID(); generation = id; focused = false; notice = ""
         job = Task { @MainActor in
             defer { if generation == id { job = nil } }
             do {
                 var fields = try sealedFields.map { try JSONDecoder().decode(VaultSecretField.self, from: AES.GCM.open(AES.GCM.SealedBox(combined: $0), using: stageKey)) }
-                let metadata = try await state.classifyVaultCard(description: text, hint: secureHint, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: workspace, model: model)
+                let metadata = try await state.classifyVaultCard(description: text, hint: secureHint, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: workspace, model: nil)
                 try Task.checkCancellation(); guard generation == id, state.workspace == workspace else { return }
                 if let question = metadata.question, !question.isEmpty {
                     try await state.appendVaultClarification(text, question: question, count: fields.count, stagedValues: fields.map(\.value), workspace: workspace)
@@ -720,8 +721,8 @@ struct KelvinAnswer: View {
                 try Task.checkCancellation(); guard generation == id else { return }
                 switch route.action {
                 case .chat: try await state.reply(text, model: model, useMemory: useMemory, useRelatedHistory: useRelatedHistory, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, onContext: { live.context(id) }, onSaved: { if generation == id { pending = nil; live.reset() } })
-                case .search: guard let workspace = state.workspace else { throw KelvinError.wrongWorkspace }; _ = try await state.searchVaultCards(text, workspace: workspace, model: model)
-                case .correct: try await state.correctVaultCard(text, model: model)
+                case .search: openVault(); return
+                case .correct: openVault(); return
                 case .capture:
                     job = nil; pending = nil; beginSecureInput(); return
                 case .document, .note: openVault(); return
@@ -818,16 +819,16 @@ struct KelvinAnswer: View {
             }
             Section {
                 Button("Sign out", role: .destructive) { logoutDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
-                if !state.session.isLocal { Button("Delete Kelvin Cloud account", role: .destructive) { deleteAccountDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working) }
+                Button(LocalizedStringKey(state.session.isLocal ? "Delete local profile" : "Delete Kelvin Cloud account"), role: .destructive) { deleteAccountDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
             }
         }.kelvinSettingsList().kelvinSettingsPage("My profile")
         .sheet(isPresented: $spyderAccountSheet) { KelvinSpyderSheet(identity: identity, linking: true) }
-        .confirmationDialog("Delete Kelvin Cloud account?", isPresented: $deleteAccountDialog, titleVisibility: .visible) {
-            Button("Permanently delete Kelvin account", role: .destructive) { Task { await state.deleteCloudAccount(identity: identity) } }
+        .confirmationDialog(LocalizedStringKey(state.session.isLocal ? "Delete local profile?" : "Delete Kelvin Cloud account?"), isPresented: $deleteAccountDialog, titleVisibility: .visible) {
+            Button("Permanently delete Kelvin account", role: .destructive) { Task { await state.manageAccount(identity: identity, delete: true) } }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Deletes Kelvin cloud chats, memory, encrypted vault, profile and sessions. Local account data on this device is removed where possible. Spyder ID, blockchain records and independent iCloud files are not deleted. Sign in within the last five minutes to proceed.") }
+        } message: { Text(LocalizedStringKey(state.session.isLocal ? "Permanently deletes this device-only profile and its Vault. Exported copies are unchanged." : "Deletes your Kelvin account, cloud data, Vault and all Kelvin sessions. Confirm your identity to continue. Independent Spyder ID and exported files are unchanged.")) }
         .confirmationDialog("Sign out?", isPresented: $logoutDialog, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) { Task { await state.syncCloud(); await identity.logout() } }.disabled(state.busy || state.vaultCloudBusy || identity.working)
+            Button("Sign out", role: .destructive) { Task { await state.manageAccount(identity: identity, delete: false) } }.disabled(state.busy || state.vaultCloudBusy || identity.working)
             Button("Cancel", role: .cancel) {}
         }
     }
@@ -868,8 +869,8 @@ struct KelvinAnswer: View {
                 if vaultProtectionChanging { ProgressView() }
             } header: { Text("Vault protection") } footer: { Text("Off by default. When enabled, unlock once on entry or return from background. Cards do not require another prompt during the session.") }
             Section {
-                Toggle("Allow AI to organize file metadata", isOn: Binding(get: { state.documentIntelligenceEnabled }, set: { state.setDocumentIntelligence($0) }))
-            } footer: { Text("Optional. File names, titles and descriptions that pass privacy checks may be sent to ChatGPT for search and categorization. File contents and protected values are never sent. Do not include secrets in descriptions you wish to share.") }
+                Toggle("Organize file metadata on device", isOn: Binding(get: { state.documentIntelligenceEnabled }, set: { state.setDocumentIntelligence($0) }))
+            } footer: { Text("File names, titles, descriptions and search queries are processed on your device, never by external AI.") }
             Section {
                 KelvinSettingsToggle(title: "Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
                 HStack { Text("Current chat context"); Spacer(); Text("Always on").foregroundStyle(.secondary) }
@@ -1413,7 +1414,8 @@ private struct KelvinThemePreview: View {
 }
 
 private struct KelvinAccountSessionRow: Decodable, Identifiable {
-    let id: String, method: String, issued_at: Int, expires: Int
+    let id: String, method: String, issued_at: Int
+    let expires: Int?
     let device_key: String?
     let current: Bool
 }

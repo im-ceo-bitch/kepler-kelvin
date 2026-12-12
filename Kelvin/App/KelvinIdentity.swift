@@ -5,9 +5,10 @@ import Security
 import UIKit
 import CloudKit
 import UniformTypeIdentifiers
+import SpyderIdentityKit
 
 struct KelvinAccount: Codable, Equatable { let id: String; let email: String?; let provider: String }
-struct KelvinSession: Codable, Equatable { let token: String; let account: KelvinAccount; var isLocal: Bool { account.provider == "local" && token.isEmpty } }
+struct KelvinSession: Codable, Equatable { let token: String; let account: KelvinAccount; var expiresAt: Int? = nil; var isLocal: Bool { account.provider == "local" && token.isEmpty } }
 private struct KelvinAPIErrorBody: Decodable { let error: String }
 private final class KelvinNoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
@@ -38,7 +39,7 @@ enum KelvinCloudAPI {
     private static let client: URLSession = { let c = URLSessionConfiguration.ephemeral; c.urlCache = nil; c.httpCookieStorage = nil; c.urlCredentialStorage = nil; return URLSession(configuration: c, delegate: KelvinNoRedirect(), delegateQueue: nil) }()
     static let base = URL(string: "https://api.kelvin.ac/v1/identity/")!
     struct Empty: Codable {}
-    struct ResultOK: Decodable { let ok: Bool }
+    struct ResultOK: Decodable { let ok: Bool; let appleRevoked: Bool? }
     struct Challenge: Decodable { let id: String; let nonce: String }
     struct GoogleStart: Decodable { let url: URL }
     struct GoogleRequest: Encodable { let verifierHash: String }
@@ -58,9 +59,121 @@ enum KelvinCloudAPI {
     static func post<B: Encodable, R: Decodable>(_ path: String, _ value: B, token: String? = nil) async throws -> R { try await request(path, method: "POST", token: token, data: kelvinCanonical(value)) }
 }
 enum KelvinSessionStore {
-    static let query: [String: Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.kelvin.ac.identity.v1",kSecAttrAccount as String:"session"]
-    static func read() -> KelvinSession? { var q = query; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne; var out: CFTypeRef?; guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data, let s = try? JSONDecoder().decode(KelvinSession.self, from: d), UUID(uuidString: s.account.id) != nil else { return nil }; return s }
-    static func save(_ session: KelvinSession) throws { guard UUID(uuidString: session.account.id) != nil else { throw KelvinError.invalidResponse }; let data = try kelvinCanonical(session); let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String:data] as CFDictionary); if status == errSecItemNotFound { var q = query; q[kSecValueData as String] = data; q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly; guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw KelvinError.denied } } else if status != errSecSuccess { throw KelvinError.denied } }
+    private struct BoundSession: Codable { let installation: UUID; let session: KelvinSession }
+    private static let query: [String: Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.kelvin.ac.identity.v1",kSecAttrAccount as String:"session"]
+    private static let migrationKey = "kelvin.identity.installation.v2"
+    static let pendingSignoutKey = "kelvin.identity.pendingSignout.v1"
+    static func completePendingSignout() throws {
+        let defaults = UserDefaults.standard
+        guard let account = defaults.string(forKey: pendingSignoutKey) else { return }
+        guard UUID(uuidString: account) != nil else { throw KelvinError.denied }
+        try clearProviderCredentials(account: account)
+        try clear()
+        defaults.removeObject(forKey: pendingSignoutKey)
+    }
+    static let pendingDeletionKey = "kelvin.identity.pendingDeletion.v1"
+    static func completePendingDeletion() throws {
+        let defaults = UserDefaults.standard
+        guard let account = defaults.string(forKey: pendingDeletionKey) else { return }
+        guard UUID(uuidString: account) != nil else { throw KelvinError.denied }
+        for service in ["com.kelvin.ac.vault.v1." + account, "com.kelvin.ac.siwc.v1." + account] {
+            let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+            let result = SecItemDelete(q as CFDictionary)
+            guard result == errSecSuccess || result == errSecItemNotFound else { throw KelvinError.denied }
+        }
+        let folder = KelvinAttachments.accountFolder(account)
+        if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("kelvin.") && key.hasSuffix("." + account) { defaults.removeObject(forKey: key) }
+        if defaults.string(forKey: "kelvin.identity.local.id") == account { defaults.removeObject(forKey: "kelvin.identity.local.id") }
+        try clear()
+        defaults.removeObject(forKey: pendingDeletionKey)
+    }
+
+    private static var markerURL: URL { KelvinAttachments.base.appendingPathComponent("Installation", isDirectory: true).appendingPathComponent("id") }
+    private static func marker() throws -> UUID? {
+        do { return UUID(uuidString: try String(contentsOf: markerURL, encoding: .utf8)) }
+        catch let e as NSError where e.domain == NSCocoaErrorDomain && e.code == NSFileReadNoSuchFileError { return nil }
+    }
+    private static func writeMarker(_ id: UUID) throws {
+        var folder = markerURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues(); values.isExcludedFromBackup = true; try folder.setResourceValues(values)
+        try Data(id.uuidString.utf8).write(to: markerURL, options: [.atomic, .completeFileProtection])
+        UserDefaults.standard.set(true, forKey: migrationKey)
+    }
+    private static func raw() throws -> Data? {
+        var q = query; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?; let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = out as? Data else { throw KelvinError.denied }; return data
+    }
+    private static func valid(_ value: KelvinSession) -> Bool {
+        guard UUID(uuidString: value.account.id) != nil else { return false }
+        // expiresAt is decoded for compatibility with older payloads; it is not a local login timer.
+        return value.isLocal || (value.account.provider != "local" && value.token.utf8.count == 43 && value.token.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 })
+    }
+    // Delete only Kelvin-owned authentication material; do not touch vault keys,
+    // independent Wallet credentials, or the light client's anti-rollback checkpoint.
+    static func clearProviderCredentials(account: String? = nil) throws {
+        var services = Set<String>()
+        if let account { services.insert("com.kelvin.ac.siwc.v1." + account) }
+        else {
+            let search: [String: Any] = [kSecClass as String:kSecClassGenericPassword, kSecReturnAttributes as String:true, kSecMatchLimit as String:kSecMatchLimitAll]
+            var out: CFTypeRef?; let status = SecItemCopyMatching(search as CFDictionary, &out)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw KelvinError.denied }
+            if status == errSecSuccess {
+                guard let items = out as? [[String: Any]] else { throw KelvinError.denied }
+                for item in items { if let service = item[kSecAttrService as String] as? String, service == "com.kelvin.ac.siwc.v1" || service.hasPrefix("com.kelvin.ac.siwc.v1.") { services.insert(service) } }
+            }
+            services.insert("com.kelvin.ac.siwc.v1")
+            services.insert("com.spyder.identitykit.v1.com.kelvin.ac.kelvin")
+        }
+        for service in services {
+            let q: [String: Any] = [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service]
+            let status = SecItemDelete(q as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw KelvinError.denied }
+        }
+    }
+    static func prepare() throws -> KelvinSession? {
+        let defaults = UserDefaults.standard
+        let id = try marker(), data = try raw()
+        let bound = data.flatMap { try? JSONDecoder().decode(BoundSession.self, from: $0) }
+        let legacy = data.flatMap { try? JSONDecoder().decode(KelvinSession.self, from: $0) }
+        let candidate = bound?.session ?? legacy
+        let allowed = KelvinInstallationPolicy.mayRestore(marker: id, binding: bound?.installation, migrated: defaults.bool(forKey: migrationKey), previousScope: defaults.string(forKey: "kelvin.identity.scope"), account: candidate?.account.id)
+        if allowed, let candidate, valid(candidate) {
+            if id == nil { try writeMarker(UUID()); try save(candidate) }
+            return candidate
+        }
+        // No valid installation: invalidate every old account-scoped SIWC token
+        // before establishing a new marker. Failure leaves the gate closed.
+        if id == nil || bound != nil || legacy != nil || data != nil {
+            defaults.removeObject(forKey: "kelvin.identity.scope")
+            if id == nil || (bound != nil && bound?.installation != id) || candidate == nil { try clearProviderCredentials(); if id == nil { defaults.removeObject(forKey: "kelvin.identity.local.id") } }
+            else if let account = candidate?.account.id { try clearProviderCredentials(account: account) }
+            try clear()
+            if id == nil { try writeMarker(UUID()) }
+        }
+        defaults.removeObject(forKey: "kelvin.identity.scope")
+        return nil
+    }
+    // Read-only guard used by the protected document/export paths.
+    static func read() -> KelvinSession? {
+        do {
+            guard let id = try marker(), let data = try raw(),
+                  let bound = try? JSONDecoder().decode(BoundSession.self, from: data),
+                  id == bound.installation, valid(bound.session),
+                  UserDefaults.standard.string(forKey: "kelvin.identity.scope") == bound.session.account.id else { return nil }
+            return bound.session
+        } catch { return nil }
+    }
+    static func save(_ session: KelvinSession) throws {
+        guard valid(session), let id = try marker() else { throw KelvinError.denied }
+        let data = try kelvinCanonical(BoundSession(installation: id, session: session))
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String:data] as CFDictionary)
+        if status == errSecItemNotFound { var q = query; q[kSecValueData as String] = data; q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly; guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw KelvinError.denied } }
+        else if status != errSecSuccess { throw KelvinError.denied }
+    }
     static func clear() throws { let result = SecItemDelete(query as CFDictionary); guard result == errSecSuccess || result == errSecItemNotFound else { throw KelvinError.denied } }
 }
 @MainActor final class KelvinIdentity: ObservableObject {
@@ -69,11 +182,36 @@ enum KelvinSessionStore {
     @Published var error = ""
     @Published var importLocal = false
     private let browser = KelvinIdentityBrowser()
-    init() { if let existing = KelvinSessionStore.read() { activate(existing) } }
+    @Published private(set) var installationReady = false
+    private var validating = false
+    init() { prepareInstallation() }
+    func prepareInstallation() {
+        guard !installationReady else { return }
+        do {
+            try KelvinSessionStore.completePendingSignout()
+            try KelvinSessionStore.completePendingDeletion()
+            let existing = try KelvinSessionStore.prepare()
+            installationReady = true; error = ""
+            if let existing { activate(existing) }
+            else { PassSIWCAccount.shared.resetForKelvinIdentity() }
+        } catch { error = "Unable to prepare secure storage. Unlock your device and retry." }
+    }
+    func validateSession() async {
+        guard !validating, !working, let current = session, !current.isLocal else { return }
+        guard !UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + current.account.id) else { return }
+        validating = true; defer { validating = false }
+        do {
+            let account: KelvinAccount = try await KelvinCloudAPI.request("me", token: current.token)
+            guard session == current, !working else { return }
+            if account.id != current.account.id { expired() }
+        } catch let failure as KelvinCloudError where failure.status == 401 {
+            if session == current && !working { expired() }
+        } catch { /* Temporary network failure is not proof of session expiry. */ }
+    }
     private func activate(_ value: KelvinSession) { UserDefaults.standard.set(value.account.id, forKey: "kelvin.identity.scope"); let data = UserDefaults.standard.data(forKey: "kelvin.preferences." + value.account.id); (data.flatMap { try? JSONDecoder().decode(KelvinPreferences.self, from: $0) } ?? .defaults).apply(); PassSIWCAccount.shared.resetForKelvinIdentity(); session = value }
-    private func accept(_ value: KelvinSession) throws { try KelvinSessionStore.save(value); if importLocal { UserDefaults.standard.set(true, forKey: "kelvin.import." + value.account.id) }; activate(value) }
+    private func accept(_ value: KelvinSession) throws { guard installationReady, session == nil else { throw KelvinError.denied }; try KelvinSessionStore.save(value); if importLocal { UserDefaults.standard.set(true, forKey: "kelvin.import." + value.account.id) }; activate(value) }
     func startLocal() {
-        guard session == nil, !working else { return }
+        guard installationReady, session == nil, !working else { return }
         do {
             // Keep the same local scope if the user returns to this device-only profile.
             let key = "kelvin.identity.local.id"
@@ -84,59 +222,124 @@ enum KelvinSessionStore {
         } catch { self.error = error.localizedDescription }
     }
     func acceptSpyder(_ value: KelvinSession) throws { guard session == nil else { throw KelvinError.denied }; try accept(value) }
-    func google() async { guard !working else { return }; working = true; error = ""; defer { working = false }; do { let verifier = try kelvinRandom(); let start: KelvinCloudAPI.GoogleStart = try await KelvinCloudAPI.post("google/start", KelvinCloudAPI.GoogleRequest(verifierHash: kelvinDigest(Data(verifier.utf8)))); guard start.url.scheme == "https", start.url.host == "accounts.google.com" else { throw KelvinError.denied }; let url = try await browser.google(start.url); let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []; guard let id = q.first(where: {$0.name == "id"})?.value, let code = q.first(where: {$0.name == "code"})?.value else { throw KelvinError.denied }; let value: KelvinSession = try await KelvinCloudAPI.post("google/exchange", KelvinCloudAPI.GoogleExchange(id: id, code: code, verifier: verifier)); try accept(value) } catch { self.error = error.localizedDescription } }
-    func apple() async { guard !working else { return }; working = true; error = ""; defer { working = false }; do { let c: KelvinCloudAPI.Challenge = try await KelvinCloudAPI.post("apple/challenge", KelvinCloudAPI.Empty()); let token = try await browser.apple(nonce: c.nonce); let value: KelvinSession = try await KelvinCloudAPI.post("apple", KelvinCloudAPI.AppleExchange(id: c.id, token: token)); try accept(value) } catch { self.error = error.localizedDescription } }
-    func logout() async { guard let session, !working else { return }; working = true; defer { working = false }; do { if !session.isLocal { let _: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("logout", KelvinCloudAPI.Empty(), token: session.token) } } catch let e as KelvinCloudError where e.status == 401 {} catch { self.error = error.localizedDescription; return }; do { try KelvinSessionStore.clear(); UserDefaults.standard.removeObject(forKey: "kelvin.identity.scope"); PassSIWCAccount.shared.resetForKelvinIdentity(); self.session = nil } catch { self.error = error.localizedDescription } }
-    func deleteCloudAccount() async -> Bool {
-        guard let current = session, !current.isLocal, !working else { return false }
+    private func googleSession(reauthToken: String? = nil) async throws -> KelvinSession {
+        let verifier = try kelvinRandom()
+        let start: KelvinCloudAPI.GoogleStart = try await KelvinCloudAPI.post("google/start", KelvinCloudAPI.GoogleRequest(verifierHash: kelvinDigest(Data(verifier.utf8))))
+        guard start.url.scheme == "https", start.url.host == "accounts.google.com" else { throw KelvinError.denied }
+        let url = try await browser.google(start.url)
+        let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let id = q.first(where: {$0.name == "id"})?.value, let code = q.first(where: {$0.name == "code"})?.value else { throw KelvinError.denied }
+        return try await KelvinCloudAPI.post("google/exchange", KelvinCloudAPI.GoogleExchange(id: id, code: code, verifier: verifier), token: reauthToken)
+    }
+    private func appleSession(reauthToken: String? = nil) async throws -> (session: KelvinSession, code: String?) {
+        let c: KelvinCloudAPI.Challenge = try await KelvinCloudAPI.post("apple/challenge", KelvinCloudAPI.Empty())
+        let credential = try await browser.apple(nonce: c.nonce)
+        let value: KelvinSession = try await KelvinCloudAPI.post("apple", KelvinCloudAPI.AppleExchange(id: c.id, token: credential.token), token: reauthToken)
+        return (value, credential.code)
+    }
+    func google() async {
+        guard installationReady, session == nil, !working else { return }
         working = true; error = ""; defer { working = false }
+        do { let value = try await googleSession(); try accept(value) } catch { self.error = error.localizedDescription }
+    }
+    func apple() async {
+        guard installationReady, session == nil, !working else { return }
+        working = true; error = ""; defer { working = false }
+        do { let value = try await appleSession(); try accept(value.session) } catch { self.error = error.localizedDescription }
+    }
+    private func revoke(_ token: String) async throws {
         do {
-            try await AppleVault.authorizeManagement()
-            let result: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("account/delete", ["confirmation": "DELETE_KELVIN_ACCOUNT"], token: current.token)
+            let result: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("logout", KelvinCloudAPI.Empty(), token: token)
             guard result.ok else { throw KelvinError.invalidResponse }
-        } catch let failure as KelvinCloudError where failure.code == "FRESH_SIGN_IN_REQUIRED" {
-            error = "Sign out and sign in again before deleting this account."; return false
-        } catch { self.error = error.localizedDescription; return false }
-        // Account deletion has committed remotely. Never upload local data again with this account.
-        let account = current.account.id
-        var cleanupFailed = false
-        do { try KelvinSessionStore.clear() } catch { cleanupFailed = true }
+        } catch let e as KelvinCloudError where e.status == 401 { /* Already revoked. */ }
+    }
+    // Clear the scope before resetting the provider, so it cannot reload the departing account.
+    // A missing scope also prevents Keychain restoration if deletion of the session item fails.
+    private func finishSession(_ current: KelvinSession) {
+        UserDefaults.standard.set(current.account.id, forKey: KelvinSessionStore.pendingSignoutKey)
+        UserDefaults.standard.removeObject(forKey: "kelvin.identity.scope")
         PassSIWCAccount.shared.resetForKelvinIdentity()
-        for service in ["com.kelvin.ac.vault.v1." + account, "com.kelvin.ac.siwc.v1." + account] {
-            let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
-            let result = SecItemDelete(query as CFDictionary)
-            if result != errSecSuccess && result != errSecItemNotFound { cleanupFailed = true }
-        }
-        let folder = KelvinAttachments.accountFolder(account)
-        if FileManager.default.fileExists(atPath: folder.path) {
-            do { try FileManager.default.removeItem(at: folder) } catch { cleanupFailed = true }
-        }
-        let defaults = UserDefaults.standard
-        for key in ["kelvin.sync.", "kelvin.preferences.", "kelvin.import.", "kelvin.forma.collection."] { defaults.removeObject(forKey: key + account) }
-        defaults.removeObject(forKey: "kelvin.identity.scope")
-        PassSIWCAccount.shared.resetForKelvinIdentity()
+        KelvinMarkdownCache.shared.clear()
         importLocal = false; session = nil
-        error = cleanupFailed ? "Kelvin Cloud account deleted. Some local data could not be removed; contact support." : "Kelvin Cloud account deleted. Independent iCloud files and Spyder ID are unchanged."
+        do { try KelvinSessionStore.completePendingSignout() }
+        catch { error = "Unable to clear local credentials. Unlock your device and retry."; installationReady = false }
+    }
+    func logout() async -> Bool {
+        guard let current = session, !working else { return false }
+        working = true; error = ""; defer { working = false }
+        do { if !current.isLocal { try await revoke(current.token) } }
+        catch { self.error = error.localizedDescription; return false }
+        finishSession(current)
         return true
     }
-    func expired() { do { try KelvinSessionStore.clear(); UserDefaults.standard.removeObject(forKey: "kelvin.identity.scope"); PassSIWCAccount.shared.resetForKelvinIdentity(); session = nil; error = "Session expired. Sign in to restore Kelvin." } catch { self.error = error.localizedDescription } }
+    // Only the matching account's newly authenticated token can authorize deletion.
+    // Provider cancellation or a different account leaves the current profile and vault unchanged.
+    private func freshSession(for current: KelvinSession) async throws -> (session: KelvinSession, code: String?) {
+        switch current.account.provider {
+        case "google": return (try await googleSession(reauthToken: current.token), nil)
+        case "apple": return try await appleSession(reauthToken: current.token)
+        case "spyder":
+            let link: KelvinSpyderLink = try await KelvinCloudAPI.request("spyder/profile", token: current.token)
+            guard let expected = link.identity_id else { throw KelvinError.denied }
+            let client = try KelvinSpyderConfiguration.client()
+            return (try await client.signIn(service: KelvinSpyderService<KelvinSession>(token: nil), expectedIdentity: expected), nil)
+        default: throw KelvinError.denied
+        }
+    }
+    func deleteCloudAccount() async -> Bool {
+        guard let current = session, !working else { return false }
+        working = true; error = ""; defer { working = false }
+        var proof: KelvinSession?
+        var appleRevoked: Bool?
+        do {
+            try await AppleVault.authorizeManagement()
+            if !current.isLocal {
+                let fresh = try await freshSession(for: current); proof = fresh.session
+                guard fresh.session.account.id == current.account.id, session == current else { throw KelvinError.denied }
+                var payload = ["confirmation": "DELETE_KELVIN_ACCOUNT"]
+                if let code = fresh.code { payload["appleCode"] = code }
+                let result: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("account/delete", payload, token: fresh.session.token)
+                guard result.ok else { throw KelvinError.invalidResponse }; appleRevoked = result.appleRevoked
+            }
+        } catch {
+            if let proof { try? await revoke(proof.token) }
+            self.error = error.localizedDescription; return false
+        }
+        // Remote deletion committed (or device-only profile confirmed). Persist cleanup intent
+        // before releasing the gate; retry cleanup on the next launch if Keychain/files are locked.
+        UserDefaults.standard.set(current.account.id, forKey: KelvinSessionStore.pendingDeletionKey)
+        finishSession(current)
+        do {
+            try KelvinSessionStore.completePendingDeletion()
+            if installationReady { error = current.account.provider == "apple" && appleRevoked != true ? KelvinLanguage.text("Kelvin account deleted. Remove Kelvin from Sign in with Apple in Apple Account settings if authorization remains.") : "" }
+        } catch {
+            installationReady = false
+            error = "Kelvin account deleted. Unlock your device to finish local cleanup."
+        }
+        return true
+    }
+
+    func expired() {
+        guard let current = session, !working else { return }
+        error = "Session revoked. Sign in to restore Kelvin."
+        finishSession(current)
+    }
 }
 @MainActor private final class KelvinIdentityBrowser: NSObject, ASWebAuthenticationPresentationContextProviding, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
     private var web: ASWebAuthenticationSession?
     private var controller: ASAuthorizationController?
-    private var appleContinuation: CheckedContinuation<String, Error>?
+    private var appleContinuation: CheckedContinuation<(token: String, code: String?), Error>?
     private func window() -> UIWindow? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow) }
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window() ?? ASPresentationAnchor() }
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { window() ?? ASPresentationAnchor() }
     func google(_ url: URL) async throws -> URL { try await withCheckedThrowingContinuation { continuation in let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "kelvin-identity") { url, error in if let url, url.scheme == "kelvin-identity", url.host == "oauth" { continuation.resume(returning: url) } else { continuation.resume(throwing: error ?? KelvinError.denied) } }; web = session; session.presentationContextProvider = self; session.prefersEphemeralWebBrowserSession = true; if !session.start() { continuation.resume(throwing: KelvinError.denied) } } }
-    func apple(nonce: String) async throws -> String { try await withCheckedThrowingContinuation { continuation in appleContinuation = continuation; let request = ASAuthorizationAppleIDProvider().createRequest(); request.requestedScopes = [.email]; request.nonce = nonce; let c = ASAuthorizationController(authorizationRequests: [request]); controller = c; c.delegate = self; c.presentationContextProvider = self; c.performRequests() } }
-    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) { let c = appleContinuation; appleContinuation = nil; self.controller = nil; guard let value = authorization.credential as? ASAuthorizationAppleIDCredential, let data = value.identityToken, let token = String(data: data, encoding: .utf8) else { c?.resume(throwing: KelvinError.invalidResponse); return }; c?.resume(returning: token) }
+    func apple(nonce: String) async throws -> (token: String, code: String?) { try await withCheckedThrowingContinuation { continuation in appleContinuation = continuation; let request = ASAuthorizationAppleIDProvider().createRequest(); request.requestedScopes = [.email]; request.nonce = nonce; let c = ASAuthorizationController(authorizationRequests: [request]); controller = c; c.delegate = self; c.presentationContextProvider = self; c.performRequests() } }
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) { let c = appleContinuation; appleContinuation = nil; self.controller = nil; guard let value = authorization.credential as? ASAuthorizationAppleIDCredential, let data = value.identityToken, let token = String(data: data, encoding: .utf8) else { c?.resume(throwing: KelvinError.invalidResponse); return }; c?.resume(returning: (token, value.authorizationCode.flatMap { String(data: $0, encoding: .utf8) })) }
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) { let c = appleContinuation; appleContinuation = nil; self.controller = nil; c?.resume(throwing: error) }
 }
 @MainActor struct KelvinIdentityGate: View {
     @StateObject private var identity = KelvinIdentity()
     @State private var spyderSheet = false
-    @State private var showAccountOptions = false
     @Environment(\.scenePhase) private var phase
     @State private var authorizedAccount: String?
     @State private var authorizing = false
@@ -144,7 +347,9 @@ enum KelvinSessionStore {
     @State private var unlockFailed = false
     var body: some View {
         Group {
-            if let session = identity.session {
+            if !identity.installationReady {
+                VStack(spacing: 18) { KelvinWordmark(width: 145); Text(LocalizedStringKey(identity.error)).multilineTextAlignment(.center).foregroundStyle(.secondary); KelvinPrimaryButton(title: "Retry") { identity.prepareInstallation() } }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(KelvinDesign.background)
+            } else if let session = identity.session {
                 if authorizedAccount == session.account.id || !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) {
                     KelvinInterfaceHost(session: session, identity: identity).id(session.account.id)
                         .onAppear { if !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) { authorizedAccount = session.account.id; try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("KelvinPassPreview", isDirectory: true)) } }
@@ -166,7 +371,7 @@ enum KelvinSessionStore {
         }
         .onChange(of: phase) { _, value in
             if value == .background { if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }; attempt = UUID(); authorizing = false; unlockFailed = false; KelvinMarkdownCache.shared.clear() }
-            if value == .active && !unlockFailed { unlock() }
+            if value == .active { identity.prepareInstallation(); if !unlockFailed { unlock() }; Task { await identity.validateSession() } }
         }
         .onChange(of: identity.session?.account.id) { _, _ in authorizedAccount = nil; attempt = UUID(); authorizing = false; unlockFailed = false; unlock() }
     }
@@ -186,14 +391,11 @@ enum KelvinSessionStore {
         }
     }
     private var loginContent: some View {
-        VStack(spacing: 18) {
-            Spacer(); KelvinWordmark().frame(maxWidth: 220)
-            Text("Your intelligence. Everywhere.").foregroundStyle(.secondary)
-            Spacer()
-            KelvinPrimaryButton(title: "Start using Kelvin Pass") { identity.startLocal() }
-            Text("No account or internet required. Your Vault stays on this device.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button(showAccountOptions ? "Hide existing account options" : "Already have a Kelvin account?") { withAnimation { showAccountOptions.toggle() } }.font(.footnote)
-            if showAccountOptions {
+        ScrollView { VStack(spacing: 18) {
+            KelvinWordmark().frame(maxWidth: 220).padding(.top, 44)
+            Text("Your protected personal space.").foregroundStyle(.secondary)
+            Spacer(minLength: 32)
+
             Button { spyderSheet = true } label: {
                 HStack { Image(systemName: "fingerprint"); Text("Continue with Spyder ID").fontWeight(.semibold) }
                     .frame(maxWidth: .infinity).padding(16).foregroundStyle(.white).background(.black, in: Capsule())
@@ -207,11 +409,11 @@ enum KelvinSessionStore {
                     .foregroundStyle(.white).frame(maxWidth: .infinity).padding(16).background(.black, in: Capsule())
             }.buttonStyle(.plain)
             if identity.working { ProgressView() }
-            if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+            if !identity.error.isEmpty { Text(LocalizedStringKey(identity.error)).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
             if FileManager.default.fileExists(atPath: KelvinAttachments.legacyMemory.path) { Toggle("Import existing local chats into this account", isOn: $identity.importLocal).font(.footnote) }
-            Text("Existing accounts retain their original sync settings. A local profile does not sync or transfer data between devices.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }
-        }.padding(24).disabled(identity.working)
+            Button("Continue without an account") { identity.startLocal() }.font(.footnote.weight(.medium)).padding(.top, 4)
+            Text("No account or internet required. Your Vault stays on this device.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }.padding(24).frame(maxWidth: 460).frame(maxWidth: .infinity) }.disabled(identity.working)
     }
 }
 
