@@ -1,0 +1,643 @@
+name: TestFlight Intel
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version (e.g. 1.1, 1.2) — build number automatic'
+        required: true
+        default: '1.1'
+        type: string
+
+permissions:
+  contents: read # checkout and read historic reservation tags
+  actions: read # read build-number reservation artifacts
+
+concurrency:
+  group: kelvin-ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Only reviewed main; never expose signing secrets to PR code.
+    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main'
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    env:
+      BUNDLE_ID: com.kelvin.ac
+      EXPECTED_PROFILE: Kelvin iOS App Store
+      EXPECTED_TEAM: HVT4U96286
+      PROJECT: Kelvin.xcodeproj
+      SCHEME: Kelvin
+    steps:
+      - name: Checkout reviewed revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Select Intel and installed Xcode 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64 || { echo 'Intel x86_64 runner required'; exit 1; }
+          python3 - <<'PY'
+          import glob, os, pathlib, plistlib, re, sys
+          candidates = []
+          for app in glob.glob('/Applications/Xcode*.app'):
+              try:
+                  with open(pathlib.Path(app)/'Contents/Info.plist','rb') as f:
+                      version = plistlib.load(f)['CFBundleShortVersionString']
+                  if not re.fullmatch(r'26(?:\.[0-9]+){0,2}',version):
+                      continue
+                  path = pathlib.Path(app)/'Contents/Developer'
+                  if (path/'usr/bin/xcodebuild').is_file():
+                      candidates.append((tuple(map(int,version.split('.'))),str(path)))
+              except (OSError, KeyError, ValueError):
+                  continue
+          if not candidates:
+              sys.exit('No supported installed Xcode 26.x found on Intel runner')
+          # Retain the originally configured Xcode 26.6 when installed.
+          preferred = [item for item in candidates if item[0][:2] == (26,6)]
+          version, path = max(preferred or candidates)
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('DEVELOPER_DIR='+path+'\n')
+          print('Selected Xcode', '.'.join(map(str,version)), path)
+          PY
+
+      - name: Check release secrets
+        shell: bash
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          for var in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64; do
+            test -n "${!var:-}" || { echo "Missing GitHub secret: $var"; exit 1; }
+          done
+
+      - name: Fast preflight (no Xcode package resolution)
+        shell: bash
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR" || { echo 'Selected Xcode is unavailable'; exit 1; }
+          test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$DEVELOPER_DIR/../Info.plist"
+          xcodebuild -version
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          test "${sdk_version%%.*}" = 26 || { echo "Expected iOS 26 SDK, got $sdk_version"; exit 1; }
+          if compgen -G 'kelvin-update-*.zip' >/dev/null; then
+            echo 'Pending ZIP update: wait until Unpack Kelvin update succeeds, then rerun.'; exit 1
+          fi
+          test -f "$PROJECT/project.pbxproj"
+          test -f Kelvin/PrivacyInfo.xcprivacy || { echo 'Privacy manifest missing; merge the audited release changes first.'; exit 1; }
+          test -f Kelvin/KelvinCloud.entitlements
+          python3 - "$VERSION_INPUT" <<'PY'
+          import re, sys
+          if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?', sys.argv[1]):
+              sys.exit('Invalid marketing version; enter e.g. 1.1')
+          PY
+          # Read the reviewed project directly; do not resolve Swift packages twice.
+          # The signed archive below independently verifies the effective identity.
+          python3 - <<'PY'
+          import json, os, sys, plistlib, subprocess, pathlib, xml.etree.ElementTree as ET
+          project = pathlib.Path(os.environ['PROJECT'])
+          data = json.loads(subprocess.check_output(['/usr/bin/plutil', '-convert', 'json', '-o', '-', str(project/'project.pbxproj')]))
+          objects = data['objects']; root = objects[data['rootObject']]
+          apps = [(i, objects[i]) for i in root['targets'] if objects[i].get('productType') == 'com.apple.product-type.application']
+          if len(apps) != 1 or len(root['targets']) != 1:
+              sys.exit('Expected one app target; extensions require explicit signing mappings')
+          target_id, target = apps[0]
+          scheme = ET.parse(project/'xcshareddata'/'xcschemes'/(os.environ['SCHEME']+'.xcscheme'))
+          archive = scheme.find('ArchiveAction')
+          entries = [x for x in scheme.findall('.//BuildActionEntry') if x.get('buildForArchiving') == 'YES']
+          if archive is None or archive.get('buildConfiguration') != 'Release' or len(entries) != 1:
+              sys.exit('Expected a single Release archive target')
+          ref = entries[0].find('BuildableReference')
+          if ref is None or ref.get('BlueprintIdentifier') != target_id or ref.get('ReferencedContainer') != 'container:'+str(project):
+              sys.exit('Archive scheme points to the wrong target')
+          configs = [objects[i] for i in objects[target['buildConfigurationList']]['buildConfigurations']]
+          release = [c for c in configs if c['name'] == 'Release']
+          if len(release) != 1:
+              sys.exit('Expected one Release configuration')
+          s = release[0]['buildSettings']
+          if s.get('PRODUCT_BUNDLE_IDENTIFIER') != os.environ['BUNDLE_ID']:
+              sys.exit('Wrong Bundle ID. Merge the com.kelvin.ac migration first.')
+          if s.get('DEVELOPMENT_TEAM') != os.environ['EXPECTED_TEAM']:
+              sys.exit('Project Developer Team differs from expected team')
+          ent = s.get('CODE_SIGN_ENTITLEMENTS', '')
+          if ent != 'Kelvin/KelvinCloud.entitlements':
+              sys.exit('Expected Kelvin/KelvinCloud.entitlements linked to Release target; review project')
+          with open(ent, 'rb') as f:
+              e = plistlib.load(f)
+          if 'Default' not in e.get('com.apple.developer.applesignin', []):
+              sys.exit('Sign in with Apple entitlement missing')
+          if 'iCloud.com.kelvin.ac' not in e.get('com.apple.developer.icloud-container-identifiers', []):
+              sys.exit('Unexpected iCloud container')
+          if 'CloudKit' not in e.get('com.apple.developer.icloud-services', []):
+              sys.exit('CloudKit entitlement missing')
+          PY
+          python3 ci/verify-orientations.py Kelvin/Info.plist
+          if grep -R -n --include='*.swift' --include='*.plist' --include='*.entitlements' --include='*.pbxproj' 'com\.kepler\.kelvin' Kelvin Kelvin.xcodeproj; then
+            echo 'Old identifiers remain; review migration before deployment.'; exit 1
+          fi
+
+      - name: Run portable Swift core tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc Kelvin/Core/Domain.swift Kelvin/Core/Provider.swift \
+            Kelvin/Core/MemoryPackage.swift Kelvin/Core/ExecutionDomain.swift \
+            KelvinTests/CoreChecks.swift -o "$RUNNER_TEMP/kelvin-core-checks"
+          "$RUNNER_TEMP/kelvin-core-checks"
+
+      - name: Build native Spyder Identity Light Node
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup >/dev/null
+          rustup show
+          bash Kelvin/SpyderIdentityKit/Scripts/build-light-node.sh
+          test -f Kelvin/SpyderIdentityKit/LightNode/SpyderIdentityLightFFI.xcframework/Info.plist
+          echo 'SPYDER_REQUIRE_LIGHT_NODE=1' >> "$GITHUB_ENV"
+
+      - name: Install existing signing identity and profile
+        shell: bash
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/kelvin-signing"
+          mkdir -p "$dir"
+          python3 - "$dir" <<'PY'
+          import base64, os, pathlib, sys
+          d = pathlib.Path(sys.argv[1])
+          for name, filename in [('BUILD_CERTIFICATE_BASE64','certificate.p12'),('BUILD_PROVISION_PROFILE_BASE64','profile.mobileprovision')]:
+              (d / filename).write_bytes(base64.b64decode(''.join(os.environ[name].split()), validate=True))
+          PY
+          security cms -D -i "$dir/profile.mobileprovision" > "$dir/profile.plist"
+          python3 - "$dir/profile.plist" <<'PY'
+          import datetime, hashlib, os, plistlib, re, sys
+          with open(sys.argv[1], 'rb') as f: p = plistlib.load(f)
+          team = os.environ['EXPECTED_TEAM']; bundle = os.environ['BUNDLE_ID']
+          e = p['Entitlements']; uuid = p['UUID']
+          if p['Name'] != os.environ['EXPECTED_PROFILE']: sys.exit('Unexpected profile name')
+          if not re.fullmatch(r'[A-Fa-f0-9-]{36}', uuid): sys.exit('Invalid profile UUID')
+          if p.get('TeamIdentifier') != [team]: sys.exit('Wrong profile Team ID')
+          if e.get('application-identifier') != team + '.' + bundle: sys.exit('Wrong profile Bundle ID')
+          if 'iOS' not in p.get('Platform', []): sys.exit('Not an iOS profile')
+          if p.get('ProvisionedDevices') or p.get('ProvisionsAllDevices') or e.get('get-task-allow') is not False:
+              sys.exit('Expected App Store distribution profile, not Development/Ad Hoc/Enterprise')
+          if p['ExpirationDate'] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None): sys.exit('Expired profile')
+          required = plistlib.load(open('Kelvin/KelvinCloud.entitlements','rb'))
+          def authorized(key, requested, grant):
+              # Apple can encode the iCloud services grant as "*" or as a list.
+              values = requested if isinstance(requested, list) else [requested]
+              grants = grant if isinstance(grant, list) else [grant]
+              for value in values:
+                  if isinstance(value, str) and '*' in value:
+                      return False
+                  if any(type(g) is type(value) and g == value for g in grants):
+                      continue
+                  if key == 'com.apple.developer.icloud-services' and value == 'CloudKit' and '*' in grants:
+                      continue
+                  return False
+              return bool(values)
+
+          for key, value in required.items():
+              if key not in e or not authorized(key, value, e[key]):
+                  sys.exit('Profile does not authorize entitlement: '+key)
+          certs = p.get('DeveloperCertificates', [])
+          if not certs: sys.exit('Profile has no signing certificates')
+          with open(os.environ['GITHUB_ENV'],'a') as out:
+              out.write('PROFILE_UUID='+uuid+'\n')
+              out.write('PROFILE_CERT_HASHES='+','.join(hashlib.sha1(c).hexdigest().upper() for c in certs)+'\n')
+          print('Profile identity, validity and required entitlements checked.')
+          PY
+          keychain="$dir/kelvin.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          echo "::add-mask::$keychain_password"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$dir/certificate.p12" -P "$P12_PASSWORD" -t agg -f pkcs12 \
+            -T /usr/bin/codesign -T /usr/bin/security -k "$keychain" >/dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          security find-identity -v -p codesigning "$keychain" > "$dir/identities.txt"
+          python3 - "$dir" <<'PY'
+          import os, pathlib, re, sys, hashlib, plistlib
+          d=pathlib.Path(sys.argv[1]); p=plistlib.load((d/'profile.plist').open('rb'))
+          allowed={hashlib.sha1(c).hexdigest().upper() for c in p['DeveloperCertificates']}
+          candidates=[h for h in re.findall(r'\b([0-9A-F]{40})\b[^\n]*Apple Distribution', (d/'identities.txt').read_text()) if h in allowed]
+          if len(set(candidates)) != 1: sys.exit('No unique valid Apple Distribution identity with private key matches the profile')
+          with open(os.environ['GITHUB_ENV'],'a') as f: f.write('SIGNING_SHA='+candidates[0]+'\n')
+          print('Existing signing identity matches profile.')
+          PY
+          uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$dir/profile.plist")"
+          for profile_dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            mkdir -p "$profile_dir"
+            cp "$dir/profile.mobileprovision" "$profile_dir/$uuid.mobileprovision"
+          done
+          rm -f "$dir/certificate.p12"
+
+      - name: Reserve next iOS build number
+        shell: bash
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          GH_RELEASE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid
+
+
+          def normalize_version(value):
+              if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?', value):
+                  raise ValueError('Enter a version like 1.1 or 1.2.3')
+              parts = value.split('.')
+              return '.'.join(parts[:2]) if len(parts) == 3 and parts[2] == '0' else value
+
+
+          def next_build(apple, reserved):
+              numbers = [0]
+              for value in apple:
+                  if not isinstance(value, str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}', value):
+                      raise ValueError('Unrecognized existing Apple build number')
+                  numbers.append(int(value.split('.')[0]))
+              for value in reserved:
+                  if not re.fullmatch(r'[1-9][0-9]*', value):
+                      raise ValueError('Invalid reserved build number')
+                  numbers.append(int(value))
+              result = max(numbers) + 1
+              if result > 9999:
+                  raise ValueError('Integer build range exhausted; select a new iOS version')
+              return str(result)
+
+
+          def b64url(value):
+              return base64.urlsafe_b64encode(value).rstrip(b'=').decode('ascii')
+
+
+          def der_to_raw(signature):
+              # P-256 signatures have a short-form DER sequence length (<128).
+              if len(signature) < 8 or signature[0] != 0x30 or signature[1] != len(signature) - 2:
+                  raise ValueError('Unexpected ECDSA signature')
+              pos, out = 2, b''
+              for _ in range(2):
+                  if pos + 2 > len(signature) or signature[pos] != 2:
+                      raise ValueError('Invalid ECDSA integer')
+                  size = signature[pos + 1]
+                  pos += 2
+                  value = signature[pos:pos + size]
+                  pos += size
+                  if not value or value[0] & 0x80 or len(value) != size:
+                      raise ValueError('Invalid ECDSA integer')
+                  value = value.lstrip(b'\0')
+                  if len(value) > 32:
+                      raise ValueError('Expected P-256 key')
+                  out += value.rjust(32, b'\0')
+              if pos != len(signature):
+                  raise ValueError('Trailing ECDSA data')
+              return out
+
+
+          def apple_token():
+              kid = os.environ['ASC_KEY_ID']
+              issuer = str(uuid.UUID(os.environ['ASC_ISSUER_ID']))
+              if not re.fullmatch(r'[A-Za-z0-9]+', kid):
+                  raise ValueError('Invalid ASC key ID')
+              now = int(time.time())
+              header = dict(alg='ES256', kid=kid, typ='JWT')
+              claims = dict(iss=issuer, iat=now, exp=now+600, aud='appstoreconnect-v1')
+              signing_input = '.'.join(b64url(json.dumps(x,separators=(',',':')).encode()) for x in (header,claims))
+              key = base64.b64decode(''.join(os.environ['ASC_PRIVATE_KEY_BASE64'].split()), validate=True)
+              with tempfile.TemporaryDirectory() as directory:
+                  path = os.path.join(directory,'key.p8')
+                  fd = os.open(path, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600)
+                  with os.fdopen(fd,'wb') as f:
+                      f.write(key)
+                  signature = subprocess.run(['openssl','dgst','-sha256','-sign',path], input=signing_input.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+              return signing_input+'.'+b64url(der_to_raw(signature))
+
+
+          class APIError(RuntimeError):
+              def __init__(self, host, operation, status=None, transient=False, delay=0):
+                  self.status, self.transient, self.delay = status, transient, delay
+                  detail = f'HTTP {status}' if status is not None else 'transport or response error'
+                  super().__init__(f'{host} {operation}: {detail}; no build uploaded')
+
+
+          def pause(attempt, error):
+              delay = max(2 ** attempt, error.delay)
+              if delay > 60:
+                  raise RuntimeError('API retry window exceeds 60 seconds; rerun later')
+              print(f'{error}; retrying in {delay:.0f}s', flush=True)
+              time.sleep(delay)
+
+
+          def request(url, token, host):
+              parsed = urllib.parse.urlsplit(url)
+              if parsed.scheme != 'https' or parsed.netloc != host:
+                  raise ValueError('Unexpected API host')
+              headers = {'Authorization':'Bearer '+token,'Accept':'application/json','User-Agent':'Kelvin-Release-Allocator'}
+              if host == 'api.github.com':
+                  headers.update({'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'})
+              req = urllib.request.Request(url,headers=headers,method='GET')
+              operation = 'GET'
+              # No automatic redirect may forward an Authorization header to another host.
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, *args, **kwargs):
+                      return None
+              opener = urllib.request.build_opener(NoRedirect())
+              # Only read requests are used by this allocator.
+              attempts = 5
+              for attempt in range(attempts):
+                  try:
+                      with opener.open(req,timeout=20) as response:
+                          return json.load(response)
+                  except urllib.error.HTTPError as exc:
+                      status = exc.code
+                      headers = exc.headers or {}
+                      limited = status == 429 or (status == 403 and (headers.get('Retry-After') is not None or headers.get('X-RateLimit-Remaining') == '0'))
+                      transient = limited or status in (408, 500, 502, 503, 504)
+                      delay = 0
+                      retry_after = headers.get('Retry-After')
+                      if retry_after is not None:
+                          try:
+                              delay = max(0, int(retry_after))
+                          except ValueError:
+                              import email.utils
+                              try:
+                                  delay = max(0, email.utils.parsedate_to_datetime(retry_after).timestamp() - time.time())
+                              except (ValueError, TypeError, OverflowError):
+                                  delay = 60
+                      elif limited:
+                          try:
+                              delay = max(60, int(headers.get('X-RateLimit-Reset', '0')) - time.time())
+                          except ValueError:
+                              delay = 60
+                      exc.close()
+                      error = APIError(host, operation, status, transient, delay)
+                  except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+                      error = APIError(host, operation, transient=True)
+                  if not error.transient or attempt + 1 == attempts:
+                      raise error from None
+                  pause(attempt, error)
+
+
+          def apple_builds(version, token, app_id):
+              host = 'api.appstoreconnect.apple.com'
+              def pages(url):
+                  seen = set()
+                  while url:
+                      if url in seen or len(seen) >= 500:
+                          raise ValueError('Invalid Apple pagination')
+                      seen.add(url)
+                      payload = request(url,token,host)
+                      if not isinstance(payload.get('data'),list):
+                          raise ValueError('Invalid Apple list response')
+                      yield from payload['data']
+                      url = (payload.get('links') or {}).get('next')
+              base = 'https://'+host+'/v1/'
+              for item in pages(base+'apps/'+app_id+'/preReleaseVersions?limit=200'):
+                  attr = item['attributes']
+                  if attr['platform'] == 'IOS' and normalize_version(attr['version']) == version:
+                      identifier = urllib.parse.quote(item['id'],safe='')
+                      for build in pages(base+'preReleaseVersions/'+identifier+'/builds?limit=200'):
+                          yield build['attributes']['version']
+
+
+          def artifact_reservations(base, token, host, version):
+              prefix = 'kelvin-ios-build-'+version+'-'
+              reserved = []
+              seen_ids = set()
+              for page in range(1, 501):
+                  payload = request(base+'actions/artifacts?per_page=100&page='+str(page),token,host)
+                  artifacts = payload.get('artifacts') if isinstance(payload,dict) else None
+                  if not isinstance(artifacts,list):
+                      raise ValueError('Invalid GitHub artifact list')
+                  for item in artifacts:
+                      identifier = item['id']
+                      if identifier in seen_ids:
+                          continue
+                      seen_ids.add(identifier)
+                      name = item.get('name','')
+                      if name.startswith(prefix):
+                          number = name[len(prefix):]
+                          if re.fullmatch(r'[1-9][0-9]*',number):
+                              reserved.append(number)
+                  if len(artifacts)<100:
+                      return reserved
+              raise ValueError('Artifact pagination limit reached; no build uploaded')
+
+
+          def allocate(version):
+              version = normalize_version(version)
+              if os.environ['GITHUB_REPOSITORY'] != 'im-ceo-bitch/kepler-kelvin' or os.environ['GITHUB_REF'] != 'refs/heads/main':
+                  raise ValueError('Release allocation is allowed only on reviewed main')
+              apple = list(apple_builds(version, apple_token(), '6840878583'))
+              token = os.environ['GH_RELEASE_TOKEN']
+              host = 'api.github.com'
+              base = 'https://'+host+'/repos/'+os.environ['GITHUB_REPOSITORY']+'/'
+              # Read historic reservations for compatibility with previous workflow versions.
+              # No Git ref creation or repository write permission is needed.
+              prefix = 'tags/kelvin-ios-build/'+version+'/'
+              refs = request(base+'git/matching-refs/'+prefix,token,host)
+              if not isinstance(refs,list):
+                  raise ValueError('Invalid historic GitHub reservation list')
+              reserved = [r['ref'][len('refs/'+prefix):] for r in refs if r['ref'].startswith('refs/'+prefix)]
+              reserved += artifact_reservations(base, token, host, version)
+              number = next_build(apple, reserved)
+              # Both ARM and Intel hold the same workflow concurrency lock through upload.
+              # Persist the reservation in the next step BEFORE compiling or uploading to Apple.
+              # A failed reservation step blocks all subsequent release steps.
+              from pathlib import Path
+              marker = Path(os.environ['RUNNER_TEMP'])/'kelvin-build-reservation.json'
+              marker.write_text(json.dumps(dict(version=version,build=number,run_id=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT'],commit=os.environ['GITHUB_SHA']))+'\n')
+              with open(os.environ['GITHUB_ENV'],'a') as f:
+                  f.write('RELEASE_VERSION='+version+'\nRELEASE_BUILD='+number+'\n')
+              print(f'Allocated iOS version {version}, build {number}; persisting reservation before archive.')
+
+
+          if __name__ == '__main__':
+              try:
+                  allocate(os.environ['VERSION_INPUT'])
+              except Exception as exc:
+                  # Do not log HTTP response bodies or credentials.
+                  raise SystemExit('Build allocation failed: '+str(exc) if isinstance(exc,(ValueError,RuntimeError)) else 'Build allocation failed: '+type(exc).__name__) from None
+          PY
+
+      # Keep reservation artifacts until normal repository retention expires.
+      # Both release workflows must use this same allocator and concurrency group.
+      - name: Persist build number reservation
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kelvin-ios-build-${{ env.RELEASE_VERSION }}-${{ env.RELEASE_BUILD }}
+          path: ${{ runner.temp }}/kelvin-build-reservation.json
+          if-no-files-found: error
+          overwrite: false
+          compression-level: 0
+
+      - name: Create signed Release archive
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Scope signing and release metadata to the app target, never to SPM targets.
+          # Changes are local to this ephemeral runner; the repository is not modified.
+          python3 - <<'PY'
+          import copy, json, os, pathlib, re, subprocess, sys
+          path = pathlib.Path(os.environ['PROJECT']) / 'project.pbxproj'
+          def load_project():
+              return json.loads(subprocess.check_output(['plutil', '-convert', 'json', '-o', '-', '--', str(path)]))
+          before = load_project()
+          objects = before['objects']; project = objects[before['rootObject']]
+          apps = [objects[i] for i in project['targets'] if objects[i].get('productType') == 'com.apple.product-type.application']
+          if len(apps) != 1 or len(project['targets']) != 1:
+              sys.exit('Expected exactly one app target')
+          app = apps[0]
+          configs = objects[app['buildConfigurationList']]['buildConfigurations']
+          release = [i for i in configs if objects[i]['name'] == 'Release']
+          if len(release) != 1:
+              sys.exit('Expected exactly one app Release configuration')
+          config_id = release[0]; settings = objects[config_id]['buildSettings']
+          if settings.get('PRODUCT_BUNDLE_IDENTIFIER') != os.environ['BUNDLE_ID'] or settings.get('DEVELOPMENT_TEAM') != os.environ['EXPECTED_TEAM'] or settings.get('CODE_SIGN_ENTITLEMENTS') != 'Kelvin/KelvinCloud.entitlements':
+              sys.exit('Unexpected app signing configuration')
+          values = {'CODE_SIGN_STYLE': 'Manual', 'DEVELOPMENT_TEAM': os.environ['EXPECTED_TEAM'],
+                    'CODE_SIGN_IDENTITY': os.environ['SIGNING_SHA'], 'PROVISIONING_PROFILE_SPECIFIER': os.environ['PROFILE_UUID'],
+                    'MARKETING_VERSION': os.environ['RELEASE_VERSION'], 'CURRENT_PROJECT_VERSION': os.environ['RELEASE_BUILD']}
+          for key, value in values.items():
+              if not re.fullmatch(r'[A-Za-z0-9.-]+', value):
+                  sys.exit('Unexpected value for ' + key)
+          if not re.fullmatch(r'[A-Fa-f0-9]{40}', values['CODE_SIGN_IDENTITY']) or not re.fullmatch(r'[A-Fa-f0-9-]{36}', values['PROVISIONING_PROFILE_SPECIFIER']):
+              sys.exit('Invalid signing identity or profile UUID')
+          original = path.read_text()
+          pattern = r'(?m)^([ \t]*' + re.escape(config_id) + r'(?:[ \t]+/\*[^\n]*?\*/)?[ \t]*=[ \t]*\{\s*isa\s*=\s*XCBuildConfiguration\s*;\s*buildSettings\s*=\s*\{)([^{}]*)(\}\s*;\s*name\s*=\s*Release\s*;\s*\}\s*;)'
+          def replace(match):
+              body = match.group(2)
+              for key, value in values.items():
+                  item = r'(?<![A-Za-z0-9_])' + re.escape(key) + r'\s*=\s*(?:"[^"\n]*"|[^;]*);'
+                  body, n = re.subn(item, lambda _: key + ' = "' + value + '";', body)
+                  if n > 1:
+                      sys.exit('Duplicate build setting: ' + key)
+                  if not n:
+                      body += '\n                ' + key + ' = "' + value + '";\n'
+              return match.group(1) + body + match.group(3)
+          updated, count = re.subn(pattern, replace, original)
+          if count != 1:
+              sys.exit('App Release project format changed; refusing an unsafe signing edit')
+          expected = copy.deepcopy(before)
+          expected['objects'][config_id]['buildSettings'].update(values)
+          path.write_text(updated)
+          try:
+              if load_project() != expected:
+                  raise ValueError('Unexpected project changes outside the intended app Release settings')
+          except BaseException:
+              path.write_text(original)
+              raise
+          print('App-target-only signing configured and verified; Swift packages remain untouched.')
+          PY
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Kelvin.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/KelvinDerivedData" \
+            -showBuildTimingSummary \
+            archive
+          printf "### Archive duration: %s seconds\n" "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify signed archive and prepare export options
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import os, pathlib, plistlib, sys
+          root=pathlib.Path(sys.argv[1]); apps=list((root/'Kelvin.xcarchive/Products/Applications').glob('*.app'))
+          if len(apps)!=1: sys.exit('Expected exactly one archived application')
+          app=apps[0]; info=plistlib.load((app/'Info.plist').open('rb'))
+          for k, expected in [('CFBundleIdentifier',os.environ['BUNDLE_ID']),('CFBundleShortVersionString',os.environ['RELEASE_VERSION']),('CFBundleVersion',os.environ['RELEASE_BUILD'])]:
+              if info.get(k)!=expected: sys.exit('Unexpected archived '+k)
+          if not (app/'PrivacyInfo.xcprivacy').is_file(): sys.exit('Privacy manifest not embedded in app resources')
+          if not (app/'embedded.mobileprovision').is_file(): sys.exit('Archive has no embedded profile')
+          if list(app.rglob('*.appex')): sys.exit('Extensions detected; add individual signing mappings before deploying')
+          (root/'kelvin-app-path.txt').write_text(str(app))
+          options={'method':'app-store-connect','destination':'upload','signingStyle':'manual',
+                   'teamID':os.environ['EXPECTED_TEAM'],'signingCertificate':os.environ['SIGNING_SHA'],
+                   'provisioningProfiles':{os.environ['BUNDLE_ID']:os.environ['PROFILE_UUID']},
+                   'manageAppVersionAndBuildNumber':False,'uploadSymbols':True,
+                   'testFlightInternalTestingOnly':True,'iCloudContainerEnvironment':'Production'}
+          with (root/'KelvinExportOptions.plist').open('wb') as f: plistlib.dump(options,f)
+          PY
+          app="$(cat "$RUNNER_TEMP/kelvin-app-path.txt")"
+          python3 ci/verify-orientations.py "$app/Info.plist"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          security cms -D -i "$app/embedded.mobileprovision" > "$RUNNER_TEMP/kelvin-embedded.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/kelvin-embedded.plist")" = "$PROFILE_UUID"
+          # Validate effective signed entitlements, not only declared project settings.
+          codesign -d --entitlements :- "$app" > "$RUNNER_TEMP/kelvin-signed-entitlements.plist"
+          python3 - "$RUNNER_TEMP/kelvin-signed-entitlements.plist" <<'PY'
+          import os, plistlib, sys
+          signed = plistlib.load(open(sys.argv[1], 'rb'))
+          required = plistlib.load(open('Kelvin/KelvinCloud.entitlements', 'rb'))
+          team = os.environ['EXPECTED_TEAM']; bundle = os.environ['BUNDLE_ID']
+          if signed.get('application-identifier') != team+'.'+bundle or signed.get('com.apple.developer.team-identifier') != team:
+              sys.exit('Signed application identity mismatch')
+          if signed.get('get-task-allow', False) is not False:
+              sys.exit('Unexpected development signing')
+          for key, value in required.items():
+              actual = signed.get(key)
+              if isinstance(value, list):
+                  if not isinstance(actual, list) or any(v not in actual for v in value):
+                      sys.exit('Signed application missing entitlement: '+key)
+              elif actual != value:
+                  sys.exit('Signed application missing entitlement: '+key)
+          PY
+          echo 'Signed archive validated locally.'
+
+      - name: Upload internal TestFlight build
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/kelvin-signing/AuthKey.p8"
+          python3 - "$key" <<'PY'
+          import base64, os, pathlib, re, sys, uuid
+          if not re.fullmatch(r'[A-Za-z0-9]+', os.environ['ASC_KEY_ID']): sys.exit('Invalid ASC Key ID')
+          uuid.UUID(os.environ['ASC_ISSUER_ID'])
+          p=pathlib.Path(sys.argv[1]); p.write_bytes(base64.b64decode(''.join(os.environ['ASC_PRIVATE_KEY_BASE64'].split()),validate=True)); p.chmod(0o600)
+          if not p.read_bytes().startswith(b'-----BEGIN PRIVATE KEY-----'): sys.exit('Expected Apple .p8 private key')
+          PY
+          trap 'rm -f "$key"' EXIT
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Kelvin.xcarchive" \
+            -exportPath "$RUNNER_TEMP/KelvinExport" -exportOptionsPlist "$RUNNER_TEMP/KelvinExportOptions.plist" \
+            -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          printf '### Export and Apple upload duration: %s seconds\n' "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Kelvin uploaded to App Store Connect\nVersion: %s (%s)\n\nInternal TestFlight only; Apple processing and tester assignment are separate.\n' "$RELEASE_VERSION" "$RELEASE_BUILD" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove temporary signing material
+        if: always()
+        shell: bash
+        run: |
+          set -u
+          if [[ -n "${PROFILE_UUID:-}" ]]; then
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision" \
+              "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          fi
+          security delete-keychain "$RUNNER_TEMP/kelvin-signing/kelvin.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/kelvin-signing" "$RUNNER_TEMP/KelvinExport" "$RUNNER_TEMP/Kelvin.xcarchive"
