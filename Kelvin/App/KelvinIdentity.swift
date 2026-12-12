@@ -195,7 +195,7 @@ enum KelvinSessionStore {
             installationReady = true; error = ""
             if let existing { activate(existing) }
             else { PassSIWCAccount.shared.resetForKelvinIdentity() }
-        } catch { error = KelvinLanguage.text("Unable to prepare secure storage. Unlock your device and retry.") }
+        } catch { self.error = KelvinLanguage.text("Unable to prepare secure storage. Unlock your device and retry.") }
     }
     func validateSession() async {
         guard !validating, !working, let current = session, !current.isLocal else { return }
@@ -263,7 +263,7 @@ enum KelvinSessionStore {
         KelvinMarkdownCache.shared.clear()
         importLocal = false; legalConsent = false; session = nil
         do { try KelvinSessionStore.completePendingSignout() }
-        catch { error = KelvinLanguage.text("Unable to clear local credentials. Unlock your device and retry."); installationReady = false }
+        catch { self.error = KelvinLanguage.text("Unable to clear local credentials. Unlock your device and retry."); installationReady = false }
     }
     func logout() async -> Bool {
         guard let current = session, !working else { return false }
@@ -315,7 +315,7 @@ enum KelvinSessionStore {
             if installationReady { error = current.account.provider == "apple" && appleRevoked != true ? KelvinLanguage.text("Kelvin account deleted. Remove Kelvin from Sign in with Apple in Apple Account settings if authorization remains.") : "" }
         } catch {
             installationReady = false
-            error = KelvinLanguage.text("Kelvin account deleted. Unlock your device to finish local cleanup.")
+            self.error = KelvinLanguage.text("Kelvin account deleted. Unlock your device to finish local cleanup.")
         }
         return true
     }
