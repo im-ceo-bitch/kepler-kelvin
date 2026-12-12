@@ -8,6 +8,11 @@ on:
         required: true
         default: '1.1'
         type: string
+      app_store_distribution:
+        description: 'Upload as an App Store build eligible for App Review (off = internal TestFlight only)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read # checkout and read historic reservation tags
@@ -25,6 +30,7 @@ jobs:
     timeout-minutes: 90
     env:
       BUNDLE_ID: com.kelvin.ac
+      APP_STORE_DIST: ${{ inputs.app_store_distribution }}
       EXPECTED_PROFILE: Kelvin iOS App Store
       EXPECTED_TEAM: HVT4U96286
       PROJECT: Kelvin.xcodeproj
@@ -576,7 +582,7 @@ jobs:
                    'teamID':os.environ['EXPECTED_TEAM'],'signingCertificate':os.environ['SIGNING_SHA'],
                    'provisioningProfiles':{os.environ['BUNDLE_ID']:os.environ['PROFILE_UUID']},
                    'manageAppVersionAndBuildNumber':False,'uploadSymbols':True,
-                   'testFlightInternalTestingOnly':True,'iCloudContainerEnvironment':'Production'}
+                   'testFlightInternalTestingOnly':os.environ.get('APP_STORE_DIST')!='true','iCloudContainerEnvironment':'Production'}
           with (root/'KelvinExportOptions.plist').open('wb') as f: plistlib.dump(options,f)
           PY
           app="$(cat "$RUNNER_TEMP/kelvin-app-path.txt")"
@@ -605,7 +611,7 @@ jobs:
           PY
           echo 'Signed archive validated locally.'
 
-      - name: Upload internal TestFlight build
+      - name: Upload TestFlight build (internal-only unless app_store_distribution)
         shell: bash
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -628,7 +634,7 @@ jobs:
             -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
           printf '### Export and Apple upload duration: %s seconds\n' "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
-          printf '### Kelvin uploaded to App Store Connect\nVersion: %s (%s)\n\nInternal TestFlight only; Apple processing and tester assignment are separate.\n' "$RELEASE_VERSION" "$RELEASE_BUILD" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Kelvin uploaded to App Store Connect\nVersion: %s (%s)\n\n%s; Apple processing and tester assignment are separate.\n' "$RELEASE_VERSION" "$RELEASE_BUILD" "$([ "$APP_STORE_DIST" = true ] && echo 'App Store distribution (eligible for App Review)' || echo 'Internal TestFlight only')" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove temporary signing material
         if: always()
