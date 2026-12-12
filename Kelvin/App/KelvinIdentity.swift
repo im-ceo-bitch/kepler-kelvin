@@ -342,6 +342,9 @@ enum KelvinSessionStore {
     @StateObject private var identity = KelvinIdentity()
     @State private var spyderSheet = false
     @State private var legalDocument: KelvinLegalDocument?
+    @State private var languageSheet = false
+    @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.system
+    @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
     @State private var authorizedAccount: String?
     @State private var authorizing = false
@@ -372,6 +375,7 @@ enum KelvinSessionStore {
                     .sheet(item: $legalDocument) { document in
                         NavigationStack { KelvinLegalPage(document: document).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { legalDocument = nil } } } }
                     }
+                    .sheet(isPresented: $languageSheet) { loginLanguagePage }
             }
         }
         .onChange(of: phase) { _, value in
@@ -397,7 +401,20 @@ enum KelvinSessionStore {
     }
     private var loginContent: some View {
         ScrollView { VStack(spacing: 18) {
-            KelvinWordmark().frame(maxWidth: 220).padding(.top, 44)
+            HStack {
+                Spacer(minLength: 0)
+                Button { languageSheet = true } label: {
+                    Image(systemName: "globe")
+                        .font(.system(size: 23, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Language"))
+                .accessibilityValue(Text(verbatim: KelvinLanguage.available().first(where: { $0.id == language })?.nativeName ?? KelvinLanguage.text("System Default", locale: locale)))
+            }
+            KelvinWordmark().frame(maxWidth: 220)
             Text("Your protected personal space.").foregroundStyle(.secondary)
             Spacer(minLength: 32)
 
@@ -439,6 +456,39 @@ enum KelvinSessionStore {
             Button("Continue without an account") { identity.startLocal() }.font(.footnote.weight(.medium)).padding(.top, 4).disabled(!identity.legalConsent || identity.working).opacity(identity.legalConsent ? 1 : 0.45)
             Text("No account or internet required. Your Vault stays on this device.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }.padding(24).frame(maxWidth: 460).frame(maxWidth: .infinity) }.disabled(identity.working)
+    }
+    private var loginLanguagePage: some View {
+        NavigationStack {
+            List {
+                Section {
+                    loginLanguageOption(KelvinLanguage.system, title: KelvinLanguage.text("System Default", locale: locale))
+                    ForEach(KelvinLanguage.available()) { option in
+                        loginLanguageOption(option.id, title: option.nativeName)
+                    }
+                } footer: { Text("Language is saved on this device.") }
+            }
+            .navigationTitle("Language")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { languageSheet = false }
+                }
+            }
+        }
+    }
+    private func loginLanguageOption(_ code: String, title: String) -> some View {
+        let selection = KelvinLanguage.available().contains { $0.id == language } ? language : KelvinLanguage.system
+        let selected = selection == code
+        return Button {
+            language = code
+            languageSheet = false
+        } label: {
+            HStack {
+                Text(verbatim: title).foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
