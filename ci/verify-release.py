@@ -49,7 +49,7 @@ def project():
         s = config["buildSettings"]
         for key, value in {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE, "DEVELOPMENT_TEAM": TEAM,
                            "CODE_SIGN_ENTITLEMENTS": str(ENTITLEMENTS), "INFOPLIST_FILE": "Kelvin/Info.plist",
-                           "IPHONEOS_DEPLOYMENT_TARGET": "17.0"}.items():
+                           "IPHONEOS_DEPLOYMENT_TARGET": "26.0"}.items():
             require(s.get(key) == value, f"Unexpected {key} in {config['name']}")
         require(re.fullmatch(r"[0-9]+(\.[0-9]+){0,2}", s["MARKETING_VERSION"]), "Invalid version")
     resources = [objects[objects[f]["fileRef"]]["path"] for phase in target["buildPhases"]
