@@ -1,0 +1,127 @@
+{
+  "source_interface_keys": 740,
+  "source_permission_keys": 5,
+  "scope": "dictionary coverage and resource registration only; not on-device or native-speaker QA; includes current Private Intelligence merge",
+  "locales": [
+    {
+      "locale": "en",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "ru",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "es",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "de",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "fr",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "ja",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "ko",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "ar",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "pt-BR",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "tr",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "it",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "hi",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "id",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "uz",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    },
+    {
+      "locale": "uk",
+      "state": "integrated",
+      "interface_keys": 740,
+      "permission_keys": 5,
+      "missing_interface_keys": 0,
+      "missing_permission_keys": 0
+    }
+  ]
+}

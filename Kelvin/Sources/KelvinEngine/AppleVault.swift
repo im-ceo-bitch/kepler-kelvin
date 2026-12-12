@@ -27,10 +27,10 @@ public final class AppleVault: @unchecked Sendable {
             return [text]
         }
     }
-    public static func authorizeManagement() async throws {
-        let context = LAContext(); context.localizedCancelTitle = "Cancel"
+    public static func authorizeManagement(reason: String = "Authorize Kelvin Vault management", cancelTitle: String = "Cancel") async throws {
+        let context = LAContext(); context.localizedCancelTitle = cancelTitle
         var error: NSError?; guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { throw KelvinError.denied }
-        guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: (UserDefaults.standard.string(forKey: "kelvin.ui.language") ?? (Locale.preferredLanguages.first?.hasPrefix("ru") == true ? "ru" : "en")) == "ru" ? "Подтверди управление сейфом Kelvin" : "Authorize Kelvin Vault management") else { throw KelvinError.denied }
+        guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { throw KelvinError.denied }
     }
     private func itemAccount(_ id:UUID,workspace:UUID) -> String { "service/vault-item/\(workspace)/\(id)" }
     private func decodeItem(_ id:UUID,workspace:UUID) throws -> VaultItem {

@@ -212,7 +212,6 @@
 "upper" = "Upper";
 "wrongWorkspace" = "wrongWorkspace";
 "Русский" = "Русский";
-
 "Password" = "Password";
 "Protected photo" = "Protected photo";
 "Hidden values" = "Hidden values";
@@ -250,8 +249,6 @@
 "Recovery phrase" = "Recovery phrase";
 "Other" = "Other";
 "Protected credentials" = "Protected credentials";
-
-// Secure Vault Cloud
 "Secure Vault Cloud" = "Secure Vault Cloud";
 "Encrypted Vault" = "Encrypted Vault";
 "Vault cloud is not enabled" = "Vault cloud is not enabled";
@@ -276,8 +273,6 @@
 "Credentials sync encrypted; documents stay local." = "Credentials sync encrypted; documents stay local.";
 "Protected on this device" = "Protected on this device";
 "Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault secrets are excluded from memory and ChatGPT." = "Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault secrets are excluded from memory and ChatGPT.";
-
-// Native Experience 4.0
 "Account details" = "Account details";
 "Kelvin Cloud" = "Kelvin Cloud";
 "Intelligence" = "Intelligence";
@@ -300,8 +295,6 @@
 "Cloud snapshot missing — local data preserved" = "Cloud snapshot missing — local data preserved";
 "Session expired" = "Session expired";
 "Kelvin ID" = "Kelvin ID";
-
-// Kelvin 4.2
 "Enter protected value" = "Enter protected value";
 "Describe this password" = "Describe this password";
 "Encrypted · hidden values" = "Encrypted · hidden values";
@@ -311,8 +304,6 @@
 "Vault protection" = "Vault protection";
 "Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled." = "Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled.";
 "Organizing protected card…" = "Organizing protected card…";
-
-// Kelvin Settings Design 1.0
 "About Kelvin" = "About Kelvin";
 "About you" = "About you";
 "Account saved" = "Account saved";
@@ -381,11 +372,8 @@
 "What Kelvin knows about you" = "What Kelvin knows about you";
 "Your data under your control" = "Your data under your control";
 "Edit overview" = "Edit overview";
-
 "Protected card unavailable — restore or unlock your Vault" = "Protected card unavailable — restore or unlock your Vault";
 "Request blocked or failed. Check your text and connection." = "Request blocked or failed. Check your text and connection.";
-
-// Infinite Context 01
 "Active chats" = "Active chats";
 "Archived chats" = "Archived chats";
 "Search conversations" = "Search conversations";
@@ -407,8 +395,6 @@
 "Continue in a new chat. The previous conversation stays available." = "Continue in a new chat. The previous conversation stays available.";
 "Continue in new chat" = "Continue in new chat";
 "This conversation is approaching its message limit." = "This conversation is approaching its message limit.";
-
-/* Native Chat Experience */
 "Thinking…" = "Thinking…";
 "Restoring context…" = "Restoring context…";
 "Searching the web…" = "Searching the web…";
@@ -427,13 +413,10 @@
 "Alternative answer" = "Alternative answer";
 "Protected content cannot be exported." = "Protected content cannot be exported.";
 "Web search unavailable or failed." = "Web search unavailable or failed.";
-
 "Context no longer available" = "Context no longer available";
 "Share current chat context" = "Share current chat context";
 "Use other chats in this workspace" = "Use other chats in this workspace";
 "Memory and chat context are shared with the model only when enabled. Other chats are limited to this workspace. Private Vault chats and protected attachments are excluded." = "Memory and chat context are shared with the model only when enabled. Other chats are limited to this workspace. Private Vault chats and protected attachments are excluded.";
-
-/* Memory Intelligence */
 "Suggest memories from chats" = "Suggest memories from chats";
 "Review memory suggestions" = "Review memory suggestions";
 "Needs confirmation" = "Needs confirmation";
@@ -443,7 +426,6 @@
 "Memory suggestion" = "Memory suggestion";
 "Approve" = "Approve";
 "Superseded memory" = "Superseded memory";
-
 "Import ChatGPT history" = "Import ChatGPT history";
 "Import selected conversations into Kelvin." = "Import selected conversations into Kelvin.";
 "How to export ChatGPT data" = "How to export ChatGPT data";
@@ -463,20 +445,14 @@
 "User" = "User";
 "Assistant" = "Assistant";
 "Load more" = "Load more";
-
 "Optionally send up to six recent imported user messages to the connected ChatGPT model to suggest memories. Suggestions require approval." = "Optionally send up to six recent imported user messages to the connected ChatGPT model to suggest memories. Suggestions require approval.";
 "Activate this context and enable approved memory before analysis." = "Activate this context and enable approved memory before analysis.";
 "Analyze recent imported messages" = "Analyze recent imported messages";
 "Analyzed messages" = "Analyzed messages";
 "Analysis interrupted. Previously saved suggestions remain available." = "Analysis interrupted. Previously saved suggestions remain available.";
-
 "Current chat context" = "Current chat context";
-
 "Always on" = "Always on";
-
 "Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context." = "Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context.";
-
-// Forma character gallery
 "Characters" = "Characters";
 "Character name" = "Character name";
 "Customize character" = "Customize character";
@@ -530,21 +506,14 @@
 "Burst" = "Burst";
 "Comet" = "Comet";
 "Customize Kelvin" = "Customize Kelvin";
-
 "Refresh models" = "Refresh models";
 "Restoring connection…" = "Restoring connection…";
 "Pinned" = "Pinned";
 "Connected" = "Connected";
-
 "Chats" = "Chats";
-
 "Secure note" = "Secure note";
-
 "Document" = "Document";
-
 "No matching protected items." = "No matching protected items.";
-
-// Kelvin Pass 1.0
 "Start using Kelvin Pass" = "Start using Kelvin Pass";
 "No account or internet required. Your Vault stays on this device." = "No account or internet required. Your Vault stays on this device.";
 "Already have a Kelvin account?" = "Already have a Kelvin account?";
@@ -572,8 +541,172 @@
 "Choose a file under 50 MB." = "Choose a file under 50 MB.";
 "Could not save files. Check available storage and the 50 MB per-file limit." = "Could not save files. Check available storage and the 50 MB per-file limit.";
 "This entry stays in the local Keychain. You can enable app entry protection in Privacy settings." = "This entry stays in the local Keychain. You can enable app entry protection in Privacy settings.";
+"A rename retires the previous name. The network enforces its cooldown and name limits. This is not a financial operation." = "A rename retires the previous name. The network enforces its cooldown and name limits. This is not a financial operation.";
+"AI search uses credential descriptions, never secret values." = "AI search uses credential descriptions, never secret values.";
+"Active sessions" = "Active sessions";
+"Add to Vault…" = "Add to Vault…";
+"Authorize Kelvin Vault management" = "Authorize Kelvin Vault management";
+"Change domain" = "Change domain";
+"Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud." = "Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud.";
+"Check name" = "Check name";
+"Checking your account and available models…" = "Checking your account and available models…";
+"Choose which copy to keep. The other text copy will be replaced." = "Choose which copy to keep. The other text copy will be replaced.";
+"Confirm public name change" = "Confirm public name change";
+"Connect ChatGPT to organize and search permitted Vault information. You can also save files and notes without AI." = "Connect ChatGPT to organize and search permitted Vault information. You can also save files and notes without AI.";
+"Connect from trusted device" = "Connect from trusted device";
+"Connect your intelligence" = "Connect your intelligence";
+"Connecting ChatGPT" = "Connecting ChatGPT";
+"Continue with Apple" = "Continue with Apple";
+"Continue with Google" = "Continue with Google";
+"Continue with Spyder ID" = "Continue with Spyder ID";
+"Create new Spyder ID" = "Create new Spyder ID";
+"Delete Kelvin Cloud account" = "Delete Kelvin Cloud account";
+"Delete Kelvin Cloud account?" = "Delete Kelvin Cloud account?";
+"Deletes Kelvin cloud chats, memory, encrypted vault, profile and sessions. Local account data on this device is removed where possible. Spyder ID, blockchain records and independent iCloud files are not deleted. Sign in within the last five minutes to proceed." = "Deletes Kelvin cloud chats, memory, encrypted vault, profile and sessions. Local account data on this device is removed where possible. Spyder ID, blockchain records and independent iCloud files are not deleted. Sign in within the last five minutes to proceed.";
+"Describe credential" = "Describe credential";
+"Device authentication at app entry" = "Device authentication at app entry";
+"Dictation" = "Dictation";
+"Download from iCloud" = "Download from iCloud";
+"End this session?" = "End this session?";
+"File actions" = "File actions";
+"Finish dictation" = "Finish dictation";
+"For an identity created in Kelvin only. If you use Wallet, change your name there and refresh this profile. Never enter a Wallet recovery phrase here." = "For an identity created in Kelvin only. If you use Wallet, change your name there and refresh this profile. Never enter a Wallet recovery phrase here.";
+"Go, Plus, Pro, Business and Enterprise may offer broader access. Free accounts may be harder to connect. Availability depends on eligibility and account settings; a paid plan does not guarantee connection. Your local files stay on this device." = "Go, Plus, Pro, Business and Enterprise may offer broader access. Free accounts may be harder to connect. Availability depends on eligibility and account settings; a paid plan does not guarantee connection. Your local files stay on this device.";
+"Go, Plus, Pro, Business or Enterprise recommended. Free access may vary; paid plans do not guarantee connection." = "Go, Plus, Pro, Business or Enterprise recommended. Free access may vary; paid plans do not guarantee connection.";
+"Hide transcript" = "Hide transcript";
+"Import existing local chats into this account" = "Import existing local chats into this account";
+"Keep cloud copy" = "Keep cloud copy";
+"Keep this device's copy" = "Keep this device's copy";
+"Kelvin recovery words" = "Kelvin recovery words";
+"Kelvin sessions" = "Kelvin sessions";
+"Language is saved on this device." = "Language is saved on this device.";
+"Linked identity" = "Linked identity";
+"Load older items" = "Load older items";
+"Matching records: %lld." = "Matching records: %lld.";
+"Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault is excluded." = "Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault is excluded.";
+"No matching records." = "No matching records.";
+"No precise match. Describe the credential more specifically." = "No precise match. Describe the credential more specifically.";
+"Not registered" = "Not registered";
+"Not shared with ChatGPT" = "Not shared with ChatGPT";
+"Open / export file" = "Open / export file";
+"Permanently delete Kelvin account" = "Permanently delete Kelvin account";
+"Prepare file for export" = "Prepare file for export";
+"Preview unavailable. You can save or share the original file." = "Preview unavailable. You can save or share the original file.";
+"Protected entry" = "Protected entry";
+"Recognizing speech…" = "Recognizing speech…";
+"Recover Kelvin-created Spyder ID" = "Recover Kelvin-created Spyder ID";
+"Register domain" = "Register domain";
+"Resolve sync conflict" = "Resolve sync conflict";
+"Retry sync" = "Retry sync";
+"Revoking a Kelvin session ends its cloud access. To revoke a Spyder identity device across the ecosystem, use the trusted Spyder application." = "Revoking a Kelvin session ends its cloud access. To revoke a Spyder identity device across the ecosystem, use the trusted Spyder application.";
+"Save image" = "Save image";
+"Save to Files" = "Save to Files";
+"Save to iCloud" = "Save to iCloud";
+"Saved in Vault: %@." = "Saved in Vault: %@.";
+"Saving privately…" = "Saving privately…";
+"Searching Vault by meaning…" = "Searching Vault by meaning…";
+"Share a copy" = "Share a copy";
+"Show transcript" = "Show transcript";
+"Sign out" = "Sign out";
+"Sign out session" = "Sign out session";
+"Sign out this session" = "Sign out this session";
+"Spyder ID" = "Spyder ID";
+"Spyder domain" = "Spyder domain";
+"Submit signed name operation" = "Submit signed name operation";
+"Sync now" = "Sync now";
+"Synchronize Identity Network" = "Synchronize Identity Network";
+"System Default" = "System Default";
+"Text syncs with Kelvin Cloud. Files stay on your device or your iCloud." = "Text syncs with Kelvin Cloud. Files stay on your device or your iCloud.";
+"This identity was created in Kelvin" = "This identity was created in Kelvin";
+"This session" = "This session";
+"Unlock" = "Unlock";
+"Unlock Kelvin Pass" = "Unlock Kelvin Pass";
+"Unlock once when opening Kelvin. Your cards can be viewed without another Face ID prompt during this session." = "Unlock once when opening Kelvin. Your cards can be viewed without another Face ID prompt during this session.";
+"Updated card: %@." = "Updated card: %@.";
+"Verified height" = "Verified height";
+"Verify profile" = "Verify profile";
+"Your intelligence. Everywhere." = "Your intelligence. Everywhere.";
+"Your private files and their descriptions are encrypted on this device. They are not sent to ChatGPT. You control when you export a copy." = "Your private files and their descriptions are encrypted on this device. They are not sent to ChatGPT. You control when you export a copy.";
+"Title (optional)" = "Title (optional)";
+"Offline · stored on device" = "Offline · stored on device";
+"The reviewed text, safe context of this Vault conversation and relevant credential metadata may be sent to ChatGPT. Protected values never leave the Vault. Do not enter secrets in ordinary chat." = "The reviewed text, safe context of this Vault conversation and relevant credential metadata may be sent to ChatGPT. Protected values never leave the Vault. Do not enter secrets in ordinary chat.";
+"Kelvin Pass" = "Kelvin Pass";
+"Identity only. No wallet, balance or financial transactions." = "Identity only. No wallet, balance or financial transactions.";
+"Spyder Identity is not available on this build. Google and Apple sign-in remain available." = "Spyder Identity is not available on this build. Google and Apple sign-in remain available.";
+"Resume interrupted registration" = "Resume interrupted registration";
+"Existing identity: enroll this device with a trusted Spyder app. Do not enter your wallet recovery phrase in Kelvin." = "Existing identity: enroll this device with a trusted Spyder app. Do not enter your wallet recovery phrase in Kelvin.";
+"Pair this device" = "Pair this device";
+"Copy public device key" = "Copy public device key";
+"Use a trusted Spyder app to register this public key with role kelvin and export its signed device certificate. No private key or recovery phrase is needed here." = "Use a trusted Spyder app to register this public key with role kelvin and export its signed device certificate. No private key or recovery phrase is needed here.";
+"Verify certificate and continue" = "Verify certificate and continue";
+"New identity recovery phrase" = "New identity recovery phrase";
+"Write the 24 words offline. Anyone with these words can control the identity and potentially derived financial keys. Kelvin does not save the phrase." = "Write the 24 words offline. Anyone with these words can control the identity and potentially derived financial keys. Kelvin does not save the phrase.";
+"I have saved the recovery words offline" = "I have saved the recovery words offline";
+"Public name (optional)" = "Public name (optional)";
+"username.spyder" = "username.spyder";
+"Register / check finality" = "Register / check finality";
+"Registration and device enrollment are separate, free blockchain operations. Continue after each operation is finalized." = "Registration and device enrollment are separate, free blockchain operations. Continue after each operation is finalized.";
+"Only use words from a registration you started in Kelvin. If it was not finalized, this can register the identity now." = "Only use words from a registration you started in Kelvin. If it was not finalized, this can register the identity now.";
+"Use the 24 words saved when creating your Spyder ID in Kelvin. Prefer trusted-device enrollment for an existing wallet. These words are a master secret that may also control financial keys elsewhere. They are processed locally and never saved or uploaded by Kelvin." = "Use the 24 words saved when creating your Spyder ID in Kelvin. Prefer trusted-device enrollment for an existing wallet. These words are a master secret that may also control financial keys elsewhere. They are processed locally and never saved or uploaded by Kelvin.";
+"24 recovery words" = "24 recovery words";
+"I understand the recovery words are sensitive" = "I understand the recovery words are sensitive";
+"Cancel recovery" = "Cancel recovery";
+"G" = "G";
+"Kelvin.passwords" = "Kelvin.passwords";
+"passwords" = "passwords";
+"Kelvin passwords" = "Kelvin passwords";
+"Secured by Kelvin Pass" = "Secured by Kelvin Pass";
+"Menu" = "Menu";
+"Link trusted Spyder device" = "Link trusted Spyder device";
+"Spyder account" = "Spyder account";
+"Resume registration" = "Resume registration";
+"Restore identity" = "Restore identity";
+"Resume / check finality" = "Resume / check finality";
+"Restore / check finality" = "Restore / check finality";
+"This name belongs to your identity." = "This name belongs to your identity.";
+"Name is already assigned." = "Name is already assigned.";
+"No active owner found. Consensus must still accept the claim or rename." = "No active owner found. Consensus must still accept the claim or rename.";
+"Submitted. Verify profile after finality; the previous name is not changed locally." = "Submitted. Verify profile after finality; the previous name is not changed locally.";
+"Spyder ID linked. Your Kelvin account and chats are unchanged." = "Spyder ID linked. Your Kelvin account and chats are unchanged.";
+"Verified %@ / %@. Continue if synchronization is incomplete." = "Verified %@ / %@. Continue if synchronization is incomplete.";
+"Verified at height %@" = "Verified at height %@";
+"Verified %@ / %@. Continue to synchronize." = "Verified %@ / %@. Continue to synchronize.";
 
-// Private Intelligence 03–04
+/* Native Experience 04 */
+"Error" = "Error";
+"Dictation permissions are not configured." = "Dictation permissions are not configured.";
+"Speech recognition access denied." = "Speech recognition access denied.";
+"Microphone access denied." = "Microphone access denied.";
+"Speech recognition unavailable for this language." = "Speech recognition unavailable for this language.";
+"On-device dictation unavailable for this language. Choose another language." = "On-device dictation unavailable for this language. Choose another language.";
+"Microphone unavailable." = "Microphone unavailable.";
+"Read-aloud voice unavailable for this language." = "Read-aloud voice unavailable for this language.";
+"Attachment limit reached" = "Attachment limit reached";
+"Camera unavailable" = "Camera unavailable";
+"Camera permission is not configured." = "Camera permission is not configured.";
+"Camera access denied" = "Camera access denied";
+"Unable to read photo" = "Unable to read photo";
+"Microphone permission is not configured." = "Microphone permission is not configured.";
+"Recording interrupted" = "Recording interrupted";
+"Recording error" = "Recording error";
+"Code copied" = "Code copied";
+"Audio recorder did not start" = "Audio recorder did not start";
+
+/* Current repository compatibility: Private Intelligence, sessions, local Vault. */
+"Your protected personal space." = "Your protected personal space.";
+"Continue without an account" = "Continue without an account";
+"Unable to prepare secure storage. Unlock your device and retry." = "Unable to prepare secure storage. Unlock your device and retry.";
+"Unable to clear expired session. Unlock your device and retry." = "Unable to clear expired session. Unlock your device and retry.";
+"Spyder Light Node is missing from this build." = "Spyder Light Node is missing from this build.";
+"Spyder Identity network has not been provisioned." = "Spyder Identity network has not been provisioned.";
+"Google and Apple sign-in remain available." = "Google and Apple sign-in remain available.";
+"Confirm three recovery words before registering." = "Confirm three recovery words before registering.";
+"Word %lld" = "Word %lld";
+"Forget local Spyder device" = "Forget local Spyder device";
+"Forget local Spyder device?" = "Forget local Spyder device?";
+"Forget this device" = "Forget this device";
+"This removes only the Kelvin device credential. It does not revoke the device on-chain or delete your Spyder ID. You need recovery words or a trusted device to reconnect." = "This removes only the Kelvin device credential. It does not revoke the device on-chain or delete your Spyder ID. You need recovery words or a trusted device to reconnect.";
+"Session expired. Sign in to restore Kelvin." = "Session expired. Sign in to restore Kelvin.";
 "Private intelligence." = "Private intelligence.";
 "Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents." = "Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents.";
 "Only reviewed messages and permitted metadata may be shared with connected AI." = "Only reviewed messages and permitted metadata may be shared with connected AI.";
@@ -588,7 +721,8 @@
 "Kelvin account deleted. Unlock your device to finish local cleanup." = "Kelvin account deleted. Unlock your device to finish local cleanup.";
 "Kelvin account deleted. Independent iCloud files and Spyder ID are unchanged." = "Kelvin account deleted. Independent iCloud files and Spyder ID are unchanged.";
 "Session revoked. Sign in to restore Kelvin." = "Session revoked. Sign in to restore Kelvin.";
-
+"Session revoked" = "Session revoked";
+"REAUTH_ACCOUNT_MISMATCH" = "Another account was selected. Confirm sign-in to your current Kelvin account.";
 "Only the message you explicitly approve is sent to ChatGPT. Vault metadata and previous Vault messages stay out of model requests." = "Only the message you explicitly approve is sent to ChatGPT. Vault metadata and previous Vault messages stay out of model requests.";
 "Organize file metadata on device" = "Organize file metadata on device";
 "File names, titles, descriptions and search queries are processed on your device, never by external AI." = "File names, titles, descriptions and search queries are processed on your device, never by external AI.";
@@ -599,7 +733,14 @@
 "Local search failed." = "Local search failed.";
 "Files saved locally. Local organization unavailable." = "Files saved locally. Local organization unavailable.";
 "Local organization unavailable. Your files remain saved." = "Local organization unavailable. Your files remain saved.";
-
 "Kelvin account deleted. Remove Kelvin from Sign in with Apple in Apple Account settings if authorization remains." = "Kelvin account deleted. Remove Kelvin from Sign in with Apple in Apple Account settings if authorization remains.";
-
 "Encrypted Vault sync is enabled. It is separate from ChatGPT." = "Encrypted Vault sync is enabled. It is separate from ChatGPT.";
+"Purpose" = "Purpose";
+"Unable to save protected entry." = "Unable to save protected entry.";
+
+/* Dynamic messages introduced by the current local Vault and Spyder flows. */
+"Private entry" = "Private entry";
+"Open the relevant Vault card and choose Edit." = "Open the relevant Vault card and choose Edit.";
+"Matching records: %lld. Choose the relevant card." = "Matching records: %lld. Choose the relevant card.";
+"Local device forgotten. Restore with your recovery words or a trusted device." = "Local device forgotten. Restore with your recovery words or a trusted device.";
+"Operation submitted. Continue after network finality; your identity has not yet been signed in." = "Operation submitted. Continue after network finality; your identity has not yet been signed in.";

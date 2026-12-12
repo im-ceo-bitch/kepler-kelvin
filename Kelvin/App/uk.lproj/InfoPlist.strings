@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Авторизує вхід через Spyder ID і зміни облікових даних сховища Kelvin.";
+"NSMicrophoneUsageDescription" = "Kelvin використовує мікрофон, щоб перетворювати мовлення на редагований текст у чаті.";
+"NSSpeechRecognitionUsageDescription" = "Kelvin використовує розпізнавання мовлення, щоб перетворити ваш голос на повідомлення.";
+"NSCameraUsageDescription" = "Зробіть фото для приватного зберігання в Kelvin Pass.";
+"NSPhotoLibraryAddUsageDescription" = "Збережіть експортовану копію приватного зображення у фототеці.";

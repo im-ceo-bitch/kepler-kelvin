@@ -22,7 +22,7 @@
     func start() {
       guard !active && !pending else { return }
       guard Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil else {
-        onError("Missing NSMicrophoneUsageDescription")
+        onError("Microphone permission is not configured.")
         return
       }
       pending = true
@@ -33,7 +33,7 @@
           guard let self, self.generation == token else { return }
           self.pending = false
           guard granted else {
-            self.onError("Microphone access denied")
+            self.onError("Microphone access denied.")
             return
           }
           do {

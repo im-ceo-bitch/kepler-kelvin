@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Spyder ID orqali kirish va Kelvin seyfidagi hisob ma’lumotlari o‘zgarishlarini tasdiqlash.";
+"NSMicrophoneUsageDescription" = "Kelvin ovozingizni suhbatda tahrirlanadigan matnga aylantirish uchun mikrofondan foydalanadi.";
+"NSSpeechRecognitionUsageDescription" = "Kelvin ovozingizni xabarga aylantirish uchun nutqni tanish funksiyasidan foydalanadi.";
+"NSCameraUsageDescription" = "Kelvin Pass’da maxfiy saqlash uchun suratga oling.";
+"NSPhotoLibraryAddUsageDescription" = "Maxfiy rasmning eksport qilingan nusxasini foto kutubxonangizga saqlang.";

@@ -3,6 +3,7 @@
   import UIKit
   import ImageIO
   public struct ComposerConfiguration {
+    public var localize: (String) -> String = { $0 }
     public var placeholder = "Отправить сообщение"
     public var modelPrefix = "6.2"
     public var accent = Color(red: 0, green: 0.64, blue: 0.95)

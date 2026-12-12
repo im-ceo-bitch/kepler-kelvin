@@ -107,10 +107,33 @@ extension View {
         self.padding(18).frame(maxWidth: .infinity, alignment: .leading).modifier(KelvinWalletCardSurface())
     }
 }
+private struct KelvinRegionalLocaleKey: EnvironmentKey { static let defaultValue = Locale.current }
+extension EnvironmentValues {
+    var kelvinRegionalLocale: Locale {
+        get { self[KelvinRegionalLocaleKey.self] }
+        set { self[KelvinRegionalLocaleKey.self] = newValue }
+    }
+}
+struct KelvinLocalizedDate: View {
+    let date: Date
+    @Environment(\.kelvinRegionalLocale) private var regionalLocale
+    var body: some View { Text(verbatim: KelvinLanguage.displayDate(date, locale: regionalLocale)) }
+}
+struct KelvinLocalizedNumber: View {
+    let number: Int
+    @Environment(\.kelvinRegionalLocale) private var regionalLocale
+    var body: some View { Text(verbatim: KelvinLanguage.displayNumber(number, locale: regionalLocale)) }
+}
+struct KelvinLocalizedByteCount: View {
+    let bytes: Int64
+    @Environment(\.kelvinRegionalLocale) private var regionalLocale
+    var body: some View { Text(verbatim: bytes.formatted(.byteCount(style: .file).locale(regionalLocale))) }
+}
 struct KelvinPageTitle: View {
+    @Environment(\.locale) private var locale
     let title: String
     let subtitle: String
-    var body: some View { VStack(alignment: .leading, spacing: 6) { Text(LocalizedStringKey(title)).font(.system(.largeTitle, design: .default, weight: .semibold)).tracking(-1.5); Text(LocalizedStringKey(subtitle)).font(.subheadline).foregroundStyle(.secondary) }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader) }
+    var body: some View { VStack(alignment: .leading, spacing: 6) { Text(LocalizedStringKey(title)).font(.system(.largeTitle, design: .default, weight: .semibold)).tracking(["ar", "ja", "ko", "hi"].contains(KelvinLanguage.descriptor(locale.identifier).id) ? 0 : -1.5).fixedSize(horizontal: false, vertical: true); Text(LocalizedStringKey(subtitle)).font(.subheadline).foregroundStyle(.secondary) }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader) }
 }
 struct KelvinRow: View {
     let title: String
@@ -121,7 +144,7 @@ struct KelvinRow: View {
         Button(action: action) { HStack(spacing: 13) {
             Image(systemName: symbol).font(.title3).frame(width: 42, height: 42).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 13))
             VStack(alignment: .leading, spacing: 4) { Text(LocalizedStringKey(title)).font(.body.weight(.medium)); Text(LocalizedStringKey(subtitle)).font(.caption).foregroundStyle(.secondary) }
-            Spacer(minLength: 6); Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Spacer(minLength: 6); Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         }.frame(minHeight: 56).contentShape(Rectangle()) }.buttonStyle(.plain)
     }
 }
@@ -147,13 +170,29 @@ struct KelvinSettingsRow: View {
     let symbol: String
     var value: String? = nil
     var color: Color = .gray
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         HStack(spacing: 14) {
             KelvinSettingsIcon(symbol: symbol, color: color)
-            Text(LocalizedStringKey(title)).font(.body).foregroundStyle(.primary)
-            Spacer(minLength: 6)
-            if let value { Text(value).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
-        }.frame(minHeight: 52).contentShape(Rectangle())
+            if let value {
+                ViewThatFits(in: .horizontal) {
+                    if !dynamicTypeSize.isAccessibilitySize {
+                        HStack(spacing: 8) {
+                            Text(LocalizedStringKey(title)).font(.body).fixedSize()
+                            Spacer(minLength: 6)
+                            Text(value).font(.subheadline).foregroundStyle(.secondary).fixedSize()
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(LocalizedStringKey(title)).font(.body)
+                        Text(value).font(.subheadline).foregroundStyle(.secondary)
+                    }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text(LocalizedStringKey(title)).font(.body).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+            }
+        }.frame(minHeight: 52).padding(.vertical, 4).contentShape(Rectangle())
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .alignmentGuide(.listRowSeparatorLeading) { _ in 44 }
     }
@@ -204,7 +243,7 @@ struct KelvinChoiceField<Value: Hashable>: View {
         Button { presented = true } label: {
             HStack {
                 KelvinSettingsRow(title: title, symbol: symbol, value: options.first(where: { $0.0 == selection }).map { KelvinLanguage.text($0.1, locale: locale) })
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
         }.buttonStyle(.plain)
         .sheet(isPresented: $presented) {
@@ -236,7 +275,7 @@ struct KelvinAccentField: View {
             HStack {
                 KelvinSettingsRow(title: "Accent color", symbol: "paintpalette")
                 Circle().fill(KelvinDesign.accent(selection)).frame(width: 24, height: 24)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
         }.buttonStyle(.plain)
         .sheet(isPresented: $presented) {

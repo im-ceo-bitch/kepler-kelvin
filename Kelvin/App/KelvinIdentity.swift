@@ -13,14 +13,14 @@ private struct KelvinAPIErrorBody: Decodable { let error: String }
 private final class KelvinNoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
-struct KelvinCloudError: LocalizedError { let code: String; let status: Int; var errorDescription: String? { code } }
+struct KelvinCloudError: LocalizedError { let code: String; let status: Int; var errorDescription: String? { KelvinLanguage.text(code) } }
 struct KelvinPreferences: Codable, Equatable {
     // useHistory is a legacy snapshot field; normal chat always has working context.
     // Preserve old stored values for digest/revision compatibility.
     var language: String; var accent: String; var appearance: String; var useMemory: Bool; var useHistory: Bool; var useRelatedHistory: Bool? = nil; var suggestMemory: Bool? = nil
-    static var defaults: Self { .init(language: KelvinLanguage.defaultCode, accent: "Black", appearance: "System", useMemory: false, useHistory: true) }
-    static func read() -> Self { let d = UserDefaults.standard; return .init(language: KelvinLanguage.code, accent: d.string(forKey: "kelvin.ui.accent") ?? "Black", appearance: d.string(forKey: "kelvin.ui.appearance") ?? "System", useMemory: d.bool(forKey: "kelvin.context.memory"), useHistory: (d.object(forKey: "kelvin.context.history") as? Bool) ?? true, useRelatedHistory: d.bool(forKey: "kelvin.context.relatedHistory"), suggestMemory: d.bool(forKey: "kelvin.context.suggestions")) }
-    func apply() { let d = UserDefaults.standard; d.set(language, forKey: KelvinLanguage.preferenceKey); d.set(accent, forKey: "kelvin.ui.accent"); d.set(appearance, forKey: "kelvin.ui.appearance"); d.set(useMemory, forKey: "kelvin.context.memory"); d.set(useHistory, forKey: "kelvin.context.history"); d.set(useRelatedHistory ?? false, forKey: "kelvin.context.relatedHistory"); d.set(suggestMemory ?? false, forKey: "kelvin.context.suggestions") }
+    static var defaults: Self { .init(language: KelvinLanguage.cloudCode(), accent: "Black", appearance: "System", useMemory: false, useHistory: true) }
+    static func read() -> Self { let d = UserDefaults.standard; return .init(language: KelvinLanguage.cloudCode(), accent: d.string(forKey: "kelvin.ui.accent") ?? "Black", appearance: d.string(forKey: "kelvin.ui.appearance") ?? "System", useMemory: d.bool(forKey: "kelvin.context.memory"), useHistory: (d.object(forKey: "kelvin.context.history") as? Bool) ?? true, useRelatedHistory: d.bool(forKey: "kelvin.context.relatedHistory"), suggestMemory: d.bool(forKey: "kelvin.context.suggestions")) }
+    func apply() { let d = UserDefaults.standard; KelvinLanguage.applyCloudCode(language, defaults: d); d.set(accent, forKey: "kelvin.ui.accent"); d.set(appearance, forKey: "kelvin.ui.appearance"); d.set(useMemory, forKey: "kelvin.context.memory"); d.set(useHistory, forKey: "kelvin.context.history"); d.set(useRelatedHistory ?? false, forKey: "kelvin.context.relatedHistory"); d.set(suggestMemory ?? false, forKey: "kelvin.context.suggestions") }
 }
 struct KelvinCloudSnapshot: Codable, Equatable {
     let version: Int; let workspaces: [Workspace]; let records: [MemoryRecord]; let conversations: [Conversation]; let links: [MemoryLink]?; let deletedMemory: [MemoryDeletion]?; let preferences: KelvinPreferences
@@ -194,7 +194,7 @@ enum KelvinSessionStore {
             installationReady = true; error = ""
             if let existing { activate(existing) }
             else { PassSIWCAccount.shared.resetForKelvinIdentity() }
-        } catch { error = "Unable to prepare secure storage. Unlock your device and retry." }
+        } catch { error = KelvinLanguage.text("Unable to prepare secure storage. Unlock your device and retry.") }
     }
     func validateSession() async {
         guard !validating, !working, let current = session, !current.isLocal else { return }
@@ -262,7 +262,7 @@ enum KelvinSessionStore {
         KelvinMarkdownCache.shared.clear()
         importLocal = false; session = nil
         do { try KelvinSessionStore.completePendingSignout() }
-        catch { error = "Unable to clear local credentials. Unlock your device and retry."; installationReady = false }
+        catch { error = KelvinLanguage.text("Unable to clear local credentials. Unlock your device and retry."); installationReady = false }
     }
     func logout() async -> Bool {
         guard let current = session, !working else { return false }
@@ -292,7 +292,7 @@ enum KelvinSessionStore {
         var proof: KelvinSession?
         var appleRevoked: Bool?
         do {
-            try await AppleVault.authorizeManagement()
+            try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel"))
             if !current.isLocal {
                 let fresh = try await freshSession(for: current); proof = fresh.session
                 guard fresh.session.account.id == current.account.id, session == current else { throw KelvinError.denied }
@@ -314,14 +314,14 @@ enum KelvinSessionStore {
             if installationReady { error = current.account.provider == "apple" && appleRevoked != true ? KelvinLanguage.text("Kelvin account deleted. Remove Kelvin from Sign in with Apple in Apple Account settings if authorization remains.") : "" }
         } catch {
             installationReady = false
-            error = "Kelvin account deleted. Unlock your device to finish local cleanup."
+            error = KelvinLanguage.text("Kelvin account deleted. Unlock your device to finish local cleanup.")
         }
         return true
     }
 
     func expired() {
         guard let current = session, !working else { return }
-        error = "Session revoked. Sign in to restore Kelvin."
+        error = KelvinLanguage.text("Session revoked. Sign in to restore Kelvin.")
         finishSession(current)
     }
 }
@@ -384,7 +384,7 @@ enum KelvinSessionStore {
         Task { @MainActor in
             defer { if attempt == token { authorizing = false } }
             do {
-                try await AppleVault.authorizeManagement()
+                try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel"))
                 guard attempt == token, identity.session?.account.id == id, phase != .background else { return }
                 authorizedAccount = id
             } catch { if attempt == token { unlockFailed = true } }
@@ -459,7 +459,7 @@ enum KelvinAttachments {
 @MainActor struct KelvinAttachmentRow: View {
     let item: KelvinAttachment; let account: String
     @State private var working = false; @State private var notice = ""; @State private var available = false; @State private var shareURL: URL?
-    var body: some View { VStack(alignment: .leading, spacing: 8) { HStack { Image(systemName: "doc").font(.title2); VStack(alignment: .leading) { Text(item.name).lineLimit(2); Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }; Spacer(); if working { ProgressView() } }; if available { Button("Save to iCloud", systemImage: "icloud.and.arrow.up") { run(upload: true) }; if let shareURL { ShareLink(item: shareURL) { Label("Open / export file", systemImage: "square.and.arrow.up") } } else { Button("Prepare file for export", systemImage: "square.and.arrow.up") { do { let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true); try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); let target = folder.appendingPathComponent(URL(fileURLWithPath: item.name).lastPathComponent); try FileManager.default.copyItem(at: KelvinAttachments.path(item, account: account), to: target); shareURL = target } catch { notice = error.localizedDescription } } } } else { Button("Download from iCloud", systemImage: "icloud.and.arrow.down") { run(upload: false) } }; if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) } }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18)).disabled(working).onAppear { available = KelvinAttachments.exists(item, account: account) }.onDisappear { if let shareURL { try? FileManager.default.removeItem(at: shareURL.deletingLastPathComponent()); self.shareURL = nil } } }
+    var body: some View { VStack(alignment: .leading, spacing: 8) { HStack { Image(systemName: "doc").font(.title2); VStack(alignment: .leading) { Text(item.name).lineLimit(2); KelvinLocalizedByteCount(bytes: Int64(item.byteCount)).font(.caption).foregroundStyle(.secondary) }; Spacer(); if working { ProgressView() } }; if available { Button("Save to iCloud", systemImage: "icloud.and.arrow.up") { run(upload: true) }; if let shareURL { ShareLink(item: shareURL) { Label("Open / export file", systemImage: "square.and.arrow.up") } } else { Button("Prepare file for export", systemImage: "square.and.arrow.up") { do { let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true); try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); let target = folder.appendingPathComponent(URL(fileURLWithPath: item.name).lastPathComponent); try FileManager.default.copyItem(at: KelvinAttachments.path(item, account: account), to: target); shareURL = target } catch { notice = error.localizedDescription } } } } else { Button("Download from iCloud", systemImage: "icloud.and.arrow.down") { run(upload: false) } }; if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) } }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18)).disabled(working).onAppear { available = KelvinAttachments.exists(item, account: account) }.onDisappear { if let shareURL { try? FileManager.default.removeItem(at: shareURL.deletingLastPathComponent()); self.shareURL = nil } } }
     private func run(upload: Bool) { working = true; notice = ""; Task { defer { working = false }; do { if upload { try await KelvinAttachments.upload(item, account: account); notice = "Saved to iCloud" } else { try await KelvinAttachments.download(item, account: account); available = true; notice = "Downloaded" } } catch { notice = error.localizedDescription } } }
 }
 

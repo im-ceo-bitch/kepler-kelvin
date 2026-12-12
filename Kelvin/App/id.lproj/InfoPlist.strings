@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Otorisasi masuk dengan Spyder ID dan perubahan kredensial Brankas Kelvin.";
+"NSMicrophoneUsageDescription" = "Kelvin menggunakan mikrofon untuk mengubah ucapan Anda menjadi teks yang dapat diedit dalam chat.";
+"NSSpeechRecognitionUsageDescription" = "Kelvin menggunakan pengenalan ucapan untuk mentranskripsikan suara Anda menjadi pesan.";
+"NSCameraUsageDescription" = "Ambil foto untuk disimpan secara privat di Kelvin Pass.";
+"NSPhotoLibraryAddUsageDescription" = "Simpan salinan ekspor gambar pribadi ke perpustakaan foto Anda.";

@@ -3,6 +3,7 @@
 
     /// SF typography for captured ChatGPT rich text; parser and host actions remain independent.
     public struct KelvinRichResponseTheme {
+        public var localize: (String) -> String = { $0 }
         public var bodyFont: Font
         public var headingFonts: [Font]
         public var codeFont: Font
@@ -17,9 +18,9 @@
         public var listSpacing: CGFloat = 8
         public var tableColumnWidth: CGFloat = 150
         public init(bodySize: CGFloat = 17) {
-            bodyFont = .system(size: bodySize)
-            headingFonts = [22, 20, 18, 17, 17, 17].map { .system(size: $0, weight: .semibold) }
-            codeFont = .system(size: 14, design: .monospaced)
+            bodyFont = bodySize == 17 ? .body : .system(size: bodySize)
+            headingFonts = [Font.title2, .title3, .headline, .headline, .headline, .headline].map { $0.weight(.semibold) }
+            codeFont = .system(.subheadline, design: .monospaced)
         }
     }
 
@@ -99,7 +100,7 @@
                             : theme.headingFonts[min(max(level - 1, 0), theme.headingFonts.count - 1)])
                     ).accessibilityAddTraits(.isHeader))
             case .rule:
-                return AnyView(Rectangle().fill(theme.rule).frame(height: 1).accessibilityLabel("Horizontal rule"))
+                return AnyView(Rectangle().fill(theme.rule).frame(height: 1).accessibilityLabel(theme.localize("Horizontal rule")))
             case .quote(let children):
                 return AnyView(
                     HStack(alignment: .top, spacing: 14) { blocks(children, path: path) }.padding(.leading, 17).overlay(
@@ -113,7 +114,7 @@
                                 if let initial = item.checked, let onChecklist {
                                     let key = path + String(index) + ".99999"
                                     let checked = checklistState[key] ?? initial
-                                    Button { onChecklist(key, !checked) } label: { Image(systemName: checked ? "checkmark.circle.fill" : "circle").frame(minWidth: 24, minHeight: 28) }.buttonStyle(.plain).accessibilityValue(checked ? "Checked" : "Not checked")
+                                    Button { onChecklist(key, !checked) } label: { Image(systemName: checked ? "checkmark.circle.fill" : "circle").frame(minWidth: 24, minHeight: 28) }.buttonStyle(.plain).accessibilityValue(theme.localize(checked ? "Checked" : "Not checked"))
                                 } else {
                                     Text(item.checked.map { $0 ? "☑" : "☐" } ?? start.map { "\($0 + index)." } ?? "•").font(theme.bodyFont).frame(minWidth: 18, alignment: .trailing)
                                 }
@@ -144,7 +145,7 @@
                 if let unsupportedContent { return unsupportedContent(kind, source) }
                 return AnyView(
                     Text(verbatim: source).font(theme.codeFont).textSelection(.enabled).contextMenu {
-                        Button("Open content") { onAction(.unsupported(kind: kind, source: source)) }
+                        Button(theme.localize("Open content")) { onAction(.unsupported(kind: kind, source: source)) }
                     })
             }
         }
@@ -250,13 +251,13 @@
                         ).frame(width: 26, height: 26)
                     }
                     .accessibilityIdentifier("markdown.code.copy").accessibilityLabel(
-                        copied ? "Code copied" : "Copy code")
+                        theme.localize(copied ? "Code copied" : "Copy code"))
                 }
                 ScrollView(.horizontal) {
                     Text(highlighted).font(theme.codeFont).textSelection(.enabled).fixedSize(
                         horizontal: true, vertical: false
                     ).accessibilityIdentifier("markdown.code.content")
-                }.scrollIndicators(.hidden)
+                }.scrollIndicators(.hidden).environment(\.layoutDirection, .leftToRight)
             }.padding(16).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
                 .overlay { RoundedRectangle(cornerRadius: 24).stroke(.secondary.opacity(0.1), lineWidth: 1) }
                 .task(id: copied) {

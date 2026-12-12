@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Spyder IDのサインインとKelvinの保管庫の認証情報の変更を許可します。";
+"NSMicrophoneUsageDescription" = "Kelvinはマイクを使用して音声をチャットで編集可能なテキストに変換します。";
+"NSSpeechRecognitionUsageDescription" = "Kelvinは音声認識を使用してあなたの声をメッセージに文字起こしします。";
+"NSCameraUsageDescription" = "写真を撮影してKelvin Passに非公開で保存します。";
+"NSPhotoLibraryAddUsageDescription" = "非公開画像のエクスポートしたコピーを写真ライブラリに保存します。";

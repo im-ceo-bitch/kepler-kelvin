@@ -1,4 +1,5 @@
 import SwiftUI
+import Speech
 import UIKit
 import NativeComposerKit
 import KelvinRichResponses
@@ -102,6 +103,7 @@ import AVFoundation
 
 // Sidebar owns paging/search state; changing a query never changes the active transcript.
 @MainActor private struct KelvinConversationMenu: View {
+    @Environment(\.locale) private var locale
     @ObservedObject var state: AppState
     let accent: String
     let onOpen: () -> Void
@@ -126,7 +128,7 @@ import AVFoundation
     private struct SearchKey: Equatable { let query: String; let revision: UUID }
     var body: some View {
         VStack(spacing: 0) {
-            if searchPresented { KelvinGlassSearch(prompt: KelvinLanguage.text("Search conversations"), text: $query, autoFocus: true).padding(.horizontal, 24).padding(.vertical, 8) }
+            if searchPresented { KelvinGlassSearch(prompt: KelvinLanguage.text("Search conversations", locale: locale), text: $query, autoFocus: true).padding(.horizontal, 24).padding(.vertical, 8) }
             GeometryReader { viewport in
             ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
@@ -135,10 +137,10 @@ import AVFoundation
                 OverlaySidebarRow("Kelvin.passwords", systemImage: "lock.shield", style: .primary, action: onVault)
                 OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary, action: onAccount)
                 if matches.contains(where: { $0.pinned }) && query.isEmpty {
-                    OverlaySidebarHeading(KelvinLanguage.text("Pinned"))
+                    OverlaySidebarHeading(KelvinLanguage.text("Pinned", locale: locale))
                 }
                 ForEach(Array(matches.prefix(limit)).filter { $0.pinned && query.isEmpty }) { chat in chatRow(chat) }
-                OverlaySidebarHeading(KelvinLanguage.text("Chats"))
+                OverlaySidebarHeading(KelvinLanguage.text("Chats", locale: locale))
                 ForEach(Array(matches.prefix(limit)).filter { !$0.pinned || !query.isEmpty }) { chat in chatRow(chat) }
                 if matches.count > limit {
                     Button("Load older chats") { limit += ConversationPolicy.pageSize }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(12)
@@ -174,7 +176,7 @@ import AVFoundation
     private func chatRow(_ chat: ConversationSummary) -> some View {
         HStack(spacing: 8) {
             Button { Task { await state.openChat(chat.id); if state.conversation == chat.id { onOpen() } } } label: {
-                Text(chat.title).font(.system(size: 17)).lineLimit(2).foregroundStyle(.primary)
+                Text(chat.title).font(.body).lineLimit(2).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 8).padding(.horizontal, 4)
                     .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -225,6 +227,7 @@ struct KelvinAnswer: View {
     @State private var parsed: MarkdownDocumentModel?
     @AppStorage("kelvin.ui.accent") private var accent = "Black"
     @Environment(\.openURL) private var openURL
+    @Environment(\.locale) private var locale
     var body: some View {
         Group {
         if let parsed, parsed.source == text {
@@ -242,7 +245,7 @@ struct KelvinAnswer: View {
             if !Task.isCancelled { parsed = document }
         }
     }
-    private var theme: KelvinRichResponseTheme { var t = KelvinRichResponseTheme(); t.foreground = KelvinDesign.foreground; t.link = KelvinDesign.accent(accent); t.codeBackground = KelvinDesign.surface; t.rule = KelvinDesign.line; return t }
+    private var theme: KelvinRichResponseTheme { var t = KelvinRichResponseTheme(); t.localize = { KelvinLanguage.text($0, locale: locale) }; t.foreground = KelvinDesign.foreground; t.link = KelvinDesign.accent(accent); t.codeBackground = KelvinDesign.surface; t.rule = KelvinDesign.line; return t }
 }
 
 // Streaming state is observed only by the live row, not by the transcript.
@@ -281,8 +284,13 @@ struct KelvinAnswer: View {
     private var utterance: AVSpeechUtterance?
     override init() { super.init(); synthesizer.delegate = self }
     func stop() { utterance = nil; speaking = nil; synthesizer.stopSpeaking(at: .immediate) }
-    func play(_ text: String, id: UUID) {
-        stop(); let item = AVSpeechUtterance(string: text); item.voice = AVSpeechSynthesisVoice(language: KelvinLanguage.code == "ru" ? "ru-RU" : "en-US"); utterance = item; speaking = id; synthesizer.speak(item)
+    @discardableResult func play(_ text: String, id: UUID, language: String) -> Bool {
+        stop()
+        let voices = AVSpeechSynthesisVoice.speechVoices()
+        guard let selected = KelvinLanguage.supportedSpeechLocale(language, supported: voices.map(\.language)),
+              let voice = AVSpeechSynthesisVoice(language: selected) else { return false }
+        let item = AVSpeechUtterance(string: text); item.voice = voice
+        utterance = item; speaking = id; synthesizer.speak(item); return true
     }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { Task { @MainActor in if self.utterance === utterance { self.utterance = nil; self.speaking = nil } } }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { Task { @MainActor in if self.utterance === utterance { self.utterance = nil; self.speaking = nil } } }
@@ -298,6 +306,8 @@ struct KelvinAnswer: View {
     @State private var sources = false
     @State private var actionJob: Task<Void, Never>?
     @Environment(\.openURL) private var openURL
+    @Environment(\.locale) private var locale
+    @Environment(\.kelvinRegionalLocale) private var regionalLocale
     private struct SharePayload: Identifiable { let id = UUID(); let text: String }
     private enum Export { case copy, speech, share }
     private func export(_ operation: Export) {
@@ -312,7 +322,7 @@ struct KelvinAnswer: View {
                 try Task.checkCancellation()
                 switch operation {
                 case .copy: UIPasteboard.general.setItems([[UTType.plainText.identifier: text]], options: [.localOnly: true]); copied = true
-                case .speech: speech.play(text, id: message.id)
+                case .speech: if !speech.play(text, id: message.id, language: locale.identifier) { state.status = KelvinLanguage.text("Read-aloud voice unavailable for this language.", locale: locale) }
                 case .share: share = SharePayload(text: text)
                 }
             } catch is CancellationError {} catch { state.status = KelvinLanguage.text("Protected content cannot be exported.") }
@@ -329,7 +339,7 @@ struct KelvinAnswer: View {
             icon(speech.speaking == message.id ? "stop.fill" : "speaker.wave.2", speech.speaking == message.id ? "Stop" : "Read aloud") { export(.speech) }
             icon("square.and.arrow.up", "Share message") { export(.share) }
             Menu {
-                Section { Text(message.date.formatted(date: .abbreviated, time: .shortened)) }
+                Section { Text(KelvinLanguage.displayDate(message.date, includingTime: true, locale: regionalLocale)) }
                 if let branch { Button { branch() } label: { Label("Branch in new chat", systemImage: "arrow.triangle.branch") }.disabled(state.busy) }
                 Section {
                     if let retry {
@@ -339,7 +349,7 @@ struct KelvinAnswer: View {
                 } header: { Text(message.responseModel ?? KelvinLanguage.text("Model not reported")) }
             } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium)).frame(width: 34, height: 44) }.accessibilityLabel("More actions")
             if !(message.answerSources ?? []).isEmpty {
-                Button { sources = true } label: { Label("Sources", systemImage: "globe").font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 44) }.buttonStyle(.plain)
+                Button { sources = true } label: { Label("Sources", systemImage: "globe").font(.caption.weight(.medium)).lineLimit(2).minimumScaleFactor(0.8).frame(minHeight: 44) }.buttonStyle(.plain)
             }
             Spacer(minLength: 0)
         }.foregroundStyle(.secondary)
@@ -362,6 +372,7 @@ struct KelvinAnswer: View {
                 }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
             }
             .task(id: copied) { if copied { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { copied = false } } }
+            .onChange(of: locale.identifier) { _, _ in actionJob?.cancel(); speech.stop() }
             .onDisappear { actionJob?.cancel() }
     }
 }
@@ -430,7 +441,7 @@ struct KelvinAnswer: View {
     @State private var filePicker = false
     private var model: String? { account.status().confirmedModel }
     private var config: ComposerConfiguration {
-        var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text(secretMode ? "Enter protected value" : hasStaged ? "Describe this password" : "Message Kelvin", locale: locale); c.secureEntry = secretMode; c.privateInput = secretMode; c.inlineAttachmentMenu = true; c.dismissKeyboardOnSend = false; c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = hasStaged; c.useStableChatDock = true; c.showFiles = !hasStaged && !secretMode; c.fileTitle = KelvinLanguage.text("Attach file", locale: locale); c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale); c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = !secretMode && !hasStaged && formaActive && !formaSettings && !connection; c.showModel = false; c.builtInDictation = true; c.builtInRecording = false; c.dictationLocale = Locale(identifier: locale.identifier.hasPrefix("ru") ? "ru-RU" : "en-US"); c.voiceTitle = locale.identifier.hasPrefix("ru") ? "Голосовой ввод" : "Dictation"; if !locale.identifier.hasPrefix("ru") { c.dictationTitle = "Dictation"; c.dictationRevealTitle = "Show transcript"; c.dictationHideTitle = "Hide transcript"; c.dictationFinishTitle = "Finish dictation"; c.dictationWaitingTitle = "Recognizing speech…" }; c.allowsNetworkDictation = false; c.haptics = true; c.dictationContextID = [String(describing: state.session.account.id), state.workspace?.uuidString ?? "", state.conversation?.uuidString ?? "", state.chatResetGeneration.uuidString, c.dictationLocale.identifier, formaActive && !formaSettings && !connection ? "visible" : "hidden", secretMode ? "secret" : hasStaged ? "protected" : "chat"].joined(separator: "|"); c.clearOnSend = false; c.inputLocked = state.busy || photoJob != nil || state.workspace == nil || state.chatReadOnly || state.reachedChatLimit; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
+        var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text(secretMode ? "Enter protected value" : hasStaged ? "Describe this password" : "Message Kelvin", locale: locale); c.secureEntry = secretMode; c.privateInput = secretMode; c.inlineAttachmentMenu = true; c.dismissKeyboardOnSend = false; c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = hasStaged; c.useStableChatDock = true; c.showFiles = !hasStaged && !secretMode; c.fileTitle = KelvinLanguage.text("Attach file", locale: locale); c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale); c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = !secretMode && !hasStaged && formaActive && !formaSettings && !connection; c.showModel = false; c.builtInDictation = true; c.builtInRecording = false; c.dictationLocale = Locale(identifier: KelvinLanguage.supportedSpeechLocale(locale.identifier, supported: SFSpeechRecognizer.supportedLocales().map(\.identifier)) ?? KelvinLanguage.descriptor(locale.identifier).speechLocale); c.localize = { KelvinLanguage.text($0, locale: locale) }; c.voiceTitle = KelvinLanguage.text("Dictation", locale: locale); c.dictationTitle = c.voiceTitle; c.dictationRevealTitle = KelvinLanguage.text("Show transcript", locale: locale); c.dictationHideTitle = KelvinLanguage.text("Hide transcript", locale: locale); c.dictationFinishTitle = KelvinLanguage.text("Finish dictation", locale: locale); c.dictationWaitingTitle = KelvinLanguage.text("Recognizing speech…", locale: locale); c.allowsNetworkDictation = false; c.haptics = true; c.dictationContextID = [String(describing: state.session.account.id), state.workspace?.uuidString ?? "", state.conversation?.uuidString ?? "", state.chatResetGeneration.uuidString, c.dictationLocale.identifier, formaActive && !formaSettings && !connection ? "visible" : "hidden", secretMode ? "secret" : hasStaged ? "protected" : "chat"].joined(separator: "|"); c.clearOnSend = false; c.inputLocked = state.busy || photoJob != nil || state.workspace == nil || state.chatReadOnly || state.reachedChatLimit; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
     }
     private var headerFormaState: KelvinFormaState {
         if !notice.isEmpty { return .alert }
@@ -622,6 +633,7 @@ struct KelvinAnswer: View {
             if old != nil || new == nil { speech.stop(); clearStaging(); if job == nil { draft = "" } }
             if job == nil { notice = ""; recentReply = nil }
         }
+        .onChange(of: locale.identifier) { _, _ in speech.stop() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { speech.stop(); if hasStaged || secretMode { stop(); draft = "" }; clearStaging() } }
         .onDisappear { focused = false; keyboardChanged(false); stop(); clearStaging() }
     }
@@ -745,7 +757,7 @@ struct KelvinAnswer: View {
     @State private var logoutDialog = false
     @State private var deleteAccountDialog = false
     @State private var vaultProtectionChanging = false
-    @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.defaultCode
+    @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.system
     @AppStorage("kelvin.context.memory") private var useMemory = false
     @AppStorage("kelvin.context.suggestions") private var suggestMemory = false
     @AppStorage("kelvin.context.relatedHistory") private var useRelatedHistory = false
@@ -792,7 +804,7 @@ struct KelvinAnswer: View {
                 KelvinSettingsGroup {
                     link("Notifications and sounds", "bell.fill", .red) { KelvinNotificationsPage() }
                     link("Appearance", "circle.lefthalf.filled", .cyan) { KelvinAppearancePage(state: state) }
-                    link("Language", "globe", .purple, value: language == "ru" ? "Русский" : "English") { languagePage }
+                    link("Language", "globe", .purple, value: KelvinLanguage.available().first(where: { $0.id == language })?.nativeName ?? KelvinLanguage.text("System Default", locale: locale)) { languagePage }
                 }
             }
             if ["Help", "About Kelvin"].contains(where: matches) {
@@ -898,13 +910,23 @@ struct KelvinAnswer: View {
     private var languagePage: some View {
         List {
             Section {
-                ForEach(["ru", "en"], id: \.self) { code in
-                    Button { language = code; state.scheduleCloudSync() } label: {
-                        HStack { Text(code == "ru" ? "Русский" : "English").foregroundStyle(.primary); Spacer(); if language == code { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) } }.frame(minHeight: 52).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(state.busy).accessibilityAddTraits(language == code ? .isSelected : [])
+                languageOption(KelvinLanguage.system, title: KelvinLanguage.text("System Default", locale: locale))
+                ForEach(KelvinLanguage.available()) { option in
+                    languageOption(option.id, title: option.nativeName)
                 }
-            }
+            } footer: { Text("Language is saved on this device.") }
         }.kelvinSettingsList().kelvinSettingsPage("Language")
+    }
+    private func languageOption(_ code: String, title: String) -> some View {
+        let activeSelection = KelvinLanguage.available().contains { $0.id == language } ? language : KelvinLanguage.system
+        let selected = activeSelection == code
+        return Button { language = code } label: {
+            HStack {
+                Text(verbatim: title).foregroundStyle(.primary)
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }.frame(minHeight: 52).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
     private var helpPage: some View {
         List {
@@ -1054,6 +1076,7 @@ private extension MemoryCategory {
     }
 }
 @MainActor private struct KelvinChatGPTImportPage: View {
+    @Environment(\.kelvinRegionalLocale) private var regionalLocale
     @ObservedObject var state: AppState
     let context: Workspace
     @State private var picking = false
@@ -1076,20 +1099,20 @@ private extension MemoryCategory {
                 Text("Extract the official export ZIP in Files, then select conversations.json. Files and hidden messages are not imported.").font(.footnote).foregroundStyle(.secondary)
                 Button("Select conversations.json") { picking = true }.disabled(working || state.busy)
                 if working { ProgressView() }
-                if let completed { LabeledContent("Imported conversations", value: String(completed)) }
+                if let completed { LabeledContent("Imported conversations", value: KelvinLanguage.displayNumber(completed, locale: regionalLocale)) }
                 if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 if !importedIDs.isEmpty {
                     Text("Optionally send up to six recent imported user messages to the connected ChatGPT model to suggest memories. Suggestions require approval.").font(.footnote).foregroundStyle(.secondary)
                     if state.workspace != context.id || !useMemory { Text("Activate this context and enable approved memory before analysis.").font(.footnote).foregroundStyle(.secondary) }
                     Button("Analyze recent imported messages") { analyze() }.disabled(working || state.busy || !useMemory || state.workspace != context.id)
-                    if let analyzed { LabeledContent("Analyzed messages", value: String(analyzed)) }
+                    if let analyzed { LabeledContent("Analyzed messages", value: KelvinLanguage.displayNumber(analyzed, locale: regionalLocale)) }
                 }
             }
             if let plan {
                 Section {
-                    LabeledContent("Available conversations", value: String(plan.conversations.count))
-                    LabeledContent("Available messages", value: String(plan.messageCount))
-                    LabeledContent("Skipped conversations", value: String(plan.skipped))
+                    LabeledContent("Available conversations", value: KelvinLanguage.displayNumber(plan.conversations.count, locale: regionalLocale))
+                    LabeledContent("Available messages", value: KelvinLanguage.displayNumber(plan.messageCount, locale: regionalLocale))
+                    LabeledContent("Skipped conversations", value: KelvinLanguage.displayNumber(plan.skipped, locale: regionalLocale))
                     Text("Review each conversation before selecting it. Automatic secret detection is incomplete. Selected text syncs to Kelvin Cloud and may be used as context if enabled.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
@@ -1102,20 +1125,20 @@ private extension MemoryCategory {
                                 ForEach(chat.messages) { message in
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(message.role == .user ? "User" : "Assistant").font(.caption).foregroundStyle(.secondary)
-                                        Text(message.date, style: .date).font(.caption2).foregroundStyle(.secondary)
+                                        KelvinLocalizedDate(date: message.date).font(.caption2).foregroundStyle(.secondary)
                                         Text(message.text).textSelection(.disabled)
                                     }
                                 }
                             }.navigationTitle(chat.title).navigationBarTitleDisplayMode(.inline)
                         } label: {
-                            HStack { Image(systemName: selected.contains(chat.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(.secondary); VStack(alignment: .leading) { Text(chat.title).lineLimit(2); Text(String(chat.messages.count)).font(.caption).foregroundStyle(.secondary) } }
+                            HStack { Image(systemName: selected.contains(chat.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(.secondary); VStack(alignment: .leading) { Text(chat.title).lineLimit(2); Text(KelvinLanguage.displayNumber(chat.messages.count, locale: regionalLocale)).font(.caption).foregroundStyle(.secondary) } }
                         }
                     }
                     if limit < plan.conversations.count { Button("Load more") { limit += 30 } }
                 } header: { Text("Review conversations") }
                 Section {
                     Toggle("I reviewed the selected text and approve cloud sync", isOn: $consent)
-                    Button { commit(plan) } label: { HStack { Text("Import selected conversations"); Spacer(); Text(String(selected.count)) } }.disabled(!consent || selected.isEmpty || working || state.busy)
+                    Button { commit(plan) } label: { HStack { Text("Import selected conversations"); Spacer(); Text(KelvinLanguage.displayNumber(selected.count, locale: regionalLocale)) } }.disabled(!consent || selected.isEmpty || working || state.busy)
                 }
             }
         }.kelvinSettingsList().kelvinSettingsPage("Import ChatGPT history")
@@ -1175,7 +1198,7 @@ private extension MemoryCategory {
                 }
                 if let updated = records.map(\.updatedAt).max() {
                     Divider()
-                    HStack { Text("Last updated"); Spacer(); Text(updated, style: .date) }.font(.caption).foregroundStyle(.secondary)
+                    HStack { Text("Last updated"); Spacer(); KelvinLocalizedDate(date: updated) }.font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(.vertical, 8)
         } header: { Text(LocalizedStringKey(personal ? "What Kelvin knows about you" : "Saved knowledge")) }
@@ -1241,7 +1264,7 @@ private extension MemoryCategory {
                     if let evidence { Text(evidence).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
                     if let replacement { Text("Replaces existing memory").font(.caption).foregroundStyle(.secondary); Text(replacement.text).textSelection(.enabled) }
                     else if original.supersedesID != nil { Text("The previous memory is unavailable or changed. Delete this suggestion and try again.").foregroundStyle(.orange) }
-                    Text(original.createdAt, style: .date).font(.caption).foregroundStyle(.secondary)
+                    KelvinLocalizedDate(date: original.createdAt).font(.caption).foregroundStyle(.secondary)
                 } header: { Text("Memory suggestion") }
             }
             Section {
@@ -1312,7 +1335,7 @@ private struct KelvinMemoryCategoryPage: View {
                     ForEach(record.revisions.indices.reversed(), id: \.self) { index in
                         let revision = record.revisions[index]
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(revision.date, style: .date).font(.caption).foregroundStyle(.secondary)
+                            KelvinLocalizedDate(date: revision.date).font(.caption).foregroundStyle(.secondary)
                             Text(revision.text).textSelection(.enabled)
                         }.padding(.vertical, 4)
                     }
@@ -1352,7 +1375,7 @@ private struct KelvinMemoryCategoryPage: View {
                             VStack(spacing: 6) {
                                 Circle().fill(KelvinDesign.accent(option.0)).frame(width: 38, height: 38)
                                     .overlay { if accent == option.0 { Image(systemName: "checkmark").foregroundStyle(KelvinDesign.accentLabel(option.0)) } }
-                                Text(LocalizedStringKey(option.0)).font(.caption2).foregroundStyle(.primary).lineLimit(1)
+                                Text(LocalizedStringKey(option.0)).font(.caption2).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.center)
                             }.frame(maxWidth: .infinity, minHeight: 60)
                         }.buttonStyle(.plain).accessibilityAddTraits(accent == option.0 ? .isSelected : [])
                     }
@@ -1436,7 +1459,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
                         VStack(alignment: .leading, spacing: 5) {
                             Text(row.method.capitalized).font(.body.weight(.medium))
                             if row.current { Text("This session").font(.caption).foregroundStyle(.green) }
-                            if row.issued_at > 0 { Text(Date(timeIntervalSince1970: TimeInterval(row.issued_at)), style: .date).font(.caption).foregroundStyle(.secondary) }
+                            if row.issued_at > 0 { KelvinLocalizedDate(date: Date(timeIntervalSince1970: TimeInterval(row.issued_at))).font(.caption).foregroundStyle(.secondary) }
                             if !row.current { Button("Sign out this session", role: .destructive) { selected = row.id; confirmation = true }.font(.subheadline).buttonStyle(.borderless) }
                         }
                         Spacer(minLength: 0)

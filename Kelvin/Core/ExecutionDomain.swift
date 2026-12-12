@@ -185,7 +185,7 @@ public enum InfiniteContext {
     public static func plan(input: String, history: [Message], memory: [MemoryRecord], related: [RelatedContext], language: String, byteBudget: Int = InfiniteContextBudget.defaultBytes, permits: (String) -> Bool) throws -> ContextPlan {
         guard permits(input), !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, input.utf8.count <= 2500 else { throw KelvinError.invalidInput }
         let budget = min(byteBudget, InfiniteContextBudget.transportBytes)
-        let prefix = instructions.replacingOccurrences(of: "%LANG%", with: language == "ru" ? "ru" : "en") + "\n"
+        let prefix = instructions.replacingOccurrences(of: "%LANG%", with: language.range(of: "^[a-z]{2,3}(-[A-Z]{2})?$", options: .regularExpression) != nil && !language.contains(where: \.isWhitespace) ? language : "en") + "\n"
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
         func turn(_ m: Message) -> Turn { Turn(role: m.role, text: m.text) }
         func fact(_ m: MemoryRecord) -> Memory { Memory(category: m.category, text: m.text, updatedAt: m.updatedAt) }

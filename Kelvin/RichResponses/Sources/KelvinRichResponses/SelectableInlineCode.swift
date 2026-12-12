@@ -32,6 +32,7 @@
         }
         func updateUIView(_ view: UITextView, context: Context) {
             context.coordinator.onAction = onAction
+            view.semanticContentAttribute = context.environment.layoutDirection == .rightToLeft ? .forceRightToLeft : .forceLeftToRight
             let value = attributed(content, context: context)
             // Avoid replacing the storage during a selection or an unrelated parent rerender.
             if !view.attributedText.isEqual(to: value) { view.attributedText = value }

@@ -5,19 +5,22 @@
     let hint = UILabel()
     var expansion: CGFloat = 0
     var centeredSingleLine = false
+    var rightToLeft = false
     override func layoutSubviews() {
       super.layoutSubviews()
       let line = font?.lineHeight ?? 22
       let top = centeredSingleLine ? max(4, (bounds.height - line) / 2) : 4
       if abs(textContainerInset.top - top) > 0.5 { textContainerInset = UIEdgeInsets(top: top, left: 0, bottom: 4, right: 0) }
       let w = min(bounds.width, max(0, hint.intrinsicContentSize.width))
+      let travel = (bounds.width - w) / 2 * (1 - expansion)
       hint.frame = CGRect(
-        x: (bounds.width - w) / 2 * (1 - expansion), y: textContainerInset.top, width: w,
+        x: rightToLeft ? bounds.width - w - travel : travel, y: textContainerInset.top, width: w,
         height: font?.lineHeight ?? 22)
     }
     func refreshHint() { hint.isHidden = !(text ?? "").isEmpty }
   }
   struct NativeText: UIViewRepresentable {
+    @Environment(\.layoutDirection) private var direction
     @Binding var text: String
     @Binding var focused: Bool
     @Binding var height: CGFloat
@@ -43,6 +46,7 @@
       v.hint.textColor = .placeholderText
       v.hint.font = v.font
       v.hint.adjustsFontForContentSizeCategory = true
+      v.hint.lineBreakMode = .byTruncatingTail
       v.hint.isUserInteractionEnabled = false
       v.hint.isAccessibilityElement = false
       v.addSubview(v.hint)
@@ -74,7 +78,9 @@
         v.hint.text = placeholder
         v.expansion = CGFloat(ComposerMotion.clamp(expansion))
         v.centeredSingleLine = centeredSingleLine && (text.isEmpty || secureEntry || !text.contains("\n") && height <= 44)
-        v.hint.textAlignment = .natural
+        v.rightToLeft = direction == .rightToLeft
+        v.semanticContentAttribute = v.rightToLeft ? .forceRightToLeft : .forceLeftToRight
+        v.hint.textAlignment = v.rightToLeft ? .right : .left
         v.refreshHint()
         v.setNeedsLayout()
       }
@@ -125,7 +131,7 @@
         let limit = max(32, parent.maxHeight)
         let fit =
           (v.text ?? "").isEmpty
-          ? 32
+          ? max(32, (v.font?.lineHeight ?? 22) + 8)
           : max(
             32,
             v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude)).height - max(0, v.textContainerInset.top - 4))
@@ -137,7 +143,7 @@
             let value = min(
               max(32, self.parent.maxHeight),
               (v.text ?? "").isEmpty
-                ? 32
+                ? max(32, (v.font?.lineHeight ?? 22) + 8)
                 : max(
                   32,
                   v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude))

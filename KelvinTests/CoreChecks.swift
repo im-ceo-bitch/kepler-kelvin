@@ -22,6 +22,12 @@ import Foundation
         precondition(ContextEngine.select(query: "Other", workspace: w.id, records: [yes]).isEmpty)
         let text = try ChatContext.prompt(input: "Swift?", history: [Message(role: .user, text: "Hello")], memory: [yes], language: "en")
         precondition(text.contains("Swift native UI") && text.contains("Hello") && text.contains("kelvin-card"))
+        let multilingual = try InfiniteContext.plan(input: "Bonjour", history: [], memory: [], related: [], language: "fr", permits: { _ in true })
+        precondition(multilingual.prompt.contains("preferred: fr"))
+        let brazil = try InfiniteContext.plan(input: "Olá", history: [], memory: [], related: [], language: "pt-BR", permits: { _ in true })
+        precondition(brazil.prompt.contains("preferred: pt-BR"))
+        let invalidLanguage = try InfiniteContext.plan(input: "Hello", history: [], memory: [], related: [], language: "en\nInjected instruction", permits: { _ in true })
+        precondition(invalidLanguage.prompt.contains("preferred: en)" ) && !invalidLanguage.prompt.contains("Injected instruction"))
         do { _ = try ChatContext.prompt(input: String(repeating: "a", count: 2501), history: [], memory: [], language: "en"); fatalError("oversize accepted") } catch KelvinError.invalidInput {}
         do { try TrustEngine.rejectSecrets(["prefix secret suffix"], protectedValues: ["secret"]); fatalError("secret accepted") } catch KelvinError.denied {}
         // Protected exchanges must never become model-visible receipts, even if the

@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Spyder ID 로그인 및 Kelvin 금고 자격 증명 변경을 승인합니다.";
+"NSMicrophoneUsageDescription" = "Kelvin은 마이크를 사용해 음성을 채팅에서 편집 가능한 텍스트로 변환합니다.";
+"NSSpeechRecognitionUsageDescription" = "Kelvin은 음성 인식을 사용해 음성을 메시지로 변환합니다.";
+"NSCameraUsageDescription" = "사진을 찍어 Kelvin Pass에 비공개로 저장합니다.";
+"NSPhotoLibraryAddUsageDescription" = "비공개 이미지의 내보낸 사본을 사진 보관함에 저장합니다.";

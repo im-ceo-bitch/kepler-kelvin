@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Spyder ID ile oturum açmayı ve Kelvin Kasası kimlik bilgisi değişikliklerini yetkilendirin.";
+"NSMicrophoneUsageDescription" = "Kelvin, konuşmanızı sohbette düzenlenebilir metne dönüştürmek için mikrofonu kullanır.";
+"NSSpeechRecognitionUsageDescription" = "Kelvin, sesinizi mesaja dönüştürmek için konuşma tanımayı kullanır.";
+"NSCameraUsageDescription" = "Kelvin Pass'te özel olarak saklamak için fotoğraf çekin.";
+"NSPhotoLibraryAddUsageDescription" = "Özel bir görselin dışa aktarılan kopyasını fotoğraf arşivinize kaydedin.";

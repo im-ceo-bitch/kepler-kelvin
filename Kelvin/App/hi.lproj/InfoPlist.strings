@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Spyder ID साइन-इन और Kelvin वॉल्ट क्रेडेंशियल में बदलाव की अनुमति दें।";
+"NSMicrophoneUsageDescription" = "Kelvin आपकी बोली को चैट में संपादन योग्य टेक्स्ट में बदलने के लिए माइक्रोफ़ोन इस्तेमाल करता है।";
+"NSSpeechRecognitionUsageDescription" = "Kelvin आपकी आवाज़ को संदेश में लिखने के लिए वाक् पहचान का उपयोग करता है।";
+"NSCameraUsageDescription" = "Kelvin Pass में निजी रूप से रखने के लिए फ़ोटो लें।";
+"NSPhotoLibraryAddUsageDescription" = "निजी छवि की एक्सपोर्ट की गई प्रति अपनी फ़ोटो लाइब्रेरी में सहेजें।";

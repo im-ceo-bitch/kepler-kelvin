@@ -212,8 +212,6 @@
 "upper" = "Верхний регистр";
 "wrongWorkspace" = "Неверное рабочее пространство";
 "Русский" = "Русский";
-
-// Kelvin Identity
 "Continue with Google" = "Продолжить с Google";
 "Continue with Apple" = "Продолжить с Apple";
 "Your intelligence. Everywhere." = "Твой интеллект. Везде.";
@@ -234,7 +232,6 @@
 "Not shared with ChatGPT" = "Не передаётся ChatGPT";
 "Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault is excluded." = "Память синхронизируется с Kelvin Cloud. Только разрешённая память и недавние сообщения передаются ChatGPT при включении настроек. Сейф исключён.";
 "Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud." = "Чаты, память и настройки синхронизируются с Kelvin Cloud. Вложения сохраняйте в личный iCloud через карточки в чатах. Kelvin Cloud не хранит файлы.";
-
 "Password" = "Пароль";
 "Protected photo" = "Защищённое фото";
 "Hidden values" = "Скрытые значения";
@@ -272,8 +269,6 @@
 "Recovery phrase" = "Фраза восстановления";
 "Other" = "Другое";
 "Protected credentials" = "Защищённые данные";
-
-// Secure Vault Cloud
 "Secure Vault Cloud" = "Облачный сейф";
 "Encrypted Vault" = "Зашифрованный сейф";
 "Vault cloud is not enabled" = "Облачный сейф не подключён";
@@ -298,8 +293,6 @@
 "Credentials sync encrypted; documents stay local." = "Учётные данные синхронизируются зашифрованными; документы остаются локальными.";
 "Protected on this device" = "Защищено на этом устройстве";
 "Memory is synced to Kelvin Cloud. Only approved memory and recent messages are shared with ChatGPT when enabled. Vault secrets are excluded from memory and ChatGPT." = "Память синхронизируется с Kelvin Cloud. При включении ChatGPT получает только одобренную память и недавние сообщения. Секреты сейфа исключены.";
-
-// Native Experience 4.0
 "Account details" = "Данные аккаунта";
 "Kelvin Cloud" = "Kelvin Cloud";
 "Intelligence" = "Интеллект";
@@ -321,7 +314,6 @@
 "Cloud snapshot missing — local data preserved" = "Облачная копия отсутствует — локальные данные сохранены";
 "Session expired" = "Срок действия сеанса истёк";
 "Kelvin ID" = "Kelvin ID";
-
 "Continue with Spyder ID" = "Войти со Spyder ID";
 "Spyder ID" = "Spyder ID";
 "Active sessions" = "Активные сеансы";
@@ -353,8 +345,6 @@
 "Deletes Kelvin cloud chats, memory, encrypted vault, profile and sessions. Local account data on this device is removed where possible. Spyder ID, blockchain records and independent iCloud files are not deleted. Sign in within the last five minutes to proceed." = "Удаляются облачные чаты, память, зашифрованный сейф, профиль и сеансы Kelvin. Локальные данные этого аккаунта на устройстве удаляются по возможности. Spyder ID, записи блокчейна и отдельные файлы iCloud сохраняются. Для удаления необходимо войти в аккаунт не более пяти минут назад.";
 "A rename retires the previous name. The network enforces its cooldown and name limits. This is not a financial operation." = "При смене имени прежнее имя перестаёт быть активным. Сеть проверяет интервал и лимит смены имени. Это нефинансовая операция.";
 "For an identity created in Kelvin only. If you use Wallet, change your name there and refresh this profile. Never enter a Wallet recovery phrase here." = "Только для ID, созданного в Kelvin. Если используете Wallet, меняйте имя там, затем обновите профиль. Никогда не вводите здесь фразу восстановления Wallet.";
-
-// Kelvin 4.2
 "Enter protected value" = "Вставьте пароль";
 "Describe this password" = "Опишите назначение пароля";
 "Encrypted · hidden values" = "Зашифровано · значения скрыты";
@@ -364,8 +354,6 @@
 "Vault protection" = "Защита сейфа";
 "Optional device authentication. When enabled, unlock once per active session. Keychain encryption remains enabled." = "При включении требуется одна разблокировка за сеанс. Шифрование Keychain остаётся включённым.";
 "Organizing protected card…" = "Создаю защищённую карточку…";
-
-// Kelvin Settings Design 1.0
 "About Kelvin" = "О Kelvin";
 "About you" = "О тебе";
 "Account saved" = "Аккаунт сохранён";
@@ -434,11 +422,8 @@
 "What Kelvin knows about you" = "Что Kelvin знает о тебе";
 "Your data under your control" = "Твои данные под контролем";
 "Edit overview" = "Редактировать обзор";
-
 "Protected card unavailable — restore or unlock your Vault" = "Карточка недоступна — восстановите или разблокируйте сейф";
 "Request blocked or failed. Check your text and connection." = "Запрос не выполнен. Проверьте текст и подключение.";
-
-// Infinite Context 01
 "Active chats" = "Активные чаты";
 "Archived chats" = "Архив чатов";
 "Search conversations" = "Поиск обсуждений";
@@ -460,8 +445,6 @@
 "Continue in a new chat. The previous conversation stays available." = "Продолжи в новом чате. Предыдущее обсуждение останется доступным.";
 "Continue in new chat" = "Продолжить в новом чате";
 "This conversation is approaching its message limit." = "Обсуждение приближается к лимиту сообщений.";
-
-/* Native Chat Experience */
 "Thinking…" = "Думаю…";
 "Restoring context…" = "Восстанавливаю контекст…";
 "Searching the web…" = "Поиск в интернете…";
@@ -480,13 +463,10 @@
 "Alternative answer" = "Альтернативный ответ";
 "Protected content cannot be exported." = "Защищённое содержимое нельзя экспортировать.";
 "Web search unavailable or failed." = "Поиск в интернете недоступен или завершился ошибкой.";
-
 "Context no longer available" = "Контекст больше недоступен";
 "Share current chat context" = "Контекст текущего чата";
 "Use other chats in this workspace" = "Контекст других обсуждений";
 "Memory and chat context are shared with the model only when enabled. Other chats are limited to this workspace. Private Vault chats and protected attachments are excluded." = "Память и контекст передаются модели только при включении. Другие обсуждения доступны в пределах этого пространства. Приватные чаты сейфа и защищённые вложения исключены.";
-
-/* Memory Intelligence */
 "Suggest memories from chats" = "Предлагать знания из обсуждений";
 "Review memory suggestions" = "Предложения памяти";
 "Needs confirmation" = "Требуется подтверждение";
@@ -496,7 +476,6 @@
 "Memory suggestion" = "Предложение памяти";
 "Approve" = "Подтвердить";
 "Superseded memory" = "Неактуальная запись";
-
 "Import ChatGPT history" = "Импорт истории ChatGPT";
 "Import selected conversations into Kelvin." = "Перенесите выбранные обсуждения в Kelvin.";
 "How to export ChatGPT data" = "Как экспортировать данные ChatGPT";
@@ -516,25 +495,18 @@
 "User" = "Пользователь";
 "Assistant" = "Ассистент";
 "Load more" = "Загрузить ещё";
-
 "Optionally send up to six recent imported user messages to the connected ChatGPT model to suggest memories. Suggestions require approval." = "При желании отправьте до шести недавних импортированных сообщений пользователя подключённой модели ChatGPT. Предложения памяти требуют подтверждения.";
 "Activate this context and enable approved memory before analysis." = "Перед анализом активируйте этот контекст и разрешите использование памяти.";
 "Analyze recent imported messages" = "Проанализировать недавние импортированные сообщения";
 "Analyzed messages" = "Проанализировано сообщений";
 "Analysis interrupted. Previously saved suggestions remain available." = "Анализ прерван. Уже сохранённые предложения остаются доступными.";
-
 "Current chat context" = "Контекст текущего чата";
-
 "Always on" = "Всегда включён";
-
 "Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context." = "Безопасные предыдущие сообщения этого чата передаются подключённой модели для понимания уточнений. Другие чаты и подтверждённая память подключаются отдельно и ограничены текущим пространством. Приватные чаты сейфа и защищённые вложения исключены из контекста обычного чата.";
-
 "Describe credential" = "Опиши нужный пароль или ключ";
 "Searching Vault by meaning…" = "Ищу в сейфе по смыслу…";
 "No precise match. Describe the credential more specifically." = "Нет точного совпадения. Уточни, какой пароль или ключ нужен.";
 "AI search uses credential descriptions, never secret values." = "ИИ ищет по описаниям карточек, не по секретным значениям.";
-
-// Forma character gallery
 "Characters" = "Персонажи";
 "Character name" = "Имя персонажа";
 "Customize character" = "Настроить персонажа";
@@ -588,20 +560,14 @@
 "Burst" = "Всплеск";
 "Comet" = "Комета";
 "Customize Kelvin" = "Настроить Kelvin";
-
 "Refresh models" = "Обновить модели";
 "Restoring connection…" = "Восстановление подключения…";
 "Pinned" = "Закреплено";
 "Connected" = "Подключён";
-
 "Chats" = "Чаты";
-
 "Secure note" = "Защищённая заметка";
-
 "Document" = "Документ";
-
 "No matching protected items." = "Ничего не найдено.";
-
 "Unlock Kelvin Pass" = "Разблокировать Kelvin Pass";
 "Unlock" = "Разблокировать";
 "Device authentication at app entry" = "Защита при входе в приложение";
@@ -620,8 +586,6 @@
 "Share a copy" = "Поделиться копией";
 "File actions" = "Действия с файлом";
 "Preview unavailable. You can save or share the original file." = "Предпросмотр недоступен. Вы можете скачать оригинал или поделиться им.";
-
-// Kelvin Pass 1.0
 "Start using Kelvin Pass" = "Начать пользоваться Kelvin Pass";
 "No account or internet required. Your Vault stays on this device." = "Не нужны аккаунт и интернет. Ваш сейф остаётся на этом устройстве.";
 "Already have a Kelvin account?" = "Уже есть аккаунт Kelvin?";
@@ -649,7 +613,86 @@
 "Choose a file under 50 MB." = "Выберите файл размером до 50 МБ.";
 "Could not save files. Check available storage and the 50 MB per-file limit." = "Не удалось сохранить файлы. Проверьте свободное место и лимит 50 МБ на файл.";
 "This entry stays in the local Keychain. You can enable app entry protection in Privacy settings." = "Запись сохраняется в локальном Keychain. Защиту входа можно включить в настройках конфиденциальности.";
+"Add to Vault…" = "Добавить в сейф…";
+"Authorize Kelvin Vault management" = "Подтверди управление сейфом Kelvin";
+"Dictation" = "Голосовой ввод";
+"Finish dictation" = "Завершить диктовку";
+"Hide transcript" = "Скрыть текст диктовки";
+"Language is saved on this device." = "Язык сохраняется на этом устройстве.";
+"Matching records: %lld." = "Найдено записей: %lld.";
+"No matching records." = "Ничего не найдено.";
+"Protected entry" = "Защищённая запись";
+"Recognizing speech…" = "Распознавание речи…";
+"Saved in Vault: %@." = "Сохранил в сейфе: %@.";
+"Show transcript" = "Показать текст диктовки";
+"System Default" = "Язык системы";
+"Updated card: %@." = "Исправил карточку: %@.";
+"Title (optional)" = "Заголовок (необязательно)";
+"Offline · stored on device" = "Офлайн · сохранение на устройстве";
+"The reviewed text, safe context of this Vault conversation and relevant credential metadata may be sent to ChatGPT. Protected values never leave the Vault. Do not enter secrets in ordinary chat." = "Проверенный текст, безопасный контекст этой беседы в хранилище и относящиеся к делу метаданные учётных данных могут быть отправлены в ChatGPT. Защищённые значения не покидают хранилище. Не вводите секретные данные в обычном чате.";
+"Kelvin Pass" = "Kelvin Pass";
+"Identity only. No wallet, balance or financial transactions." = "Только идентификация. Без кошелька, баланса и финансовых операций.";
+"Spyder Identity is not available on this build. Google and Apple sign-in remain available." = "Spyder Identity недоступен в этой сборке. Вход через Google и Apple остаётся доступным.";
+"Resume interrupted registration" = "Продолжить прерванную регистрацию";
+"Existing identity: enroll this device with a trusted Spyder app. Do not enter your wallet recovery phrase in Kelvin." = "Существующая идентификация: зарегистрируйте это устройство через доверенное приложение Spyder. Не вводите фразу восстановления кошелька в Kelvin.";
+"Pair this device" = "Подключить это устройство";
+"Copy public device key" = "Скопировать публичный ключ устройства";
+"Use a trusted Spyder app to register this public key with role kelvin and export its signed device certificate. No private key or recovery phrase is needed here." = "Используйте доверенное приложение Spyder, чтобы зарегистрировать этот публичный ключ с ролью kelvin и экспортировать подписанный сертификат устройства. Приватный ключ или фраза восстановления здесь не нужны.";
+"Verify certificate and continue" = "Проверить сертификат и продолжить";
+"New identity recovery phrase" = "Фраза восстановления новой идентификации";
+"Write the 24 words offline. Anyone with these words can control the identity and potentially derived financial keys. Kelvin does not save the phrase." = "Запишите 24 слова офлайн. Любой, кто их получит, сможет управлять идентификацией и, возможно, производными финансовыми ключами. Kelvin не сохраняет фразу.";
+"I have saved the recovery words offline" = "Я сохранил слова восстановления офлайн";
+"Public name (optional)" = "Публичное имя (необязательно)";
+"username.spyder" = "username.spyder";
+"Register / check finality" = "Зарегистрировать / проверить финализацию";
+"Registration and device enrollment are separate, free blockchain operations. Continue after each operation is finalized." = "Регистрация идентификации и устройства — отдельные бесплатные операции блокчейна. Продолжайте после финализации каждой операции.";
+"Only use words from a registration you started in Kelvin. If it was not finalized, this can register the identity now." = "Используйте только слова из регистрации, начатой в Kelvin. Если она не была финализирована, теперь можно зарегистрировать идентификацию.";
+"Use the 24 words saved when creating your Spyder ID in Kelvin. Prefer trusted-device enrollment for an existing wallet. These words are a master secret that may also control financial keys elsewhere. They are processed locally and never saved or uploaded by Kelvin." = "Используйте 24 слова, сохранённые при создании Spyder ID в Kelvin. Для существующего кошелька предпочтительна регистрация через доверенное устройство. Эти слова — мастер-секрет, который может также управлять финансовыми ключами в других системах. Kelvin обрабатывает их локально, не сохраняет и не отправляет.";
+"24 recovery words" = "24 слова восстановления";
+"I understand the recovery words are sensitive" = "Я понимаю, что слова восстановления конфиденциальны";
+"Cancel recovery" = "Отменить восстановление";
+"G" = "G";
+"Kelvin.passwords" = "Kelvin.passwords";
+"passwords" = "пароли";
+"Kelvin passwords" = "Kelvin passwords";
+"Secured by Kelvin Pass" = "Под защитой Kelvin Pass";
+"Menu" = "Меню";
+"Link trusted Spyder device" = "Привязать доверенное устройство Spyder";
+"Spyder account" = "Аккаунт Spyder";
+"Resume registration" = "Продолжить регистрацию";
+"Restore identity" = "Восстановить идентификацию";
+"Resume / check finality" = "Продолжить / проверить финализацию";
+"Restore / check finality" = "Восстановить / проверить финализацию";
+"This name belongs to your identity." = "Это имя принадлежит вашей идентификации.";
+"Name is already assigned." = "Имя уже занято.";
+"No active owner found. Consensus must still accept the claim or rename." = "Активный владелец не найден. Консенсус ещё должен принять регистрацию или переименование.";
+"Submitted. Verify profile after finality; the previous name is not changed locally." = "Отправлено. Проверьте профиль после финализации; прежнее имя локально не изменено.";
+"Spyder ID linked. Your Kelvin account and chats are unchanged." = "Spyder ID привязан. Ваш аккаунт Kelvin и чаты не изменились.";
+"Verified %@ / %@. Continue if synchronization is incomplete." = "Проверено %@ / %@. Продолжите, если синхронизация не завершена.";
+"Verified at height %@" = "Проверено на высоте %@";
+"Verified %@ / %@. Continue to synchronize." = "Проверено %@ / %@. Продолжите синхронизацию.";
 
+/* Native Experience 04 */
+"Error" = "Ошибка";
+"Dictation permissions are not configured." = "Разрешения для диктовки не настроены.";
+"Speech recognition access denied." = "Доступ к распознаванию речи запрещён.";
+"Microphone access denied." = "Доступ к микрофону запрещён.";
+"Speech recognition unavailable for this language." = "Распознавание речи для этого языка недоступно.";
+"On-device dictation unavailable for this language. Choose another language." = "Диктовка на устройстве для этого языка недоступна. Выберите другой язык.";
+"Microphone unavailable." = "Микрофон недоступен.";
+"Read-aloud voice unavailable for this language." = "Голос для озвучивания на этом языке недоступен.";
+"Attachment limit reached" = "Достигнут лимит вложений";
+"Camera unavailable" = "Камера недоступна";
+"Camera permission is not configured." = "Разрешение камеры не настроено.";
+"Camera access denied" = "Доступ к камере запрещён";
+"Unable to read photo" = "Не удалось прочитать фотографию";
+"Microphone permission is not configured." = "Разрешение микрофона не настроено.";
+"Recording interrupted" = "Запись прервана";
+"Recording error" = "Ошибка записи";
+"Code copied" = "Код скопирован";
+"Audio recorder did not start" = "Не удалось начать аудиозапись";
+
+/* Current repository compatibility: Private Intelligence, sessions, local Vault. */
 "Your protected personal space." = "Твоё защищённое личное пространство.";
 "Continue without an account" = "Продолжить без аккаунта";
 "Unable to prepare secure storage. Unlock your device and retry." = "Не удалось подготовить защищённое хранилище. Разблокируйте устройство и повторите.";
@@ -664,8 +707,6 @@
 "Forget this device" = "Забыть это устройство";
 "This removes only the Kelvin device credential. It does not revoke the device on-chain or delete your Spyder ID. You need recovery words or a trusted device to reconnect." = "Удаляется только ключ устройства Kelvin. Spyder ID и запись устройства в блокчейне сохраняются. Для повторного подключения нужны слова восстановления или доверенное устройство.";
 "Session expired. Sign in to restore Kelvin." = "Сеанс истёк. Войдите снова, чтобы восстановить Kelvin.";
-
-// Private Intelligence 03–04
 "Private intelligence." = "Защищённый интеллект.";
 "Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents." = "Пароли, ключи доступа и содержимое файлов защищены в сейфе. Внешние модели ИИ не получают защищённые значения и содержимое файлов.";
 "Only reviewed messages and permitted metadata may be shared with connected AI." = "Подключённому ИИ могут передаваться только проверенные сообщения и разрешённые метаданные.";
@@ -680,10 +721,8 @@
 "Kelvin account deleted. Unlock your device to finish local cleanup." = "Аккаунт Kelvin удалён. Разблокируйте устройство для завершения локальной очистки.";
 "Kelvin account deleted. Independent iCloud files and Spyder ID are unchanged." = "Аккаунт Kelvin удалён. Независимые файлы iCloud и Spyder ID не затронуты.";
 "Session revoked. Sign in to restore Kelvin." = "Сеанс отозван. Войдите снова, чтобы восстановить доступ к Kelvin.";
-
 "Session revoked" = "Сеанс отозван";
 "REAUTH_ACCOUNT_MISMATCH" = "Выбран другой аккаунт. Подтвердите вход в текущий аккаунт Kelvin.";
-
 "Only the message you explicitly approve is sent to ChatGPT. Vault metadata and previous Vault messages stay out of model requests." = "В ChatGPT отправляется только сообщение, которое вы явно подтвердили. Метаданные сейфа и его предыдущие сообщения не передаются модели.";
 "Organize file metadata on device" = "Организовывать файлы на устройстве";
 "File names, titles, descriptions and search queries are processed on your device, never by external AI." = "Имена файлов, заголовки, описания и поисковые запросы обрабатываются на устройстве, без внешнего ИИ.";
@@ -694,7 +733,14 @@
 "Local search failed." = "Локальный поиск не выполнен.";
 "Files saved locally. Local organization unavailable." = "Файлы сохранены. Локальная организация недоступна.";
 "Local organization unavailable. Your files remain saved." = "Локальная организация недоступна. Файлы сохранены.";
-
 "Kelvin account deleted. Remove Kelvin from Sign in with Apple in Apple Account settings if authorization remains." = "Аккаунт Kelvin удалён. Если разрешение Apple осталось активным, удалите Kelvin в настройках «Вход с Apple» своего аккаунта Apple.";
-
 "Encrypted Vault sync is enabled. It is separate from ChatGPT." = "Включена зашифрованная синхронизация сейфа. Она не связана с ChatGPT.";
+"Purpose" = "Назначение";
+"Unable to save protected entry." = "Не удалось сохранить защищённую запись.";
+
+/* Dynamic messages introduced by the current local Vault and Spyder flows. */
+"Private entry" = "Личная запись";
+"Open the relevant Vault card and choose Edit." = "Откройте нужную карточку в сейфе и выберите «Изменить».";
+"Matching records: %lld. Choose the relevant card." = "Найдено записей: %lld. Выберите нужную карточку.";
+"Local device forgotten. Restore with your recovery words or a trusted device." = "Локальное устройство забыто. Восстановите доступ с помощью слов восстановления или доверенного устройства.";
+"Operation submitted. Continue after network finality; your identity has not yet been signed in." = "Операция отправлена. Продолжите после финализации в сети; вход в аккаунт ещё не выполнен.";

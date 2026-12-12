@@ -300,7 +300,7 @@
                     Image(systemName: item.icon).font(.title3).frame(width: 32)
                     Text(item.title).font(.body)
                     Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
                   }.padding(.horizontal, 20).frame(minHeight: 56).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 if item.id != sheetActions.last?.id { Divider().padding(.leading, 66) }
@@ -379,11 +379,11 @@
     }
     private var alertSurface: some View {
       pickerSurface
-      .alert("Ошибка", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } }))
+      .alert(configuration.localize("Error"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } }))
       {
-        Button("OK") { error = nil }
+        Button(configuration.localize("OK")) { error = nil }
       } message: {
-        Text(error ?? "")
+        Text(configuration.localize(error ?? ""))
       }
     }
     private var lifecycleSurface: some View {
@@ -655,7 +655,7 @@
         return
       }
       guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else {
-        error = "Missing NSCameraUsageDescription"
+        error = "Camera permission is not configured."
         return
       }
       Task { @MainActor in
@@ -855,7 +855,7 @@
         limits.permits(
           itemBytes: data.count, existingCount: attachments.count, existingBytes: bytes)
       else {
-        error = "Attachment limit reached: \(name)"
+        error = "Attachment limit reached"
         return
       }
       withAnimation(motion) { attachments.append(.init(name: name, data: data)) }

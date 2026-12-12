@@ -180,6 +180,9 @@ import QuartzCore
             }
             if !active { rejected = false }
         }
+        .onChange(of: direction) { _, _ in
+            dragOrigin = nil; rejected = gestureActive; driver.snap(isPresented)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { dragOrigin = nil; rejected = false; driver.snap(isPresented) }
         }

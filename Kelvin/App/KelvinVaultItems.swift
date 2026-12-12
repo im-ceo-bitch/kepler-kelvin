@@ -4,6 +4,7 @@ import PDFKit
 import UIKit
 
 @MainActor struct VaultItemSections: View {
+    @Environment(\.locale) private var locale
     @ObservedObject var state: AppState
     let workspace: UUID
     var request: VaultIntent? = nil
@@ -68,7 +69,7 @@ import UIKit
                 HStack {
                     Image(systemName: category.symbol).font(.title2.weight(.medium)).foregroundStyle(category.color)
                     Spacer()
-                    Text("\(count)").font(.headline).monospacedDigit()
+                    KelvinLocalizedNumber(number: count).font(.headline).monospacedDigit()
                 }
                 Text(LocalizedStringKey(category.title)).font(.subheadline.weight(.medium))
                     .lineLimit(2).frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
@@ -97,7 +98,7 @@ import UIKit
                     }
                 }
             } else {
-                KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault"), text: $search) { semanticSearch() }
+                KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault", locale: locale), text: $search) { semanticSearch() }
                 if !searchQuery.isEmpty && !documentFilter && semanticJob == nil {
                     Text("Search runs on your device, without ChatGPT.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -117,7 +118,7 @@ import UIKit
                     }
                     Text("Only yours.").font(.title2.weight(.semibold))
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(items.count + documents.count)").font(.title.weight(.semibold)).monospacedDigit()
+                        KelvinLocalizedNumber(number: items.count + documents.count).font(.title.weight(.semibold)).monospacedDigit()
                         Text("Items").font(.caption).foregroundStyle(.secondary)
                         Spacer()
 
@@ -141,7 +142,7 @@ import UIKit
                 if documentFilter {
                     Picker("Category", selection: $documentCategory) {
                         Text("All files").tag(Optional<VaultDocumentCategory>.none)
-                        ForEach(VaultDocumentCategory.allCases, id: \.self) { category in Text(KelvinLanguage.text(category.rawValue.capitalized)).tag(Optional(category)) }
+                        ForEach(VaultDocumentCategory.allCases, id: \.self) { category in Text(KelvinLanguage.text(category.rawValue.capitalized, locale: locale)).tag(Optional(category)) }
                     }.pickerStyle(.menu)
                 }
                 let visibleDocuments = documents.filter { (documentFilter || filter == nil) && $0.matches(searchQuery) && (!documentFilter || documentCategory == nil || $0.resolvedCategory == documentCategory) }
@@ -158,7 +159,7 @@ import UIKit
                 if documentFilter || filter == nil {
                     ForEach(visibleDocuments) { document in
                         HStack(spacing: 10) {
-                            Button { openDocument(document) } label: { HStack { Image(systemName: "doc.text").font(.title2); VStack(alignment: .leading, spacing: 4) { Text(document.cardTitle ?? document.title).font(.headline); Text(document.title).font(.caption).foregroundStyle(.secondary); Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "lock").font(.caption) } }.buttonStyle(.plain).disabled(busy)
+                            Button { openDocument(document) } label: { HStack { Image(systemName: "doc.text").font(.title2); VStack(alignment: .leading, spacing: 4) { Text(document.cardTitle ?? document.title).font(.headline); Text(document.title).font(.caption).foregroundStyle(.secondary); KelvinLocalizedByteCount(bytes: Int64(document.byteCount)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "lock").font(.caption) } }.buttonStyle(.plain).disabled(busy)
                             Button { deletingDocument = document } label: { Image(systemName: "trash").font(.body).frame(width: 44, height: 44) }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Delete").disabled(busy)
                         }.kelvinCard()
                     }
@@ -325,7 +326,7 @@ import Vision
     let message: Message
     var body: some View {
         if let count = message.protectedAttachmentCount, count > 0 {
-            HStack { Spacer(); Label("Protected attachment", systemImage: "lock.shield.fill"); Text("\(count)").font(.caption.monospacedDigit()) }
+            HStack { Spacer(); Label("Protected attachment", systemImage: "lock.shield.fill"); KelvinLocalizedNumber(number: count).font(.caption.monospacedDigit()) }
                 .font(.caption).foregroundStyle(.secondary)
         }
         if let workspace = state.workspace {
@@ -347,7 +348,7 @@ import Vision
         if !flow.fields.isEmpty {
             HStack(spacing: 12) {
                 Image(systemName: "lock.shield.fill")
-                Button { flow.capture = true } label: { VStack(alignment: .leading) { Text("Protected attachment").font(.subheadline.weight(.semibold)); Text("\(flow.fields.count) · \(KelvinLanguage.text("Hidden values"))").font(.caption).foregroundStyle(.secondary) } }.buttonStyle(.plain)
+                Button { flow.capture = true } label: { VStack(alignment: .leading) { Text("Protected attachment").font(.subheadline.weight(.semibold)); HStack(spacing: 4) { KelvinLocalizedNumber(number: flow.fields.count); Text(verbatim: "·"); Text("Hidden values") }.font(.caption).foregroundStyle(.secondary) } }.buttonStyle(.plain)
                 Spacer()
                 Button { flow.clearDraft() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Remove protected attachment")
             }.padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 20)
@@ -529,10 +530,10 @@ enum SecureScreenshot {
             if !generated.isEmpty || restoring {
                 Section(LocalizedStringKey(restoring ? "Restore encrypted Vault" : "Save your recovery code")) {
                     if !generated.isEmpty {
-                        Text(generated).font(.system(.body, design: .monospaced)).privacySensitive()
+                        Text(verbatim: generated).environment(\.layoutDirection, .leftToRight).font(.system(.body, design: .monospaced)).privacySensitive()
                         Text("Write this code down or store it offline. Enter it again to confirm. Never paste it into a chat. Losing the code and all enrolled devices makes recovery impossible.").font(.footnote).foregroundStyle(.secondary)
                     } else { Text("Use the code from your original Vault. Existing local cards are merged, not replaced.").font(.footnote) }
-                    SecureField("Recovery code", text: $entered).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
+                    SecureField("Recovery code", text: $entered).environment(\.layoutDirection, .leftToRight).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
                     Button(LocalizedStringKey(restoring ? "Restore securely" : "Confirm and enable")) { submit() }.disabled(state.vaultCloudBusy || task != nil || entered.isEmpty || (!restoring && entered != generated))
                     Button("Cancel", role: .cancel) { clear() }.disabled(state.vaultCloudBusy)
                 }

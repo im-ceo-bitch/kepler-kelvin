@@ -138,7 +138,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 case .verify:
                     _ = try await account.verify(preferred: choice.isEmpty ? nil : choice)
                 case .signOut:
-                    try await AppleVault.authorizeManagement(); try Task.checkCancellation()
+                    try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel")); try Task.checkCancellation()
                     try await account.signOut()
                 }
             } catch is CancellationError { }
@@ -191,12 +191,13 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     private var canCompose: Bool { state.workspace != nil && selected != nil && selected == verified && !showConnection && job == nil && pending == nil && state.activeCount == 0 }
     private var config: ComposerConfiguration {
         var c = ComposerConfiguration()
-        c.placeholder = locale.identifier.hasPrefix("ru") ? "Добавить в сейф…" : "Add to Vault…"
+        c.localize = { KelvinLanguage.text($0, locale: locale) }
+        c.placeholder = KelvinLanguage.text("Add to Vault…", locale: locale)
         c.accent = KelvinDesign.accent(accentName)
         c.useLiquidGlass = true; c.useStableChatDock = true; c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.sendForeground = KelvinDesign.accentLabel(accentName)
         c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
         c.inlineAttachmentMenu = true; c.showCamera = secure.fields.isEmpty; c.builtInCamera = true; c.compactCamera = true; c.showPhotos = secure.fields.isEmpty; c.showFiles = secure.fields.isEmpty; c.showPlugins = false; c.showPassword = attachments.isEmpty; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.hasProtectedAttachment = !secure.fields.isEmpty
-        c.cameraTitle = locale.identifier.hasPrefix("ru") ? "Камера" : "Camera"; c.photoTitle = locale.identifier.hasPrefix("ru") ? "Фото" : "Photos"; c.fileTitle = locale.identifier.hasPrefix("ru") ? "Файлы" : "Files"
+        c.cameraTitle = KelvinLanguage.text("Camera", locale: locale); c.photoTitle = KelvinLanguage.text("Photos", locale: locale); c.fileTitle = KelvinLanguage.text("Files", locale: locale)
         c.importLimits = ComposerImportLimits(maxCount: 10, maxItemBytes: VaultDocument.maximumBytes, maxTotalBytes: 100 * 1024 * 1024)
         c.showMicrophone = false; c.showModel = false
         c.privateInput = true; c.clearOnSend = false; c.inputLocked = savingFiles || job != nil || pending != nil || state.busy || state.workspace == nil
@@ -315,10 +316,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         VStack(spacing: 4) {
             SecureVaultAttachmentChip(flow: secure)
             if !attachments.isEmpty {
-                TextField(locale.identifier.hasPrefix("ru") ? "Заголовок (необязательно)" : "Title (optional)", text: $cardTitle)
+                TextField("Title (optional)", text: $cardTitle)
                     .textInputAutocapitalization(.sentences).privacySensitive().padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 16)).padding(.horizontal, 20).disabled(savingFiles)
             }
-            if verified == nil { Text(locale.identifier.hasPrefix("ru") ? "Офлайн · сохранение на устройстве" : "Offline · stored on device").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
+            if verified == nil { Text("Offline · stored on device").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
             NativeComposer(text: $draft, attachments: $attachments, model: $composerModel, focused: $focused,
                            models: ["ChatGPT"], configuration: config, isGenerating: job != nil,
                            onSend: { submission in
@@ -363,9 +364,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 // Save completes before optional local categorization; failures never delete the file.
                 if state.documentIntelligenceEnabled {
                     do { try await state.organizePassDocuments(Set(values.map(\.id)), workspace: w); await reloadDocuments() }
-                    catch { notice = "Files saved locally. Local organization unavailable." }
+                    catch { notice = KelvinLanguage.text("Files saved locally. Local organization unavailable.") }
                 }
-            } catch { notice = "Could not save files. Check available storage and the 50 MB per-file limit." }
+            } catch { notice = KelvinLanguage.text("Could not save files. Check available storage and the 50 MB per-file limit.") }
         }
     }
     var body: some View {
@@ -429,6 +430,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .onChange(of: state.vaultDocumentGeneration) { _, _ in Task { await reloadDocuments() } }
         .fullScreenCover(item: $preview) { document in KelvinPassDocumentViewer(document: document) }
         .onChange(of: verified) { _, model in selected = model }
+        .onChange(of: locale.identifier) { _, _ in speech.stop() }
         .onDisappear { focused = false; keyboardVisibilityChanged(false) }
         .onChange(of: attachments.count) { _, count in if count == 0 && !savingFiles { cardTitle = "" } }
         .onChange(of: scenePhase) { _, phase in
@@ -455,8 +457,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         guard job == nil, let w = state.workspace else { return }
         job = Task { @MainActor in
             defer { job = nil }
-            do { try await state.organizePassDocuments(workspace: w); await reloadDocuments(); notice = "File organization complete." }
-            catch { if !Task.isCancelled { notice = "Local organization unavailable. Your files remain saved." } }
+            do { try await state.organizePassDocuments(workspace: w); await reloadDocuments(); notice = KelvinLanguage.text("File organization complete.") }
+            catch { if !Task.isCancelled { notice = KelvinLanguage.text("Local organization unavailable. Your files remain saved.") } }
         }
     }
     private func review(_ input: String) {
@@ -473,7 +475,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         case .chat: break
         }
         if verified == nil { saveOfflineNote(text); return }
-        guard canCompose else { notice = "Check the ChatGPT connection first."; return }
+        guard canCompose else { notice = KelvinLanguage.text("Check the ChatGPT connection first."); return }
         focused = false; pending = text
     }
     private func searchLocally(_ text: String) {
@@ -482,7 +484,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         job = Task { @MainActor in
             defer { job = nil }
             do { try await state.searchPassVault(text, workspace: w, model: nil); draft = "" }
-            catch { if !Task.isCancelled { notice = "Local search failed." } }
+            catch { if !Task.isCancelled { notice = KelvinLanguage.text("Local search failed.") } }
         }
     }
     private func stop() { generation = UUID(); live.reset(); speech.stop(); job?.cancel(); job = nil }
@@ -492,7 +494,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         job = Task { @MainActor in
             defer { job = nil }
             do {
-                var metadata = VaultCardMetadata(); metadata.title = KelvinLanguage.code == "ru" ? "Заметка" : "Secure note"; metadata.kind = VaultItem.Kind.secureNote.rawValue
+                var metadata = VaultCardMetadata(); metadata.title = KelvinLanguage.text("Secure note"); metadata.kind = VaultItem.Kind.secureNote.rawValue
                 _ = try await state.saveVaultCard(workspace: w, metadata: metadata, fields: [.init(label: "Secure note", value: text)], description: "", privateChat: true)
                 draft = ""
             } catch { notice = "Unable to save note." }
@@ -519,7 +521,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         }
     }
     private func send(_ text: String) {
-        guard job == nil, let w = state.workspace, let model = selected, model == verified else { notice = "Check the ChatGPT connection first."; return }
+        guard job == nil, let w = state.workspace, let model = selected, model == verified else { notice = KelvinLanguage.text("Check the ChatGPT connection first."); return }
         let id = UUID(); generation = id; notice = ""; draft = ""; live.begin(id); speech.stop()
         job = Task { @MainActor in
             defer { if generation == id { job = nil; live.reset() } }
@@ -528,7 +530,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 let answer = try await state.vaultChatReply(text, model: model, workspace: w, requestID: id, onEvent: { event in capture.receive(event); Task { @MainActor in live.receive(event, id: id) } })
                 try Task.checkCancellation(); try await state.appendPrivateChat(text, answer: answer, workspace: w, info: capture.snapshot())
             } catch is CancellationError { }
-            catch { if generation == id && !Task.isCancelled { notice = "Request blocked or failed. Check your text and connection."; draft = text } }
+            catch { if generation == id && !Task.isCancelled { notice = KelvinLanguage.text("Request blocked or failed. Check your text and connection."); draft = text } }
         }
     }
 }
@@ -555,7 +557,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                         Image(systemName: document.title.lowercased().hasSuffix(".zip") ? "doc.zipper" : "doc.fill").font(.system(size: 30, weight: .regular)).frame(width: 54, height: 62).background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 13))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(document.title).font(.system(size: 18, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary)
+                            KelvinLocalizedByteCount(bytes: Int64(document.byteCount)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -563,7 +565,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             }.buttonStyle(.plain).accessibilityLabel(Text(document.title))
             if let caption = document.caption, !caption.isEmpty { Text(caption).font(.body).fixedSize(horizontal: false, vertical: true) }
             Text(KelvinLanguage.text(document.resolvedCategory.rawValue.capitalized)).font(.caption).foregroundStyle(.secondary)
-            HStack { Label("Stored on this device", systemImage: "checkmark.shield"); Spacer(); Text(document.createdAt, style: .date) }.font(.caption2).foregroundStyle(.secondary)
+            HStack { Label("Stored on this device", systemImage: "checkmark.shield"); Spacer(); KelvinLocalizedDate(date: document.createdAt) }.font(.caption2).foregroundStyle(.secondary)
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous)).privacySensitive()
         .task(id: document.id) {
             guard isImage, thumbnail == nil else { return }
@@ -615,7 +617,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     VStack(spacing: 10) {
                         Image(systemName: document.title.lowercased().hasSuffix(".zip") ? "doc.zipper" : "doc.fill").font(.system(size: 70, weight: .light)).foregroundStyle(.secondary)
                         Text(document.title).font(.headline).multilineTextAlignment(.center)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(document.bytes.count), countStyle: .file)).font(.subheadline).foregroundStyle(.secondary)
+                        KelvinLocalizedByteCount(bytes: Int64(document.bytes.count)).font(.subheadline).foregroundStyle(.secondary)
                         Text("Preview unavailable. You can save or share the original file.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }.padding(24)
                 }

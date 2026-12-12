@@ -29,7 +29,7 @@ final class ComposerDictation: ObservableObject {
     guard !active, !pending, !finishing else { return }
     guard Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil,
           Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") != nil else {
-      onError("Для голосового ввода необходимо настроить разрешения микрофона и распознавания речи в приложении.")
+      onError("Dictation permissions are not configured.")
       return
     }
     generation = UUID()
@@ -43,11 +43,11 @@ final class ComposerDictation: ObservableObject {
     SFSpeechRecognizer.requestAuthorization { [weak self] status in
       DispatchQueue.main.async {
         guard let self, self.generation == token else { return }
-        guard status == .authorized else { self.fail("Нет разрешения на распознавание речи."); return }
+        guard status == .authorized else { self.fail("Speech recognition access denied."); return }
         AVAudioApplication.requestRecordPermission { [weak self] granted in
           DispatchQueue.main.async {
             guard let self, self.generation == token else { return }
-            guard granted else { self.fail("Нет доступа к микрофону."); return }
+            guard granted else { self.fail("Microphone access denied."); return }
             self.open(locale: locale, allowsNetwork: allowsNetwork, haptics: haptics, token: token)
           }
         }
@@ -56,10 +56,10 @@ final class ComposerDictation: ObservableObject {
   }
   private func open(locale: Locale, allowsNetwork: Bool, haptics: Bool, token: UUID) {
     guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
-      fail("Распознавание речи для выбранного языка сейчас недоступно."); return
+      fail("Speech recognition unavailable for this language."); return
     }
     guard recognizer.supportsOnDeviceRecognition || allowsNetwork else {
-      fail("Для выбранного языка недоступно распознавание на устройстве. Выберите другой язык или разрешите сетевую диктовку."); return
+      fail("On-device dictation unavailable for this language. Choose another language."); return
     }
     do {
       let session = AVAudioSession.sharedInstance()
@@ -71,7 +71,7 @@ final class ComposerDictation: ObservableObject {
       let input = engine.inputNode
       let format = input.outputFormat(forBus: 0)
       guard format.sampleRate > 0, format.channelCount > 0 else {
-        fail("Микрофон сейчас недоступен."); return
+        fail("Microphone unavailable."); return
       }
       let request = SFSpeechAudioBufferRecognitionRequest()
       request.shouldReportPartialResults = true

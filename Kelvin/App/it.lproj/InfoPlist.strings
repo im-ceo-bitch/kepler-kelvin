@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Autorizza l'accesso con Spyder ID e le modifiche alle credenziali del Caveau Kelvin.";
+"NSMicrophoneUsageDescription" = "Kelvin usa il microfono per trasformare la tua voce in testo modificabile nella chat.";
+"NSSpeechRecognitionUsageDescription" = "Kelvin usa il riconoscimento vocale per trascrivere la tua voce in un messaggio.";
+"NSCameraUsageDescription" = "Scatta una foto da conservare in privato in Kelvin Pass.";
+"NSPhotoLibraryAddUsageDescription" = "Salva nella fototeca una copia esportata di un'immagine privata.";

@@ -1,19 +1,26 @@
 import SwiftUI
 import UIKit
+import Combine
 
-enum KelvinLanguage {
-    static let preferenceKey = "kelvin.ui.language"
-    static var defaultCode: String { Locale.preferredLanguages.first?.hasPrefix("ru") == true ? "ru" : "en" }
-    static var code: String { UserDefaults.standard.string(forKey: preferenceKey) == "ru" ? "ru" : (UserDefaults.standard.string(forKey: preferenceKey) == "en" ? "en" : defaultCode) }
-    static func text(_ key: String, locale: Locale? = nil) -> String {
-        let language = locale.map { $0.language.languageCode?.identifier == "ru" ? "ru" : "en" } ?? code
-        guard let path = Bundle.main.path(forResource: language, ofType: "lproj"), let bundle = Bundle(path: path) else { return key }
-        return bundle.localizedString(forKey: key, value: key, table: nil)
-    }
-}
 @main struct KelvinApp: App {
-    @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.defaultCode
-    var body: some Scene { WindowGroup { KelvinIdentityGate().environment(\.locale, Locale(identifier: language == "ru" ? "ru" : "en")) } }
+    @AppStorage private var language: String
+    @State private var preferredLanguages = Locale.preferredLanguages
+    @State private var deviceLocale = Locale.current
+    init() {
+        KelvinLanguage.prepare()
+        _language = AppStorage(wrappedValue: KelvinLanguage.selection(), KelvinLanguage.preferenceKey)
+    }
+    var body: some Scene {
+        WindowGroup {
+            let code = KelvinLanguage.resolved(language, preferred: preferredLanguages)
+            KelvinIdentityGate()
+                .environment(\.locale, Locale(identifier: code))
+                .environment(\.kelvinRegionalLocale, KelvinLanguage.regionalLocale(code, device: deviceLocale))
+                .environment(\.layoutDirection, KelvinLanguage.descriptor(code).isRightToLeft ? .rightToLeft : .leftToRight)
+                .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in preferredLanguages = Locale.preferredLanguages; deviceLocale = Locale.current }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in preferredLanguages = Locale.preferredLanguages; deviceLocale = Locale.current }
+        }
+    }
 }
 @MainActor final class AppState: ObservableObject {
     @Published private(set) var workspaces: [Workspace] = []
@@ -110,7 +117,7 @@ enum KelvinLanguage {
         try requireVaultSession()
         guard vaultFaceIDEnabled, !vaultAuthorized else { return }
         let epoch = vaultAuthorizationEpoch
-        try await AppleVault.authorizeManagement()
+        try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel"))
         try requireVaultSession()
         guard epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         vaultAuthorized = true
@@ -118,7 +125,7 @@ enum KelvinLanguage {
     func setVaultFaceID(_ enabled: Bool) async throws {
         guard enabled != vaultFaceIDEnabled else { return }
         let epoch = vaultAuthorizationEpoch
-        try await AppleVault.authorizeManagement(); try requireVaultSession()
+        try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel")); try requireVaultSession()
         guard epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         UserDefaults.standard.set(enabled, forKey: vaultFaceIDKey)
         vaultFaceIDEnabled = enabled; vaultAuthorizationEpoch = UUID(); vaultAuthorized = true
@@ -517,7 +524,7 @@ enum KelvinLanguage {
         item.purpose = metadata.purpose
         let known = try await vault.protectedValues() + item.protectedValues
         let message = description.isEmpty ? KelvinLanguage.text("Protected attachment") : description
-        let reply = KelvinLanguage.code == "ru" ? "Сохранил в сейфе: \(metadata.title)." : "Saved in Vault: \(metadata.title)."
+        let reply = KelvinLanguage.format("Saved in Vault: %@.", metadata.title)
         try TrustEngine.rejectSecrets([metadata.title, metadata.service, metadata.project, metadata.purpose ?? "", message, reply] + fields.map(\.label), protectedValues: known)
         _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
         try await authorizeVaultAccess(); try Task.checkCancellation()
@@ -549,7 +556,7 @@ enum KelvinLanguage {
         }.filter { $0.1 > 0 }.sorted { $0.1 == $1.1 ? $0.0.id.uuidString < $1.0.id.uuidString : $0.1 > $1.1 }
         let result = Array(ranked.prefix(10).map { $0.0 })
         if persist {
-            let reply = KelvinLanguage.code == "ru" ? (result.isEmpty ? "Ничего не найдено." : "Найдено записей: \(result.count). Выберите нужную.") : (result.isEmpty ? "No matching records." : "Matching records: \(result.count). Choose the relevant card.")
+            let reply = result.isEmpty ? KelvinLanguage.text("No matching records.") : KelvinLanguage.format("Matching records: %lld. Choose the relevant card.", Int64(result.count))
             try await persistVaultExchange(Message(role: .user, text: query), Message(role: .assistant, text: reply, vaultCardIDs: result.isEmpty ? nil : result.map(\.id)), workspace: w, privateChat: true)
         }
         return result
@@ -559,7 +566,7 @@ enum KelvinLanguage {
         // Do not infer a destructive metadata edit from ambiguous language. The explicit
         // Vault editor presents the actual record and requires a Save action.
         try await authorizeVaultAccess()
-        try await persistVaultExchange(Message(role: .user, text: query), Message(role: .assistant, text: KelvinLanguage.code == "ru" ? "Откройте нужную карточку в сейфе и выберите «Изменить»." : "Open the relevant Vault card and choose Edit."), workspace: w, privateChat: true)
+        try await persistVaultExchange(Message(role: .user, text: query), Message(role: .assistant, text: KelvinLanguage.text("Open the relevant Vault card and choose Edit.")), workspace: w, privateChat: true)
     }
     func editVaultMetadata(_ item: UUID, workspace w: UUID, title: String, service: String, project: String, purpose: String) async throws {
         guard !busy, !vaultCloudBusy, workspace == w else { throw KelvinError.denied }
@@ -577,8 +584,8 @@ enum KelvinLanguage {
         var result = VaultCardMetadata()
         result.kind = labels.allSatisfy { $0 == "Password" } ? VaultItem.Kind.password.rawValue : VaultItem.Kind.apiKey.rawValue
         result.fieldLabels = labels
-        result.purpose = KelvinLanguage.code == "ru" ? "Личная запись" : "Private entry"
-        result.title = (!name.isEmpty && name.utf8.count <= 160 && (try? TrustEngine.rejectSecrets([name], protectedValues: secrets)) != nil) ? name : (KelvinLanguage.code == "ru" ? "Защищённая запись" : "Protected entry")
+        result.purpose = KelvinLanguage.text("Private entry")
+        result.title = (!name.isEmpty && name.utf8.count <= 160 && (try? TrustEngine.rejectSecrets([name], protectedValues: secrets)) != nil) ? name : KelvinLanguage.text("Protected entry")
         try VaultAIContract.validate(result, slotCount: labels.count)
         return result
     }
@@ -664,7 +671,7 @@ enum KelvinLanguage {
         guard !session.isLocal, !vaultCloudBusy, !busy, !sessionExpired else { throw KelvinError.denied }
         vaultCloudBusy = true; defer { vaultCloudBusy = false }
         let root = try KelvinVaultCrypto.root(code)
-        try await AppleVault.authorizeManagement(); try requireVaultSession()
+        try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel")); try requireVaultSession()
         let account = session.account.id
         let remote: KelvinVaultRemote = try await KelvinCloudAPI.request("vault", token: session.token)
         try requireVaultSession()
@@ -745,7 +752,7 @@ enum KelvinLanguage {
         let credentials = try await searchVaultCards(query, workspace: w, model: nil, privateChat: true, persist: false)
         try requireVaultSession(); guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         let count = documents.count + credentials.count
-        let reply = KelvinLanguage.code == "ru" ? (count == 0 ? "Ничего не найдено." : "Найдено записей: \(count).") : (count == 0 ? "No matching records." : "Matching records: \(count).")
+        let reply = count == 0 ? KelvinLanguage.text("No matching records.") : KelvinLanguage.format("Matching records: %lld.", Int64(count))
         var assistant = Message(role: .assistant, text: reply, vaultCardIDs: credentials.isEmpty ? nil : credentials.map(\.id))
         assistant.vaultDocumentIDs = documents.isEmpty ? nil : documents.map(\.id)
         try await persistVaultExchange(Message(role: .user, text: query), assistant, workspace: w, privateChat: true)
