@@ -827,3 +827,9 @@
 "Wallet export was not completed." = "لم يكتمل تصدير المحفظة.";
 "iCloud file sync" = "مزامنة ملفات iCloud";
 "iCloud sync failed — local data preserved" = "فشلت مزامنة iCloud — تم الحفاظ على البيانات المحلية";
+
+// Kelvin Intelligent Navigation
+"No pinned chats" = "لا توجد محادثات مثبتة";
+"No chats yet" = "لا توجد محادثات بعد";
+"Previous discussions" = "المحادثات السابقة";
+"Saved passwords and documents remain in Vault." = "تبقى كلمات المرور والمستندات المحفوظة في الخزنة.";

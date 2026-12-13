@@ -379,7 +379,7 @@ struct KelvinChatHeader: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 2) {
-                Text(LocalizedStringKey(title)).font(.headline).foregroundStyle(.primary)
+                Text(LocalizedStringKey(title)).font(.headline).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                 HStack(spacing: 4) {
                     if !connected { Circle().fill(.orange).frame(width: 6, height: 6) }
                     Text("ChatGPT").font(.caption).foregroundStyle(.secondary)

@@ -827,3 +827,9 @@
 "Wallet export was not completed." = "L’exportation du portefeuille n’a pas abouti.";
 "iCloud file sync" = "Synchronisation de fichiers iCloud";
 "iCloud sync failed — local data preserved" = "Échec de la synchronisation iCloud — données locales conservées";
+
+// Kelvin Intelligent Navigation
+"No pinned chats" = "Aucun chat épinglé";
+"No chats yet" = "Aucun chat pour le moment";
+"Previous discussions" = "Discussions précédentes";
+"Saved passwords and documents remain in Vault." = "Les mots de passe et documents enregistrés restent dans le coffre.";

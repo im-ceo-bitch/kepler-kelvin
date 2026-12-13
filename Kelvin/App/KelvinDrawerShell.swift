@@ -54,6 +54,7 @@ import QuartzCore
 @MainActor public struct NavigationOverlay<Content: View, Menu: View, ClosedControls: View, OpenControls: View>: View {
     @Binding private var isPresented: Bool
     private let configuration: OverlayConfiguration
+    private let onClosed: () -> Void
     private let content: Content
     private let menu: Menu
     private let closedControls: ClosedControls
@@ -69,11 +70,11 @@ import QuartzCore
     @State private var rejected = false
     @GestureState private var gestureActive = false
 
-    public init(isPresented: Binding<Bool>, configuration: OverlayConfiguration = .reference,
+    public init(isPresented: Binding<Bool>, configuration: OverlayConfiguration = .reference, onClosed: @escaping () -> Void = {},
                 @ViewBuilder content: () -> Content, @ViewBuilder menu: () -> Menu,
                 @ViewBuilder closedControls: () -> ClosedControls,
                 @ViewBuilder openControls: () -> OpenControls) {
-        _isPresented = isPresented; self.configuration = configuration
+        _isPresented = isPresented; self.configuration = configuration; self.onClosed = onClosed
         self.content = content(); self.menu = menu()
         self.closedControls = closedControls(); self.openControls = openControls()
     }
@@ -82,6 +83,8 @@ import QuartzCore
         GeometryReader { geometry in
             let p = driver.progress
             let f = OverlayMotion.Frame(progress: p)
+            let menuPosition = configuration.stableSidebar ? p : f.menuPosition
+            let menuOpacity = configuration.stableSidebar ? p : f.menuOpacity
             let sign = direction == .leftToRight ? 1.0 : -1.0
             let motion = !reduceMotion
             let menuWidth = CGFloat(OverlayLayout.menuWidth(availableWidth: Double(geometry.size.width), configuration: configuration))
@@ -123,9 +126,9 @@ import QuartzCore
                 // Menu and its scroll state persist across transitions.
                 menu
                     .frame(width: menuWidth, height: geometry.size.height, alignment: .topLeading)
-                    .opacity(f.menuOpacity)
+                    .opacity(menuOpacity)
                     .blur(radius: motion && !reduceTransparency && p > 0 ? max(0, configuration.menuBlur) * (1 - f.menuFocus) : 0)
-                    .offset(x: motion ? -sign * max(0, configuration.menuTravel) * (1 - f.menuPosition) : 0)
+                    .offset(x: motion ? -sign * max(0, configuration.menuTravel) * (1 - menuPosition) : 0)
                     .allowsHitTesting(driver.active && p > 0.74)
                     .accessibilityHidden(!isPresented)
                     .accessibilityFocused($menuFocused)
@@ -145,7 +148,7 @@ import QuartzCore
                     .frame(height: 90)
                     .frame(maxWidth: .infinity)
                     .ignoresSafeArea(.container, edges: .bottom)
-                    .opacity(f.controls)
+                    .opacity(configuration.stableSidebar ? 0 : f.controls)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
 
@@ -159,7 +162,7 @@ import QuartzCore
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .simultaneousGesture(dragGesture(width: geometry.size.width, sign: sign), including: .all)
+            .simultaneousGesture(dragGesture(width: geometry.size.width, height: geometry.size.height, bottomSafeArea: geometry.safeAreaInsets.bottom, sign: sign), including: .all)
         }
         .transaction { transaction in
             // Progress is already animated by the display link. Avoid inherited implicit animations.
@@ -168,10 +171,11 @@ import QuartzCore
         .onAppear { driver.snap(isPresented) }
         .onDisappear { driver.snap(isPresented) }
         .onChange(of: isPresented) { _, open in
-            if open { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            if open && !configuration.stableSidebar { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
             if !driver.dragging { driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion) }
             menuFocused = open
         }
+        .onChange(of: driver.active) { _, active in if !active && !isPresented { onClosed() } }
         .onChange(of: gestureActive) { _, active in
             if !active, driver.dragging {
                 // The system may cancel gestures (e.g. an interruption or competing recognizer).
@@ -204,22 +208,25 @@ import QuartzCore
         }
     }
 
-    private func dragGesture(width: CGFloat, sign: Double) -> some Gesture {
+    private func dragGesture(width: CGFloat, height: CGFloat, bottomSafeArea: CGFloat, sign: Double) -> some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .local)
             .updating($gestureActive) { _, state, _ in state = true }
             .onChanged { value in
                 guard !rejected else { return }
                 let x = Double(value.translation.width) * sign
-                let y = abs(Double(value.translation.height))
                 if dragOrigin == nil {
-                    guard abs(x) > y * 1.25 else { rejected = true; return }
-                    let start = direction == .leftToRight ? Double(value.startLocation.x) : Double(width - value.startLocation.x)
-                    if !driver.active {
-                        guard configuration.edgeSwipeEnabled, (configuration.edgeWidth >= Double(width) || start <= max(0, configuration.edgeWidth)), x > 0 else { rejected = true; return }
-                    } else if driver.progress >= 0.999 && x > 0 { rejected = true; return }
+                    // A drag that started over the native TabView bar or sidebar footer
+                    // belongs to that control until lift-off, even if it later leaves it.
+                    guard OverlayGesturePolicy.permitsStart(
+                        x: Double(value.startLocation.x), y: Double(value.startLocation.y),
+                        width: Double(width), height: Double(height), bottomSafeArea: Double(bottomSafeArea),
+                        isRightToLeft: direction == .rightToLeft,
+                        translationX: Double(value.translation.width), translationY: Double(value.translation.height),
+                        active: driver.active, progress: driver.progress, configuration: configuration
+                    ) else { rejected = true; return }
                     dragOrigin = driver.progress
                     driver.beginDrag()
-                    if driver.progress == 0 { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+                    if driver.progress == 0 && !configuration.stableSidebar { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
                 }
                 if let origin = dragOrigin {
                     driver.drag(OverlayMotion.dragProgress(origin: origin, translation: x, distance: dragDistance(width)))
@@ -270,7 +277,7 @@ public struct OverlaySidebarRow: View {
             }
             .foregroundStyle(.primary)
             .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, minHeight: style == .primary ? 56 : 46, alignment: .leading)
+            .frame(minHeight: style == .primary ? 56 : 46, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

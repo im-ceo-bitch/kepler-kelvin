@@ -827,3 +827,9 @@
 "Wallet export was not completed." = "Cüzdan dışa aktarma tamamlanmadı.";
 "iCloud file sync" = "iCloud dosya eşzamanlama";
 "iCloud sync failed — local data preserved" = "iCloud eşzamanlama başarısız — yerel veriler korundu";
+
+// Kelvin Intelligent Navigation
+"No pinned chats" = "Sabitlenmiş sohbet yok";
+"No chats yet" = "Henüz sohbet yok";
+"Previous discussions" = "Önceki sohbetler";
+"Saved passwords and documents remain in Vault." = "Kaydedilen parolalar ve belgeler kasada kalır.";

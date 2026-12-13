@@ -827,3 +827,9 @@
 "Wallet export was not completed." = "Ekspor dompet tidak selesai.";
 "iCloud file sync" = "Sinkronisasi file iCloud";
 "iCloud sync failed — local data preserved" = "Sinkronisasi iCloud gagal — data lokal dipertahankan";
+
+// Kelvin Intelligent Navigation
+"No pinned chats" = "Tidak ada chat yang disematkan";
+"No chats yet" = "Belum ada chat";
+"Previous discussions" = "Percakapan sebelumnya";
+"Saved passwords and documents remain in Vault." = "Kata sandi dan dokumen tersimpan tetap berada di brankas.";

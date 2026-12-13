@@ -827,3 +827,9 @@
 "Wallet export was not completed." = "Hamyon eksporti yakunlanmadi.";
 "iCloud file sync" = "iCloud fayllarini sinxronlash";
 "iCloud sync failed — local data preserved" = "iCloud sinxronlashda xato — mahalliy ma’lumotlar saqlandi";
+
+// Kelvin Intelligent Navigation
+"No pinned chats" = "Qadalgan chatlar yo‘q";
+"No chats yet" = "Hozircha chatlar yo‘q";
+"Previous discussions" = "Avvalgi suhbatlar";
+"Saved passwords and documents remain in Vault." = "Saqlangan parollar va hujjatlar seyfda qoladi.";

@@ -18,6 +18,8 @@ import AVFoundation
     @State private var page: Page = .chat
     @State private var menu = false
     @State private var sidebarSearch = false
+    @State private var passNavigationBlocked = false
+    @State private var pendingMenuOpen = false
     @State private var visibleRoots: Set<Page> = []
     @State private var focused = false
     @State private var keyboard = false
@@ -29,8 +31,9 @@ import AVFoundation
     private var drawerConfig: OverlayConfiguration {
         var config = OverlayConfiguration.kelvinReference
         config.edgeWidth = .greatestFiniteMagnitude
-        config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch
+        config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch && !passNavigationBlocked
         config.hapticsEnabled = false
+        config.closingSwipeEnabled = !systemKeyboard && !keyboard
         return config
     }
     private func rootChrome<V: View>(_ view: V, page root: Page) -> some View {
@@ -38,10 +41,10 @@ import AVFoundation
             .onDisappear { visibleRoots.remove(root) }
     }
     var body: some View {
-        NavigationOverlay(isPresented: $menu, configuration: drawerConfig) {
+        NavigationOverlay(isPresented: $menu, configuration: drawerConfig, onClosed: { sidebarSearch = false }) {
             TabView(selection: $page) {
                 NavigationStack {
-                    rootChrome(KelvinVaultChat(state: state, focused: $focused, keyboardVisibilityChanged: { keyboard = $0 }, openStorage: { _ in page = .vault }).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .chat)
+                    rootChrome(KelvinVaultChat(state: state, focused: $focused, keyboardVisibilityChanged: { keyboard = $0 }, openStorage: { _ in page = .vault }, navigationBlocked: { passNavigationBlocked = $0 }).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .chat)
                 }.toolbar(keyboard || systemKeyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin Pass", systemImage: "message") }.tag(Page.chat)
                 NavigationStack {
                     rootChrome(ScrollView {
@@ -63,34 +66,30 @@ import AVFoundation
                     rootChrome(KelvinSimpleSettings(state: state, identity: identity).navigationTitle("Kelvin ID").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .you)
                 }.tabItem { Label("Kelvin ID", systemImage: "person.crop.circle.fill") }.tag(Page.you)
             }
-                .onChange(of: page) { _, _ in focused = false; keyboard = false }
+                .onChange(of: page) { _, _ in focused = false; keyboard = false; pendingMenuOpen = false }
+                .overlay(alignment: .top) { if page == .chat { KelvinEdgeBleedOverlay(edge: .top) } }
+                .overlay(alignment: .bottom) { if page == .chat && !systemKeyboard && !focused { KelvinEdgeBleedOverlay(edge: .bottom) } }
         } menu: {
-            VStack(alignment: .leading, spacing: 12) {
-                KelvinWordmark(width: 132).padding(.top, 22).padding(.bottom, 18)
-                OverlaySidebarRow("Kelvin Pass", systemImage: "house", style: .primary) { page = .chat; menu = false }
-                OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary) { page = .vault; menu = false }
-                OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary) { page = .you; menu = false }
-                Spacer(minLength: 20)
-                VStack(alignment: .leading, spacing: 10) {
-                    Image(systemName: "checkmark.shield").font(.title2)
-                    Text("Secured by Kelvin Pass").font(.headline)
-                    Text("Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents.").font(.subheadline).foregroundStyle(.secondary)
-                }.padding(.bottom, 24)
-            }.padding(.horizontal, 24).frame(maxWidth: .infinity, alignment: .leading)
+            KelvinConversationMenu(state: state, searchPresented: $sidebarSearch, chatSelected: page == .chat,
+                navigationBlocked: passNavigationBlocked,
+                onDismiss: { menu = false },
+                onOpen: { page = .chat; menu = false },
+                onHome: { page = .chat; menu = false },
+                onVault: { page = .vault; menu = false },
+                onAccount: { page = .you; menu = false })
         } closedControls: { EmptyView() } openControls: { EmptyView() }
-        .onChange(of: menu) { _, opened in if !opened { sidebarSearch = false; UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) } }
+        .onChange(of: menu) { _, opened in if !opened && sidebarSearch && systemKeyboard { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in systemKeyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in systemKeyboard = false }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in if pendingMenuOpen { pendingMenuOpen = false; menu = true } }
         .task { if !state.passOfflineMode { await PassSIWCAccount.shared.restoreConnection() } }
         .onChange(of: scenePhase) { _, phase in if phase == .active && !state.passOfflineMode { Task { await PassSIWCAccount.shared.restoreConnection() } } }
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
-        .overlay(alignment: .top) { if page == .chat && !menu { KelvinEdgeBleedOverlay(edge: .top) } }
-        .overlay(alignment: .bottom) { if page == .chat && !menu && !systemKeyboard && !focused { KelvinEdgeBleedOverlay(edge: .bottom) } }
         .tint(KelvinDesign.accent(accent)).preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
         .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { pendingMenuOpen = false; menu = false; sidebarSearch = false; state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
         .onChange(of: state.sessionExpired) { _, expired in if expired && identity.session == state.session && !identity.working { identity.expired() } }
         .onDisappear { KelvinMarkdownCache.shared.clear() }
 
@@ -98,106 +97,206 @@ import AVFoundation
     }
     private var menuButton: some View {
         // System toolbar provides the glass surround; do not nest another glass circle.
-        Button { focused = false; menu = true } label: {
+        Button {
+            focused = false
+            if systemKeyboard || keyboard {
+                pendingMenuOpen = true
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            } else { menu = true }
+        } label: {
             Image(systemName: "line.3.horizontal").font(.system(size: 22, weight: .medium))
         }.accessibilityLabel("Menu")
     }
 }
 
-// Sidebar owns paging/search state; changing a query never changes the active transcript.
+// Only encrypted Pass thread metadata is shown; search never changes the active thread.
 @MainActor private struct KelvinConversationMenu: View {
     @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var phase
     @ObservedObject var state: AppState
-    let accent: String
-    let onOpen: () -> Void
-    @State private var query = ""
-    @State private var results: [ConversationSummary] = []
     @Binding var searchPresented: Bool
     let chatSelected: Bool
+    let navigationBlocked: Bool
     let onDismiss: () -> Void
+    let onOpen: () -> Void
     let onHome: () -> Void
     let onVault: () -> Void
     let onAccount: () -> Void
-    init(state: AppState, accent: String, onOpen: @escaping () -> Void, searchPresented: Binding<Bool>, chatSelected: Bool, onDismiss: @escaping () -> Void, onHome: @escaping () -> Void, onVault: @escaping () -> Void, onAccount: @escaping () -> Void) {
-        self.state = state; self.accent = accent; self.onOpen = onOpen; self._searchPresented = searchPresented; self.chatSelected = chatSelected; self.onDismiss = onDismiss; self.onHome = onHome; self.onVault = onVault; self.onAccount = onAccount
-    }
+    @State private var query = ""
+    @State private var results: [ConversationSummary] = []
+    @State private var cards: [VaultItemSummary] = []
     @State private var limit = ConversationPolicy.pageSize
+    @State private var pinnedExpanded = false
+    @State private var archivedExpanded = false
     @State private var renameTarget: ConversationSummary?
     @State private var renameText = ""
     @State private var deleteTarget: ConversationSummary?
-    @State private var share: SharePayload?
-    private struct SharePayload: Identifiable { let id = UUID(); let text: String }
-    private var matches: [ConversationSummary] { (query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? state.conversations : results) }
-    private struct SearchKey: Equatable { let query: String; let revision: UUID }
+    @State private var selectedCard: VaultItemSummary?
+    @State private var searching = false
+    private var unlocked: Bool { state.vaultAuthorized && !state.sessionExpired && phase == .active && UIApplication.shared.isProtectedDataAvailable }
+    private var blocked: Bool { state.busy || navigationBlocked }
+    private var filtering: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var matches: [ConversationSummary] { filtering ? results : state.passConversations }
+    private struct SearchKey: Equatable { let query: String; let revision: UUID; let vaultRevision: Int; let enabled: Bool }
     var body: some View {
-        VStack(spacing: 0) {
-            if searchPresented { KelvinGlassSearch(prompt: KelvinLanguage.text("Search conversations", locale: locale), text: $query, autoFocus: true).padding(.horizontal, 24).padding(.vertical, 8) }
+        VStack(alignment: .leading, spacing: 0) {
             GeometryReader { viewport in
+            ScrollViewReader { proxy in
             ScrollView {
-            LazyVStack(alignment: .leading, spacing: 4) {
-                KelvinWordmark(width: 132).padding(.top, 22).padding(.bottom, 18)
-                OverlaySidebarRow("Kelvin", systemImage: "house", style: .primary, action: onHome)
-                OverlaySidebarRow("Kelvin.passwords", systemImage: "lock.shield", style: .primary, action: onVault)
-                OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary, action: onAccount)
-                if matches.contains(where: { $0.pinned }) && query.isEmpty {
-                    OverlaySidebarHeading(KelvinLanguage.text("Pinned", locale: locale))
-                }
-                ForEach(Array(matches.prefix(limit)).filter { $0.pinned && query.isEmpty }) { chat in chatRow(chat) }
-                OverlaySidebarHeading(KelvinLanguage.text("Chats", locale: locale))
-                ForEach(Array(matches.prefix(limit)).filter { !$0.pinned || !query.isEmpty }) { chat in chatRow(chat) }
-                if matches.count > limit {
-                    Button("Load older chats") { limit += ConversationPolicy.pageSize }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(12)
-                        .id(limit).onAppear { let previous = limit; DispatchQueue.main.async { if limit == previous { limit += ConversationPolicy.pageSize } } }
-                }
-            }.padding(.horizontal, 24).padding(.bottom, 88)
-                .frame(minHeight: viewport.size.height, alignment: .topLeading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: onDismiss).accessibilityHidden(true) }
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    header
+                    OverlaySidebarRow("Kelvin Pass", systemImage: "house", style: .primary, action: onHome).disabled(navigationBlocked)
+                    OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary, action: onVault).disabled(navigationBlocked)
+                    OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary, action: onAccount).disabled(navigationBlocked)
+                    if unlocked {
+                        if !filtering {
+                            let pinned = matches.filter { $0.pinned && !$0.archived }
+                            if pinned.count > 2 { section("Pinned", expanded: $pinnedExpanded) } else { sectionTitle("Pinned") }
+                            if pinned.isEmpty { empty("No pinned chats") }
+                            ForEach(pinnedExpanded ? pinned : Array(pinned.prefix(2))) { chatRow($0) }
+                        }
+                        sectionTitle("Chats").id("sidebar-results")
+                        let recent = matches.filter { filtering || (!$0.pinned && !$0.archived) }
+                        if recent.isEmpty && !searching { empty(filtering ? "No matching records." : "No chats yet") }
+                        ForEach(Array(recent.prefix(limit))) { chatRow($0) }
+                        if recent.count > limit {
+                            Button("Load older chats") { limit += ConversationPolicy.pageSize }
+                                .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain).frame(minHeight: 44)
+                        }
+                        if !filtering && matches.contains(where: { $0.archived }) {
+                            section("Archived chats", expanded: $archivedExpanded)
+                            if archivedExpanded { ForEach(matches.filter(\.archived)) { chatRow($0) } }
+                        }
+                        if filtering && !cards.isEmpty {
+                            sectionTitle("Vault")
+                            ForEach(cards) { item in
+                                Button { selectedCard = item } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: item.kind == .password ? "lock.fill" : "key.fill").foregroundStyle(.secondary)
+                                        Text(item.title).lineLimit(2)
+                                    }.frame(minHeight: 46, alignment: .leading).contentShape(Rectangle())
+                                }.buttonStyle(.plain).disabled(blocked)
+                            }
+                        }
+                        if searching { ProgressView().frame(maxWidth: .infinity).padding(8) }
+                    } else {
+                        Button { Task { try? await state.authorizeVaultAccess() } } label: {
+                            Label("Unlock Vault", systemImage: "lock.shield").frame(minHeight: 48)
+                        }.buttonStyle(.bordered).padding(.top, 18).disabled(state.busy)
+                    }
+                }.padding(.horizontal, 22).padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
+                    // Behind the actual compact buttons: unused row tails and the
+                    // remaining viewport dismiss, without selecting a conversation.
+                    .background { dismissSurface }
             }.scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
+            .onChange(of: searchPresented) { _, shown in if shown { proxy.scrollTo("sidebar-results", anchor: .top) } }
             }
-        }
-        .onChange(of: searchPresented) { _, visible in if !visible { query = "" } }
-        .task(id: SearchKey(query: query, revision: state.historyRevision)) {
+            }
+            footer
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .privacySensitive()
+        .onChange(of: searchPresented) { _, visible in if !visible { clearSearch() } }
+        .onChange(of: unlocked) { _, allowed in if !allowed { clearSearch(); searchPresented = false; selectedCard = nil; renameTarget = nil; renameText = ""; deleteTarget = nil } }
+        .onChange(of: state.workspace) { _, _ in clearSearch(); selectedCard = nil; renameTarget = nil; renameText = ""; deleteTarget = nil }
+        .task(id: SearchKey(query: query, revision: state.passHistoryRevision, vaultRevision: state.vaultCloudGeneration, enabled: unlocked && searchPresented)) {
             let requested = query
-            if requested.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { results = []; return }
+            guard unlocked, searchPresented, filtering else { results = []; cards = []; searching = false; return }
+            searching = true
             try? await Task.sleep(for: .milliseconds(180)); guard !Task.isCancelled else { return }
-            let found = await state.findChats(requested); guard !Task.isCancelled, query == requested else { return }; results = found
+            let found = await state.findPassChats(requested)
+            let records = await state.findPassCards(requested)
+            guard !Task.isCancelled, query == requested, unlocked else { return }
+            results = found; cards = records; searching = false
         }
-        .onChange(of: query) { _, _ in limit = ConversationPolicy.pageSize; results = [] }
-        .alert("Rename chat", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
+        .onChange(of: query) { _, _ in limit = ConversationPolicy.pageSize; results = []; cards = [] }
+        .alert("Rename chat", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil; renameText = "" } })) {
             TextField("Chat title", text: $renameText)
-            Button("Cancel", role: .cancel) { renameTarget = nil }
-            Button("Save") { if let id = renameTarget?.id { let title = renameText; renameTarget = nil; Task { await state.editChat(id, title: title) } } }
+            Button("Cancel", role: .cancel) { renameTarget = nil; renameText = "" }
+            Button("Save") { if let id = renameTarget?.id { let title = renameText; renameTarget = nil; renameText = ""; Task { await state.editPassChat(id, title: title) } } }
         }
         .confirmationDialog("Delete conversation?", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), titleVisibility: .visible) {
-            Button("Delete chat only", role: .destructive) { remove(forget: false) }
-            Button("Delete chat and its context", role: .destructive) { remove(forget: true) }
+            Button("Delete chat only", role: .destructive) { if let id = deleteTarget?.id { deleteTarget = nil; Task { await state.deletePassChat(id) } } }
             Button("Cancel", role: .cancel) { deleteTarget = nil }
-        } message: { Text("Deleting context removes memory linked only to this chat. Independent saved items, passwords and documents remain.") }
-        .sheet(item: $share) { item in KelvinChatShareSheet(text: item.text) }
+        } message: { Text("Saved passwords and documents remain in Vault.") }
+        .sheet(item: $selectedCard) { item in
+            NavigationStack {
+                ScrollView { if unlocked { SecureVaultNativeCard(state: state, item: item).padding(20) } }
+                    .navigationTitle("Vault").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { selectedCard = nil } } }
+            }.privacySensitive().overlay { if !unlocked { KelvinDesign.background.ignoresSafeArea() } }
+        }
+    }
+    private var dismissSurface: some View {
+        Color.clear.contentShape(Rectangle()).onTapGesture(perform: onDismiss).accessibilityHidden(true)
+    }
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            KelvinWordmark(width: 132).padding(.top, 18).padding(.bottom, 4)
+            Label("Secured by Kelvin Pass", systemImage: "checkmark.shield").font(.subheadline.weight(.semibold))
+            Text("Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.padding(.bottom, 12).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if searchPresented && unlocked {
+                KelvinGlassSearch(prompt: KelvinLanguage.text("Search on device", locale: locale), text: $query, autoFocus: true)
+            } else {
+                Button { state.newPassChat(); onOpen() } label: {
+                    Label("New chat", systemImage: "square.and.pencil").font(.subheadline.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: .infinity, minHeight: 46)
+                        .foregroundStyle(.white).background(Color(red: 121.0/255, green: 72.0/255, blue: 197.0/255), in: Capsule())
+                }.buttonStyle(.plain).disabled(blocked || !unlocked).opacity(blocked || !unlocked ? 0.55 : 1)
+            }
+            Button { if searchPresented { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }; searchPresented.toggle() } label: {
+                Image(systemName: searchPresented ? "xmark" : "magnifyingglass").font(.system(size: 19, weight: .medium)).frame(width: 46, height: 46)
+            }.buttonStyle(.plain).overlayGlassCapsule().accessibilityLabel(Text(searchPresented ? "Close" : "Search on device")).disabled(!unlocked)
+            if !searchPresented {
+                Button(action: onAccount) {
+                    Image(systemName: "person.crop.circle.fill").font(.system(size: 29)).foregroundStyle(Color(red: 121.0/255, green: 72.0/255, blue: 197.0/255)).frame(width: 44, height: 46)
+                }.buttonStyle(.plain).accessibilityLabel("Kelvin ID").disabled(navigationBlocked)
+            }
+        }.padding(.horizontal, 20).padding(.top, 9).padding(.bottom, 8)
+        .background { dismissSurface }
+        .background(alignment: .top) { Divider().allowsHitTesting(false) }
+    }
+    private func empty(_ text: String) -> some View { Text(LocalizedStringKey(text)).font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8) }
+    private func sectionTitle(_ title: String) -> some View {
+        Text(LocalizedStringKey(title)).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader).padding(.top, 18).padding(.bottom, 5)
+    }
+    private func section(_ title: String, expanded: Binding<Bool>) -> some View {
+        Button { expanded.wrappedValue.toggle() } label: {
+            HStack(spacing: 8) { sectionTitle(title); Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 12) }
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
     private func chatRow(_ chat: ConversationSummary) -> some View {
-        HStack(spacing: 8) {
-            Button { Task { await state.openChat(chat.id); if state.conversation == chat.id { onOpen() } } } label: {
-                Text(chat.title).font(.body).lineLimit(2).foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 8).padding(.horizontal, 4)
-                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }.buttonStyle(.plain).disabled(state.busy).layoutPriority(1).contextMenu {
+        let active = chatSelected && chat.id == state.passConversation
+        return Button { Task { if await state.openPassChat(chat.id) { onOpen() } } } label: {
+            HStack(spacing: 9) {
+                if chat.pinned || chat.archived {
+                    Image(systemName: chat.pinned ? "pin.fill" : "archivebox").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 20)
+                }
+                Text(chat.title == "Vault" ? KelvinLanguage.text("Previous discussions", locale: locale) : chat.title).font(.body).lineLimit(2)
+                if active { Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor) }
+            }.padding(.horizontal, 8).padding(.vertical, 5).frame(minHeight: 46, alignment: .leading)
+                .background(active ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 13))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(blocked).accessibilityAddTraits(active ? .isSelected : [])
+        .contextMenu {
+            if !chat.archived { Button { Task { await state.editPassChat(chat.id, pinned: !chat.pinned) } } label: { Label(LocalizedStringKey(chat.pinned ? "Unpin chat" : "Pin chat"), systemImage: chat.pinned ? "pin.slash" : "pin") } }
             Button { renameText = chat.title; renameTarget = chat } label: { Label("Rename chat", systemImage: "pencil") }
-            Button { Task { await state.editChat(chat.id, pinned: !chat.pinned) } } label: { Label(LocalizedStringKey(chat.pinned ? "Unpin chat" : "Pin chat"), systemImage: chat.pinned ? "pin.slash" : "pin") }
-            if !chat.localOnly { Button { Task { do { share = SharePayload(text: try await state.shareChat(chat.id)) } catch { state.status = error.localizedDescription } } } label: { Label("Share chat", systemImage: "square.and.arrow.up") } }
+            Button { Task { await state.editPassChat(chat.id, archived: !chat.archived) } } label: { Label(LocalizedStringKey(chat.archived ? "Unarchive chat" : "Archive chat"), systemImage: "archivebox") }
             Button(role: .destructive) { deleteTarget = chat } label: { Label("Delete", systemImage: "trash") }
+        } preview: {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(chat.title, systemImage: "lock.shield").font(.headline)
+                Text("Secured by Kelvin Pass").font(.caption).foregroundStyle(.secondary)
+            }.padding(24).frame(width: 250, alignment: .leading).privacySensitive()
         }
-            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onDismiss).accessibilityHidden(true)
-                .frame(minWidth: 8, minHeight: 48)
-            if chatSelected && chat.id == state.conversation {
-                Image(systemName: "checkmark.circle").font(.system(size: 19, weight: .medium)).foregroundStyle(.primary)
-                    .onTapGesture(perform: onDismiss).accessibilityHidden(true)
-            }
-        }.frame(minHeight: 48)
     }
-    private func remove(forget: Bool) { if let id = deleteTarget?.id { deleteTarget = nil; Task { await state.deleteChat(id, forgetContext: forget) } } }
+    private func clearSearch() { query = ""; results = []; cards = []; searching = false; limit = ConversationPolicy.pageSize }
 }
 private struct KelvinChatShareSheet: UIViewControllerRepresentable {
     let text: String

@@ -17,6 +17,10 @@ public struct OverlayConfiguration: Equatable, Sendable {
     public var menuMaximumWidth: Double
     public var minimumDismissWidth: Double
     public var tapOutsideToDismiss: Bool
+    public var stableSidebar = false
+    public var closingSwipeEnabled = true
+    /// Exclude native bottom navigation and the footer from drawer drag starts.
+    public var reservedBottomGestureHeight: Double = 0
 
     public init(openingDuration: Double = 0.34, closingDuration: Double = 0.30,
                 backgroundBlur: Double = 25, menuBlur: Double = 9,
@@ -55,6 +59,26 @@ public enum OverlayLayout {
         // On tiny split-screen layouts keep at least 55% available for the menu.
         let reserved = min(requestedDismiss, width * 0.45)
         return max(0, min(width * fraction, maximum, width - reserved))
+    }
+}
+
+/// Decide gesture ownership from the original touch, not its current position.
+/// Geometry is local to the same overlay that receives the drag.
+public enum OverlayGesturePolicy {
+    public static func permitsStart(x: Double, y: Double, width: Double, height: Double,
+                                    bottomSafeArea: Double, isRightToLeft: Bool,
+                                    translationX: Double, translationY: Double,
+                                    active: Bool, progress: Double,
+                                    configuration: OverlayConfiguration) -> Bool {
+        guard [x, y, width, height, bottomSafeArea, translationX, translationY, progress].allSatisfy(\.isFinite),
+              width > 0, height > 0, x >= 0, x <= width, y >= 0, y <= height else { return false }
+        let reserved = configuration.reservedBottomGestureHeight
+        if reserved > 0 && y >= max(0, height - reserved - max(0, bottomSafeArea)) { return false }
+        let dx = isRightToLeft ? -translationX : translationX
+        guard abs(dx) > abs(translationY) * 1.25 else { return false }
+        if active { return configuration.closingSwipeEnabled && !(progress >= 0.999 && dx > 0) }
+        let leading = isRightToLeft ? width - x : x
+        return configuration.edgeSwipeEnabled && dx > 0 && leading <= max(0, configuration.edgeWidth)
     }
 }
 
@@ -143,6 +167,11 @@ public extension OverlayConfiguration {
         var value = Self.reference
         value.menuWidthFraction = 0.90
         value.minimumDismissWidth = 44
+        value.stableSidebar = true
+        value.menuBlur = 0
+        value.backgroundBlur = 12
+        value.menuTravel = 36
+        value.reservedBottomGestureHeight = 112
         return value
     }
 }

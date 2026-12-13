@@ -827,3 +827,9 @@
 "Wallet export was not completed." = "ウォレットのエクスポートが完了しませんでした。";
 "iCloud file sync" = "iCloudファイル同期";
 "iCloud sync failed — local data preserved" = "iCloud同期失敗 — ローカルデータは保持されました";
+
+// Kelvin Intelligent Navigation
+"No pinned chats" = "固定したチャットはありません";
+"No chats yet" = "チャットはまだありません";
+"Previous discussions" = "以前の会話";
+"Saved passwords and documents remain in Vault." = "保存したパスワードと書類は保管庫に残ります。";

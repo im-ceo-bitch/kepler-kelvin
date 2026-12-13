@@ -133,6 +133,52 @@ public actor MemoryStore {
         try check(workspace)
         return state.conversations.filter { $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil }.flatMap(\.messages)
     }
+    // The active Pass UI has its own local-only catalog. Ordinary model context APIs
+    // continue to exclude these threads, including legacy Vault journals.
+    func passCatalog(_ workspace: UUID, query: String = "") throws -> [ConversationSummary] {
+        try check(workspace)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rank = LocalVaultIntelligence.ranker(q)
+        return state.conversations.filter { c in
+            guard c.workspaceID == workspace, c.vaultOnly == true, c.localOnly == true, c.deletedAt == nil, !c.messages.isEmpty else { return false }
+            if q.isEmpty || c.title.localizedCaseInsensitiveContains(q) || c.messages.contains(where: { $0.text.localizedCaseInsensitiveContains(q) }) { return true }
+            if rank([c.title]) > 0 { return true }
+            // Cross-language concept matching on the local title and individual turns,
+            // without combining unrelated accounts in a single keyword bag.
+            return c.messages.contains { turn in
+                turn.role == .user && LocalVaultIntelligence.score(q, [c.title, String(turn.text.prefix(512))]) > 0
+            }
+        }.map(ConversationSummary.init).sorted {
+            if $0.pinned != $1.pinned { return $0.pinned }
+            if $0.lastActivity != $1.lastActivity { return $0.lastActivity > $1.lastActivity }
+            return $0.id.uuidString > $1.id.uuidString
+        }
+    }
+    func passTranscript(_ id: UUID, workspace: UUID) throws -> Conversation {
+        try check(workspace)
+        guard let c = state.conversations.first(where: { $0.id == id && $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil }) else { throw KelvinError.missingRecord }
+        return c
+    }
+    func updatePassConversation(_ id: UUID, workspace: UUID, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) throws {
+        _ = try passTranscript(id, workspace: workspace)
+        guard let i = state.conversations.firstIndex(where: { $0.id == id }) else { throw KelvinError.missingRecord }
+        var next = state
+        if let title {
+            let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, clean.count <= 200, clean.utf8.count <= 800 else { throw KelvinError.invalidInput }
+            next.conversations[i].title = clean
+        }
+        if let pinned { next.conversations[i].pinned = pinned }
+        if let archived { next.conversations[i].archived = archived; if archived { next.conversations[i].pinned = false } }
+        try commit(next)
+    }
+    func deletePassConversation(_ id: UUID, workspace: UUID) throws {
+        _ = try passTranscript(id, workspace: workspace)
+        var next = state
+        // Local-only history has no cloud tombstone and no memory dependencies.
+        next.conversations.removeAll { $0.id == id && $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true }
+        try commit(next)
+    }
     public func updateConversation(_ id: UUID, workspace: UUID, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) throws {
         try check(workspace)
         guard let i = state.conversations.firstIndex(where: { $0.id == id && $0.workspaceID == workspace && $0.deletedAt == nil && $0.vaultOnly != true }) else { throw KelvinError.missingRecord }
@@ -273,7 +319,7 @@ public actor MemoryStore {
     }
     func mergeRemoteDeletions(_ incoming: MemoryState) throws { var next = state; Self.applyDeletions(from: incoming, to: &next); if next != state { try commit(next) } }
     // Atomic transcript commit: no empty conversation or detached message on a failed write.
-    func appendVaultExchange(user: Message, assistant: Message, conversation: UUID?, workspace: UUID, privateChat: Bool) throws -> UUID {
+    func appendVaultExchange(user: Message, assistant: Message, conversation: UUID?, workspace: UUID, privateChat: Bool, separatePrivateThread: Bool = false, preferredTitle: String? = nil) throws -> UUID {
         try check(workspace)
         guard user.role == .user, assistant.role == .assistant, !user.text.isEmpty, !assistant.text.isEmpty,
               user.text.utf8.count <= 200_000, assistant.text.utf8.count <= 200_000,
@@ -287,12 +333,15 @@ public actor MemoryStore {
               Set(assistant.vaultCardIDs ?? []).count == (assistant.vaultCardIDs?.count ?? 0) else { throw KelvinError.invalidInput }
         var next = state
         let index: Int
-        if privateChat, let existing = next.conversations.lastIndex(where: { $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil && ConversationPolicy.permits($0.messages.count) }) { index = existing }
+        if privateChat, separatePrivateThread, let conversation {
+            guard let existing = next.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil && $0.archived != true }) else { throw KelvinError.wrongWorkspace }
+            index = existing
+        } else if privateChat, !separatePrivateThread, let existing = next.conversations.lastIndex(where: { $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil && ConversationPolicy.permits($0.messages.count) }) { index = existing }
         else if !privateChat, let conversation {
             guard let existing = next.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.localOnly != true && $0.vaultOnly != true && $0.deletedAt == nil && $0.archived != true }) else { throw KelvinError.wrongWorkspace }
             index = existing
         } else {
-            var c = Conversation(workspaceID: workspace, title: privateChat ? "Vault" : String(user.text.prefix(80)))
+            var c = Conversation(workspaceID: workspace, title: privateChat && !separatePrivateThread ? "Vault" : KelvinDiscussionTitle.title(user: user, assistant: assistant, preferred: preferredTitle))
             if privateChat { c.localOnly = true; c.vaultOnly = true }
             next.conversations.append(c); index = next.conversations.count - 1
         }

@@ -827,3 +827,9 @@
 "Wallet export was not completed." = "지갑 내보내기가 완료되지 않았습니다.";
 "iCloud file sync" = "iCloud 파일 동기화";
 "iCloud sync failed — local data preserved" = "iCloud 동기화 실패 — 로컬 데이터 유지";
+
+// Kelvin Intelligent Navigation
+"No pinned chats" = "고정된 채팅 없음";
+"No chats yet" = "아직 채팅이 없습니다";
+"Previous discussions" = "이전 대화";
+"Saved passwords and documents remain in Vault." = "저장된 비밀번호와 문서는 보관함에 남습니다.";

@@ -157,6 +157,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @Binding var focused: Bool
     let keyboardVisibilityChanged: (Bool) -> Void
     let openStorage: (KelvinVaultCategory) -> Void
+    let navigationBlocked: (Bool) -> Void
     @ObservedObject private var account = PassSIWCAccount.shared
     @AppStorage("kelvin.ui.accent") private var accentName = "Black"
     @Environment(\.scenePhase) private var scenePhase
@@ -189,7 +190,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var live = KelvinLiveReply()
     @State private var speech = KelvinAnswerSpeech()
     @State private var notice = ""
-    init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage }
+    init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void, navigationBlocked: @escaping (Bool) -> Void = { _ in }) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage; self.navigationBlocked = navigationBlocked }
+    private var preventsNavigation: Bool { job != nil || savingFiles || pending != nil || secure.capture || !secure.fields.isEmpty || !attachments.isEmpty || preview != nil || privateIntent != nil || showConnection || showLocalSearch }
     private var verified: String? { state.passOfflineMode ? nil : account.status().confirmedModel }
     private var matchingLocalCredentials: [VaultItemSummary] {
         localCredentials.filter { item in localQuery.isEmpty || LocalVaultIntelligence.score(localQuery, [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue] + item.fields.map(\.label)) > 0 }
@@ -214,12 +216,12 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         c.allowPrivateOnDeviceDictation = ordinaryChat
         c.builtInDictation = true; c.builtInRecording = false; c.allowsNetworkDictation = false
         c.dictationLocale = Locale(identifier: KelvinLanguage.supportedSpeechLocale(locale.identifier, supported: SFSpeechRecognizer.supportedLocales().map(\.identifier)) ?? KelvinLanguage.descriptor(locale.identifier).speechLocale)
-        c.dictationContextID = [String(describing: state.session.account.id), state.workspace?.uuidString ?? "", c.dictationLocale.identifier, ordinaryChat && unobstructed ? "chat" : "protected-or-covered"].joined(separator: "|")
+        c.dictationContextID = [String(describing: state.session.account.id), state.workspace?.uuidString ?? "", state.passNavigationRevision.uuidString, c.dictationLocale.identifier, ordinaryChat && unobstructed ? "chat" : "protected-or-covered"].joined(separator: "|")
         c.voiceTitle = KelvinLanguage.text("Dictation", locale: locale); c.dictationTitle = c.voiceTitle
         c.dictationRevealTitle = KelvinLanguage.text("Show transcript", locale: locale); c.dictationHideTitle = KelvinLanguage.text("Hide transcript", locale: locale)
         c.dictationFinishTitle = KelvinLanguage.text("Finish dictation", locale: locale); c.dictationWaitingTitle = KelvinLanguage.text("Recognizing speech…", locale: locale)
         c.clearOnSend = false; c.dismissKeyboardOnSend = false
-        c.inputLocked = !state.vaultAuthorized || savingFiles || job != nil || pending != nil || state.busy || state.workspace == nil || !unobstructed || secure.capture
+        c.inputLocked = state.passChatAtLimit || !state.vaultAuthorized || savingFiles || job != nil || pending != nil || state.busy || state.workspace == nil || !unobstructed || secure.capture
         c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale)
         return c
     }
@@ -284,8 +286,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         var date: Date { switch self { case .message(let m): return m.date; case .document(let d): return d.createdAt } }
     }
     private var timeline: [TimelineEntry] {
-        let linked = Set(state.vaultMessages.filter { $0.passOperation == .savedDocuments }.flatMap { $0.vaultDocumentIDs ?? [] })
-        return (state.vaultMessages.map(TimelineEntry.message) + documents.filter { !linked.contains($0.id) }.map(TimelineEntry.document)).sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+        // Only the selected thread is rendered. Unlinked files remain available in Vault.
+        state.vaultMessages.map(TimelineEntry.message)
     }
     private func scrollLatest(_ proxy: ScrollViewProxy, animated: Bool = true) {
         withAnimation(animated && !reduceMotion ? .easeOut(duration: 0.20) : nil) {
@@ -323,6 +325,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                                 KelvinPassDocumentCard(state: state, workspace: w, document: document, showCaption: true) { open(document, workspace: w) }.id(entry.id)
                             }
                         }
+                    }
+                    if state.passChatAtLimit {
+                        Button("New chat") { state.newPassChat() }.buttonStyle(.borderedProminent).disabled(state.busy || preventsNavigation)
                     }
                     if savingFiles { HStack { ProgressView().controlSize(.small); Text("Saving privately…").font(.subheadline).foregroundStyle(.secondary) } }
                     if job != nil { KelvinLiveReplyRow(live: live, onUpdate: { if followLatest { scrollLatest(proxy, animated: false) } }) }
@@ -374,7 +379,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private func canSubmit(_ submission: ComposerSubmission) -> Bool {
         let hasText = !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return scenePhase == .active && state.workspace != nil && state.vaultAuthorized && !state.busy && job == nil && !savingFiles && pending == nil && !showConnection && !showLocalSearch && preview == nil && privateIntent == nil && (hasText || !submission.attachments.isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500
+        return !state.passChatAtLimit && scenePhase == .active && state.workspace != nil && state.vaultAuthorized && !state.busy && job == nil && !savingFiles && pending == nil && !showConnection && !showLocalSearch && preview == nil && privateIntent == nil && (hasText || !submission.attachments.isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500
     }
     private var composer: some View {
         VStack(spacing: 4) {
@@ -475,7 +480,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 } label: { Image(systemName: "ellipsis.circle") }.disabled(!state.vaultAuthorized || state.workspace == nil || state.busy || job != nil || savingFiles)
             }
             ToolbarItem(placement: .principal) {
-                KelvinChatHeader(title: "Kelvin Pass", connected: verified != nil) { focused = false; showConnection = true }
+                KelvinChatHeader(title: state.vaultAuthorized ? (state.passChatTitle == "Vault" ? "Previous discussions" : (state.passChatTitle ?? "Kelvin Pass")) : "Kelvin Pass", connected: verified != nil) { focused = false; showConnection = true }
                     .disabled(!state.vaultAuthorized || state.busy || job != nil || pending != nil)
             }
         }
@@ -522,7 +527,11 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private var passLifecycleSurface: some View {
         passConnectionSurface
-        .task { selected = verified; await reloadDocuments() }
+        .task { selected = verified; navigationBlocked(preventsNavigation); await reloadDocuments() }
+        .onChange(of: preventsNavigation) { _, blocked in navigationBlocked(blocked) }
+        .onChange(of: state.passNavigationRevision) { _, _ in
+            focused = false; speech.stop(); draft = ""; notice = ""; secure.reset(); attachments = []; visibleCount = 40; requestLatest()
+        }
         .onChange(of: state.vaultDocumentGeneration) { _, _ in Task { await reloadDocuments() } }
         .onChange(of: state.vaultAuthorized) { _, allowed in
             if allowed { Task { await reloadDocuments() } }
@@ -531,7 +540,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .fullScreenCover(item: $preview) { document in KelvinPassDocumentViewer(document: document) }
         .onChange(of: verified) { _, model in selected = model }
         .onChange(of: locale.identifier) { _, _ in speech.stop() }
-        .onDisappear { focused = false; keyboardVisibilityChanged(false); stop(); previewTask?.cancel(); preview = nil; unlockTask?.cancel() }
+        .onDisappear { navigationBlocked(false); focused = false; keyboardVisibilityChanged(false); stop(); previewTask?.cancel(); preview = nil; unlockTask?.cancel() }
     }
     private var passPrivacySurface: some View {
         passLifecycleSurface

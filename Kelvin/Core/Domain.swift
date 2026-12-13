@@ -79,6 +79,49 @@ public struct ConversationSummary: Identifiable, Equatable, Sendable {
     public init(_ chat: Conversation) { id = chat.id; title = chat.title; count = chat.messages.count; lastActivity = chat.messages.last?.date ?? .distantPast; pinned = chat.pinned == true; archived = chat.archived == true; localOnly = chat.localOnly == true }
 }
 
+// Local titles: never send a transcript or credential to a model to name a chat.
+enum KelvinDiscussionTitle {
+    static func service(_ text: String) -> String? {
+        let words = Set(LocalVaultIntelligence.words(text))
+        let services: [(String, [String])] = [
+            ("GitHub", ["github", "гитхаб", "гитхаба"]), ("Supabase", ["supabase", "супабейс"]),
+            ("Apple", ["apple", "эпл", "айклауд", "icloud"]), ("Google", ["google", "gmail"]),
+            ("Vercel", ["vercel"]), ("Cloudflare", ["cloudflare"]), ("GitLab", ["gitlab"]),
+            ("AWS", ["aws", "amazon"]), ("Telegram", ["telegram", "телеграм", "телеграма"]),
+            ("OpenAI", ["openai", "chatgpt"]), ("Microsoft", ["microsoft", "outlook"]),
+            ("Wi-Fi", ["wifi", "вайфай"]), ("Instagram", ["instagram", "инстаграм"]),
+            ("SSH", ["ssh"]), ("Docker", ["docker"]), ("Figma", ["figma", "фигма"])
+        ]
+        return services.first { !words.isDisjoint(with: $0.1) }?.0
+    }
+    // Preserve user-provided account/project descriptors, without instruction filler.
+    static func accountDescriptor(_ text: String, service: String) -> String {
+        let stop: Set<String> = ["save", "store", "add", "my", "the", "for", "of", "a", "an", "to", "from", "this", "is", "password", "passwords", "key", "keys", "api", "token", "account", "login", "credentials", "access", "сохрани", "сохранить", "запомни", "добавь", "это", "мой", "мои", "мне", "от", "для", "на", "в", "с", "пароль", "пароля", "пароли", "ключ", "ключи", "ключа", "токен", "аккаунт", "аккаунта", "доступ", "логин", "гитхаб", "гитхаба", "супабейс", "гугл", "гугла", "телеграм", "телеграма", "фигма"]
+        return text.split { !$0.isLetter && !$0.isNumber && $0 != "-" }.map(String.init).filter { word in
+            !stop.contains(word.lowercased()) && word.caseInsensitiveCompare(service) != .orderedSame && Self.service(word) == nil && word.count <= 28 && !word.contains(where: \.isNumber)
+        }.prefix(3).joined(separator: " ")
+    }
+    static func compact(_ text: String) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace).prefix(9)
+        return String(words.joined(separator: " ").prefix(72))
+    }
+    static func title(user: Message, assistant: Message, preferred: String? = nil) -> String {
+        if let preferred, !compact(preferred).isEmpty { return compact(preferred) }
+        if let service = service(user.text) {
+            let words = Set(LocalVaultIntelligence.words(user.text))
+            if words.contains("password") { return service + " — Password" }
+            if words.contains("key") { return service + " — Access key" }
+            return service
+        }
+        if assistant.passOperation == .savedDocuments { return "Documents" }
+        if assistant.passOperation == .savedCard || user.protectedAttachmentCount != nil { return "Protected entry" }
+        if assistant.passOperation == .search { return "Search Vault" }
+        if assistant.passOperation != nil { return "Private entry" }
+        let clean = compact(user.text)
+        return clean.isEmpty ? "New chat" : clean
+    }
+}
+
 // Pure installation binding policy. A missing or mismatched marker never restores a bound session.
 public enum KelvinInstallationPolicy {
     public static func mayRestore(marker: UUID?, binding: UUID?, migrated: Bool, previousScope: String?, account: String?) -> Bool {

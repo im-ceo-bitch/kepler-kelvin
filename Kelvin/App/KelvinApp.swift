@@ -27,6 +27,71 @@ import Combine
     @Published private(set) var workspace: UUID?
     @Published private(set) var conversations: [ConversationSummary] = []
     @Published private(set) var vaultMessages: [Message] = []
+    @Published private(set) var passConversations: [ConversationSummary] = []
+    @Published private(set) var passConversation: UUID?
+    @Published private(set) var passNavigationRevision = UUID()
+    @Published private(set) var passHistoryRevision = UUID()
+    private var passCatalogWorkspace: UUID?
+    var passChatAtLimit: Bool { !ConversationPolicy.permits(vaultMessages.count) }
+    var passChatTitle: String? { passConversations.first { $0.id == passConversation }?.title }
+    private func refreshPassHistory(_ store: MemoryStore, workspace w: UUID) async throws {
+        let catalog = try await store.passCatalog(w)
+        let changedWorkspace = passCatalogWorkspace != w
+        let selected = changedWorkspace ? catalog.filter { !$0.archived && $0.title != "Vault" }.max(by: { $0.lastActivity < $1.lastActivity })?.id : passConversation
+        let valid = selected.flatMap { id in catalog.contains(where: { $0.id == id && !$0.archived }) ? id : nil }
+        let messages: [Message]
+        if let valid { messages = try await store.passTranscript(valid, workspace: w).messages } else { messages = [] }
+        guard workspace == w else { throw KelvinError.wrongWorkspace }
+        passCatalogWorkspace = w; passConversations = catalog; passConversation = valid; vaultMessages = messages; passHistoryRevision = UUID()
+    }
+    func findPassChats(_ query: String) async -> [ConversationSummary] {
+        guard vaultAuthorized, !sessionExpired, UIApplication.shared.isProtectedDataAvailable, let store, let w = workspace else { return [] }
+        let result = (try? await store.passCatalog(w, query: query)) ?? []
+        return vaultAuthorized && !sessionExpired && UIApplication.shared.isProtectedDataAvailable && workspace == w ? result : []
+    }
+    func openPassChat(_ id: UUID) async -> Bool {
+        guard !busy, let store, let w = workspace else { return false }
+        busy = true; defer { busy = false }
+        do {
+            try await authorizeVaultAccess(); try requireVaultSession()
+            let thread = try await store.passTranscript(id, workspace: w)
+            if thread.archived == true { try await store.updatePassConversation(id, workspace: w, archived: false) }
+            guard workspace == w, vaultAuthorized, !sessionExpired else { throw KelvinError.denied }
+            passConversation = id; try await refreshPassHistory(store, workspace: w); passNavigationRevision = UUID()
+            return passConversation == id
+        } catch { status = error.localizedDescription; return false }
+    }
+    func newPassChat() {
+        guard !busy else { return }
+        passConversation = nil; vaultMessages = []; passNavigationRevision = UUID()
+    }
+    func editPassChat(_ id: UUID, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) async {
+        guard !busy, let store, let w = workspace else { return }
+        busy = true; defer { busy = false }
+        do {
+            try await authorizeVaultAccess(); try requireVaultSession()
+            if let title { try TrustEngine.rejectSecrets([title], protectedValues: try await vault.protectedValues()) }
+            guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
+            try await store.updatePassConversation(id, workspace: w, title: title, pinned: pinned, archived: archived)
+            if archived == true, passConversation == id { passConversation = nil; vaultMessages = []; passNavigationRevision = UUID() }
+            try await refreshPassHistory(store, workspace: w)
+        } catch { status = error.localizedDescription }
+    }
+    func deletePassChat(_ id: UUID) async {
+        guard !busy, let store, let w = workspace else { return }
+        busy = true; defer { busy = false }
+        do {
+            try await authorizeVaultAccess(); try requireVaultSession()
+            guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
+            try await store.deletePassConversation(id, workspace: w)
+            if passConversation == id { passConversation = nil; vaultMessages = []; passNavigationRevision = UUID() }
+            KelvinMarkdownCache.shared.clear(); try await refreshPassHistory(store, workspace: w)
+        } catch { status = error.localizedDescription }
+    }
+    func findPassCards(_ query: String) async -> [VaultItemSummary] {
+        guard vaultAuthorized, !sessionExpired, let w = workspace, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        do { try requireVaultSession(); return LocalVaultSearch.cards(try vault.listItems(workspace: w), query: query) } catch { return [] }
+    }
     @Published private(set) var current: Conversation?
     @Published private(set) var historyRevision = UUID()
     private var inheritedSegments: [RelatedContext] = []
@@ -38,8 +103,8 @@ import Combine
         let inherited: [RelatedContext]
         if let selected { transcript = try await store.transcript(selected, workspace: w); inherited = try await store.continuationSegments(selected, workspace: w, limit: ConversationPolicy.limit) }
         else { transcript = nil; inherited = [] }
-        let privateMessages = try await store.privateTranscript(w)
-        workspace = w; conversations = catalog; current = transcript; inheritedSegments = inherited; vaultMessages = privateMessages; conversation = selected; historyRevision = UUID()
+        workspace = w; conversations = catalog; current = transcript; inheritedSegments = inherited; conversation = selected; historyRevision = UUID()
+        try await refreshPassHistory(store, workspace: w)
     }
     func findChats(_ query: String) async -> [ConversationSummary] {
         guard let store, let w = workspace else { return [] }
@@ -149,7 +214,7 @@ import Combine
     private var vaultSyncTask: Task<Void, Never>?
     private var initialRestoreComplete = false
     private var markerKey: String { "kelvin.sync." + session.account.id }
-    init(session: KelvinSession) { self.session = session; self.vault = AppleVault(accountScope: session.account.id); self.vaultFaceIDEnabled = UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id); self.documentIntelligenceEnabled = UserDefaults.standard.object(forKey: "kelvin.vault.documentAI." + session.account.id) == nil || UserDefaults.standard.bool(forKey: "kelvin.vault.documentAI." + session.account.id); self.passOfflineMode = UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + session.account.id) }
+    init(session: KelvinSession) { self.session = session; self.vault = AppleVault(accountScope: session.account.id); self.vaultFaceIDEnabled = UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id); self.vaultAuthorized = !self.vaultFaceIDEnabled; self.documentIntelligenceEnabled = UserDefaults.standard.object(forKey: "kelvin.vault.documentAI." + session.account.id) == nil || UserDefaults.standard.bool(forKey: "kelvin.vault.documentAI." + session.account.id); self.passOfflineMode = UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + session.account.id) }
     private var marker: KelvinSyncMarker? { UserDefaults.standard.data(forKey: markerKey).flatMap { try? JSONDecoder().decode(KelvinSyncMarker.self, from: $0) } }
     private func saveMarker(_ revision: String, digest: String) throws { UserDefaults.standard.set(try kelvinCanonical(KelvinSyncMarker(revision: revision, digest: digest)), forKey: markerKey) }
     private func savePreferences(_ preferences: KelvinPreferences) throws { UserDefaults.standard.set(try kelvinCanonical(preferences), forKey: "kelvin.preferences." + session.account.id) }
@@ -162,7 +227,7 @@ import Combine
     }
     private func reloadSelection(_ store: MemoryStore) async {
         workspaces = await store.workspaces(); memoryRevision = UUID(); let previous = workspace; let selected = workspace.flatMap { id in workspaces.first { $0.id == id }?.id } ?? workspaces.first?.id
-        guard let selected else { workspace = nil; conversations = []; current = nil; inheritedSegments = []; vaultMessages = []; memories = []; conversation = nil; historyRevision = UUID(); return }
+        guard let selected else { workspace = nil; conversations = []; current = nil; inheritedSegments = []; vaultMessages = []; passConversations = []; passConversation = nil; passCatalogWorkspace = nil; passHistoryRevision = UUID(); memories = []; conversation = nil; historyRevision = UUID(); return }
         do { let records = try await store.records(selected); let preferred: UUID?; if previous != selected { preferred = try await store.catalog(selected).first(where: { !$0.archived })?.id } else { preferred = conversation }; try await setChats(store, workspace: selected, preferred: preferred); memories = records } catch { status = error.localizedDescription }
     }
     func syncCloud() async {
@@ -526,15 +591,18 @@ import Combine
         return VaultChatRoute(action: LocalVaultIntelligence.route(query))
     }
 
-    private func persistVaultExchange(_ user: Message, _ assistant: Message, workspace w: UUID, privateChat: Bool) async throws {
+    private func persistVaultExchange(_ user: Message, _ assistant: Message, workspace w: UUID, privateChat: Bool, preferredTitle: String? = nil) async throws {
         guard workspace == w, let store else { throw KelvinError.wrongWorkspace }
         var linked = assistant; linked.replyToID = user.id
-        let id = try await store.appendVaultExchange(user: user, assistant: linked, conversation: conversation, workspace: w, privateChat: privateChat)
+        let id = try await store.appendVaultExchange(user: user, assistant: linked, conversation: privateChat ? passConversation : conversation, workspace: w, privateChat: privateChat, separatePrivateThread: privateChat, preferredTitle: preferredTitle)
+        if privateChat, workspace == w { passConversation = id }
         // A committed exchange must never be retried just because a view refresh fails.
         if !privateChat, workspace == w { conversation = id }
-        do { try await refresh(w) } catch {
-            if privateChat, workspace == w { vaultMessages = (try? await store.privateTranscript(w)) ?? (vaultMessages + [user, linked]) }
-            status = "Conversation saved; refresh unavailable"; scheduleCloudSync()
+        do {
+            if privateChat { try await refreshPassHistory(store, workspace: w) } else { try await refresh(w) }
+        } catch {
+            if privateChat, workspace == w { vaultMessages = (try? await store.passTranscript(id, workspace: w).messages) ?? (vaultMessages + [user, linked]) }
+            status = "Conversation saved; refresh unavailable"; if !privateChat { scheduleCloudSync() }
         }
     }
     func saveVaultCard(workspace w: UUID, metadata: VaultCardMetadata, fields: [VaultSecretField], description: String, privateChat: Bool = false) async throws -> VaultItemSummary {
@@ -554,8 +622,8 @@ import Combine
         guard workspace == w, !vaultCloudBusy else { throw KelvinError.denied }
         try vault.addItem(item)
         var receipt = Message(role: .assistant, text: reply, vaultCardIDs: [item.id])
-        if privateChat { receipt.passOperation = .savedCard }
-        do { try await persistVaultExchange(Message(role: .user, text: message, protectedAttachmentCount: fields.count), receipt, workspace: w, privateChat: true) }
+        receipt.passOperation = .savedCard
+        do { try await persistVaultExchange(Message(role: .user, text: message, protectedAttachmentCount: fields.count), receipt, workspace: w, privateChat: true, preferredTitle: metadata.title) }
         catch { try? vault.discardUncommittedItem(item.id, workspace: w); throw error }
         scheduleVaultSync(); return item.summary
     }
@@ -605,11 +673,19 @@ import Combine
         guard !busy, workspace == w, !labels.isEmpty else { throw KelvinError.denied }
         let secrets = try await vault.protectedValues() + stagedValues
         let name = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let service = KelvinDiscussionTitle.service(name) ?? KelvinDiscussionTitle.service(hint)
         var result = VaultCardMetadata()
         result.kind = labels.allSatisfy { $0 == "Password" } ? VaultItem.Kind.password.rawValue : VaultItem.Kind.apiKey.rawValue
         result.fieldLabels = labels
         result.purpose = KelvinLanguage.text("Private entry")
+        result.service = service ?? ""
         result.title = (!name.isEmpty && name.utf8.count <= 160 && (try? TrustEngine.rejectSecrets([name], protectedValues: secrets)) != nil) ? name : KelvinLanguage.text("Protected entry")
+        if let service {
+            let descriptor = KelvinDiscussionTitle.accountDescriptor(name, service: service)
+            let label = descriptor.isEmpty ? KelvinLanguage.text(result.kind == VaultItem.Kind.password.rawValue ? "Password" : "Access keys") : descriptor
+            let candidate = service + " — " + label
+            if (try? TrustEngine.rejectSecrets([candidate], protectedValues: secrets)) != nil { result.title = candidate }
+        }
         try VaultAIContract.validate(result, slotCount: labels.count)
         return result
     }
@@ -833,7 +909,8 @@ import Combine
             var assistant = Message(role: .assistant, text: KelvinLanguage.format("Saved on this device in %@.", categories))
             assistant.passOperation = .savedDocuments; assistant.vaultDocumentIDs = values.map(\.id); assistant.replyToID = user.id
             // Commit before publishing success. Refresh failure must never cause a duplicate retry.
-            _ = try await store.appendVaultExchange(user: user, assistant: assistant, conversation: nil, workspace: w, privateChat: true)
+            let id = try await store.appendVaultExchange(user: user, assistant: assistant, conversation: passConversation, workspace: w, privateChat: true, separatePrivateThread: true, preferredTitle: values.count == 1 ? values.first?.summary.title : nil)
+            passConversation = id
         } catch {
             // Separate encrypted file and transcript stores cannot share a single transaction.
             // Compensate on a known failure; a process crash can still leave a recoverable orphan.
@@ -841,8 +918,8 @@ import Combine
             await Task.detached(priority: .utility) { for id in ids { try? localVault.removeDocument(id, workspace: w, markForSync: false) } }.value
             throw error
         }
-        do { try await refresh(w) } catch {
-            if workspace == w, let local = try? await store.privateTranscript(w) { vaultMessages = local }
+        do { try await refreshPassHistory(store, workspace: w) } catch {
+            if workspace == w, let id = passConversation, let local = try? await store.passTranscript(id, workspace: w) { vaultMessages = local.messages }
             status = "Conversation saved; refresh unavailable"
         }
     }
