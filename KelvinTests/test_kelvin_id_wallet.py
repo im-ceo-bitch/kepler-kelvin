@@ -41,7 +41,7 @@ class WalletRootTests(unittest.TestCase):
     def test_no_root_material_covering_native_controls(self):
         self.assertNotIn('KelvinEdgeBleedOverlay(edge:',SOURCE)
     def test_existing_routes_preserved(self):
-        for route in ('KelvinAccountSessionsPage(token: state.session.token)', 'KelvinVaultCloudSettings(state: state)', 'KelvinMemoryPage(state: state', 'state.manageAccount(identity: identity, delete: true)', 'KelvinLegalPage(document: .privacy)', 'KelvinLegalPage(document: .terms)'):
+        for route in ('KelvinAccountSessionsPage(token: state.session.isLocal ? nil : state.session.token)', 'KelvinVaultCloudSettings(state: state)', 'KelvinMemoryPage(state: state', 'state.manageAccount(identity: identity, delete: true)', 'KelvinLegalPage(document: .privacy)', 'KelvinLegalPage(document: .terms)'):
             self.assertIn(route,SETTINGS)
         self.assertIn('state.session.isLocal ? nil : state.session.token',SETTINGS)
     def test_devices_and_sync(self):
@@ -56,4 +56,25 @@ class WalletRootTests(unittest.TestCase):
     def test_root_tab(self):
         self.assertIn('.navigationTitle("Kelvin ID")',SOURCE)
         self.assertIn('.tabItem { Label("Kelvin ID"',SOURCE)
+    def test_dashboard_uses_value_navigation_without_eager_destinations(self):
+        dashboard = SETTINGS.split('var body: some View {', 1)[1].split('private func destination(for route:', 1)[0]
+        self.assertIn('.navigationDestination(for: KelvinIDRoute.self)', dashboard)
+        self.assertNotIn('NavigationLink {', dashboard)
+        self.assertNotIn('Destination: View', SETTINGS)
+        self.assertIn('private func destination(for route: KelvinIDRoute) -> AnyView', SETTINGS)
+        self.assertIn('NavigationLink(value: route)', SETTINGS)
+        self.assertIn('NavigationLink(value: KelvinIDRoute.mail)', SETTINGS)
+        import re
+        root_routes = set(re.findall(r'rootLink\([^\n]+route: \.(\w+)\)', dashboard))
+        self.assertEqual(root_routes, {'profile','iCloud','transfer','devices','privacy','appearance','language','more','technologies','about','blog','privacyPolicy','terms','legalHistory'})
+        resolver = SETTINGS.split('private func destination(for route:',1)[1].split('private func rootCard',1)[0]
+        for route in root_routes | {'mail','cloud','memory','contexts','connections','notifications','help','encryptedVault','context'}:
+            self.assertRegex(resolver, r'case \.' + route + r'\b')
+    def test_memory_contexts_cycle_is_value_only(self):
+        contexts = SOURCE.split('struct KelvinContextsPage: View {',1)[1].split('struct KelvinNewContextPage:',1)[0]
+        memory = SOURCE.split('struct KelvinMemoryPage: View {',1)[1].split('private func reload()',1)[0]
+        self.assertIn('NavigationLink(value: KelvinIDRoute.context(context.id))', contexts)
+        self.assertEqual(memory.count('NavigationLink(value: KelvinIDRoute.contexts)'), 2)
+        self.assertNotIn('NavigationLink { KelvinMemoryPage(', contexts)
+        self.assertNotIn('NavigationLink { KelvinContextsPage(', memory)
 if __name__ == '__main__': unittest.main()

@@ -951,6 +951,15 @@ private struct KelvinIDWalletCard: View {
     }
 }
 
+// Value-only settings routes. Memory and Contexts share this router to avoid
+// recursive destination construction and unbounded generic view expansion.
+private enum KelvinIDRoute: Hashable {
+    case profile, iCloud, transfer, devices, privacy, appearance, language, more
+    case technologies, about, blog, privacyPolicy, terms, legalHistory, mail
+    case cloud, memory, contexts, connections, notifications, help, encryptedVault
+    case context(UUID)
+}
+
 @MainActor private struct KelvinSimpleSettings: View {
     @ObservedObject var state: AppState
     @ObservedObject var identity: KelvinIdentity
@@ -968,8 +977,8 @@ private struct KelvinIDWalletCard: View {
     @Environment(\.locale) private var locale
     private var contextTitle: String? { state.workspaces.first { $0.id == state.workspace }?.name }
     private var personalContext: Workspace? { state.workspaces.first { $0.name.caseInsensitiveCompare("Personal") == .orderedSame } }
-    @ViewBuilder private func link<Destination: View>(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, @ViewBuilder destination: () -> Destination) -> some View {
-        NavigationLink { destination() } label: { KelvinSettingsRow(title: title, symbol: symbol, value: value, color: color) }
+    private func link(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, route: KelvinIDRoute) -> some View {
+        NavigationLink(value: route) { KelvinSettingsRow(title: title, symbol: symbol, value: value, color: color) }
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -977,40 +986,40 @@ private struct KelvinIDWalletCard: View {
         ScrollView {
             VStack(spacing: 16) {
                 rootCard {
-                    rootLink("My profile", "person.crop.circle.fill", .gray, value: state.session.account.email) { accountPage }
+                    rootLink("My profile", "person.crop.circle.fill", .gray, value: state.session.account.email, route: .profile)
                 }
                 KelvinIDWalletCard(account: state.session.account)
                 walletActions
                 connectedMailSettings
                 rootCard {
-                    rootLink("iCloud", "icloud", .cyan) { iCloudPage }
+                    rootLink("iCloud", "icloud", .cyan, route: .iCloud)
                     rootDivider
-                    rootLink("Kelvin Pass", "lock.doc", KelvinDesign.amethyst, value: ".kelvinpass") { transferPage }
+                    rootLink("Kelvin Pass", "lock.doc", KelvinDesign.amethyst, value: ".kelvinpass", route: .transfer)
                     rootDivider
-                    rootLink("Devices", "iphone.and.arrow.forward", .blue) { devicesPage }
+                    rootLink("Devices", "iphone.and.arrow.forward", .blue, route: .devices)
                 }
                 rootCard {
-                    rootLink("Privacy", "lock.shield.fill", .gray) { privacyPage }
+                    rootLink("Privacy", "lock.shield.fill", .gray, route: .privacy)
                 }
                 rootCard {
-                    rootLink("Appearance", "circle.lefthalf.filled", .gray) { KelvinAppearancePage(state: state) }
+                    rootLink("Appearance", "circle.lefthalf.filled", .gray, route: .appearance)
                     rootDivider
-                    rootLink("Language", "globe", .gray) { languagePage }
+                    rootLink("Language", "globe", .gray, route: .language)
                     rootDivider
-                    rootLink("More settings", "slider.horizontal.3", .gray) { moreSettingsPage }
+                    rootLink("More settings", "slider.horizontal.3", .gray, route: .more)
                 }
                 rootCard {
-                    rootLink("Kelvin Technologies", "square.stack.3d.up", KelvinDesign.amethyst) { KelvinTechnologiesPage() }
+                    rootLink("Kelvin Technologies", "square.stack.3d.up", KelvinDesign.amethyst, route: .technologies)
                     rootDivider
-                    rootLink("About Kelvin", "info.circle", .gray) { aboutPage }
+                    rootLink("About Kelvin", "info.circle", .gray, route: .about)
                     rootDivider
-                    rootLink("Blog", "newspaper", .gray) { blogPage }
+                    rootLink("Blog", "newspaper", .gray, route: .blog)
                     rootDivider
-                    rootLink("Privacy Policy", "hand.raised", .gray) { KelvinLegalPage(document: .privacy) }
+                    rootLink("Privacy Policy", "hand.raised", .gray, route: .privacyPolicy)
                     rootDivider
-                    rootLink("Terms of Use", "doc.text", .gray) { KelvinLegalPage(document: .terms) }
+                    rootLink("Terms of Use", "doc.text", .gray, route: .terms)
                     rootDivider
-                    rootLink("Legal history", "clock.arrow.circlepath", .gray) { legalHistoryPage }
+                    rootLink("Legal history", "clock.arrow.circlepath", .gray, route: .legalHistory)
                 }
             }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 16)
                 .frame(maxWidth: 620).frame(maxWidth: .infinity)
@@ -1019,18 +1028,51 @@ private struct KelvinIDWalletCard: View {
         .scrollEdgeEffectHidden(true, for: .all)
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
         .privacySensitive()
+        .navigationDestination(for: KelvinIDRoute.self) { route in
+            destination(for: route)
+        }
         .sheet(item: $walletMode) { mode in
             NavigationStack { KelvinWalletTransferPage(state: state, mode: mode, modal: true) }
         }
     }
-    private func rootCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0, content: content)
+    // Only the selected route constructs its destination. Do not put destination
+    // view values into every link in the ID dashboard's view graph.
+    private func destination(for route: KelvinIDRoute) -> AnyView {
+        switch route {
+        case .profile: return AnyView(accountPage)
+        case .iCloud: return AnyView(iCloudPage)
+        case .transfer: return AnyView(transferPage)
+        case .devices: return AnyView(devicesPage)
+        case .privacy: return AnyView(privacyPage)
+        case .appearance: return AnyView(KelvinAppearancePage(state: state))
+        case .language: return AnyView(languagePage)
+        case .more: return AnyView(moreSettingsPage)
+        case .technologies: return AnyView(KelvinTechnologiesPage())
+        case .about: return AnyView(aboutPage)
+        case .blog: return AnyView(blogPage)
+        case .privacyPolicy: return AnyView(KelvinLegalPage(document: .privacy))
+        case .terms: return AnyView(KelvinLegalPage(document: .terms))
+        case .legalHistory: return AnyView(legalHistoryPage)
+        case .mail: return AnyView(KelvinConnectedMailPage(state: state))
+        case .cloud: return AnyView(cloudPage)
+        case .memory: return AnyView(KelvinMemoryPage(state: state, context: personalContext, personal: true))
+        case .contexts: return AnyView(KelvinContextsPage(state: state))
+        case .connections: return AnyView(connectionPage)
+        case .notifications: return AnyView(KelvinNotificationsPage())
+        case .help: return AnyView(helpPage)
+        case .encryptedVault: return AnyView(KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar))
+        case .context(let id):
+            return AnyView(KelvinMemoryPage(state: state, context: state.workspaces.first { $0.id == id }, personal: false))
+        }
+    }
+    private func rootCard<Content: View>(@ViewBuilder content: () -> Content) -> AnyView {
+        AnyView(VStack(spacing: 0, content: content)
             .padding(.horizontal, 16).padding(.vertical, 4)
-            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous)))
     }
     private var rootDivider: some View { Divider().padding(.leading, 44) }
-    private func rootLink<Destination: View>(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, @ViewBuilder destination: () -> Destination) -> some View {
-        NavigationLink { destination() } label: {
+    private func rootLink(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, route: KelvinIDRoute) -> some View {
+        NavigationLink(value: route) {
             HStack(spacing: 10) {
                 KelvinSettingsIcon(symbol: symbol, color: color)
                 VStack(alignment: .leading, spacing: 3) {
@@ -1069,7 +1111,7 @@ private struct KelvinIDWalletCard: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Kelvin Intelligence", systemImage: "fingerprint").font(.headline).foregroundStyle(KelvinDesign.amethyst)
             Text("Private mail connections").font(.subheadline).foregroundStyle(.secondary)
-            NavigationLink { KelvinConnectedMailPage(state: state) } label: {
+            NavigationLink(value: KelvinIDRoute.mail) {
                 Text("Connect mail").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(Color(red: 121.0/255, green: 72.0/255, blue: 197.0/255), in: Capsule())
@@ -1085,15 +1127,15 @@ private struct KelvinIDWalletCard: View {
     }
     private var moreSettingsPage: some View {
         List {
-            if !state.session.isLocal { KelvinSettingsGroup { link("Kelvin Cloud", "icloud.fill", .cyan) { cloudPage } } }
+            if !state.session.isLocal { KelvinSettingsGroup { link("Kelvin Cloud", "icloud.fill", .cyan, route: .cloud) } }
             KelvinSettingsGroup {
-                link("Memory", "brain", .green) { KelvinMemoryPage(state: state, context: personalContext, personal: true) }
-                link("Contexts", "square.stack.fill", .blue, value: contextTitle) { KelvinContextsPage(state: state) }
-                link("Connections", "link", .purple, value: account.connected ? "ChatGPT" : nil) { connectionPage }
+                link("Memory", "brain", .green, route: .memory)
+                link("Contexts", "square.stack.fill", .blue, value: contextTitle, route: .contexts)
+                link("Connections", "link", .purple, value: account.connected ? "ChatGPT" : nil, route: .connections)
             }
             KelvinSettingsGroup {
-                link("Notifications and sounds", "bell.fill", .red) { KelvinNotificationsPage() }
-                link("Help", "questionmark.circle", .orange) { helpPage }
+                link("Notifications and sounds", "bell.fill", .red, route: .notifications)
+                link("Help", "questionmark.circle", .orange, route: .help)
             }
         }.kelvinSettingsList().kelvinSettingsPage("More settings")
     }
@@ -1109,7 +1151,7 @@ private struct KelvinIDWalletCard: View {
                 LabeledContent("Sign-in method", value: state.session.account.provider.capitalized)
                 if !state.session.isLocal {
                 Button { spyderAccountSheet = true } label: { KelvinSettingsRow(title: "Spyder ID", symbol: "fingerprint", color: .gray) }
-                NavigationLink { KelvinAccountSessionsPage(token: state.session.token) } label: { KelvinSettingsRow(title: "Active sessions", symbol: "iphone.and.arrow.forward", color: .orange) }
+                NavigationLink(value: KelvinIDRoute.devices) { KelvinSettingsRow(title: "Active sessions", symbol: "iphone.and.arrow.forward", color: .orange) }
                 }
                 if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red) }
             }
@@ -1141,7 +1183,7 @@ private struct KelvinIDWalletCard: View {
                 if state.cloudConflict { Button("Resolve sync conflict") { conflictDialog = true } }
             } footer: { Text("Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud.") }
             Section {
-                NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) }
+                NavigationLink(value: KelvinIDRoute.encryptedVault) { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) }
                 Text(LocalizedStringKey(state.vaultCloudStatus)).font(.footnote).foregroundStyle(.secondary)
             }
         }.kelvinSettingsList().kelvinSettingsPage("Kelvin Cloud")
@@ -1175,8 +1217,8 @@ private struct KelvinIDWalletCard: View {
                 KelvinSettingsToggle(title: "Suggest memories from chats", isOn: $suggestMemory).disabled(state.busy || !useMemory)
             } header: { Text("Memory and context") } footer: { Text("Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context.") }
             Section {
-                if !state.session.isLocal { NavigationLink { KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar) } label: { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) } }
-                NavigationLink { accountPage } label: { KelvinSettingsRow(title: "Account details", symbol: "person.crop.circle.fill", color: .red) }
+                if !state.session.isLocal { NavigationLink(value: KelvinIDRoute.encryptedVault) { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) } }
+                NavigationLink(value: KelvinIDRoute.profile) { KelvinSettingsRow(title: "Account details", symbol: "person.crop.circle.fill", color: .red) }
             }
             KelvinLegalLinks()
         }.kelvinSettingsList().kelvinSettingsPage("Privacy")
@@ -1218,9 +1260,9 @@ private struct KelvinIDWalletCard: View {
         List {
             Section { KelvinSettingsHeader(symbol: "questionmark.circle.fill", color: .orange, title: "Help", detail: "Manage your Kelvin account and data.") }
             Section {
-                NavigationLink { cloudPage } label: { KelvinSettingsRow(title: "Kelvin Cloud", symbol: "icloud.fill", color: .cyan) }
-                NavigationLink { privacyPage } label: { KelvinSettingsRow(title: "Privacy", symbol: "lock.shield.fill", color: .gray) }
-                NavigationLink { connectionPage } label: { KelvinSettingsRow(title: "Connections", symbol: "link", color: .purple) }
+                NavigationLink(value: KelvinIDRoute.cloud) { KelvinSettingsRow(title: "Kelvin Cloud", symbol: "icloud.fill", color: .cyan) }
+                NavigationLink(value: KelvinIDRoute.privacy) { KelvinSettingsRow(title: "Privacy", symbol: "lock.shield.fill", color: .gray) }
+                NavigationLink(value: KelvinIDRoute.connections) { KelvinSettingsRow(title: "Connections", symbol: "link", color: .purple) }
             }
         }.kelvinSettingsList().kelvinSettingsPage("Help")
     }
@@ -1481,7 +1523,7 @@ private extension MemoryCategory {
             }
             Section {
                 ForEach(state.workspaces) { context in
-                    NavigationLink { KelvinMemoryPage(state: state, context: context, personal: false) } label: {
+                    NavigationLink(value: KelvinIDRoute.context(context.id)) {
                         HStack(spacing: 14) {
                             KelvinSettingsIcon(symbol: context.name.caseInsensitiveCompare("Personal") == .orderedSame ? "person.fill" : "folder.fill", color: context.name.caseInsensitiveCompare("Personal") == .orderedSame ? .blue : .orange)
                             VStack(alignment: .leading, spacing: 3) {
@@ -1552,10 +1594,10 @@ private extension MemoryCategory {
                         NavigationLink { KelvinMemoryManagePage(state: state, context: context) } label: { KelvinSettingsRow(title: "Edit overview", symbol: "square.and.pencil", color: .blue) }
                         NavigationLink { KelvinMemoryHistoryPage(state: state, context: context) } label: { KelvinSettingsRow(title: "Memory history", symbol: "clock.fill", color: .orange) }
                         NavigationLink { KelvinChatGPTImportPage(state: state, context: context) } label: { KelvinSettingsRow(title: "Import ChatGPT history", symbol: "square.and.arrow.down", color: .blue) }
-                        if personal { NavigationLink { KelvinContextsPage(state: state) } label: { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple) } }
+                        if personal { NavigationLink(value: KelvinIDRoute.contexts) { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple) } }
                     }
                 }
-            } else { Section { Text("No context available yet.").foregroundStyle(.secondary); NavigationLink { KelvinContextsPage(state: state) } label: { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple) } } }
+            } else { Section { Text("No context available yet.").foregroundStyle(.secondary); NavigationLink(value: KelvinIDRoute.contexts) { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple) } } }
         }.kelvinSettingsList().navigationTitle(personal ? Text("Memory") : Text(context?.name ?? KelvinLanguage.text("Context")))
         .navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
         .task(id: state.memoryRevision.uuidString + (context?.id.uuidString ?? "")) { await reload() }
