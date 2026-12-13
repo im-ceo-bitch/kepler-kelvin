@@ -748,3 +748,18 @@
 "Privacy Policy" = "Kebijakan Privasi";
 "Terms of Use" = "Ketentuan Penggunaan";
 "I accept the Privacy Policy and Terms of Use" = "Saya menyetujui Kebijakan Privasi dan Ketentuan Penggunaan";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "Disimpan di perangkat ini dalam %@.";
+"Yes. Saved on this device in %@." = "Ya. Disimpan di perangkat ini dalam %@.";
+"No recent record could be verified. Tell me which item you mean." = "Tidak ada catatan terbaru yang dapat diverifikasi. Beri tahu saya item yang Anda maksud.";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "Terverifikasi di perangkat ini: %lld dari %lld catatan. Catatan lainnya tidak tersedia.";
+"Save and find passwords, notes, photos and documents on this device." = "Simpan dan temukan kata sandi, catatan, foto, dan dokumen di perangkat ini.";
+"Attach a file or tell me what to save." = "Lampirkan file atau beri tahu saya apa yang ingin disimpan.";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "Saya dapat menyimpan atau menemukan catatan pribadi di perangkat ini. Untuk pertanyaan umum, hubungkan ChatGPT.";
+"Unable to save note." = "Catatan tidak dapat disimpan.";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "Sembunyikan nilai terlindungi";
+"Protected value copied" = "Nilai terlindungi disalin";
+"Jump to latest message" = "Ke pesan terbaru";

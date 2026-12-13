@@ -277,7 +277,8 @@ public actor MemoryStore {
         try check(workspace)
         guard user.role == .user, assistant.role == .assistant, !user.text.isEmpty, !assistant.text.isEmpty,
               user.text.utf8.count <= 200_000, assistant.text.utf8.count <= 200_000,
-              user.vaultCardIDs == nil, user.vaultDocumentIDs == nil, assistant.protectedAttachmentCount == nil,
+              user.vaultCardIDs == nil, user.vaultDocumentIDs == nil, user.passOperation == nil, assistant.protectedAttachmentCount == nil,
+              (assistant.passOperation == nil || privateChat),
               (assistant.vaultDocumentIDs == nil || privateChat),
               (assistant.vaultDocumentIDs?.count ?? 0) <= 20,
               Set(assistant.vaultDocumentIDs ?? []).count == (assistant.vaultDocumentIDs?.count ?? 0),

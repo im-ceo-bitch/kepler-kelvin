@@ -99,6 +99,8 @@ import Combine
     @Published private(set) var vaultCloudGeneration = 0
     @Published private(set) var vaultFaceIDEnabled = false
     @Published private(set) var vaultAuthorized = true
+    @Published private(set) var vaultRevealOwner: UUID?
+    func claimVaultReveal(_ owner: UUID) { vaultRevealOwner = owner }
     @Published private(set) var vaultDocumentGeneration = 0
     @Published private(set) var documentIntelligenceEnabled = false
     @Published private(set) var passOfflineMode = false
@@ -112,7 +114,7 @@ import Combine
     }
     private var vaultAuthorizationEpoch = UUID()
     private var vaultFaceIDKey: String { "kelvin.vault.faceID." + session.account.id }
-    func lockVaultAccess() { vaultAuthorizationEpoch = UUID(); vaultAuthorized = !vaultFaceIDEnabled }
+    func lockVaultAccess() { vaultAuthorizationEpoch = UUID(); vaultRevealOwner = nil; vaultAuthorized = !vaultFaceIDEnabled }
     func authorizeVaultAccess() async throws {
         try requireVaultSession()
         guard vaultFaceIDEnabled, !vaultAuthorized else { return }
@@ -128,7 +130,7 @@ import Combine
         try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel")); try requireVaultSession()
         guard epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         UserDefaults.standard.set(enabled, forKey: vaultFaceIDKey)
-        vaultFaceIDEnabled = enabled; vaultAuthorizationEpoch = UUID(); vaultAuthorized = true
+        vaultFaceIDEnabled = enabled; vaultAuthorizationEpoch = UUID(); vaultRevealOwner = nil; vaultAuthorized = true
     }
     @Published private(set) var chatResetGeneration = UUID()
     @Published private(set) var secureComposerRequest = UUID()
@@ -285,7 +287,7 @@ import Combine
         if delete { completed = await identity.deleteCloudAccount() }
         else { completed = await identity.logout() }
         if completed {
-            vaultAuthorizationEpoch = UUID(); vaultAuthorized = false
+            vaultAuthorizationEpoch = UUID(); vaultRevealOwner = nil; vaultAuthorized = false
             store = nil; initialRestoreComplete = false
             KelvinMarkdownCache.shared.clear()
         }
@@ -451,7 +453,10 @@ import Combine
             guard let id = conversation else { throw KelvinError.missingRecord }
             result.replyToID = originalUser.id; result.alternativeOfID = retryOf
             try await store.appendAlternative(result, conversation: id, workspace: w)
-            do { try await refresh(w) } catch { status = "Conversation saved; refresh unavailable"; scheduleCloudSync() }
+            do { try await refresh(w) } catch {
+            if privateChat, workspace == w { vaultMessages = (try? await store.privateTranscript(w)) ?? (vaultMessages + [user, linked]) }
+            status = "Conversation saved; refresh unavailable"; scheduleCloudSync()
+        }
         } else {
             let user = Message(role: .user, text: text); result.replyToID = user.id
             try await persistVaultExchange(user, result, workspace: w, privateChat: false)
@@ -513,7 +518,10 @@ import Combine
         let id = try await store.appendVaultExchange(user: user, assistant: linked, conversation: conversation, workspace: w, privateChat: privateChat)
         // A committed exchange must never be retried just because a view refresh fails.
         if !privateChat, workspace == w { conversation = id }
-        do { try await refresh(w) } catch { status = "Conversation saved; refresh unavailable"; scheduleCloudSync() }
+        do { try await refresh(w) } catch {
+            if privateChat, workspace == w { vaultMessages = (try? await store.privateTranscript(w)) ?? (vaultMessages + [user, linked]) }
+            status = "Conversation saved; refresh unavailable"; scheduleCloudSync()
+        }
     }
     func saveVaultCard(workspace w: UUID, metadata: VaultCardMetadata, fields: [VaultSecretField], description: String, privateChat: Bool = false) async throws -> VaultItemSummary {
         guard privateChat || (!chatReadOnly && !reachedChatLimit) else { throw KelvinError.conversationLimit }
@@ -524,24 +532,27 @@ import Combine
         item.purpose = metadata.purpose
         let known = try await vault.protectedValues() + item.protectedValues
         let message = description.isEmpty ? KelvinLanguage.text("Protected attachment") : description
-        let reply = KelvinLanguage.format("Saved in Vault: %@.", metadata.title)
+        let category = KelvinLanguage.text(kind == .password ? "Passwords" : kind == .apiKey ? "Access keys" : "Secure notes")
+        let reply = privateChat ? KelvinLanguage.format("Saved on this device in %@.", category) : KelvinLanguage.format("Saved in Vault: %@.", metadata.title)
         try TrustEngine.rejectSecrets([metadata.title, metadata.service, metadata.project, metadata.purpose ?? "", message, reply] + fields.map(\.label), protectedValues: known)
         _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
         try await authorizeVaultAccess(); try Task.checkCancellation()
         guard workspace == w, !vaultCloudBusy else { throw KelvinError.denied }
         try vault.addItem(item)
-        do { try await persistVaultExchange(Message(role: .user, text: message, protectedAttachmentCount: fields.count), Message(role: .assistant, text: reply, vaultCardIDs: [item.id]), workspace: w, privateChat: true) }
+        var receipt = Message(role: .assistant, text: reply, vaultCardIDs: [item.id])
+        if privateChat { receipt.passOperation = .savedCard }
+        do { try await persistVaultExchange(Message(role: .user, text: message, protectedAttachmentCount: fields.count), receipt, workspace: w, privateChat: true) }
         catch { try? vault.discardUncommittedItem(item.id, workspace: w); throw error }
         scheduleVaultSync(); return item.summary
     }
     func vaultCardSummary(_ id: UUID, workspace w: UUID) -> VaultItemSummary? {
-        guard workspace == w, vaultAuthorized, UIApplication.shared.isProtectedDataAvailable else { return nil }
+        guard workspace == w, vaultAuthorized, UIApplication.shared.isProtectedDataAvailable, KelvinSessionStore.read() == session else { return nil }
         return try? vault.summary(id, workspace: w)
     }
     func revealVaultField(_ item: UUID, field: UUID, workspace w: UUID) async throws -> String {
         // The app entry gate authenticates the active session; no repeat prompt for a card.
         try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
-        guard workspace == w else { throw KelvinError.wrongWorkspace }
+        guard workspace == w, vaultAuthorized, UIApplication.shared.applicationState == .active else { throw KelvinError.denied }
         return try vault.revealField(item, field: field, workspace: w)
     }
     func searchVaultCards(_ query: String, workspace w: UUID, model: String?, privateChat: Bool = false, persist: Bool = true) async throws -> [VaultItemSummary] {
@@ -745,14 +756,81 @@ import Combine
     func searchPassVault(_ query: String, workspace w: UUID, model: String?) async throws {
         try await authorizeVaultAccess()
         let epoch = vaultAuthorizationEpoch
-        let documents = try await searchPassDocuments(query, workspace: w, model: nil)
+        let words = Set(LocalVaultIntelligence.words(query))
+        let credentialOnly = !words.isDisjoint(with: ["password", "key"]) && words.isDisjoint(with: ["document", "photo", "archive"])
+        let documents = credentialOnly ? [] : try await searchPassDocuments(query, workspace: w, model: nil)
         let credentials = try await searchVaultCards(query, workspace: w, model: nil, privateChat: true, persist: false)
         try requireVaultSession(); guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         let count = documents.count + credentials.count
         let reply = count == 0 ? KelvinLanguage.text("No matching records.") : KelvinLanguage.format("Matching records: %lld.", Int64(count))
         var assistant = Message(role: .assistant, text: reply, vaultCardIDs: credentials.isEmpty ? nil : credentials.map(\.id))
         assistant.vaultDocumentIDs = documents.isEmpty ? nil : documents.map(\.id)
+        assistant.passOperation = .search
         try await persistVaultExchange(Message(role: .user, text: query), assistant, workspace: w, privateChat: true)
+    }
+
+    // Pass commands stay on device even when a provider is connected.
+    func appendPassLocalReply(_ text: String, reply: String, workspace w: UUID) async throws {
+        guard !busy, workspace == w else { throw KelvinError.denied }
+        try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
+        var assistant = Message(role: .assistant, text: reply); assistant.passOperation = .localReply
+        try await persistVaultExchange(Message(role: .user, text: text), assistant, workspace: w, privateChat: true)
+    }
+    func followUpPass(_ text: String, followUp: PassLocalDialogue.FollowUp, workspace w: UUID) async throws {
+        guard !busy, workspace == w else { throw KelvinError.denied }
+        try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
+        let epoch = vaultAuthorizationEpoch
+        let history = vaultMessages
+        let source = PassLocalDialogue.reference(in: history, for: followUp)
+        let documents = try await loadPassDocuments(workspace: w)
+        try Task.checkCancellation(); try requireVaultSession()
+        guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
+        let cards = try vault.listItems(workspace: w)
+        let docIDs = (source?.vaultDocumentIDs ?? []).filter { id in documents.contains { $0.id == id } }
+        let cardIDs = (source?.vaultCardIDs ?? []).filter { id in cards.contains { $0.id == id } }
+        let expected = (source?.vaultDocumentIDs?.count ?? 0) + (source?.vaultCardIDs?.count ?? 0)
+        let actual = docIDs.count + cardIDs.count
+        let reply: String
+        if expected == 0 { reply = KelvinLanguage.text("No recent record could be verified. Tell me which item you mean.") }
+        else if actual != expected { reply = KelvinLanguage.format("Verified on this device: %lld of %lld records. Other records are unavailable.", Int64(actual), Int64(expected)) }
+        else if followUp == .verifySave {
+            var categories = Set(documents.filter { docIDs.contains($0.id) }.map { KelvinLanguage.text($0.resolvedCategory.rawValue.capitalized) })
+            for card in cards where cardIDs.contains(card.id) { categories.insert(KelvinLanguage.text(card.kind == .password ? "Passwords" : card.kind == .apiKey ? "Access keys" : "Secure notes")) }
+            reply = KelvinLanguage.format("Yes. Saved on this device in %@.", categories.sorted().joined(separator: ", "))
+        } else { reply = KelvinLanguage.format("Matching records: %lld.", Int64(actual)) }
+        var assistant = Message(role: .assistant, text: reply)
+        // Confirmation remains a transparent local receipt; show the cards only on request.
+        assistant.passOperation = actual > 0 ? .followUp : .localReply
+        if followUp == .latestRecord { assistant.vaultCardIDs = cardIDs.isEmpty ? nil : cardIDs; assistant.vaultDocumentIDs = docIDs.isEmpty ? nil : docIDs }
+        try await persistVaultExchange(Message(role: .user, text: text), assistant, workspace: w, privateChat: true)
+    }
+    func savePassDocumentExchange(_ values: [VaultDocument], description: String, workspace w: UUID) async throws {
+        guard !busy, workspace == w, let store, !values.isEmpty, values.allSatisfy({ $0.workspaceID == w }) else { throw KelvinError.denied }
+        try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
+        let epoch = vaultAuthorizationEpoch
+        busy = true; defer { busy = false; vaultDocumentGeneration += 1 }
+        let localVault = vault
+        try await Task.detached(priority: .userInitiated) { try localVault.addDocuments(values) }.value
+        do {
+            try Task.checkCancellation(); try requireVaultSession()
+            guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
+            let categories = Set(values.map { KelvinLanguage.text($0.summary.resolvedCategory.rawValue.capitalized) }).sorted().joined(separator: ", ")
+            let user = Message(role: .user, text: description.isEmpty ? KelvinLanguage.text("Attachments") : description)
+            var assistant = Message(role: .assistant, text: KelvinLanguage.format("Saved on this device in %@.", categories))
+            assistant.passOperation = .savedDocuments; assistant.vaultDocumentIDs = values.map(\.id); assistant.replyToID = user.id
+            // Commit before publishing success. Refresh failure must never cause a duplicate retry.
+            _ = try await store.appendVaultExchange(user: user, assistant: assistant, conversation: nil, workspace: w, privateChat: true)
+        } catch {
+            // Separate encrypted file and transcript stores cannot share a single transaction.
+            // Compensate on a known failure; a process crash can still leave a recoverable orphan.
+            let ids = values.map(\.id)
+            await Task.detached(priority: .utility) { for id in ids { try? localVault.removeDocument(id, workspace: w) } }.value
+            throw error
+        }
+        do { try await refresh(w) } catch {
+            if workspace == w, let local = try? await store.privateTranscript(w) { vaultMessages = local }
+            status = "Conversation saved; refresh unavailable"
+        }
     }
 
     func loadPassDocuments(workspace w: UUID) async throws -> [VaultDocumentSummary] {
@@ -769,9 +847,9 @@ import Combine
     }
     func loadPassDocument(_ id: UUID, workspace w: UUID) async throws -> VaultDocument {
         try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
-        let localVault = vault
+        let localVault = vault; let epoch = vaultAuthorizationEpoch
         let document = try await Task.detached(priority: .userInitiated) { try localVault.revealDocument(id, workspace: w) }.value
-        try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }; return document
+        try requireVaultSession(); guard workspace == w, vaultAuthorized, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }; return document
     }
     func listVaultDocuments(workspace w: UUID) throws -> [VaultDocumentSummary] {
         try requireVaultSession(); guard workspace == w, !vaultFaceIDEnabled || vaultAuthorized else { throw KelvinError.denied }; return try vault.listDocuments(workspace: w)

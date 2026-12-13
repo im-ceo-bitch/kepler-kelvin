@@ -748,3 +748,18 @@
 "Privacy Policy" = "गोपनीयता नीति";
 "Terms of Use" = "उपयोग की शर्तें";
 "I accept the Privacy Policy and Terms of Use" = "मैं गोपनीयता नीति और उपयोग की शर्तों को स्वीकार करता हूँ";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "इस डिवाइस पर %@ में सहेजा गया।";
+"Yes. Saved on this device in %@." = "हाँ। इस डिवाइस पर %@ में सहेजा गया।";
+"No recent record could be verified. Tell me which item you mean." = "किसी हाल के रिकॉर्ड की पुष्टि नहीं हो सकी। बताएं कि आप किस रिकॉर्ड की बात कर रहे हैं।";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "इस डिवाइस पर %2$lld में से %1$lld रिकॉर्ड की पुष्टि हुई। अन्य रिकॉर्ड उपलब्ध नहीं हैं।";
+"Save and find passwords, notes, photos and documents on this device." = "इस डिवाइस पर पासवर्ड, नोट्स, फ़ोटो और दस्तावेज़ सहेजें और खोजें।";
+"Attach a file or tell me what to save." = "फ़ाइल अटैच करें या बताएं कि क्या सहेजना है।";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "मैं इस डिवाइस पर निजी रिकॉर्ड सहेज या खोज सकता हूँ। सामान्य प्रश्नों के लिए ChatGPT कनेक्ट करें।";
+"Unable to save note." = "नोट सहेजा नहीं जा सका।";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "सुरक्षित मान छिपाएँ";
+"Protected value copied" = "सुरक्षित मान कॉपी किया गया";
+"Jump to latest message" = "नवीनतम संदेश पर जाएँ";

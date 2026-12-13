@@ -358,7 +358,7 @@ enum KelvinSessionStore {
                 if authorizedAccount == session.account.id || !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) {
                     KelvinInterfaceHost(session: session, identity: identity).id(session.account.id)
                         .onAppear { if !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) { authorizedAccount = session.account.id; try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("KelvinPassPreview", isDirectory: true)) } }
-                        .overlay { if phase != .active { KelvinDesign.background.ignoresSafeArea().overlay { KelvinWordmark(width: 120) } } }
+                        .overlay { if phase != .active { KelvinDesign.background.ignoresSafeArea().overlay { KelvinWordmark(width: 120) }.accessibilityHidden(true).transaction { $0.disablesAnimations = true } } }
                 } else {
                     VStack(spacing: 18) {
                         KelvinWordmark(width: 145)

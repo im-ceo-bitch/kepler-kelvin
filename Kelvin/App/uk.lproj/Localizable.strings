@@ -748,3 +748,18 @@
 "Privacy Policy" = "Політика конфіденційності";
 "Terms of Use" = "Умови використання";
 "I accept the Privacy Policy and Terms of Use" = "Я приймаю Політику конфіденційності та Умови використання";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "Збережено на цьому пристрої. Категорія: %@.";
+"Yes. Saved on this device in %@." = "Так, збережено на цьому пристрої. Категорія: %@.";
+"No recent record could be verified. Tell me which item you mean." = "Не вдалося підтвердити нещодавній запис. Уточніть, який запис ви маєте на увазі.";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "На цьому пристрої підтверджено %lld із %lld записів. Решта недоступні.";
+"Save and find passwords, notes, photos and documents on this device." = "Зберігайте та знаходьте паролі, нотатки, фотографії й документи на цьому пристрої.";
+"Attach a file or tell me what to save." = "Прикріпіть файл або напишіть, що зберегти.";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "Я можу зберігати й знаходити приватні записи на цьому пристрої. Для загальних запитань підключіть ChatGPT.";
+"Unable to save note." = "Не вдалося зберегти нотатку.";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "Приховати захищене значення";
+"Protected value copied" = "Захищене значення скопійовано";
+"Jump to latest message" = "До останнього повідомлення";

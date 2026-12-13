@@ -748,3 +748,18 @@
 "Privacy Policy" = "Privacy Policy";
 "Terms of Use" = "Terms of Use";
 "I accept the Privacy Policy and Terms of Use" = "I accept the Privacy Policy and Terms of Use";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "Saved on this device in %@.";
+"Yes. Saved on this device in %@." = "Yes. Saved on this device in %@.";
+"No recent record could be verified. Tell me which item you mean." = "No recent record could be verified. Tell me which item you mean.";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "Verified on this device: %lld of %lld records. Other records are unavailable.";
+"Save and find passwords, notes, photos and documents on this device." = "Save and find passwords, notes, photos and documents on this device.";
+"Attach a file or tell me what to save." = "Attach a file or tell me what to save.";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "I can save or find private records on this device. For general questions, connect ChatGPT.";
+"Unable to save note." = "Unable to save note.";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "Hide protected value";
+"Protected value copied" = "Protected value copied";
+"Jump to latest message" = "Jump to latest message";

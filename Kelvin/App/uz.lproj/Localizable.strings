@@ -748,3 +748,18 @@
 "Privacy Policy" = "Maxfiylik siyosati";
 "Terms of Use" = "Foydalanish shartlari";
 "I accept the Privacy Policy and Terms of Use" = "Maxfiylik siyosati va Foydalanish shartlarini qabul qilaman";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "Ushbu qurilmada saqlandi. Toifa: %@.";
+"Yes. Saved on this device in %@." = "Ha, ushbu qurilmada saqlandi. Toifa: %@.";
+"No recent record could be verified. Tell me which item you mean." = "So‘nggi yozuvni tasdiqlab bo‘lmadi. Qaysi yozuvni nazarda tutganingizni ayting.";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "Ushbu qurilmada %lld ta yozuv tasdiqlandi, jami %lld ta. Qolganlari mavjud emas.";
+"Save and find passwords, notes, photos and documents on this device." = "Parollar, qaydlar, suratlar va hujjatlarni ushbu qurilmada saqlang va toping.";
+"Attach a file or tell me what to save." = "Fayl biriktiring yoki nimani saqlashni yozing.";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "Ushbu qurilmada shaxsiy yozuvlarni saqlashim va topishim mumkin. Umumiy savollar uchun ChatGPT’ni ulang.";
+"Unable to save note." = "Qaydni saqlab bo‘lmadi.";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "Himoyalangan qiymatni yashirish";
+"Protected value copied" = "Himoyalangan qiymat nusxalandi";
+"Jump to latest message" = "Oxirgi xabarga o‘tish";

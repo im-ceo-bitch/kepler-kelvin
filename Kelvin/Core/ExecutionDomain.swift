@@ -66,14 +66,18 @@ enum LocalVaultIntelligence {
         ["ticket", "tickets", "билет", "билеты", "booking", "бронь"],
         ["invoice", "receipt", "чек", "счет", "квитанция"],
         ["recovery", "seed", "мнемоника", "сид", "восстановление"],
-        ["photo", "photos", "фото", "фотография", "image"],
-        ["work", "работа", "рабочий", "contract", "договор"],
-        ["personal", "личный", "личное"], ["travel", "поездка", "путешествие"], ["finance", "финансы", "банк", "bank"]
+        ["photo", "photos", "фото", "фотография", "фотографии", "image", "скриншот", "скрин", "screenshot"],
+        ["work", "работа", "рабочий", "рабочие", "contract", "договор"],
+        ["personal", "личный", "личное"], ["travel", "поездка", "путешествие"], ["finance", "финансы", "банк", "bank"],
+        ["google", "гугл", "гугла", "gmail"], ["account", "accounts", "аккаунт", "аккаунта", "аккаунте", "учетка", "учётка"],
+        ["archive", "archives", "архив", "архива", "zip"], ["update", "обновление", "обновления", "обнову"], ["app", "application", "приложение", "приложения"]
     ]
-    private static let stop: Set<String> = ["найди","найти","покажи","показать","где","мой","мои","мне","от","для","на","в","с","пожалуйста","find","show","search","my","the","for","of","please","retrieve","get","look","up"]
+    private static let stop: Set<String> = ["найди","найти","покажи","показать","где","мой","мои","мне","от","для","на","в","с","пожалуйста","find","show","search","my","the","for","of","please","retrieve","get","look","up","можешь","можно","находится","отыщи","верни","достань","поищи","пожалуй","выведи","из","этот","эту","это","тот","свой","своего","моего","мою","моей","меня","у","сохраненный","сохраненную","сохраненное","сохранял","saved","a","an","to","me","can","you","could","would","give","find"]
     static func words(_ text: String) -> [String] {
         let raw = text.prefix(16000).lowercased().replacingOccurrences(of: "ё", with: "е").split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        return raw.filter { !stop.contains($0) }.map { word in aliases.first(where: { $0.contains(word) })?.first ?? word }
+        let normalized = raw.filter { !stop.contains($0) }.map { word in aliases.first(where: { $0.contains(word) })?.first ?? word }
+        // Account is a generic descriptor when a specific service is named; password remains a type constraint.
+        return normalized.contains("password") && normalized.count > 2 ? normalized.filter { $0 != "account" } : normalized
     }
     private static func close(_ a: String, _ b: String) -> Bool {
         guard a.count >= 4, b.count >= 4, a.count <= 64, b.count <= 64, abs(a.count-b.count) <= 1,
@@ -105,6 +109,7 @@ enum LocalVaultIntelligence {
         let normalized = words(query).joined(separator: " ")
         let language = NLLanguageRecognizer.dominantLanguage(for: query)
         if words(query).count >= 2, !query.contains(where: \.isNumber),
+           !words(query).contains(where: { ["password", "key", "account", "google"].contains($0) }),
            let language, let embedding = NLEmbedding.sentenceEmbedding(for: language),
            embedding.vector(for: normalized) != nil {
             return { fields in
@@ -121,14 +126,68 @@ enum LocalVaultIntelligence {
         return { score(query, $0) }
     }
     static func route(_ query: String) -> VaultChatRoute.Action {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = PassLocalDialogue.normalized(query)
         let starts: ([String]) -> Bool = { prefixes in prefixes.contains { q == $0 || q.hasPrefix($0 + " ") } }
-        if starts(["найди", "найти", "покажи", "где", "find", "search", "show", "retrieve", "мой пароль", "пароль от", "ключ от", "my password", "password for"]) { return .search }
+        if starts(["найди", "найти", "покажи", "где", "find", "search", "show", "retrieve", "мой пароль", "пароль от", "ключ от", "my password", "password for", "пароль для", "ключ для", "поищи", "отыщи", "достань", "верни", "give me", "can you find", "можешь найти", "можешь показать", "можно найти", "где находится"]) { return .search }
         if starts(["исправь", "переименуй", "correct", "rename", "edit"]) { return .correct }
-        if starts(["сохрани пароль", "добавь пароль", "save password", "add password", "сохрани ключ", "save key"]) { return .capture }
+        if starts(["сохрани пароль", "добавь пароль", "save password", "add password", "сохрани ключ", "save key", "сохрани токен", "save token", "сохрани api key", "save api key"]) { return .capture }
         if starts(["сохрани документ", "добавь файл", "save document", "save file"]) { return .document }
         if starts(["сохрани заметку", "добавь заметку", "save note", "add note"]) { return .note }
+        if starts(["сохрани", "запомни", "добавь", "save", "remember", "store"]) { return .note }
         return .chat
+    }
+}
+
+// Local conversation receipts are typed and never included in external prompts.
+enum PassLocalDialogue {
+    enum FollowUp: Equatable { case verifySave, latestRecord }
+    static func normalized(_ text: String) -> String {
+        text.lowercased().replacingOccurrences(of: "ё", with: "е")
+            .split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+    static func followUp(_ text: String) -> FollowUp? {
+        let q = normalized(text)
+        let verify = ["ты сохранил", "ты сохранила", "сохранил", "сохранила", "сохранено", "ты это сохранил", "ты его сохранил", "ты все сохранил", "все сохранил", "ты сохранил это", "сохранил ли ты", "сохранено ли", "а ты сохранил", "все сохранено", "где сохранил", "где ты сохранил", "куда ты сохранил", "куда сохранил", "в какой категории", "did you save", "did you save it", "is it saved", "where did you save it", "where did you save", "saved it"]
+        if verify.contains(q) { return .verifySave }
+        let latest = ["покажи его", "покажи ее", "покажи это", "покажи их", "открой его", "открой ее", "открой это", "найди его", "найди ее", "покажи снова", "покажи мне его", "покажи мне это", "открой документ", "покажи пароль", "а пароль", "show it", "show them", "open it", "show again", "show the password"]
+        return latest.contains(q) ? .latestRecord : nil
+    }
+    static func reference(in history: [Message], for followUp: FollowUp) -> Message? {
+        // Stop at an unrelated ordinary assistant response or a failed search, rather than
+        // silently selecting an older unrelated credential. A local verification is transparent.
+        for turn in history.reversed() where turn.role == .assistant {
+            switch turn.passOperation {
+            case .savedDocuments, .savedCard: return turn
+            case .search: return followUp == .latestRecord && (!(turn.vaultCardIDs ?? []).isEmpty || !(turn.vaultDocumentIDs ?? []).isEmpty) ? turn : nil
+            case .followUp: continue
+            case .localReply, nil: return nil
+            }
+        }
+        return nil
+    }
+    static func noteBody(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"(?i)^(?:сохрани|запомни|добавь|save|remember|store)(?:\s+(?:заметку|note|as a note))?[\s:–—-]*"#
+        let body = trimmed.replacingOccurrences(of: pattern, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, !["это", "вот это", "его", "ее", "it", "this", "that"].contains(normalized(body)) else { return nil }
+        return body
+    }
+    static func titledNote(_ text: String) -> (title: String, body: String)? {
+        let pattern = #"(?i)^(?:сохрани|добавь|save|add)\s+(?:заметку|note)\s+([^:\n]+):\s*(.+)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]), let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), let a = Range(m.range(at: 1), in: text), let b = Range(m.range(at: 2), in: text) else { return nil }
+        let title = String(text[a]).trimmingCharacters(in: .whitespacesAndNewlines), body = String(text[b]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title.utf8.count <= 160, !body.isEmpty else { return nil }
+        return (title, body)
+    }
+    // Explicit credential syntax only. No guessing the secret boundary or displaying it in history.
+    static func credential(_ text: String) -> (title: String, value: String, kind: String, label: String)? {
+        let pattern = #"(?i)^(?:сохрани|добавь|save|add|store)\s+(пароль|password|ключ|api key|key|токен|token)\s*([^:=\n]*?)\s*[:=]\s*(.+)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]), let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let a = Range(m.range(at: 1), in: text), let b = Range(m.range(at: 2), in: text), let c = Range(m.range(at: 3), in: text) else { return nil }
+        let label = normalized(String(text[a])); let password = ["пароль", "password"].contains(label)
+        let title = String(text[b]).trimmingCharacters(in: .whitespacesAndNewlines), value = String(text[c]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        return (title, value, password ? "password" : "apiKey", password ? "Password" : "API Key")
     }
 }
 

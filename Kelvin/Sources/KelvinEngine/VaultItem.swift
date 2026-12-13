@@ -44,6 +44,26 @@ public struct VaultSecretField: Codable, Equatable, Sendable, Identifiable {
     public init(id: UUID = UUID(), label: String = "Password", value: String = "") { self.id = id; self.label = label; self.value = value }
 }
 public struct VaultFieldSummary: Equatable, Sendable, Identifiable { public let id: UUID; public let label: String }
+/// Presentation state only: never stores plaintext, never serializes to history.
+public struct VaultRevealWindow: Sendable {
+    public static let duration: TimeInterval = 30
+    public private(set) var token = UUID()
+    public private(set) var field: UUID?
+    public private(set) var deadline: Date?
+    public init() {}
+    public mutating func begin(_ field: UUID) -> UUID {
+        reset(); self.field = field; return token
+    }
+    @discardableResult public mutating func complete(_ request: UUID, now: Date = Date()) -> Bool {
+        guard request == token, field != nil, deadline == nil else { return false }
+        deadline = now.addingTimeInterval(Self.duration); return true
+    }
+    public func permits(_ field: UUID, now: Date = Date()) -> Bool {
+        self.field == field && (deadline.map { now < $0 } ?? false)
+    }
+    public mutating func reset() { token = UUID(); field = nil; deadline = nil }
+}
+
 /// The document payload is never represented as a chat attachment or a memory record.
 public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
     public static let maximumBytes = 50 * 1024 * 1024
@@ -73,10 +93,19 @@ public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
         self.cardTitle = heading.flatMap { $0.isEmpty ? nil : $0 }
         self.caption = description.flatMap { $0.isEmpty ? nil : $0 }
     }
-    public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt, cardTitle: cardTitle, caption: caption) }
+    public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt, cardTitle: cardTitle, caption: caption, category: category) }
+    public var category: VaultDocumentCategory? = nil
 }
 public enum VaultDocumentCategory: String, Codable, Sendable, CaseIterable {
     case photos, documents, archives, other, work, personal, travel, finance, identity, recovery
+    static func organized(_ mediaType: String, name: String, description: String) -> Self {
+        let fields = [name, description]
+        let options: [(String, Self)] = [("passport", .identity), ("recovery", .recovery), ("ticket", .travel), ("invoice", .finance), ("finance", .finance), ("work", .work), ("personal", .personal)]
+        let matches = Set(options.filter { LocalVaultIntelligence.score($0.0, fields) > 0 }.map { $0.1 })
+        let specific = matches.subtracting([.work, .personal])
+        if specific.count == 1, let category = specific.first { return category }
+        return matches.count == 1 ? (matches.first ?? inferred(mediaType, name: name)) : inferred(mediaType, name: name)
+    }
     static func inferred(_ mediaType: String, name: String) -> Self {
         if mediaType.hasPrefix("image/") { return .photos }
         let ext = (name as NSString).pathExtension.lowercased()
@@ -169,7 +198,7 @@ enum LocalVaultSearch {
         let rank: ([String]) -> Int = LocalVaultIntelligence.ranker(query)
         var ranked: [(item: VaultItemSummary, score: Int)] = []
         for item in items {
-            var fields: [String] = [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue]
+            var fields: [String] = [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue, item.kind == .password ? "password account" : item.kind == .secureNote ? "note" : "key"]
             for field in item.fields { fields.append(field.label) }
             let score: Int = rank(fields)
             if score > 0 { ranked.append((item: item, score: score)) }
@@ -185,7 +214,7 @@ enum LocalVaultSearch {
         let rank: ([String]) -> Int = LocalVaultIntelligence.ranker(query)
         var ranked: [(item: VaultDocumentSummary, score: Int)] = []
         for item in items {
-            let fields: [String] = [item.title, item.cardTitle ?? "", item.caption ?? "", item.resolvedCategory.rawValue]
+            let fields: [String] = [item.title, item.cardTitle ?? "", item.caption ?? "", item.resolvedCategory.rawValue, VaultDocumentCategory.inferred(item.mediaType, name: item.title).rawValue, "document"]
             let score: Int = rank(fields)
             if score > 0 { ranked.append((item: item, score: score)) }
         }

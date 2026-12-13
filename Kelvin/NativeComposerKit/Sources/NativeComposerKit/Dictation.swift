@@ -10,6 +10,7 @@ final class ComposerDictation: ObservableObject {
   @Published private(set) var pending = false
   @Published private(set) var finishing = false
   @Published private(set) var draft = ComposerDictationDraft(original: "")
+  @Published private(set) var elapsed: TimeInterval = 0
   @Published private(set) var levels = Array(repeating: Float(0), count: 40)
   private var generation = UUID()
   private var engine: AVAudioEngine?
@@ -23,6 +24,7 @@ final class ComposerDictation: ObservableObject {
   private var completion: ((String, Bool) -> Void)?
   private var errorHandler: ((String) -> Void)?
   private var sendRequested = false
+  private var startedAt: TimeInterval?
 
   func start(original: String, locale: Locale, allowsNetwork: Bool,
              haptics: Bool, onFinish: @escaping (String, Bool) -> Void, onError: @escaping (String) -> Void) {
@@ -36,6 +38,7 @@ final class ComposerDictation: ObservableObject {
     let token = generation
     draft = .init(original: original)
     levels = Array(repeating: 0, count: 40)
+    elapsed = 0; startedAt = nil
     pending = true
     completion = onFinish
     errorHandler = onError
@@ -89,7 +92,15 @@ final class ComposerDictation: ObservableObject {
         let level = max(0, min(1, (db + 55) / 55))
         DispatchQueue.main.async { [weak self] in
           guard let self, self.generation == token, self.active, !self.finishing else { return }
-          self.levels.removeFirst(); self.levels.append(level)
+          // Envelope smoothing keeps the real waveform responsive without jitter.
+          let previous = self.levels.last ?? 0
+          let smoothed = previous + (level - previous) * (level > previous ? 0.8 : 0.5)
+          var next = self.levels; next.removeFirst(); next.append(smoothed)
+          self.levels = next
+          if let started = self.startedAt {
+            let seconds = floor(ProcessInfo.processInfo.systemUptime - started)
+            if seconds != self.elapsed { self.elapsed = seconds }
+          }
         }
       }
       tapped = true
@@ -108,7 +119,8 @@ final class ComposerDictation: ObservableObject {
         }
       }
       engine.prepare(); try engine.start()
-      pending = false; active = true
+      startedAt = ProcessInfo.processInfo.systemUptime
+      active = true; pending = false
       let limit = DispatchWorkItem { [weak self] in
         guard let self, self.generation == token else { return }; self.finish(send: false)
       }
@@ -119,6 +131,7 @@ final class ComposerDictation: ObservableObject {
   func finish(send: Bool) {
     guard active, !finishing else { return }
     sendRequested = send; finishing = true
+    if let startedAt { elapsed = floor(ProcessInfo.processInfo.systemUptime - startedAt) }
     stopInput()
     request?.endAudio()
     request = nil
@@ -141,7 +154,7 @@ final class ComposerDictation: ObservableObject {
     let value = draft.text
     let callback = completion
     let hasSpeech = draft.hasSpeech
-    cleanup()
+    cleanup(); draft = .init(original: "")
     callback?(value, send && hasSpeech)
   }
   private func fail(_ message: String) {
@@ -149,7 +162,7 @@ final class ComposerDictation: ObservableObject {
     let callback = completion
     let value = draft.text
     let preserve = draft.hasSpeech
-    cleanup()
+    cleanup(); draft = .init(original: "")
     if preserve { callback?(value, false) }
     report?(message)
   }
@@ -170,6 +183,7 @@ final class ComposerDictation: ObservableObject {
       self.previousSession = nil
     }
     active = false; pending = false; finishing = false; sendRequested = false
+    startedAt = nil; elapsed = 0; levels = Array(repeating: 0, count: 40)
     completion = nil; errorHandler = nil
   }
   deinit {

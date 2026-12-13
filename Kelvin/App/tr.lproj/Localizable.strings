@@ -748,3 +748,18 @@
 "Privacy Policy" = "Gizlilik Politikası";
 "Terms of Use" = "Kullanım Koşulları";
 "I accept the Privacy Policy and Terms of Use" = "Gizlilik Politikasını ve Kullanım Koşullarını kabul ediyorum";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "Bu cihazda %@ kategorisine kaydedildi.";
+"Yes. Saved on this device in %@." = "Evet. Bu cihazda %@ kategorisine kaydedildi.";
+"No recent record could be verified. Tell me which item you mean." = "Yakın tarihli bir kayıt doğrulanamadı. Hangi kaydı kastettiğinizi belirtin.";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "Bu cihazda %lld / %lld kayıt doğrulandı. Diğer kayıtlar kullanılamıyor.";
+"Save and find passwords, notes, photos and documents on this device." = "Parolaları, notları, fotoğrafları ve belgeleri bu cihazda kaydedin ve bulun.";
+"Attach a file or tell me what to save." = "Bir dosya ekleyin veya neyi kaydetmemi istediğinizi söyleyin.";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "Bu cihazda özel kayıtları kaydedebilir veya bulabilirim. Genel sorular için ChatGPT’yi bağlayın.";
+"Unable to save note." = "Not kaydedilemedi.";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "Korunan değeri gizle";
+"Protected value copied" = "Korunan değer kopyalandı";
+"Jump to latest message" = "Son mesaja git";

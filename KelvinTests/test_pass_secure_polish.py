@@ -1,0 +1,43 @@
+"""Source wiring checks; not a replacement for iOS biometric or UI tests."""
+from pathlib import Path
+import unittest
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / 'Kelvin/App'
+
+class SecurePolish(unittest.TestCase):
+    def test_reveal_copy_boundary(self):
+        card = (APP/'KelvinVaultItems.swift').read_text().split('struct SecureVaultNativeCard: View {',1)[1].split('struct SecureVaultCapture:',1)[0]
+        self.assertIn('guard revealed(field.id)', card)
+        self.assertIn('.disabled(!revealed(field.id))', card)
+        self.assertIn('state.vaultRevealOwner == owner', card)
+        self.assertIn('.localOnly: true, .expirationDate:', card)
+        self.assertEqual(card.count('UIPasteboard.general.setItems'),1)
+        self.assertNotIn('URLSession',card)
+        self.assertNotIn('directReply',card)
+    def test_revocation(self):
+        card = (APP/'KelvinVaultItems.swift').read_text().split('struct SecureVaultNativeCard: View {',1)[1].split('struct SecureVaultCapture:',1)[0]
+        for event in ['state.workspace', 'state.vaultAuthorized', 'state.vaultCloudGeneration', 'state.vaultRevealOwner', 'state.sessionExpired', 'phase']:
+            self.assertIn('.onChange(of: '+event+')',card)
+        self.assertIn('protectedDataWillBecomeUnavailableNotification',card)
+        self.assertIn('window.reset(); value = nil',card)
+        self.assertIn('window.complete(token)',card)
+        self.assertIn('.onDisappear { hide() }',card)
+    def test_chat_follow_and_lock(self):
+        chat = (APP/'KelvinDirectSIWC.swift').read_text()
+        self.assertIn('if state.vaultAuthorized { transcript } else { lockedContent }',chat)
+        self.assertIn('if state.vaultAuthorized { composer } else { EmptyView() }',chat)
+        self.assertIn('if followLatest { scrollLatest(proxy',chat)
+        self.assertIn('if value.translation.height > 12 { followLatest = false }',chat)
+        self.assertIn('if !nearBottom',chat)
+        self.assertIn('savingTask?.cancel(); previewTask?.cancel()',chat)
+        self.assertIn('scenePhase == .active, state.workspace == w, state.vaultAuthorized',chat)
+        self.assertIn('c.allowsNetworkDictation = false',chat)
+    def test_preview_boundary(self):
+        app = (APP/'KelvinApp.swift').read_text().split('func loadPassDocument(_ id:',1)[1].split('func listVaultDocuments(',1)[0]
+        self.assertIn('epoch == vaultAuthorizationEpoch',app)
+        card = (APP/'KelvinDirectSIWC.swift').read_text().split('struct KelvinPassDocumentCard: View {',1)[1].split('struct KelvinPassDocumentViewer:',1)[0]
+        self.assertIn('scaledToFit()',card)
+        self.assertIn('Task.detached(priority: .utility)',card)
+        self.assertIn('phase == .active, state.vaultAuthorized, state.workspace == workspace',card)
+
+if __name__ == '__main__': unittest.main()

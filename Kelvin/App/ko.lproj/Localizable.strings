@@ -748,3 +748,18 @@
 "Privacy Policy" = "개인정보 처리방침";
 "Terms of Use" = "이용약관";
 "I accept the Privacy Policy and Terms of Use" = "개인정보 처리방침 및 이용약관에 동의합니다";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "이 기기의 %@에 저장했습니다.";
+"Yes. Saved on this device in %@." = "네. 이 기기의 %@에 저장했습니다.";
+"No recent record could be verified. Tell me which item you mean." = "최근 기록을 확인할 수 없습니다. 어떤 항목인지 알려 주세요.";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "이 기기에서 확인된 기록: %lld개(전체 %lld개). 다른 기록은 사용할 수 없습니다.";
+"Save and find passwords, notes, photos and documents on this device." = "이 기기에서 비밀번호, 메모, 사진 및 문서를 저장하고 검색하세요.";
+"Attach a file or tell me what to save." = "파일을 첨부하거나 저장할 내용을 알려 주세요.";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "이 기기에서 개인 기록을 저장하거나 찾을 수 있습니다. 일반 질문은 ChatGPT를 연결하세요.";
+"Unable to save note." = "메모를 저장할 수 없습니다.";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "보호된 값 가리기";
+"Protected value copied" = "보호된 값이 복사됨";
+"Jump to latest message" = "최신 메시지로 이동";

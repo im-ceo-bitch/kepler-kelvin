@@ -42,7 +42,7 @@ import AVFoundation
             TabView(selection: $page) {
                 NavigationStack {
                     rootChrome(KelvinVaultChat(state: state, focused: $focused, keyboardVisibilityChanged: { keyboard = $0 }, openStorage: { _ in page = .vault }).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .chat)
-                }.toolbar(keyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin Pass", systemImage: "message") }.tag(Page.chat)
+                }.toolbar(keyboard || systemKeyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin Pass", systemImage: "message") }.tag(Page.chat)
                 NavigationStack {
                     rootChrome(ScrollView {
                         if let w = state.workspace {

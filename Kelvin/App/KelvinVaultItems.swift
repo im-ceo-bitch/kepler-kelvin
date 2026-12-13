@@ -324,6 +324,7 @@ import Vision
 @MainActor struct SecureVaultMessageCards: View {
     @ObservedObject var state: AppState
     let message: Message
+    var compact = false
     var body: some View {
         if let count = message.protectedAttachmentCount, count > 0 {
             HStack { Spacer(); Label("Protected attachment", systemImage: "lock.shield.fill"); KelvinLocalizedNumber(number: count).font(.caption.monospacedDigit()) }
@@ -332,7 +333,7 @@ import Vision
         if let workspace = state.workspace {
             ForEach(message.vaultCardIDs ?? [], id: \.self) { id in
                 if let item = state.vaultCardSummary(id, workspace: workspace) {
-                    SecureVaultNativeCard(state: state, item: item).id(id)
+                    SecureVaultNativeCard(state: state, item: item, compact: compact).id(id)
                 } else {
                     Label("Protected card unavailable — restore or unlock your Vault", systemImage: "lock.shield")
                         .font(.caption).foregroundStyle(.secondary).kelvinCard()
@@ -359,56 +360,127 @@ import Vision
 @MainActor struct SecureVaultNativeCard: View {
     @ObservedObject var state: AppState
     let item: VaultItemSummary
+    var compact = false
     @Environment(\.scenePhase) private var phase
-    @State private var shown: [UUID:String] = [:]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var owner = UUID()
+    @State private var window = VaultRevealWindow()
+    @State private var value: String?
     @State private var task: Task<Void,Never>?
     @State private var timeout: Task<Void,Never>?
+    @State private var copyFeedback: Task<Void,Never>?
+    @State private var copied = false
     @State private var notice = false
-    @State private var generation = UUID()
-    var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            HStack(spacing: 12) {
-                Image(systemName: item.kind == .password ? "lock" : item.kind == .apiKey ? "key" : "note.text").font(.title2).foregroundStyle(item.kind == .password ? KelvinVaultCategory.passwords.color : item.kind == .apiKey ? KelvinVaultCategory.accessKeys.color : KelvinVaultCategory.notes.color)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title).font(.headline)
-                    Text([item.serviceName ?? "",item.projectName ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                }; Spacer(); Image(systemName: "lock.fill").foregroundStyle(.secondary)
-            }
-            if let purpose = item.purpose, !purpose.isEmpty { Text(purpose).font(.subheadline).foregroundStyle(.secondary) }
-            if !item.username.isEmpty { Text(item.username).font(.caption).foregroundStyle(.secondary) }
-            ForEach(item.fields) { field in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(LocalizedStringKey(field.label)).font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 12) {
-                        Text(shown[field.id] ?? "••••••••••••••••").font(.system(.subheadline, design: .monospaced)).lineLimit(3).privacySensitive().frame(maxWidth: .infinity, alignment: .leading)
-                        Button { if shown[field.id] != nil { hide() } else { access(field, copy: false) } } label: { Image(systemName: shown[field.id] == nil ? "eye" : "eye.slash") }.accessibilityLabel("Reveal securely").disabled(task != nil)
-                        Button { access(field, copy: true) } label: { Image(systemName: "doc.on.doc") }.accessibilityLabel("Copy securely").disabled(task != nil)
-                    }.padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 12)).buttonStyle(.plain)
-                }
-            }
-            if notice { Text("Operation not authorized or unavailable").font(.caption).foregroundStyle(.secondary) }
-            Label(LocalizedStringKey(state.vaultCloudEnabled ? "Protected on this device" : "Stored on this device"), systemImage: "checkmark.shield").font(.caption).foregroundStyle(.secondary)
-        }.kelvinCard().privacySensitive()
-        .onChange(of: phase) { _, value in if value == .background { hide() } else if value != .active { shown = [:] } }
-        .onChange(of: state.workspace) { _, _ in hide() }
-        .onChange(of: state.vaultCloudGeneration) { _, _ in hide() }
-        .onDisappear { hide() }
+    private var accent: Color { KelvinDesign.adaptive(0x7948C5, 0xB99AF5) }
+    private var accessible: Bool {
+        phase == .active && state.vaultAuthorized && state.workspace == item.workspaceID && !state.sessionExpired && UIApplication.shared.isProtectedDataAvailable
     }
-    private func hide() { generation = UUID(); shown = [:]; task?.cancel(); task = nil; timeout?.cancel(); timeout = nil }
-    private func access(_ field: VaultFieldSummary, copy: Bool) {
-        hide(); notice = false; let token = generation
-        task = Task { @MainActor in
-            defer { if generation == token { task = nil } }
-            do {
-                let value = try await state.revealVaultField(item.id, field: field.id, workspace: item.workspaceID)
-                // LocalAuthentication can finish just before the app becomes active again.
-                for _ in 0..<12 where UIApplication.shared.applicationState != .active {
-                    try await Task.sleep(for: .milliseconds(50))
+    private var symbol: String {
+        if item.kind == .apiKey { return "key.fill" }
+        if item.kind == .secureNote { return "note.text" }
+        return "person.crop.circle.badge.checkmark"
+    }
+    private func revealed(_ field: UUID) -> Bool {
+        accessible && state.vaultRevealOwner == owner && value != nil && window.permits(field)
+    }
+    var body: some View {
+        Group {
+            if accessible {
+                VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+                    HStack(spacing: 10) {
+                        Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(accent)
+                            .frame(width: 40, height: 40).background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                            let subtitle = [item.serviceName ?? "", item.projectName ?? ""].filter { !$0.isEmpty && $0 != item.title }.joined(separator: " · ")
+                            if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "lock.shield.fill").font(.caption).foregroundStyle(accent).accessibilityHidden(true)
+                    }
+                    if let purpose = item.purpose, !purpose.isEmpty { Text(purpose).font(.caption).foregroundStyle(.secondary) }
+                    if !item.username.isEmpty { Text(item.username).font(.subheadline).textSelection(.disabled) }
+                    ForEach(item.fields) { field in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(LocalizedStringKey(field.label)).font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 0) {
+                                Button { toggle(field) } label: {
+                                    Text(revealed(field.id) ? (value ?? "") : "••••••••••••")
+                                        .font(.system(.subheadline, design: .monospaced))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .padding(.leading, 10).contentShape(Rectangle()).privacySensitive()
+                                }.accessibilityLabel(revealed(field.id) ? Text("Hide protected value") : Text("Reveal securely"))
+                                    .accessibilityValue(Text(LocalizedStringKey(field.label)))
+                                Button { toggle(field) } label: {
+                                    Image(systemName: revealed(field.id) ? "eye.slash" : "eye").frame(width: 44, height: 44)
+                                }.accessibilityLabel(revealed(field.id) ? Text("Hide protected value") : Text("Reveal securely"))
+                                Button { copy(field) } label: {
+                                    Image(systemName: copied && revealed(field.id) ? "checkmark" : "doc.on.doc")
+                                        .foregroundStyle(revealed(field.id) ? accent : Color.secondary)
+                                        .frame(width: 44, height: 44)
+                                }.accessibilityLabel(Text("Copy securely")).disabled(!revealed(field.id))
+                            }.buttonStyle(.plain).disabled(task != nil)
+                                .background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                    if task != nil { ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .leading) }
+                    if notice { Text("Operation not authorized or unavailable").font(.caption).foregroundStyle(.secondary) }
+                    if copied { Label("Protected value copied", systemImage: "checkmark").font(.caption).foregroundStyle(accent) }
+                    else { Label(LocalizedStringKey(state.vaultCloudEnabled ? "Protected on this device" : "Stored on this device"), systemImage: "checkmark.shield").font(.caption2).foregroundStyle(.secondary) }
                 }
-                guard !Task.isCancelled, generation == token, state.workspace == item.workspaceID, UIApplication.shared.applicationState == .active else { return }
-                if copy { UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: value]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)]) }
-                else { shown[field.id] = value; timeout = Task { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled && generation == token { shown = [:] } } }
-            } catch { if generation == token && !Task.isCancelled { notice = true } }
+            } else { Label("Protected card unavailable — restore or unlock your Vault", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary) }
+        }.padding(compact ? 10 : 14).frame(maxWidth: compact ? 340 : .infinity, alignment: .leading)
+            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: compact ? 18 : 22, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: compact ? 18 : 22, style: .continuous).strokeBorder(KelvinDesign.line, lineWidth: 0.5).allowsHitTesting(false) }
+            .privacySensitive()
+            .onChange(of: phase) { _, phase in if phase != .active { hide() } }
+            .onChange(of: state.workspace) { _, _ in hide() }
+            .onChange(of: state.vaultAuthorized) { _, authorized in if !authorized { hide() } }
+            .onChange(of: state.sessionExpired) { _, expired in if expired { hide() } }
+            .onChange(of: state.vaultCloudGeneration) { _, _ in hide() }
+            .onChange(of: item) { _, _ in hide() }
+            .onChange(of: state.vaultRevealOwner) { _, current in if current != owner { hide() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in hide() }
+            .onDisappear { hide() }
+    }
+    private func hide() {
+        // No animation on concealment: do not leave plaintext in a transition snapshot.
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { window.reset(); value = nil; copied = false; notice = false }
+        task?.cancel(); task = nil; timeout?.cancel(); timeout = nil; copyFeedback?.cancel(); copyFeedback = nil
+    }
+    private func toggle(_ field: VaultFieldSummary) {
+        if revealed(field.id) { hide(); return }
+        hide(); guard accessible, UIApplication.shared.applicationState == .active else { return }
+        state.claimVaultReveal(owner)
+        let token = window.begin(field.id)
+        task = Task { @MainActor in
+            defer { if window.token == token { task = nil } }
+            do {
+                let secret = try await state.revealVaultField(item.id, field: field.id, workspace: item.workspaceID)
+                guard !Task.isCancelled, accessible, state.vaultRevealOwner == owner, UIApplication.shared.applicationState == .active, window.complete(token) else { return }
+                value = secret
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                timeout = Task { @MainActor in
+                    do { try await Task.sleep(for: .seconds(VaultRevealWindow.duration)) } catch { return }
+                    if window.token == token { hide() }
+                }
+            } catch { if window.token == token && !Task.isCancelled { notice = true } }
+        }
+    }
+    private func copy(_ field: VaultFieldSummary) {
+        guard revealed(field.id), UIApplication.shared.applicationState == .active, let value else { hide(); return }
+        // Recheck live record existence and session before exposing an already revealed value.
+        guard state.vaultCardSummary(item.id, workspace: item.workspaceID)?.fields.contains(where: { $0.id == field.id }) == true else { hide(); return }
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: value]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        let token = window.token
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { copied = true }
+        copyFeedback?.cancel(); copyFeedback = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            if window.token == token { copied = false }
         }
     }
 }

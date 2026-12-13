@@ -57,7 +57,7 @@ public enum GlobalContextSelection {
         return 3 * exact.count + fuzzy
     }
     public static func safeTurn(_ message: Message) -> Bool {
-        !message.text.isEmpty && (message.protectedAttachmentCount ?? 0) == 0 && (message.vaultCardIDs ?? []).isEmpty && (message.vaultDocumentIDs ?? []).isEmpty && (message.attachments ?? []).isEmpty
+        !message.text.isEmpty && message.passOperation == nil && (message.protectedAttachmentCount ?? 0) == 0 && (message.vaultCardIDs ?? []).isEmpty && (message.vaultDocumentIDs ?? []).isEmpty && (message.attachments ?? []).isEmpty
     }
     // Remove both sides of a protected exchange, even in legacy mixed chats.
     public static func safeHistory(_ history: [Message]) -> [Message] {

@@ -14,7 +14,7 @@ class MobileSIWC(unittest.TestCase):
             self.assertEqual(vault.count(declaration), 1)
             self.assertLess(vault.index(declaration), vault.index('var body: some View'))
         self.assertIn('KelvinCompletedAnswer(state: state, message: turn, speech: speech)', vault)
-        self.assertIn('KelvinLiveReplyRow(live: live)', vault)
+        self.assertIn('KelvinLiveReplyRow(live: live, onUpdate:', vault)
         self.assertNotIn('KelvinLiveReplyRow(live: live, active:', vault)
         root=(B/'KelvinRoot.swift').read_text()
         live_row=root.split('struct KelvinLiveReplyRow: View {',1)[1].split('var body: some View',1)[0]
@@ -22,7 +22,7 @@ class MobileSIWC(unittest.TestCase):
         self.assertIn('var onUpdate: (() -> Void)? = nil', live_row)
         self.assertIn('private var transcript: some View', vault)
         self.assertIn('private var composer: some View', vault)
-        self.assertIn('private func messageRow(_ turn: Message) -> some View', vault)
+        self.assertIn('private func messageRow(_ turn: Message, linkedByMessage:', vault)
         # Working context is not tied to optional global history consent.
         app=(B/'KelvinApp.swift').read_text()
         reply=app.split('    func reply(',1)[1].split('    func vaultChatReply(',1)[0]
@@ -73,6 +73,17 @@ class MobileSIWC(unittest.TestCase):
             result=subprocess.check_output([str(exe)],text=True,timeout=10)
             print(result.strip())
             self.assertIn('14 LocalVaultSearch checks passed',result)
+    def test_pass_experience_release(self):
+        swift=shutil.which('swiftc')
+        if not swift: self.skipTest('Swift unavailable')
+        core=ROOT/'Kelvin/Core'
+        sources=[core/(name+'.swift') for name in ('Domain','Provider','MemoryPackage','ExecutionDomain')]
+        sources += [ROOT/'Kelvin/Sources/KelvinEngine/VaultItem.swift', ROOT/'KelvinTests/PassExperienceChecks.swift']
+        with tempfile.TemporaryDirectory() as tmp:
+            exe=Path(tmp)/'pass-experience'
+            subprocess.run([swift,'-swift-version','5','-O',*map(str,sources),'-o',str(exe)],check=True,timeout=120)
+            result=subprocess.check_output([str(exe)],text=True,timeout=10)
+            self.assertIn('model isolation passed',result)
     def test_portable_contract(self):
         swift=shutil.which('swiftc')
         if not swift:self.skipTest('Swift unavailable')

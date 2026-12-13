@@ -748,3 +748,18 @@
 "Privacy Policy" = "Политика конфиденциальности";
 "Terms of Use" = "Условия использования";
 "I accept the Privacy Policy and Terms of Use" = "Я принимаю Политику конфиденциальности и Условия использования";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "Сохранил на этом устройстве. Категория: %@.";
+"Yes. Saved on this device in %@." = "Да, сохранено на этом устройстве. Категория: %@.";
+"No recent record could be verified. Tell me which item you mean." = "Не удалось подтвердить недавнюю запись. Уточните, какую запись вы имеете в виду.";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "На этом устройстве найдено %lld из %lld записей. Остальные недоступны.";
+"Save and find passwords, notes, photos and documents on this device." = "Сохраняйте и находите пароли, заметки, фотографии и документы на этом устройстве.";
+"Attach a file or tell me what to save." = "Прикрепите файл или напишите, что сохранить.";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "Я могу сохранять и находить личные записи на этом устройстве. Для общих вопросов подключите ChatGPT.";
+"Unable to save note." = "Не удалось сохранить заметку.";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "Скрыть защищённое значение";
+"Protected value copied" = "Защищённое значение скопировано";
+"Jump to latest message" = "К последнему сообщению";

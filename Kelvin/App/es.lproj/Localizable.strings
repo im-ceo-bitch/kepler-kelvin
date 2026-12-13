@@ -748,3 +748,18 @@
 "Privacy Policy" = "Política de privacidad";
 "Terms of Use" = "Condiciones de uso";
 "I accept the Privacy Policy and Terms of Use" = "Acepto la Política de privacidad y las Condiciones de uso";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "Guardado en este dispositivo en %@.";
+"Yes. Saved on this device in %@." = "Sí. Guardado en este dispositivo en %@.";
+"No recent record could be verified. Tell me which item you mean." = "No se pudo verificar ningún registro reciente. Indica a qué elemento te refieres.";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "Verificados en este dispositivo: %lld de %lld registros. Los demás no están disponibles.";
+"Save and find passwords, notes, photos and documents on this device." = "Guarda y encuentra contraseñas, notas, fotos y documentos en este dispositivo.";
+"Attach a file or tell me what to save." = "Adjunta un archivo o dime qué quieres guardar.";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "Puedo guardar o encontrar registros privados en este dispositivo. Para preguntas generales, conecta ChatGPT.";
+"Unable to save note." = "No se pudo guardar la nota.";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "Ocultar valor protegido";
+"Protected value copied" = "Valor protegido copiado";
+"Jump to latest message" = "Ir al último mensaje";

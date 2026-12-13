@@ -42,6 +42,11 @@
     public var haptics = true
     public var reportsTransitionFrames = false
     public var privateInput = false
+    /// Explicit host opt-in for ordinary chat text only. Never enable for secret values.
+    public var allowPrivateTextSuggestions = false
+    /// Explicit host opt-in for in-memory, on-device Speech in ordinary private chat.
+    /// Network recognition is always prohibited when privateInput is true.
+    public var allowPrivateOnDeviceDictation = false
     public var secureEntry = false
     public var inlineAttachmentMenu = false
     public var inputLocked = false

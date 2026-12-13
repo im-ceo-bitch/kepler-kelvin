@@ -748,3 +748,18 @@
 "Privacy Policy" = "プライバシーポリシー";
 "Terms of Use" = "利用規約";
 "I accept the Privacy Policy and Terms of Use" = "プライバシーポリシーと利用規約に同意します";
+
+/* Kelvin Pass local receipts and compact chat */
+"Saved on this device in %@." = "このデバイスの%@に保存しました。";
+"Yes. Saved on this device in %@." = "はい。このデバイスの%@に保存しました。";
+"No recent record could be verified. Tell me which item you mean." = "最近の記録を確認できませんでした。どの項目か教えてください。";
+"Verified on this device: %lld of %lld records. Other records are unavailable." = "このデバイスで%lld件（全%lld件）を確認しました。他の記録は利用できません。";
+"Save and find passwords, notes, photos and documents on this device." = "パスワード、メモ、写真、書類をこのデバイスに保存して検索できます。";
+"Attach a file or tell me what to save." = "ファイルを添付するか、保存する内容を教えてください。";
+"I can save or find private records on this device. For general questions, connect ChatGPT." = "このデバイスでプライベートな記録の保存と検索ができます。一般的な質問にはChatGPTを接続してください。";
+"Unable to save note." = "メモを保存できませんでした。";
+
+// Kelvin Pass secure cards and transcript navigation
+"Hide protected value" = "保護された値を非表示";
+"Protected value copied" = "保護された値をコピーしました";
+"Jump to latest message" = "最新のメッセージに移動";
