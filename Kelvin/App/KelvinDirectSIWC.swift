@@ -301,6 +301,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             return (parent, ids)
         }, uniquingKeysWith: { first, _ in first })
         return ScrollViewReader { proxy in
+            transcriptPresentation(proxy, entries: entries, linkedByMessage: linkedByMessage, documentsByID: documentsByID)
+        }
+    }
+    private func transcriptContent(_ proxy: ScrollViewProxy, entries: [TimelineEntry], linkedByMessage: [UUID: [UUID]], documentsByID: [UUID: VaultDocumentSummary]) -> some View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 9) {
                     if entries.isEmpty { welcome }
@@ -327,6 +331,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 }.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
                     .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
             }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+    }
+    private func transcriptTracking(_ proxy: ScrollViewProxy, entries: [TimelineEntry], linkedByMessage: [UUID: [UUID]], documentsByID: [UUID: VaultDocumentSummary]) -> some View {
+        transcriptContent(proxy, entries: entries, linkedByMessage: linkedByMessage, documentsByID: documentsByID)
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentSize.height + geometry.contentInsets.bottom - geometry.contentOffset.y - geometry.containerSize.height < 72
                 } action: { _, atBottom in
@@ -344,6 +351,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
                     if value.translation.height > 12 { followLatest = false }
                 })
+    }
+    private func transcriptPresentation(_ proxy: ScrollViewProxy, entries: [TimelineEntry], linkedByMessage: [UUID: [UUID]], documentsByID: [UUID: VaultDocumentSummary]) -> some View {
+        transcriptTracking(proxy, entries: entries, linkedByMessage: linkedByMessage, documentsByID: documentsByID)
                 .onChange(of: entries.last?.id) { _, _ in if followLatest { scrollLatest(proxy) } }
                 .onChange(of: savingFiles) { _, _ in if followLatest { scrollLatest(proxy) } }
                 .onChange(of: job != nil) { _, _ in if followLatest { scrollLatest(proxy) } }
@@ -361,7 +371,6 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                         }.buttonStyle(.plain).accessibilityLabel("Jump to latest message").padding(12)
                     }
                 }
-        }
     }
     private func canSubmit(_ submission: ComposerSubmission) -> Bool {
         let hasText = !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -445,6 +454,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         }
     }
     var body: some View {
+        passReviewSurface
+    }
+    private var passHostSurface: some View {
         NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardVisibilityChanged) {
             if state.vaultAuthorized { transcript } else { lockedContent }
         } composer: {
@@ -467,6 +479,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     .disabled(!state.vaultAuthorized || state.busy || job != nil || pending != nil)
             }
         }
+    }
+    private var passSearchSurface: some View {
+        passHostSurface
         .sheet(isPresented: $showLocalSearch, onDismiss: {
             localCredentials = []; if let document = pendingLocalPreview, let w = state.workspace { pendingLocalPreview = nil; open(document, workspace: w) }
         }) {
@@ -488,6 +503,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showLocalSearch = false } } }
             }.privacySensitive().overlay { if scenePhase != .active { KelvinDesign.background.ignoresSafeArea().transaction { $0.disablesAnimations = true } } }
         }
+    }
+    private var passConnectionSurface: some View {
+        passSearchSurface
         .sheet(isPresented: $showConnection) {
             NavigationStack {
                 ScrollView {
@@ -501,6 +519,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
         .toolbarBackground(KelvinDesign.dashboardBackground, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+    }
+    private var passLifecycleSurface: some View {
+        passConnectionSurface
         .task { selected = verified; await reloadDocuments() }
         .onChange(of: state.vaultDocumentGeneration) { _, _ in Task { await reloadDocuments() } }
         .onChange(of: state.vaultAuthorized) { _, allowed in
@@ -511,10 +532,16 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .onChange(of: verified) { _, model in selected = model }
         .onChange(of: locale.identifier) { _, _ in speech.stop() }
         .onDisappear { focused = false; keyboardVisibilityChanged(false); stop(); previewTask?.cancel(); preview = nil; unlockTask?.cancel() }
+    }
+    private var passPrivacySurface: some View {
+        passLifecycleSurface
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { stop(); savingTask?.cancel(); previewTask?.cancel(); unlockTask?.cancel(); showConnection = false; privateIntent = nil; pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; draft = ""; preview = nil; documents = []; notice = ""; attachments = []; focused = false; secure.reset() } else if phase == .active { Task { await reloadDocuments() } }
         }
         .onChange(of: state.workspace) { _, _ in stop(); savingTask?.cancel(); previewTask?.cancel(); unlockTask?.cancel(); pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; secure.reset(); draft = ""; attachments = []; preview = nil; documents = []; visibleCount = 40; requestLatest(); Task { await reloadDocuments() } }
+    }
+    private var passReviewSurface: some View {
+        passPrivacySurface
         .sheet(isPresented: $secure.capture) { SecureVaultCapture(flow: secure) }
         .sheet(item: $privateIntent) { intent in if let w = state.workspace { VaultIntentSheet(state: state, workspace: w, intent: intent) } }
         .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {

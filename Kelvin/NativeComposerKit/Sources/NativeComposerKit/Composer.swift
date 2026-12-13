@@ -4,6 +4,8 @@
   import PhotosUI
   import UniformTypeIdentifiers
   import AVFoundation
+  import Combine
+  import Foundation
 
   public struct NativeComposer: View {
     @Binding var text: String
@@ -250,6 +252,47 @@
             .padding(.trailing, stableExpanded ? 12 : 48)
             .frame(maxWidth: .infinity, alignment: .leading)
             .transaction { $0.animation = nil }
+          stableControls
+        }
+        .frame(height: stableExpanded ? stableEditorHeight + 48 : 44)
+      }
+      .padding(4)
+      .background { Color.clear.modifier(ComposerGlass(radius: 27, enabled: configuration.useLiquidGlass)) }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 4)
+      // No parent drag/tap recognizers over UITextView: UIKit owns selection and keyboard gestures.
+      .sheet(isPresented: $attachmentSheet, onDismiss: {
+        let action = pendingSheetAction
+        pendingSheetAction = nil; sheetActions = []
+        if !configuration.inputLocked && !isGenerating { action?() }
+      }) {
+        attachmentSheetContent
+      }
+    }
+    private var attachmentSheetContent: some View {
+        NavigationStack {
+          ScrollView {
+            VStack(spacing: 0) {
+              ForEach(sheetActions) { item in
+                Button {
+                  pendingSheetAction = item.run
+                  attachmentSheet = false
+                } label: {
+                  HStack(spacing: 14) {
+                    Image(systemName: item.icon).font(.title3).frame(width: 32)
+                    Text(item.title).font(.body)
+                    Spacer()
+                    Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
+                  }.padding(.horizontal, 20).frame(minHeight: 56).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if item.id != sheetActions.last?.id { Divider().padding(.leading, 66) }
+              }
+            }.padding(.vertical, 8)
+          }.navigationTitle(configuration.attachmentTitle).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(configuration.closeTitle) { attachmentSheet = false } } }
+        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+    }
+    private var stableControls: some View {
           HStack(alignment: .center, spacing: 4) {
           if menuAvailable {
             if configuration.inlineAttachmentMenu {
@@ -290,41 +333,6 @@
           }
           .frame(height: 44)
           .frame(maxHeight: .infinity, alignment: .bottom)
-        }
-        .frame(height: stableExpanded ? stableEditorHeight + 48 : 44)
-      }
-      .padding(4)
-      .background { Color.clear.modifier(ComposerGlass(radius: 27, enabled: configuration.useLiquidGlass)) }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 4)
-      // No parent drag/tap recognizers over UITextView: UIKit owns selection and keyboard gestures.
-      .sheet(isPresented: $attachmentSheet, onDismiss: {
-        let action = pendingSheetAction
-        pendingSheetAction = nil; sheetActions = []
-        if !configuration.inputLocked && !isGenerating { action?() }
-      }) {
-        NavigationStack {
-          ScrollView {
-            VStack(spacing: 0) {
-              ForEach(sheetActions) { item in
-                Button {
-                  pendingSheetAction = item.run
-                  attachmentSheet = false
-                } label: {
-                  HStack(spacing: 14) {
-                    Image(systemName: item.icon).font(.title3).frame(width: 32)
-                    Text(item.title).font(.body)
-                    Spacer()
-                    Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
-                  }.padding(.horizontal, 20).frame(minHeight: 56).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                if item.id != sheetActions.last?.id { Divider().padding(.leading, 66) }
-              }
-            }.padding(.vertical, 8)
-          }.navigationTitle(configuration.attachmentTitle).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(configuration.closeTitle) { attachmentSheet = false } } }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-      }
     }
     @ViewBuilder private var normalSurface: some View {
       if stableDockEnabled { stableSurface } else { morphSurface }
@@ -356,7 +364,7 @@
       .animation(motion, value: recorder.active).animation(motion, value: voicePanelVisible)
       .animation(motion, value: revealDictation)
     }
-    private var pickerSurface: some View {
+    private var photoPickerSurface: some View {
       animatedSurface
       .photosPicker(
         isPresented: $photoPicker, selection: $photos, maxSelectionCount: max(1, remaining),
@@ -381,10 +389,16 @@
         }
       }
       .onChange(of: photos) { _, items in if !items.isEmpty { importPhotos(items) } }
+    }
+    private var filePickerSurface: some View {
+      photoPickerSurface
       .fileImporter(
         isPresented: $filePicker, allowedContentTypes: [.item], allowsMultipleSelection: true,
         onCompletion: importFiles
       )
+    }
+    private var pickerSurface: some View {
+      filePickerSurface
       .sheet(isPresented: Binding(get: { cameraPicker && configuration.compactCamera }, set: { if !$0 { cameraPicker = false } })) {
         ComposerCompactCamera { data in
           cameraPicker = false
@@ -407,7 +421,7 @@
         Text(configuration.localize(error ?? ""))
       }
     }
-    private var lifecycleSurface: some View {
+    private var focusLifecycleSurface: some View {
       alertSurface
       .accessibilityAction(.escape) {
         if portal.panel != .none {
@@ -430,6 +444,9 @@
           portal.dismiss()
         }
       }
+    }
+    private var dictationLifecycleSurface: some View {
+      focusLifecycleSurface
       .onChange(of: configuration.dictationContextID) { _, _ in
         dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false
       }
@@ -444,6 +461,9 @@
       .onChange(of: configuration.inputLocked) { _, locked in
         if locked { dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false }
       }
+    }
+    private var voiceAvailabilitySurface: some View {
+      dictationLifecycleSurface
       .onChange(of: voiceAllowed) { _, allowed in
         if !allowed { dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false }
       }
@@ -459,12 +479,28 @@
           dictation.cancel(); revealDictation = false
         }
       }
-      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
-        if let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-           raw == AVAudioSession.InterruptionType.began.rawValue {
-          if voiceAllowed && scenePhase == .active { dictation.interrupt() } else { dictation.cancel() }; recorder.cancel()
-        }
+    }
+    // Keep the SDK-specific payload parsing and the side effects outside the
+    // generic SwiftUI expression. AVAudioSession delivers the type as NSNumber.
+    private func handleAudioInterruption(_ event: Notification) {
+      guard let info = event.userInfo else { return }
+      guard let number = info[AVAudioSessionInterruptionTypeKey] as? NSNumber else { return }
+      let rawValue: UInt = number.uintValue
+      let began: UInt = AVAudioSession.InterruptionType.began.rawValue
+      guard rawValue == began else { return }
+      if voiceAllowed && scenePhase == .active {
+        dictation.interrupt()
+      } else {
+        dictation.cancel()
       }
+      recorder.cancel()
+    }
+    private var interruptionSurface: some View {
+      let publisher: NotificationCenter.Publisher = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+      return voiceAvailabilitySurface.onReceive(publisher, perform: handleAudioInterruption)
+    }
+    private var lifecycleSurface: some View {
+      interruptionSurface
       .onAppear {
         recorder.onError = { message in
           error = message

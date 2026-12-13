@@ -384,6 +384,9 @@ import Vision
         accessible && state.vaultRevealOwner == owner && value != nil && window.permits(field)
     }
     var body: some View {
+        cardLifecycle
+    }
+    private var cardContent: some View {
         Group {
             if accessible {
                 VStack(alignment: .leading, spacing: compact ? 8 : 12) {
@@ -435,6 +438,9 @@ import Vision
             .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: compact ? 18 : 22, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: compact ? 18 : 22, style: .continuous).strokeBorder(KelvinDesign.line, lineWidth: 0.5).allowsHitTesting(false) }
             .privacySensitive()
+    }
+    private var cardLifecycle: some View {
+        cardContent
             .onChange(of: phase) { _, phase in if phase != .active { hide() } }
             .onChange(of: state.workspace) { _, _ in hide() }
             .onChange(of: state.vaultAuthorized) { _, authorized in if !authorized { hide() } }
