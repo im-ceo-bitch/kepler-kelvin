@@ -454,9 +454,9 @@ import Combine
             result.replyToID = originalUser.id; result.alternativeOfID = retryOf
             try await store.appendAlternative(result, conversation: id, workspace: w)
             do { try await refresh(w) } catch {
-            if privateChat, workspace == w { vaultMessages = (try? await store.privateTranscript(w)) ?? (vaultMessages + [user, linked]) }
-            status = "Conversation saved; refresh unavailable"; scheduleCloudSync()
-        }
+                status = "Conversation saved; refresh unavailable"
+                scheduleCloudSync()
+            }
         } else {
             let user = Message(role: .user, text: text); result.replyToID = user.id
             try await persistVaultExchange(user, result, workspace: w, privateChat: false)

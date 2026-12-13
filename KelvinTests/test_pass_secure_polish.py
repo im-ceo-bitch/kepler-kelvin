@@ -32,6 +32,22 @@ class SecurePolish(unittest.TestCase):
         self.assertIn('savingTask?.cancel(); previewTask?.cancel()',chat)
         self.assertIn('scenePhase == .active, state.workspace == w, state.vaultAuthorized',chat)
         self.assertIn('c.allowsNetworkDictation = false',chat)
+    def test_retry_refresh_scope(self):
+        # Regression for Xcode archive 132747138667: private transcript fallback
+        # belongs to persistVaultExchange, not the ordinary retry branch.
+        app = (APP/'KelvinApp.swift').read_text()
+        reply = app.split('    func reply(', 1)[1].split('    func vaultChatReply(', 1)[0]
+        retry = reply.split('try await store.appendAlternative(', 1)[1].split('let user = Message(role: .user, text: text)', 1)[0]
+        self.assertIn('try await refresh(w)', retry)
+        self.assertIn('scheduleCloudSync()', retry)
+        for misplaced in ('if privateChat', 'store.privateTranscript', '[user, linked]'):
+            self.assertNotIn(misplaced, retry)
+        persist = app.split('    private func persistVaultExchange(', 1)[1].split('    func saveVaultCard(', 1)[0]
+        self.assertIn('var linked = assistant', persist)
+        self.assertIn('if privateChat, workspace == w', persist)
+        self.assertIn('vaultMessages + [user, linked]', persist)
+        self.assertEqual(app.count('vaultMessages + [user, linked]'), 1)
+
     def test_preview_boundary(self):
         app = (APP/'KelvinApp.swift').read_text().split('func loadPassDocument(_ id:',1)[1].split('func listVaultDocuments(',1)[0]
         self.assertIn('epoch == vaultAuthorizationEpoch',app)
