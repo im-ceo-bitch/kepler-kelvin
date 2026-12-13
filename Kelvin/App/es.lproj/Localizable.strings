@@ -915,3 +915,8 @@
 "Remove provider access separately" = "Revoca el acceso por separado";
 "Space" = "Espacio";
 "Verify connection" = "Verificar conexión";
+
+/* Unified Experience */
+"Favorites" = "Favoritos";
+"Add to favorites" = "Añadir a favoritos";
+"Remove from favorites" = "Quitar de favoritos";

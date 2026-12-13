@@ -915,3 +915,8 @@
 "Remove provider access separately" = "Ruxsatni provayderda alohida bekor qiling";
 "Space" = "Makon";
 "Verify connection" = "Ulanishni tekshirish";
+
+/* Unified Experience */
+"Favorites" = "Sevimlilar";
+"Add to favorites" = "Sevimlilarga qo‘shish";
+"Remove from favorites" = "Sevimlilardan olib tashlash";

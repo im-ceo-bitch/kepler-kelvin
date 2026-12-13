@@ -915,3 +915,8 @@
 "Remove provider access separately" = "제공업체에서 별도로 접근 권한 취소";
 "Space" = "공간";
 "Verify connection" = "연결 확인";
+
+/* Unified Experience */
+"Favorites" = "즐겨찾기";
+"Add to favorites" = "즐겨찾기에 추가";
+"Remove from favorites" = "즐겨찾기에서 삭제";

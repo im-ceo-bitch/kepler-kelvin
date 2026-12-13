@@ -2,7 +2,17 @@
   import SwiftUI
   import UIKit
   import ImageIO
+  public struct ComposerExtraAction {
+    public let id: String
+    public let icon: String
+    public let title: String
+    public let run: () -> Void
+    public init(id: String, icon: String, title: String, run: @escaping () -> Void) {
+      self.id = id; self.icon = icon; self.title = title; self.run = run
+    }
+  }
   public struct ComposerConfiguration {
+    public var extraActions: [ComposerExtraAction] = []
     public var localize: (String) -> String = { $0 }
     public var placeholder = "Отправить сообщение"
     public var modelPrefix = "6.2"

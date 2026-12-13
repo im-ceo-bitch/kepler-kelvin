@@ -915,3 +915,8 @@
 "Remove provider access separately" = "Erişimi sağlayıcıdan ayrıca kaldırın";
 "Space" = "Alan";
 "Verify connection" = "Bağlantıyı doğrula";
+
+/* Unified Experience */
+"Favorites" = "Favoriler";
+"Add to favorites" = "Favorilere ekle";
+"Remove from favorites" = "Favorilerden kaldır";

@@ -164,7 +164,7 @@ enum KelvinSpyderConfiguration {
                 } }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("This removes only the Kelvin device credential. It does not revoke the device on-chain or delete your Spyder ID. You need recovery words or a trusted device to reconnect.") }
-            .overlay { if scenePhase != .active { KelvinPrivacyShield(compact: true) } }
+
             .navigationTitle(LocalizedStringKey(linking ? "Spyder account" : "Spyder ID"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) } }

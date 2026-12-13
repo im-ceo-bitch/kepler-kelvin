@@ -915,3 +915,8 @@
 "Remove provider access separately" = "プロバイダ側でアクセスを別途取り消してください";
 "Space" = "スペース";
 "Verify connection" = "接続を確認";
+
+/* Unified Experience */
+"Favorites" = "お気に入り";
+"Add to favorites" = "お気に入りに追加";
+"Remove from favorites" = "お気に入りから削除";

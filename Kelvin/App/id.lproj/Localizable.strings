@@ -915,3 +915,8 @@
 "Remove provider access separately" = "Cabut akses di penyedia secara terpisah";
 "Space" = "Ruang";
 "Verify connection" = "Verifikasi koneksi";
+
+/* Unified Experience */
+"Favorites" = "Favorit";
+"Add to favorites" = "Tambahkan ke favorit";
+"Remove from favorites" = "Hapus dari favorit";

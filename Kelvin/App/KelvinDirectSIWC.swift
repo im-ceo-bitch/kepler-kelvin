@@ -225,40 +225,27 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         c.clearOnSend = false; c.dismissKeyboardOnSend = false
         c.inputLocked = state.passChatAtLimit || !state.vaultAuthorized || savingFiles || job != nil || pending != nil || state.busy || state.workspace == nil || !unobstructed || secure.capture
         c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale)
+        if documentActionsReady {
+            c.extraActions = [
+                .init(id: "kelvin.create", icon: "lock.doc", title: KelvinLanguage.text("Create Kelvin Pass", locale: locale), run: { presentDocumentAction(.create(.choose)) }),
+                .init(id: "kelvin.open", icon: "folder", title: KelvinLanguage.text("Open document", locale: locale), run: { presentDocumentAction(.open(query: "")) }),
+                .init(id: "kelvin.export", icon: "arrow.down.to.line", title: KelvinLanguage.text("Download wallet", locale: locale), run: { presentDocumentAction(.exportVault) }),
+                .init(id: "kelvin.import", icon: "arrow.up.doc", title: KelvinLanguage.text("Import wallet", locale: locale), run: { presentDocumentAction(.importFile) })
+            ]
+        }
         return c
     }
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: "lock.shield").font(.system(size: 28, weight: .medium)).foregroundStyle(KelvinDesign.accent(accentName))
-            Text("Private intelligence.").font(.title2.weight(.semibold))
-            Text("Save and find passwords, notes, photos and documents on this device.").font(.subheadline).foregroundStyle(.secondary)
-            Button { focused = false; showConnection = true } label: {
-                Label(LocalizedStringKey(verified == nil ? "Connect ChatGPT" : "ChatGPT connected"), systemImage: "sparkles").font(.caption.weight(.medium))
-            }.disabled(state.busy || job != nil || savingFiles)
-            if state.vaultCloudEnabled { Text("Encrypted Vault sync is enabled. It is separate from ChatGPT.").font(.caption).foregroundStyle(.secondary) }
-            privateDocumentShortcuts
-
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).accessibilityIdentifier("kelvin.pass.welcome")
-    }
-    private var privateDocumentShortcuts: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Kelvin Documents").font(.subheadline.weight(.semibold))
-            Text("Document commands stay on this device.").font(.caption).foregroundStyle(.secondary)
-            documentShortcut("Create Kelvin Pass", icon: "lock.doc", intent: .create(.choose))
-            documentShortcut("Open document", icon: "folder", intent: .open(query: ""))
-            documentShortcut("Download wallet", icon: "arrow.down.to.line", intent: .exportVault)
-            documentShortcut("Import wallet", icon: "arrow.up.doc", intent: .importFile)
-        }.padding(.top, 8).disabled(!documentActionsReady)
-    }
-    private func documentShortcut(_ title: String, icon: String, intent: KelvinPrivateDocumentIntent) -> some View {
-        Button { presentDocumentAction(intent) } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon).foregroundStyle(KelvinDesign.adaptive(0x7948C5, 0xB99AE8)).frame(width: 28)
-                Text(LocalizedStringKey(title)).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            }.padding(.horizontal, 14).frame(minHeight: 46).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
-        }.buttonStyle(.plain)
+        VStack(spacing: 12) {
+            Image(systemName: "lock.shield").font(.system(size: 36, weight: .medium)).foregroundStyle(KelvinDesign.foreground)
+            Text("How can I help?").font(.title.weight(.semibold)).multilineTextAlignment(.center)
+            Text("Private intelligence.").font(.subheadline).foregroundStyle(.secondary)
+            if verified == nil {
+                Button { focused = false; showConnection = true } label: {
+                    Label("Connect ChatGPT", systemImage: "sparkles").font(.caption.weight(.medium))
+                }.disabled(state.busy || job != nil || savingFiles)
+            }
+        }.frame(maxWidth: .infinity).padding(.vertical, 36).accessibilityIdentifier("kelvin.pass.welcome")
     }
     private var documentActionsReady: Bool {
         scenePhase == .active && state.vaultAuthorized && !state.sessionExpired && state.workspace != nil && !state.busy && job == nil && !savingFiles && pending == nil && documentRequest == nil && !showConnection && !showLocalSearch && preview == nil && privateIntent == nil && !secure.capture && secure.fields.isEmpty && attachments.isEmpty
@@ -342,7 +329,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     private func transcriptContent(_ proxy: ScrollViewProxy, entries: [TimelineEntry], linkedByMessage: [UUID: [UUID]], documentsByID: [UUID: VaultDocumentSummary]) -> some View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 9) {
-                    if entries.isEmpty { welcome }
+                    if entries.isEmpty { welcome.containerRelativeFrame(.vertical, alignment: .center) }
                     if entries.count > visibleCount {
                         Button("Load older items") {
                             let anchor = entries.suffix(visibleCount).first?.id
@@ -368,7 +355,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     Color.clear.frame(height: 1).id("vault-chat-bottom")
                 }.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
                     .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
-            }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+            }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively).scrollEdgeEffectHidden(true, for: .all)
     }
     private func transcriptTracking(_ proxy: ScrollViewProxy, entries: [TimelineEntry], linkedByMessage: [UUID: [UUID]], documentsByID: [UUID: VaultDocumentSummary]) -> some View {
         transcriptContent(proxy, entries: entries, linkedByMessage: linkedByMessage, documentsByID: documentsByID)
@@ -546,7 +533,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     .task { if let w = state.workspace { localCredentials = (try? await state.listVaultItems(workspace: w)) ?? [] } }
                     .navigationTitle("Search Vault").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showLocalSearch = false } } }
-            }.privacySensitive().overlay { if scenePhase != .active { KelvinDesign.background.ignoresSafeArea().transaction { $0.disablesAnimations = true } } }
+            }.privacySensitive()
         }
     }
     private var passConnectionSurface: some View {
@@ -611,7 +598,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pending = nil } }
                     ToolbarItem(placement: .confirmationAction) { Button("Send") { if let text = pending { pending = nil; send(text) } } }
                 }
-            }.privacySensitive().overlay { if scenePhase != .active { KelvinDesign.background.ignoresSafeArea().transaction { $0.disablesAnimations = true } } }
+            }.privacySensitive()
         }
     }
     private func organizeExisting() {
@@ -854,7 +841,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             if image == nil && copyURL == nil { do { copyURL = try makeCopy() } catch { notice = "Unable to prepare file preview." } }
             preparing = false
         }
-        .overlay { if phase != .active { KelvinPrivacyShield(compact: true).accessibilityHidden(true).transaction { $0.disablesAnimations = true } } }
+
         .sheet(isPresented: $export) { if let url = copyURL { KelvinPassExportPicker(url: url) } }
         .sheet(isPresented: $sharing) { if let url = copyURL { KelvinPassShareSheet(url: url) } }
         .alert("Kelvin Pass", isPresented: Binding(get: { !notice.isEmpty }, set: { if !$0 { notice = "" } })) { Button("OK") { notice = "" } } message: { Text(notice) }
@@ -953,7 +940,7 @@ struct KelvinPrivateDocumentRequest: Identifiable {
             else { KelvinPrivacyShield(compact: true) }
         }
             .privacySensitive()
-            .overlay { if phase != .active { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
+
             .onChange(of: phase) { _, value in if value == .background { close() } }
             .onChange(of: state.workspace) { _, value in if value != request.workspace { close() } }
             .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed { close() } }

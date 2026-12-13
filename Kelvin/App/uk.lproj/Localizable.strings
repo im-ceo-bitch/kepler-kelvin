@@ -915,3 +915,8 @@
 "Remove provider access separately" = "Відкличте доступ окремо у провайдера";
 "Space" = "Простір";
 "Verify connection" = "Перевірити підключення";
+
+/* Unified Experience */
+"Favorites" = "Обране";
+"Add to favorites" = "Додати до обраного";
+"Remove from favorites" = "Видалити з обраного";

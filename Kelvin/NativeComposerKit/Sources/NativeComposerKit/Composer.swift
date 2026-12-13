@@ -138,7 +138,7 @@
     private var remaining: Int { max(0, configuration.importLimits.maxCount - attachments.count) }
     private var menuAvailable: Bool {
       configuration.showCamera || configuration.showPhotos || configuration.showFiles
-        || configuration.showPlugins || configuration.showPassword
+        || configuration.showPlugins || configuration.showPassword || !configuration.extraActions.isEmpty
     }
     var body: some View {
       lifecycleSurface
@@ -667,6 +667,9 @@
               portal.dismiss()
               onPlugins()
             }))
+      }
+      for action in configuration.extraActions {
+        items.append(.init(id: action.id, icon: action.icon, title: action.title, run: { portal.dismiss(); action.run() }))
       }
       return items
     }

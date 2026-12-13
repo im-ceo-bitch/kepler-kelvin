@@ -35,7 +35,7 @@ import AVFoundation
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     private var drawerConfig: OverlayConfiguration {
         var config = OverlayConfiguration.kelvinReference
-        config.edgeWidth = .greatestFiniteMagnitude
+        config.edgeWidth = 24
         config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch && !passNavigationBlocked
         config.hapticsEnabled = false
         config.closingSwipeEnabled = !systemKeyboard && !keyboard
@@ -56,7 +56,7 @@ import AVFoundation
                         if let w = state.workspace {
                             VaultItemSections(state: state, workspace: w, rootDashboard: true).id(w).padding(.horizontal, 20).padding(.vertical, 12)
                         } else { ProgressView().padding(20) }
-                    }.navigationTitle("Kelvin.passwords").navigationBarTitleDisplayMode(.inline)
+                    }.scrollEdgeEffectHidden(true, for: .all).navigationTitle("Kelvin.passwords").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) { menuButton }
                         ToolbarItem(placement: .principal) {
@@ -72,8 +72,7 @@ import AVFoundation
                 }.tabItem { Label("Kelvin ID", systemImage: "person.crop.circle.fill") }.tag(Page.you)
             }
                 .onChange(of: page) { _, _ in focused = false; keyboard = false; pendingMenuOpen = false }
-                .overlay(alignment: .top) { if page == .chat { KelvinEdgeBleedOverlay(edge: .top) } }
-                .overlay(alignment: .bottom) { if page == .chat && !systemKeyboard && !focused { KelvinEdgeBleedOverlay(edge: .bottom) } }
+                // Native navigation and composer provide their own materials. Never overlay the entire TabView: it obscures the controls.
         } menu: {
             KelvinConversationMenu(state: state, searchPresented: $sidebarSearch, chatSelected: page == .chat,
                 navigationBlocked: passNavigationBlocked,
@@ -154,7 +153,7 @@ import AVFoundation
                 }
             }
         }.privacySensitive()
-            .overlay { if phase != .active { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
+
             .onChange(of: phase) { _, value in if value == .background { close() } }
             .onChange(of: state.sessionExpired) { _, expired in if expired { close() } }
             .onChange(of: state.workspace) { previous, next in if previous != nil && previous != next { close() } }
@@ -669,17 +668,7 @@ struct KelvinAnswer: View {
             Spacer(minLength: 0)
         }
         .frame(height: formaHeaderHeight, alignment: .top)
-        .background(alignment: .top) {
-            // Public SwiftUI material with a gradient alpha mask: scroll content remains underneath.
-            Rectangle().fill(.regularMaterial)
-                .overlay { if reduceHeaderTransparency { KelvinDesign.background } }
-                .mask(alignment: .top) {
-                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.35), .init(color: .black.opacity(0.8), location: 0.62), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
-                }
-                .frame(height: formaHeaderHeight + 28)
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
-        }
+        .background(KelvinDesign.background)
     }
     var body: some View {
         NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardChanged) {
@@ -974,88 +963,111 @@ private struct KelvinIDWalletCard: View {
         NavigationLink { destination() } label: { KelvinSettingsRow(title: title, symbol: symbol, value: value, color: color) }
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
-        List {
-            walletSection
-            primarySettings
-            projectSettings
-            legalSettings
-            preferencesSettings
-            KelvinSettingsGroup { link("My profile", "person.crop.circle.fill", .gray) { accountPage } }
+        ScrollView {
+            VStack(spacing: 16) {
+                rootCard {
+                    rootLink("My profile", "person.crop.circle.fill", .gray, value: state.session.account.email) { accountPage }
+                }
+                KelvinIDWalletCard(account: state.session.account)
+                walletActions
+                connectedMailSettings
+                rootCard {
+                    rootLink("iCloud", "icloud", .cyan) { iCloudPage }
+                    rootDivider
+                    rootLink("Kelvin Pass", "lock.doc", KelvinDesign.amethyst, value: ".kelvinpass") { transferPage }
+                    rootDivider
+                    rootLink("Devices", "iphone.and.arrow.forward", .blue) { devicesPage }
+                }
+                rootCard {
+                    rootLink("Privacy", "lock.shield.fill", .gray) { privacyPage }
+                }
+                rootCard {
+                    rootLink("Appearance", "circle.lefthalf.filled", .gray) { KelvinAppearancePage(state: state) }
+                    rootDivider
+                    rootLink("Language", "globe", .gray) { languagePage }
+                    rootDivider
+                    rootLink("More settings", "slider.horizontal.3", .gray) { moreSettingsPage }
+                }
+                rootCard {
+                    rootLink("Kelvin Technologies", "square.stack.3d.up", KelvinDesign.amethyst) { KelvinTechnologiesPage() }
+                    rootDivider
+                    rootLink("About Kelvin", "info.circle", .gray) { aboutPage }
+                    rootDivider
+                    rootLink("Blog", "newspaper", .gray) { blogPage }
+                    rootDivider
+                    rootLink("Privacy Policy", "hand.raised", .gray) { KelvinLegalPage(document: .privacy) }
+                    rootDivider
+                    rootLink("Terms of Use", "doc.text", .gray) { KelvinLegalPage(document: .terms) }
+                    rootDivider
+                    rootLink("Legal history", "clock.arrow.circlepath", .gray) { legalHistoryPage }
+                }
+            }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 16)
+                .frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
-        .kelvinSettingsList()
-        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
+        .scrollEdgeEffectHidden(true, for: .all)
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
         .privacySensitive()
         .sheet(item: $walletMode) { mode in
             NavigationStack { KelvinWalletTransferPage(state: state, mode: mode, modal: true) }
         }
     }
-    private var walletSection: some View {
-        Section {
-            VStack(spacing: 12) {
-                KelvinIDWalletCard(account: state.session.account)
-                walletActions
-            }
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-        }
+    private func rootCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0, content: content)
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
+    }
+    private var rootDivider: some View { Divider().padding(.leading, 44) }
+    private func rootLink<Destination: View>(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink { destination() } label: {
+            HStack(spacing: 10) {
+                KelvinSettingsIcon(symbol: symbol, color: color)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(LocalizedStringKey(title)).font(.body).fixedSize(horizontal: false, vertical: true)
+                    if let value { Text(verbatim: value).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle) }
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }.foregroundStyle(.primary).frame(minHeight: 52).padding(.vertical, 4).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
     private var walletActions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { downloadWallet; importWallet }
-            VStack(spacing: 10) { downloadWallet; importWallet }
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            walletCapsule("Download wallet", symbol: "arrow.down.to.line", prominent: true, mode: .export)
+            walletCapsule("Import wallet", symbol: "arrow.up.from.line", prominent: false, mode: .importFile)
         }
-    }
-    private var downloadWallet: some View {
-        walletCapsule("Download wallet", symbol: "arrow.down.to.line", prominent: true, mode: .export)
-    }
-    private var importWallet: some View {
-        walletCapsule("Import wallet", symbol: "arrow.up.from.line", prominent: false, mode: .importFile)
     }
     private func walletCapsule(_ title: String, symbol: String, prominent: Bool, mode: KelvinWalletMode) -> some View {
         Button { walletMode = mode } label: {
-            Label(LocalizedStringKey(title), systemImage: symbol)
-                .font(.subheadline.weight(.semibold))
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .padding(.horizontal, 12)
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.subheadline.weight(.semibold)).fixedSize().accessibilityHidden(true)
+                Text(LocalizedStringKey(title)).font(.subheadline.weight(.semibold))
+                    .lineLimit(1).minimumScaleFactor(0.65).allowsTightening(true)
+            }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 52)
                 .foregroundStyle(prominent ? Color.white : Color.primary)
                 .background(prominent ? Color.black : KelvinDesign.surface, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(state.busy || state.workspace == nil)
+                .contentShape(Capsule())
+        }.buttonStyle(.plain)
+            .disabled(state.busy || state.workspace == nil)
     }
-    private var primarySettings: some View {
-        KelvinSettingsGroup {
-            link("iCloud", "icloud", .cyan) { iCloudPage }
-            link("Kelvin Pass", "lock.doc", KelvinDesign.adaptive(0x7948C5, 0xB99AE8), value: ".kelvinpass") { transferPage }
-            link("Devices", "iphone.and.arrow.forward", .blue) { devicesPage }
-            link("Connected Mail", "envelope.badge", KelvinDesign.adaptive(0x7948C5, 0xB99AE8)) { KelvinConnectedMailPage(state: state) }
-        }
-    }
-    private var preferencesSettings: some View {
-        KelvinSettingsGroup {
-            link("Privacy", "lock.shield.fill", .gray) { privacyPage }
-            link("Appearance", "circle.lefthalf.filled", .gray) { KelvinAppearancePage(state: state) }
-            link("Language", "globe", .gray) { languagePage }
-            link("More settings", "slider.horizontal.3", .gray) { moreSettingsPage }
-        }
-    }
-    private var projectSettings: some View {
-        KelvinSettingsGroup {
-            link("Kelvin Technologies", "square.stack.3d.up", KelvinDesign.adaptive(0x7948C5, 0xB99AE8)) { KelvinTechnologiesPage() }
-            link("About Kelvin", "info.circle", .gray) { aboutPage }
-            link("Blog", "newspaper", .gray) { blogPage }
-        }
-    }
-    private var legalSettings: some View {
-        KelvinSettingsGroup {
-            link("Privacy Policy", "hand.raised", .gray) { KelvinLegalPage(document: .privacy) }
-            link("Terms of Use", "doc.text", .gray) { KelvinLegalPage(document: .terms) }
-            link("Legal history", "clock.arrow.circlepath", .gray) { legalHistoryPage }
-        }
+    private var connectedMailSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Kelvin Intelligence", systemImage: "fingerprint").font(.headline).foregroundStyle(KelvinDesign.amethyst)
+            Text("Private mail connections").font(.subheadline).foregroundStyle(.secondary)
+            NavigationLink { KelvinConnectedMailPage(state: state) } label: {
+                Text("Connect mail").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Color(red: 121.0/255, green: 72.0/255, blue: 197.0/255), in: Capsule())
+                    .contentShape(Capsule())
+            }.buttonStyle(.plain).accessibilityIdentifier("kelvin.connectedMail.entry")
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
     }
     private var iCloudPage: some View { KelvinPrivateFileSyncPage(state: state) }
     private var transferPage: some View { KelvinPassCenterPage(state: state) }
@@ -2122,7 +2134,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
         .kelvinSettingsList().kelvinSettingsPage("Kelvin Pass")
         .sheet(item: $request) { value in KelvinPrivateDocumentActionSheet(state: state, request: value) }
         .privacySensitive()
-        .overlay { if phase != .active { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
+
         .onChange(of: phase) { _, value in if value == .background { reset() } }
         .onChange(of: state.workspace) { _, _ in reset() }
         .onChange(of: state.sessionExpired) { _, expired in if expired { reset() } }
@@ -2159,7 +2171,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
             Section { Text("History contains dates and operation types only, not secrets or file names.").font(.footnote).foregroundStyle(.secondary) }
         }.kelvinSettingsList().kelvinSettingsPage("Transfer history")
             .privacySensitive()
-            .overlay { if phase != .active || state.sessionExpired { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
+            .overlay { if state.sessionExpired { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
     }
 }
 
@@ -2272,7 +2284,7 @@ private struct KelvinPassFile: FileDocument {
         .onChange(of: phase) { _, value in if value == .background { password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false } }
         .onDisappear { password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false; data = nil; if !exporter { file = nil } }
         .privacySensitive()
-        .overlay { if phase != .active { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
+
     }
     private var historySection: some View { KelvinTransferHistoryRows(events: state.kelvinTransferHistory) }
     private var fileSection: some View {

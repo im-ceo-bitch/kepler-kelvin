@@ -414,7 +414,7 @@ enum KelvinSessionStore {
         .alert("Kelvin", isPresented: $incomingError) {
             Button("OK", role: .cancel) { incomingError = false }
         } message: { Text("Invalid or unsupported Kelvin Pass document.") }
-        .overlay { if phase != .active { KelvinPrivacyShield(compact: false).accessibilityHidden(true).transaction { $0.disablesAnimations = true } } }
+
         .onChange(of: phase) { _, value in
             if value == .background { clearIncomingDocument(); if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }; attempt = UUID(); authorizing = false; unlockFailed = false; KelvinMarkdownCache.shared.clear() }
             if value == .active { identity.prepareInstallation(); if !unlockFailed { unlock() }; Task { await identity.validateSession() } }

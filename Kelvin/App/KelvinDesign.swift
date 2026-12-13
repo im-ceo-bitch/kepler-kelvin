@@ -8,7 +8,8 @@ enum KelvinDesign {
     static let smallRadius: CGFloat = 18
     static let target: CGFloat = 44
     static let foreground = adaptive(0x111111, 0xF5F5F5)
-    static let surface = adaptive(0xF4F4F4, 0x232323)
+    static let surface = adaptive(0xF5F5F7, 0x232323)
+    static let amethyst = adaptive(0x7948C5, 0xB99AE8)
     static let background = adaptive(0xFFFFFF, 0x101010)
     static let line = adaptive(0x000000, 0xFFFFFF).opacity(0.10)
     static let cardSurface = surface

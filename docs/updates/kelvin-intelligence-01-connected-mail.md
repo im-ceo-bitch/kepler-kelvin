@@ -40,4 +40,10 @@ In Linux: compile/run pure Swift OAuth contract (`swiftc Kelvin/App/KelvinMailOA
 
 ## Update
 
-Upload only `kelvin-update-intelligence-01-google-configured.zip` to repository root. This replaces the two earlier pending archives; do not upload them alongside it. Existing Unpack Kelvin update workflow accepts these overlay paths. Do not replace CI or upload nested source archive. No changes to build workflows, backend, bundle identifier, entitlements, existing tab definitions or signing settings.
+Upload only `kelvin-update-intelligence-01-ui-recovery.zip` to repository root. This replaces the two earlier pending archives; do not upload them alongside it. Existing Unpack Kelvin update workflow accepts these overlay paths. Do not replace CI or upload nested source archive. No changes to build workflows, backend, bundle identifier, entitlements, existing tab definitions or signing settings.
+
+## UI recovery and build provenance
+- The Connected Mail entry is an independent visible settings section immediately below the wallet actions. It does not depend on OAuth configuration, login type or provider availability.
+- Wallet actions use explicit image/text layout, single-line intrinsic sizing for the horizontal variant and a vertical fallback for narrow widths and large localized text. Native tab/composer controls are no longer covered by a host-level material overlay.
+- After the ZIP upload, wait for the successful Unpack workflow and its `Apply Kelvin ZIP update` commit. Verify the archive is removed and `Kelvin/App/KelvinRoot.swift` contains `connectedMailSettings` and the Xcode project includes both mail Swift files. Only then dispatch TestFlight from main. A previously dispatched run builds its original revision. Match the run's checkout commit and installed TestFlight build number before testing.
+- UI checks in the Linux environment are source-level only; actual rendering and OAuth behavior require a new iOS build.

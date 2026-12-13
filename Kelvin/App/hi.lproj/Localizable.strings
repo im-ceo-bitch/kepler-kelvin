@@ -915,3 +915,8 @@
 "Remove provider access separately" = "प्रदाता से अलग से पहुँच हटाएँ";
 "Space" = "स्पेस";
 "Verify connection" = "कनेक्शन सत्यापित करें";
+
+/* Unified Experience */
+"Favorites" = "पसंदीदा";
+"Add to favorites" = "पसंदीदा में जोड़ें";
+"Remove from favorites" = "पसंदीदा से हटाएँ";

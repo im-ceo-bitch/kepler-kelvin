@@ -16,7 +16,7 @@ class PassCenterTests(unittest.TestCase):
         for value in ('launch(.create(.choose))', 'launch(.open(query: ""))', 'launch(.open(query: ""), recovery: true)', 'KelvinWalletTransferPage(state: state, mode: .export)', 'KelvinWalletTransferPage(state: state, mode: .importFile)', 'KelvinTransferHistoryPage(state: state)', 'KelvinTechnologiesPage()', 'KelvinPrivateDocumentActionSheet(state: state, request: value)'):
             self.assertIn(value, CENTER)
         self.assertIn('private var transferPage: some View { KelvinPassCenterPage(state: state) }', ROOT_SOURCE)
-        self.assertIn('link("Kelvin Technologies"', ROOT_SOURCE)
+        self.assertIn('rootLink("Kelvin Technologies"', ROOT_SOURCE)
         for forbidden in ('URLSession', 'directReply(', 'revealVaultItem(', 'protectedValues(', 'FileManager', 'UserDefaults', 'KelvinPassSecurityEngine.seal('):
             self.assertNotIn(forbidden, CENTER)
     def test_authorization_and_lifecycle(self):
