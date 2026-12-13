@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <string.h>
 #if defined(__APPLE__)
+#include <CommonCrypto/CommonCryptoError.h>
 #include <CommonCrypto/CommonKeyDerivation.h>
 #if __has_include("argon2.h")
 #include "argon2.h"
