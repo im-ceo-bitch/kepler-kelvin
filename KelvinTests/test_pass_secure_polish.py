@@ -1,4 +1,5 @@
 """Source wiring checks; not a replacement for iOS biometric or UI tests."""
+from kelvin_state_source import state_source, feature
 from pathlib import Path
 import unittest
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,25 +36,25 @@ class SecurePolish(unittest.TestCase):
     def test_retry_refresh_scope(self):
         # Regression for Xcode archive 132747138667: private transcript fallback
         # belongs to persistVaultExchange, not the ordinary retry branch.
-        app = (APP/'KelvinApp.swift').read_text()
+        app = state_source()
         reply = app.split('    func reply(', 1)[1].split('    func vaultChatReply(', 1)[0]
         retry = reply.split('try await store.appendAlternative(', 1)[1].split('let user = Message(role: .user, text: text)', 1)[0]
         self.assertIn('try await refresh(w)', retry)
         self.assertIn('scheduleCloudSync()', retry)
         for misplaced in ('if privateChat', 'store.privateTranscript', '[user, linked]'):
             self.assertNotIn(misplaced, retry)
-        persist = app.split('    private func persistVaultExchange(', 1)[1].split('    func saveVaultCard(', 1)[0]
+        persist = app.split('    func persistVaultExchange(', 1)[1].split('    func saveVaultCard(', 1)[0]
         self.assertIn('var linked = assistant', persist)
         self.assertIn('if privateChat, workspace == w', persist)
         self.assertIn('vaultMessages + [user, linked]', persist)
         self.assertEqual(app.count('vaultMessages + [user, linked]'), 1)
 
     def test_preview_boundary(self):
-        source = (APP/'KelvinApp.swift').read_text()
+        source = state_source()
         app = source.split('func loadPassDocument(_ id:',1)[1].split('func listVaultDocuments(',1)[0]
         self.assertIn('let epoch = vaultAuthorizationEpoch',app)
         self.assertIn('try checkTransfer(epoch)',app)
-        check = source.split('private func checkTransfer(',1)[1].split('private func authorizeTransfer(',1)[0]
+        check = source.split('func checkTransfer(',1)[1].split('func authorizeTransfer(',1)[0]
         self.assertIn('epoch == vaultAuthorizationEpoch',check)
         self.assertIn('UIApplication.shared.applicationState == .active',check)
         card = (APP/'KelvinDirectSIWC.swift').read_text().split('struct KelvinPassDocumentCard: View {',1)[1].split('struct KelvinPassDocumentViewer:',1)[0]

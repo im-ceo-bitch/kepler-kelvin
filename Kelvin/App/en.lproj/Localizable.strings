@@ -920,3 +920,4 @@
 "Favorites" = "Favorites";
 "Add to favorites" = "Add to favorites";
 "Remove from favorites" = "Remove from favorites";
+"Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online.";

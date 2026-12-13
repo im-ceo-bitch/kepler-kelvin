@@ -1,0 +1,151 @@
+import SwiftUI
+import UIKit
+import Combine
+import KelvinPassKit
+
+// Main-actor isolation is inherited from AppState.
+extension AppState {
+    func addAttachment(_ url: URL) async {
+        guard !busy, let store, let w = workspace, initialRestoreComplete, !chatReadOnly, !reachedChatLimit else { return }
+        guard let operation = beginOperation(.conversation) else { return }; defer { endOperation(operation) }
+        do { let account = session.account.id; let item = try await KelvinBackground.run { try KelvinAttachments.importFile(url, account: account) }
+            // The file is not referenced until the conversation write commits.
+            var committed = false
+            defer { if !committed { try? FileManager.default.removeItem(at: KelvinAttachments.path(item, account: account)) } }
+            try Task.checkCancellation(); try requireInteractiveSession(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+            let id: UUID; if let conversation { id = conversation } else { let c = try await store.createConversation(workspace: w, title: String(item.name.prefix(80))); id = c.id; conversation = id }
+            try await store.appendAttachment(item, conversation: id, workspace: w); committed = true; try await refresh(w)
+        } catch { reportOperationError(error) }
+    }
+    func reply(_ text: String, model: String, useMemory: Bool, useRelatedHistory: Bool = false, retryOf: UUID? = nil, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, onContext: (@MainActor () -> Void)? = nil, onSaved: (@MainActor () -> Void)? = nil) async throws {
+        guard !busy, let w = workspace, let store else { throw KelvinError.busy }
+        guard !chatReadOnly else { throw KelvinError.denied }; guard ConversationPolicy.permits(messages.count, adding: retryOf == nil ? 2 : 1) else { throw KelvinError.conversationLimit }
+        guard let operation = beginOperation(.intelligence) else { throw KelvinError.busy }; defer { endOperation(operation); scheduleCloudSync() }
+        let secrets = try await vault.protectedValues()
+        guard PassCloudPrivacy.permits(text, secrets: secrets) else { throw KelvinError.denied }
+        let originalUser: Message?
+        var originalHistory = messages
+        if let retryOf {
+            guard let index = messages.firstIndex(where: { $0.id == retryOf && $0.role == .assistant }), (messages[index].vaultCardIDs ?? []).isEmpty else { throw KelvinError.denied }
+            let target = messages[index]
+            let userIndex = target.replyToID.flatMap { id in messages.firstIndex(where: { $0.id == id && $0.role == .user }) } ?? messages[..<index].lastIndex(where: { $0.role == .user })
+            guard let userIndex, GlobalContextSelection.safeHistory(messages).contains(messages[userIndex]), GlobalContextSelection.safeHistory(messages).contains(target), messages[userIndex].text == text, (messages[userIndex].protectedAttachmentCount ?? 0) == 0, (messages[userIndex].attachments ?? []).isEmpty else { throw KelvinError.denied }
+            originalUser = messages[userIndex]; originalHistory = Array(messages[..<userIndex])
+        } else { originalUser = nil }
+        // Working dialogue is part of every normal chat request, including web retries.
+        // Optional account-wide memory remains excluded from explicit web requests.
+        let history = projectedVaultDialogue(inheritedHistory, secrets: secrets, workspace: w) + projectedVaultDialogue(originalHistory, secrets: secrets, workspace: w)
+        if !history.isEmpty || (!webSearch && (useMemory || useRelatedHistory)) { onContext?() }
+        let contextBytes = InfiniteContextBudget.bytes(verifiedContextTokens: PassSIWCAccount.shared.contextTokens(for: model))
+        let permits: @Sendable (String) -> Bool = { value in
+            PassCloudPrivacy.permits(value, secrets: secrets, maxBytes: contextBytes) && (try? TrustEngine.rejectSecrets([value], protectedValues: secrets)) != nil
+        }
+        var plan = try await store.globalContext(workspace: w, current: conversation, query: text, history: history, useMemory: useMemory && !webSearch, useRelated: useRelatedHistory && !webSearch, before: originalUser?.date, language: KelvinLanguage.code, byteBudget: contextBytes, permits: permits)
+        // Only the model may decide whether account-wide candidates are useful. If it fails,
+        // keep working dialogue, not the lexical shortlist as a fallback answer context.
+        if !webSearch, !plan.memory.isEmpty || !plan.related.isEmpty {
+            var selectedFacts: [MemoryRecord] = []; var selectedExchanges: [RelatedContext] = []
+            let originalSafeIDs = Set(GlobalContextSelection.safeHistory(inheritedHistory + originalHistory).map(\.id))
+            let rankingPlan = ContextPlan(prompt: "", memory: plan.memory, history: plan.history.filter { originalSafeIDs.contains($0.id) }, related: plan.related)
+            if let ranking = try? MemoryIntelligence.rankRequest(query: text, plan: rankingPlan, byteBudget: min(24_576, contextBytes)), permits(ranking.prompt) {
+                do {
+                    let answer = try await directReply(ranking.prompt, model: model, workspace: w, requestID: UUID())
+                    (selectedFacts, selectedExchanges) = try MemoryIntelligence.ranked(answer, request: ranking)
+                } catch { try Task.checkCancellation() }
+            }
+            plan = try InfiniteContext.plan(input: text, history: history, memory: selectedFacts, related: selectedExchanges, language: KelvinLanguage.code, byteBudget: contextBytes, permits: permits)
+        }
+        let selected = plan.memory
+        let included = plan.history
+        let prompt = plan.prompt
+        try TrustEngine.rejectSecrets([prompt], protectedValues: secrets)
+        try Task.checkCancellation()
+        let capture = PassResponseCapture()
+        onEvent?(.thinking)
+        let answer = try await directReply(prompt, model: model, workspace: w, requestID: UUID(), webSearch: webSearch, onEvent: { event in
+            capture.receive(event)
+            if case .text(let partial) = event, (try? TrustEngine.rejectSecrets([partial], protectedValues: secrets)) == nil { return }
+            onEvent?(event)
+        })
+        let info = capture.snapshot()
+        if webSearch && !info.searched && info.citations.isEmpty { throw KelvinError.invalidResponse }
+        var result = Message(role: .assistant, text: answer)
+        if let actual = info.model, actual.range(of: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$", options: .regularExpression) != nil, (try? TrustEngine.rejectSecrets([actual], protectedValues: secrets)) != nil { result.responseModel = actual }
+        var sources = info.citations.compactMap { citation -> AnswerSource? in
+            guard citation.title.utf8.count <= 1000, (try? TrustEngine.rejectSecrets([citation.title, citation.url], protectedValues: secrets)) != nil else { return nil }
+            return AnswerSource(kind: "web", title: citation.title, url: citation.url)
+        }
+        // Context supplied to the model, not a claim that it cited every record.
+        sources += selected.prefix(20).map { AnswerSource(kind: "memory", title: $0.category.rawValue, recordID: $0.id) }
+        let includedIDs = Set(included.map(\.id))
+        if let parent = conversation, originalHistory.contains(where: { includedIDs.contains($0.id) }) { sources.append(AnswerSource(kind: "chat", title: "Conversation context", recordID: parent)) }
+        for segment in inheritedSegments where segment.messages.contains(where: { includedIDs.contains($0.id) }) { sources.append(AnswerSource(kind: "chat", title: "Conversation context", recordID: segment.conversationID)) }
+        var relatedIDs = Set<UUID>()
+        sources += plan.related.compactMap { group in relatedIDs.insert(group.conversationID).inserted ? AnswerSource(kind: "chat", title: "Conversation context", recordID: group.conversationID) : nil }
+        result.answerSources = sources.isEmpty ? nil : Array(sources.prefix(64))
+        try Task.checkCancellation(); guard workspace == w else { throw KelvinError.wrongWorkspace }
+        if let originalUser {
+            guard let id = conversation else { throw KelvinError.missingRecord }
+            result.replyToID = originalUser.id; result.alternativeOfID = retryOf
+            try await store.appendAlternative(result, conversation: id, workspace: w)
+            do { try await refresh(w) } catch {
+                status = "Conversation saved; refresh unavailable"
+                scheduleCloudSync()
+            }
+        } else {
+            let user = Message(role: .user, text: text); result.replyToID = user.id
+            try await persistVaultExchange(user, result, workspace: w, privateChat: false)
+            onSaved?()
+            // A saved answer remains valid even if optional extraction fails. Never learn from assistant output.
+            if !webSearch, useMemory, KelvinPreferences.read().suggestMemory == true, let chat = self.conversation {
+                do {
+                    try Task.checkCancellation()
+                    let safeIDs = Set(GlobalContextSelection.safeHistory(inheritedHistory + originalHistory).map(\.id))
+                    let extractionPlan = ContextPlan(prompt: "", memory: plan.memory, history: plan.history.filter { safeIDs.contains($0.id) }, related: plan.related)
+                    if let extraction = try MemoryIntelligence.extractionRequest(user: user, plan: extractionPlan), permits(extraction.prompt) {
+                        let reply = try await directReply(extraction.prompt, model: model, workspace: w, requestID: UUID())
+                        let proposals = try MemoryIntelligence.proposals(reply, request: extraction, user: user, conversation: chat, workspace: w, permits: permits)
+                        try Task.checkCancellation()
+                        guard workspace == w, !sessionExpired else { return }
+                        try await store.addMemorySuggestions(proposals, workspace: w)
+                        if !proposals.isEmpty { try await refresh(w) }
+                    }
+                } catch { /* An optional memory operation must not invalidate a committed answer. */ }
+            }
+        }
+    }
+    func vaultChatReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil) async throws -> String {
+        guard KelvinPrivateDocumentIntent.route(text) == nil, !busy, workspace == w else { throw KelvinError.denied }
+        guard let operation = beginOperation(.intelligence) else { throw KelvinError.busy }; defer { endOperation(operation) }
+        guard PassCloudPrivacy.permits(text, secrets: try await vault.protectedValues()) else { throw KelvinError.denied }
+        let secrets = try await vault.protectedValues()
+        return try await directReply(text, model: model, workspace: w, requestID: requestID, onEvent: { event in
+            if case .text(let partial) = event, (try? TrustEngine.rejectSecrets([partial], protectedValues: secrets)) == nil { return }
+            onEvent?(event)
+        })
+    }
+    func directReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil) async throws -> String {
+        guard workspace == w, PassChatGPTStatus.validModel(model), text.utf8.count <= InfiniteContextBudget.transportBytes else { throw KelvinError.denied }
+        try requireInteractiveSession()
+        guard !passOfflineMode else { throw KelvinError.denied }
+        try TrustEngine.rejectSecrets([text], protectedValues: try await vault.protectedValues())
+        try requireInteractiveSession(); guard workspace == w, !passOfflineMode else { throw KelvinError.denied }
+        let account = PassSIWCAccount.shared
+        do {
+            if account.status().confirmedModel != model { let verified = try await account.verify(preferred: model); guard verified == model else { throw PassChatGPTError(code: "MODEL_UNAVAILABLE") } }
+            let latestSecrets = try await vault.protectedValues()
+            try TrustEngine.rejectSecrets([text], protectedValues: latestSecrets)
+            try requireInteractiveSession(); guard workspace == w, !passOfflineMode else { throw KelvinError.denied }
+            let result = try await account.ask(model: model, prompt: text, operation: requestID, webSearch: webSearch, onEvent: onEvent)
+            try Task.checkCancellation(); guard workspace == w, result.operation == requestID.uuidString.lowercased(), result.confirmedModel == model, let reply = result.reply, !reply.isEmpty else { throw KelvinError.invalidResponse }
+            try TrustEngine.rejectSecrets([reply], protectedValues: try await vault.protectedValues())
+            try requireVaultSession(); guard workspace == w else { throw KelvinError.denied }
+            return reply
+        } catch let error as PassChatGPTError { throw KelvinDirectSIWCFailure(error: error) }
+    }
+    // Legacy ordinary-chat history is filtered without ever resolving Vault records.
+    private func projectedVaultDialogue(_ history: [Message], secrets: [String], workspace w: UUID) -> [Message] {
+        guard workspace == w else { return [] }
+        return VaultDialogueContext.project(history, receipt: { _ in nil }, permits: { PassCloudPrivacy.permits($0, secrets: secrets, maxBytes: InfiniteContextBudget.defaultBytes) })
+    }
+}

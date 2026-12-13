@@ -1,4 +1,5 @@
 """Release wiring regressions; not substitutes for Apple compilation or security audit."""
+from kelvin_state_source import state_source, feature
 import plistlib
 import re
 import unittest
@@ -8,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ProductionQuality(unittest.TestCase):
     def test_document_reads_recheck_original_authorization(self):
-        app = (ROOT/'Kelvin/App/KelvinApp.swift').read_text()
+        app = state_source()
         for name in ('loadPassDocuments', 'loadPassDocument'):
             body = app.split('    func '+name+'(', 1)[1].split('\n    func ', 1)[0]
             self.assertLess(body.index('let epoch = vaultAuthorizationEpoch'), body.index('Task.detached'))

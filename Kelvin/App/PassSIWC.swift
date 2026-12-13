@@ -409,6 +409,10 @@ private enum PassSIWCKeychain {
     }
     func ask(model:String,prompt:String,operation:UUID,webSearch:Bool=false,onEvent:(@Sendable (PassResponseEvent)->Void)?=nil) async throws -> PassChatGPTStatus {
         let id=generation;let value=try await fresh();guard generation==id,verifiedModel==model,verifiedSubject==value.subject,models.contains(model) else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
+        try Task.checkCancellation()
+        guard let owner = UserDefaults.standard.string(forKey: "kelvin.identity.scope"),
+              !UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + owner),
+              UIApplication.shared.isProtectedDataAvailable, UIApplication.shared.applicationState == .active else { throw PassChatGPTError(code: "AUTH_EXPIRED") }
         let reply=try await atStage(.inference) {try await response(prompt,model:model,value:value,webSearch:webSearch,onEvent:onEvent)};try Task.checkCancellation();guard generation==id else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
         return .init(state:"connected",code:"VERIFIED",models:models,model:model,operation:operation.uuidString.lowercased(),reply:reply)
     }

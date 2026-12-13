@@ -1,10 +1,11 @@
 """Static wiring checks for merged features; Apple UI testing remains necessary."""
+from kelvin_state_source import state_source, feature
 from pathlib import Path
 import unittest
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'Kelvin/App'
 CHAT = (APP / 'KelvinDirectSIWC.swift').read_text()
-STATE = (APP / 'KelvinApp.swift').read_text()
+STATE = state_source()
 SHELL = (APP / 'KelvinRoot.swift').read_text()
 class UnifiedNavigation(unittest.TestCase):
     def test_document_sheet_blocks_chat_switch_and_composer(self):

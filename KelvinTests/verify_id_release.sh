@@ -22,6 +22,7 @@ for check in KelvinIDTransferChecks LocalVaultSearchChecks PassExperienceChecks 
 done
 swiftc -swift-version 5 -I Kelvin/Sources/CSQLite "${core[@]}" Kelvin/Sources/KelvinEngine/{Store,EncryptedMemoryDatabase,VaultItem}.swift KelvinTests/PassOfflineStoreChecks.swift -o "$build_dir/offline"
 "$build_dir/offline"
+python3 -m unittest discover -s KelvinTests -p test_storage_recovery.py -v
 node --test backend/tests/identity.test.mjs
 swift test --package-path Kelvin/NativeComposerKit --scratch-path "$build_dir/composer"
 for suite in test_id_editorial test_id_transfer_crypto test_kelvin_id_wallet test_legal_acceptance test_pass_secure_polish test_localization_resources test_localization_merge test_login_language test_icloud_upload; do

@@ -1,4 +1,5 @@
 """Block 08 integration checks. SwiftUI and LocalAuthentication require Apple SDK/device QA."""
+from kelvin_state_source import state_source, feature
 import unittest
 from pathlib import Path
 import tempfile
@@ -7,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'Kelvin/App'
 ROOT_SOURCE = (APP / 'KelvinRoot.swift').read_text()
 CHAT = (APP / 'KelvinDirectSIWC.swift').read_text()
-STATE = (APP / 'KelvinApp.swift').read_text()
+STATE = state_source()
 VIEWER = (APP / 'KelvinVaultItems.swift').read_text()
 CENTER = ROOT_SOURCE.split('struct KelvinPassCenterPage: View {', 1)[1].split('struct KelvinTransferHistoryPage: View', 1)[0]
 
@@ -42,7 +43,7 @@ class PassCenterTests(unittest.TestCase):
         for forbidden in ('filename:', 'recoveryKey', 'password', 'revealVault', 'URLSession'):
             self.assertNotIn(forbidden, history)
     def test_legacy_history_runtime(self):
-        core = STATE.split('    struct KelvinTransferEvent: Codable, Identifiable {',1)[1].split('    private var transferHistoryKey:',1)[0]
+        core = STATE.split('    struct KelvinTransferEvent: Codable, Identifiable {',1)[1].split('    var transferHistoryKey:',1)[0]
         source = 'import Foundation\nstruct KelvinTransferEvent: Codable, Identifiable {' + core + '''
 @main struct Checks {
     static func main() throws {

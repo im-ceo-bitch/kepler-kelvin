@@ -22,6 +22,7 @@ import KelvinPassKit
     @State private var revealed: String?
     @State private var revealID: UUID?
     @State private var generation = UUID()
+    @State private var reloadGeneration = UUID()
     @State private var timer: Task<Void,Never>?
     @State private var deleting: VaultItemSummary?
     @State private var busy = false
@@ -122,7 +123,7 @@ import KelvinPassKit
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        LazyVStack(alignment: .leading, spacing: 16) {
             if !unlocked && !state.vaultFaceIDEnabled {
                 if notice.isEmpty { ProgressView().frame(maxWidth: .infinity).padding() } else { Button("Retry sync") { unlockEntry() }.kelvinGlass().disabled(unlocking) }
             } else if !unlocked {
@@ -297,7 +298,7 @@ import KelvinPassKit
             Task { @MainActor in
                 defer { busy = false }
                 do {
-                    let document = try await Task.detached(priority: .userInitiated) { try KelvinVaultFileReader.read(url, workspace: w) }.value
+                    let document = try await KelvinBackground.run { try KelvinVaultFileReader.read(url, workspace: w) }
                     guard unlocked, generation == request, scenePhase == .active, state.workspace == w else { return }
                     try await state.addVaultDocument(document)
                     notice = ""; await reload()
@@ -322,6 +323,8 @@ import KelvinPassKit
             Button("Cancel", role: .cancel) { deletingDocument = nil }
         }
         .onChange(of:scenePhase) { _, phase in if phase == .background { lockVault(); secret = "" } else if phase == .active { if !state.vaultFaceIDEnabled || state.vaultAuthorized { unlockEntry() } } else if phase != .active { if revealed != nil { hide() }; previewDocument = nil } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in lockVault() }
+        .onChange(of: state.sessionExpired) { _, expired in if expired { lockVault() } }
         .onChange(of: state.vaultFaceIDEnabled) { _, enabled in lockVault(); if !enabled { unlockEntry() } }
         .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed && state.vaultFaceIDEnabled { lockVault() } }
         .onChange(of: search) { _, _ in semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
@@ -369,7 +372,19 @@ import KelvinPassKit
         case .browse, nil: break
         }
     }
-    private func reload() async { do { items = try await state.listVaultItems(workspace:workspace); documents = try state.listVaultDocuments(workspace: workspace); selectedPassRecords.formIntersection(items.map(\.id)); if !unlocked { items = []; documents = [] } } catch { notice = "Vault unavailable" } }
+    private func reload() async {
+        let request = generation, reloadID = UUID()
+        reloadGeneration = reloadID
+        do {
+            let loadedItems = try await state.listVaultItems(workspace: workspace)
+            guard unlocked, generation == request, reloadGeneration == reloadID, scenePhase == .active, state.workspace == workspace,
+                  state.vaultAuthorized, !state.sessionExpired else { return }
+            let loadedDocuments = try await state.listVaultDocuments(workspace: workspace)
+            guard !Task.isCancelled, unlocked, generation == request, reloadGeneration == reloadID, scenePhase == .active, state.workspace == workspace, state.vaultAuthorized, !state.sessionExpired else { return }
+            items = loadedItems; documents = loadedDocuments
+            selectedPassRecords.formIntersection(items.map(\.id))
+        } catch { if !Task.isCancelled, unlocked, generation == request, reloadGeneration == reloadID { notice = "Vault unavailable" } }
+    }
     private func semanticSearch() {
         guard semanticJob == nil, unlocked, !documentFilter, !state.busy, !items.isEmpty else { return }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -387,7 +402,7 @@ import KelvinPassKit
             }
         }
     }
-    private func lockVault() { passCreation = nil; passPreview = nil; passRename = nil; renameText = ""; selectingPassRecords = false; selectedPassRecords = []; semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; editingMetadata = nil; unlocked = false; unlocking = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
+    private func lockVault() { secret = ""; username = ""; title = ""; adding = false; importingDocument = false; deleting = nil; deletingDocument = nil; passCreation = nil; passPreview = nil; passRename = nil; renameText = ""; selectingPassRecords = false; selectedPassRecords = []; semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; editingMetadata = nil; unlocked = false; unlocking = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
     private func hide() { generation = UUID(); timer?.cancel(); timer = nil; revealed = nil; revealID = nil }
     private func perform(_ operation:@escaping @MainActor () async throws -> Void) { busy = true; Task { defer {busy = false}; do {try await operation(); notice = ""; await reload()} catch {notice = "Operation not authorized or unavailable"} } }
     private func openDocument(_ document: VaultDocumentSummary, share: Bool = false) {
@@ -824,12 +839,7 @@ enum KelvinVaultFileReader {
         let properties = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard properties.isRegularFile == true, let size = properties.fileSize, size > 0, size <= VaultDocument.maximumBytes else { throw KelvinError.budgetExceeded }
         let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        let file = try FileHandle(forReadingFrom: url); defer { try? file.close() }
-        var bytes = Data()
-        while let chunk = try file.read(upToCount: min(65536, VaultDocument.maximumBytes - bytes.count + 1)), !chunk.isEmpty {
-            guard chunk.count <= VaultDocument.maximumBytes - bytes.count else { throw KelvinError.budgetExceeded }
-            bytes.append(chunk)
-        }
+        let bytes = try KelvinBoundedFile.read(url, expected: size, limit: VaultDocument.maximumBytes)
         if KelvinVaultProjection.claims(bytes) || KelvinVaultProjection.claims(name: url.lastPathComponent, mediaType: type) {
             _ = try KelvinPassEnvelope.decode(bytes)
             let name = try KelvinVaultProjection.filename((url.lastPathComponent as NSString).deletingPathExtension)

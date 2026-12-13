@@ -920,3 +920,4 @@
 "Favorites" = "पसंदीदा";
 "Add to favorites" = "पसंदीदा में जोड़ें";
 "Remove from favorites" = "पसंदीदा से हटाएँ";
+"Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "आप इस डिवाइस पर साइन आउट हो गए हैं। सर्वर सत्र रद्द होने की पुष्टि नहीं हो सकी। इंटरनेट से जुड़ने पर सक्रिय सत्रों की जाँच करें।";

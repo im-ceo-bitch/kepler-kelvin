@@ -50,10 +50,11 @@ final class EncryptedMemoryDatabase {
         let fm = FileManager.default
         try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         if fm.fileExists(atPath: file.path) {
-            let h = try FileHandle(forReadingFrom: file); let prefix = try h.read(upToCount: 16); try h.close()
+            let h = try FileHandle(forReadingFrom: file); defer { try? h.close() }; let prefix = try h.read(upToCount: 16)
             if prefix == magic { let db = try EncryptedMemoryDatabase(file: file, cipher: cipher, create: false); return (db, try db.read()) }
             // Legacy encrypted snapshot: never overwrite until the new database is committed and verified.
-            let legacy = try JSONDecoder().decode(MemoryState.self, from: cipher.open(Data(contentsOf: file)))
+            let legacyBytes = try Data(contentsOf: file)
+            let legacy = try JSONDecoder().decode(MemoryState.self, from: cipher.open(legacyBytes))
             guard legacy.version == 1 else { throw KelvinError.unsupportedVersion }
             let temp = file.deletingLastPathComponent().appendingPathComponent(".kelvin-migrate-\(UUID().uuidString)")
             defer { try? fm.removeItem(at: temp); try? fm.removeItem(atPath: temp.path + "-journal") }
@@ -66,14 +67,67 @@ final class EncryptedMemoryDatabase {
             }
             // Same-directory POSIX rename is atomic; a failed migration leaves the old encrypted file in place.
             let backup = file.appendingPathExtension("pre-clean-backup")
-            if !fm.fileExists(atPath: backup.path) { try fm.copyItem(at: file, to: backup) }
+            // Publish the verified original without a partial-copy window or overwrite.
+            if !fm.fileExists(atPath: backup.path) { try publishNew(legacyBytes, at: backup) }
+            guard try Data(contentsOf: backup) == legacyBytes, try Data(contentsOf: file) == legacyBytes else { throw KelvinError.busy }
             let result = temp.path.withCString { source in file.path.withCString { destination in rename(source, destination) } }
             guard result == 0 else { throw KelvinError.denied }
             let db = try EncryptedMemoryDatabase(file: file, cipher: cipher, create: false)
             return (db, try db.read())
         }
-        let db = try EncryptedMemoryDatabase(file: file, cipher: cipher, create: true)
-        return (db, MemoryState())
+        guard !fm.fileExists(atPath: file.appendingPathExtension("pre-clean-backup").path) else { throw KelvinError.denied }
+        // A killed process must not leave a zero-byte or half-created live database.
+        let temp = file.deletingLastPathComponent().appendingPathComponent(".kelvin-create-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: temp); try? fm.removeItem(atPath: temp.path + "-journal") }
+        let candidate = try EncryptedMemoryDatabase(file: temp, cipher: cipher, create: true)
+        _ = try candidate.read(); try candidate.close()
+        try linkNew(temp, to: file)
+        let db = try EncryptedMemoryDatabase(file: file, cipher: cipher, create: false)
+        return (db, try db.read())
+    }
+    // Same-directory hard link is an atomic no-replace publication on APFS/SQLite hosts.
+    private static func linkNew(_ source: URL, to destination: URL) throws {
+        let result = source.path.withCString { src in destination.path.withCString { dst in link(src, dst) } }
+        guard result == 0 else { throw KelvinError.denied }
+    }
+    private static func publishNew(_ bytes: Data, at destination: URL) throws {
+        let temp = destination.deletingLastPathComponent().appendingPathComponent(".kelvin-backup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        #if os(iOS)
+        try bytes.write(to: temp, options: [.atomic, .completeFileProtection])
+        #else
+        try bytes.write(to: temp, options: [.atomic])
+        #endif
+        let handle = try FileHandle(forWritingTo: temp); defer { try? handle.close() }; try handle.synchronize()
+        try linkNew(temp, to: destination)
+    }
+    private struct RecoveryEnvelope: Codable {
+        let format: String
+        let state: MemoryState
+    }
+    // Explicit device-key-bound recovery copy; never auto-restore stale secrets.
+    func exportRecovery(to destination: URL, expected: MemoryState) throws {
+        guard try dataVersion() == observedDataVersion else { throw KelvinError.busy }
+        let current = try read()
+        guard try Self.rows(current) == Self.rows(expected) else { throw KelvinError.busy }
+        let sealed = try cipher.seal(JSONEncoder().encode(RecoveryEnvelope(format: "kelvin-memory-recovery-v1", state: current)))
+        guard !sealed.isEmpty, sealed.count <= 128 * 1024 * 1024 else { throw KelvinError.budgetExceeded }
+        let verified = try decodeRecovery(sealed)
+        guard try Self.rows(verified) == Self.rows(current) else { throw KelvinError.denied }
+        try Self.publishNew(sealed, at: destination)
+    }
+    func decodeRecovery(_ sealed: Data) throws -> MemoryState {
+        guard !sealed.isEmpty, sealed.count <= 128 * 1024 * 1024 else { throw KelvinError.invalidInput }
+        let envelope = try JSONDecoder().decode(RecoveryEnvelope.self, from: cipher.open(sealed))
+        let state = envelope.state
+        guard envelope.format == "kelvin-memory-recovery-v1", state.version == 1 else { throw KelvinError.unsupportedVersion }
+        _ = try Self.rows(state)
+        try Self.validateReferences(state)
+        return state
+    }
+    private static func validateReferences(_ state: MemoryState) throws {
+        let valid = Set(state.workspaces.map(\.id))
+        guard valid.count == state.workspaces.count, state.records.allSatisfy({ valid.contains($0.workspaceID) }), state.conversations.allSatisfy({ valid.contains($0.workspaceID) }), (state.links ?? []).allSatisfy({ valid.contains($0.workspaceID) }), (state.deletedMemory ?? []).allSatisfy({ valid.contains($0.workspaceID) }) else { throw KelvinError.denied }
     }
     private init(file: URL, cipher: any DataCipher, create: Bool) throws {
         self.cipher = cipher
@@ -90,6 +144,8 @@ final class EncryptedMemoryDatabase {
             }
             let version = try prepare("PRAGMA user_version"); defer { sqlite3_finalize(version) }
             guard sqlite3_step(version) == SQLITE_ROW, sqlite3_column_int(version, 0) == 1 else { throw KelvinError.unsupportedVersion }
+            let integrity = try prepare("PRAGMA quick_check(1)"); defer { sqlite3_finalize(integrity) }
+            guard sqlite3_step(integrity) == SQLITE_ROW, try text(integrity, 0) == "ok", sqlite3_step(integrity) == SQLITE_DONE else { throw KelvinError.denied }
             observedDataVersion = try dataVersion()
         } catch { if let db { sqlite3_close(db) }; db = nil; throw error }
     }
@@ -171,6 +227,7 @@ final class EncryptedMemoryDatabase {
         } catch { try? execute("ROLLBACK"); throw error }
     }
     func write(from old: MemoryState, to new: MemoryState) throws {
+        try Self.validateReferences(new)
         let before = try Self.rows(old), after = try Self.rows(new)
         try execute("BEGIN IMMEDIATE")
         do {
@@ -193,7 +250,8 @@ final class EncryptedMemoryDatabase {
     }
     func read() throws -> MemoryState {
         let before = try dataVersion()
-        let statement = try prepare("SELECT kind,workspace,parent,id,position,payload FROM encrypted_rows WHERE kind IN ('workspace','record','conversation','message','link','memoryDeletion') ORDER BY kind,position,id"); defer { sqlite3_finalize(statement) }
+        guard before == observedDataVersion else { throw KelvinError.busy }
+        let statement = try prepare("SELECT kind,workspace,parent,id,position,payload FROM encrypted_rows ORDER BY kind,position,id"); defer { sqlite3_finalize(statement) }
         var state = MemoryState(), messages: [Identity: [Message]] = [:], actual: [Identity: Row] = [:]
         let decoder = JSONDecoder()
         while true {
@@ -216,8 +274,8 @@ final class EncryptedMemoryDatabase {
             let c = state.conversations[i], key = Identity(kind:"conversation",workspace:c.workspaceID.uuidString,parent:"",id:c.id.uuidString)
             state.conversations[i].messages = messages.removeValue(forKey:key) ?? []
         }
-        let validWorkspaces = Set(state.workspaces.map(\.id))
-        guard messages.isEmpty, state.records.allSatisfy({validWorkspaces.contains($0.workspaceID)}), state.conversations.allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.links ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), (state.deletedMemory ?? []).allSatisfy({validWorkspaces.contains($0.workspaceID)}), try Self.rows(state) == actual else { throw KelvinError.denied }
+        try Self.validateReferences(state)
+        guard messages.isEmpty, try Self.rows(state) == actual else { throw KelvinError.denied }
         guard try dataVersion() == before else { throw KelvinError.busy }
         observedDataVersion = before
         return state

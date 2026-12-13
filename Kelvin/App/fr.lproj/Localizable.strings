@@ -920,3 +920,4 @@
 "Favorites" = "Favoris";
 "Add to favorites" = "Ajouter aux favoris";
 "Remove from favorites" = "Retirer des favoris";
+"Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Vous êtes déconnecté de cet appareil. La révocation de la session sur le serveur n’a pas pu être confirmée. Vérifiez les sessions actives une fois en ligne.";

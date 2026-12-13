@@ -13,7 +13,7 @@ class UnifiedExperience(unittest.TestCase):
         self.assertIn('c.extraActions = [',chat)
         self.assertIn('.scrollEdgeEffectHidden(true, for: .all)',chat)
         self.assertIn('configuration.extraActions', (ROOT/'Kelvin/NativeComposerKit/Sources/NativeComposerKit/Composer.swift').read_text())
-    def test_no_background_privacy_cover(self):
+    def test_no_active_root_privacy_overlay(self):
         for p in APP.glob('*.swift'):
             for line in p.read_text().splitlines():
                 self.assertFalse('.overlay { if ' in line and '!= .active' in line and 'KelvinPrivacyShield' in line,p.name)

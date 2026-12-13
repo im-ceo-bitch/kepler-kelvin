@@ -10,7 +10,7 @@ class TransferCrypto(unittest.TestCase):
         source = (ROOT/'Kelvin/App/KelvinIdentity.swift').read_text()
         implementation = source[source.index('// MARK: - Portable wallet encryption'):]
         fixture = (ROOT/'KelvinTests/IDTransferFixture.swift').read_text()
-        core = [ROOT/'Kelvin/Core'/name for name in ('Domain.swift','Provider.swift','MemoryPackage.swift','ExecutionDomain.swift')]
+        core = [ROOT/'Kelvin/Core'/name for name in ('Domain.swift','Provider.swift','MemoryPackage.swift','ExecutionDomain.swift','KelvinBoundedFile.swift')]
         core += [ROOT/'Kelvin/Sources/KelvinEngine/VaultItem.swift']
         package = ROOT/'Kelvin/KelvinPassKit'
         subprocess.run(['swift','build','--package-path',str(package),'--jobs','4'],check=True,timeout=180)

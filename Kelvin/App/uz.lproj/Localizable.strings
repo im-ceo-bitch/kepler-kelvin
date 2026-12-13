@@ -920,3 +920,4 @@
 "Favorites" = "Sevimlilar";
 "Add to favorites" = "Sevimlilarga qo‘shish";
 "Remove from favorites" = "Sevimlilardan olib tashlash";
+"Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Ushbu qurilmada hisobdan chiqdingiz. Server seansi bekor qilingani tasdiqlanmadi. Internetga ulangach, faol seanslarni tekshiring.";

@@ -1,17 +1,22 @@
 """Compile the exact AppState settings methods against real SQLite storage and a test-only vault.
 Not a SwiftUI/Xcode or cryptography integration test."""
+from kelvin_state_source import state_source, feature
 from pathlib import Path
 import subprocess, tempfile, unittest
 ROOT=Path(__file__).resolve().parents[1]
 class SettingsMemory(unittest.TestCase):
     def test_scoped_memory_mutations(self):
-        source=(ROOT/'Kelvin/App/KelvinApp.swift').read_text()
-        methods=source[source.index('    func memoryRecords(in context:'):source.index('    func reply(')]
+        source=feature('Memory')
+        methods=source[source.index('    func memoryRecords(in context:'):source.rfind('\n}')]
         harness='''import Foundation
 private struct FixtureCipher: DataCipher { func seal(_ data: Data) throws -> Data { data }; func open(_ data: Data) throws -> Data { data } }
 struct FixtureVault { func protectedValues() async throws -> [String] { ["fixture-secret-123456"] } }
 @MainActor final class AppState {
-    var initialRestoreComplete = true, sessionExpired = false, cloudConflict = false, busy = false
+    var initialRestoreComplete = true, sessionExpired = false, cloudConflict = false
+    private var ledger = KelvinOperationLedger()
+    var busy: Bool { ledger.activeCount != 0 }
+    func beginOperation(_ kind: KelvinOperationKind) -> KelvinOperationLease? { ledger.begin(kind) }
+    func endOperation(_ lease: KelvinOperationLease) { ledger.end(lease) }
     var store: MemoryStore?
     let vault = FixtureVault()
     var workspaces: [Workspace] = []
@@ -59,7 +64,7 @@ struct FixtureVault { func protectedValues() async throws -> [String] { ["fixtur
 '''
         with tempfile.TemporaryDirectory() as tmp:
             f=Path(tmp)/'Test.swift'; f.write_text(harness); exe=Path(tmp)/'test'
-            files=['Kelvin/Core/Domain.swift','Kelvin/Core/Provider.swift','Kelvin/Core/MemoryPackage.swift','Kelvin/Core/ExecutionDomain.swift','Kelvin/Sources/KelvinEngine/Store.swift','Kelvin/Sources/KelvinEngine/EncryptedMemoryDatabase.swift']
+            files=['Kelvin/App/KelvinOperationLedger.swift','Kelvin/Core/Domain.swift','Kelvin/Core/Provider.swift','Kelvin/Core/MemoryPackage.swift','Kelvin/Core/ExecutionDomain.swift','Kelvin/Sources/KelvinEngine/Store.swift','Kelvin/Sources/KelvinEngine/EncryptedMemoryDatabase.swift']
             subprocess.run(['swiftc','-swift-version','5','-I',str(ROOT/'Kelvin/Sources/CSQLite'),*[str(ROOT/x) for x in files],str(f),'-o',str(exe)],check=True,timeout=60)
             subprocess.run([str(exe)],check=True,timeout=20)
 if __name__=='__main__': unittest.main()

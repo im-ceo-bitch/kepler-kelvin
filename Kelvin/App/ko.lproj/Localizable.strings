@@ -920,3 +920,4 @@
 "Favorites" = "즐겨찾기";
 "Add to favorites" = "즐겨찾기에 추가";
 "Remove from favorites" = "즐겨찾기에서 삭제";
+"Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "이 기기에서 로그아웃했습니다. 서버 세션이 해제되었는지 확인하지 못했습니다. 인터넷에 연결되면 활성 세션을 확인하세요.";

@@ -94,6 +94,10 @@ import AVFoundation
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
         .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { pendingMenuOpen = false; menu = false; sidebarSearch = false; state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            pendingMenuOpen = false; menu = false; sidebarSearch = false
+            state.lockVaultAccess(); KelvinMarkdownCache.shared.clear()
+        }
         .onChange(of: state.sessionExpired) { _, expired in if expired && identity.session == state.session && !identity.working { identity.expired() } }
         .onDisappear { KelvinMarkdownCache.shared.clear() }
 
@@ -373,11 +377,16 @@ private struct KelvinChatShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-final class KelvinMarkdownCache: @unchecked Sendable {
+final class KelvinMarkdownCache: NSObject, @unchecked Sendable {
     private final class Entry: NSObject { let document: MarkdownDocumentModel; init(_ document: MarkdownDocumentModel) { self.document = document } }
     static let shared = KelvinMarkdownCache()
     private let cache = NSCache<NSString, Entry>()
-    private init() { cache.countLimit = 90; cache.totalCostLimit = 8 * 1024 * 1024 }
+    private override init() {
+        super.init()
+        cache.countLimit = 90; cache.totalCostLimit = 8 * 1024 * 1024
+        NotificationCenter.default.addObserver(self, selector: #selector(memoryWarning(_:)), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+    }
+    @objc private func memoryWarning(_ notification: Notification) { clear() }
     private let lock = NSLock()
     private var generation = UUID()
     func clear() { lock.lock(); generation = UUID(); cache.removeAllObjects(); lock.unlock() }
@@ -386,7 +395,7 @@ final class KelvinMarkdownCache: @unchecked Sendable {
         lock.lock(); let epoch = generation; let existing = cache.object(forKey: key); lock.unlock()
         if let existing { return existing.document }
         let doc = MarkdownDocumentModel(source: text)
-        lock.lock(); if generation == epoch { cache.setObject(Entry(doc), forKey: key, cost: max(1, text.utf8.count * 4)) }; lock.unlock()
+        lock.lock(); if generation == epoch, text.utf8.count <= 256 * 1024 { cache.setObject(Entry(doc), forKey: key, cost: max(1, text.utf8.count * 4)) }; lock.unlock()
         return doc
     }
 }
@@ -2255,6 +2264,8 @@ private struct KelvinPassFile: FileDocument {
     @State private var importer = false
     @State private var exporter = false
     @State private var working = false
+    @State private var importJob: Task<Void, Never>?
+    @State private var importGeneration = UUID()
     @State private var notice = ""
     @State private var recoveryKey = ""
     @State private var recoverySaved = false
@@ -2262,7 +2273,7 @@ private struct KelvinPassFile: FileDocument {
     private var isInteractiveFile: Bool { data.map { KelvinVaultProjection.claims($0) } ?? false }
     private var exporting: Bool { mode == .export }
     private var ready: Bool {
-        !working && !state.busy && state.workspace != nil && phase == .active && (exporting ? password.count >= 12 && password.utf8.count <= 1024 && password == confirmation && (recoveryKey.isEmpty || recoverySaved) : data != nil && (isInteractiveFile || !password.isEmpty))
+        !working && importJob == nil && !state.busy && state.workspace != nil && phase == .active && (exporting ? password.count >= 12 && password.utf8.count <= 1024 && password == confirmation && (recoveryKey.isEmpty || recoverySaved) : data != nil && (isInteractiveFile || !password.isEmpty))
     }
     var body: some View {
         List {
@@ -2281,8 +2292,8 @@ private struct KelvinPassFile: FileDocument {
             else if case .failure = result { notice = KelvinLanguage.text("Wallet export was not completed.") }
         }
         .sheet(item: $viewer) { document in KelvinVaultProtectedPassViewer(state: state, document: document) }
-        .onChange(of: phase) { _, value in if value == .background { password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false } }
-        .onDisappear { password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false; data = nil; if !exporter { file = nil } }
+        .onChange(of: phase) { _, value in if value == .background { cancelFileRead(); password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false } }
+        .onDisappear { cancelFileRead(); password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false; data = nil; if !exporter { file = nil } }
         .privacySensitive()
 
     }
@@ -2290,6 +2301,7 @@ private struct KelvinPassFile: FileDocument {
     private var fileSection: some View {
         Section {
             Button { importer = true } label: { Label("Choose Kelvin Pass file", systemImage: "folder") }.disabled(working)
+            if importJob != nil { ProgressView() }
             if !fileName.isEmpty { Text(verbatim: fileName).font(.subheadline).foregroundStyle(.secondary) }
         } footer: { Text("Matching records are kept. Records from missing contexts are imported into the selected context.") }
     }
@@ -2317,19 +2329,41 @@ private struct KelvinPassFile: FileDocument {
             if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
         } footer: { Text("Passwords, keys and private text only. No files or photos.") }
     }
+    private func cancelFileRead() {
+        importGeneration = UUID(); importJob?.cancel(); importJob = nil
+    }
     private func selectFile(_ result: Result<URL, Error>) {
-        data = nil; fileName = ""; notice = ""
-        do {
-            let url = try result.get()
-            let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
-            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= VaultDocument.maximumBytes else { throw KelvinError.invalidInput }
-            let bytes = try Data(contentsOf: url)
-            guard bytes.count == size else { throw KelvinError.invalidInput }
-            if KelvinVaultProjection.claims(bytes) { _ = try KelvinPassEnvelope.decode(bytes) }
-            else { guard KelvinLegacyArchive.recognizes(bytes), bytes.count <= KelvinLegacyArchive.maximumBytes else { throw KelvinError.invalidInput } }
-            data = bytes; fileName = url.lastPathComponent
-        } catch { notice = KelvinLanguage.text("Unable to open Kelvin.pass.") }
+        cancelFileRead(); data = nil; fileName = ""; notice = ""
+        guard !working else { return }
+        let url: URL
+        do { url = try result.get() } catch { notice = KelvinLanguage.text("Unable to open Kelvin.pass."); return }
+        let generation = importGeneration
+        importJob = Task { @MainActor in
+            defer { if generation == importGeneration { importJob = nil } }
+            do {
+                let bytes = try await KelvinBackground.run {
+                    let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    var coordinationError: NSError?
+                    var loaded: Result<Data, Error>?
+                    NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { source in
+                        loaded = Result {
+                            let values = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                            guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= VaultDocument.maximumBytes else { throw KelvinError.invalidInput }
+                            let bytes = try KelvinBoundedFile.read(source, expected: size, limit: VaultDocument.maximumBytes)
+                            if KelvinVaultProjection.claims(bytes) { _ = try KelvinPassEnvelope.decode(bytes) }
+                            else { guard KelvinLegacyArchive.recognizes(bytes), bytes.count <= KelvinLegacyArchive.maximumBytes else { throw KelvinError.invalidInput } }
+                            try Task.checkCancellation()
+                            return bytes
+                        }
+                    }
+                    if let coordinationError { throw coordinationError }
+                    guard let loaded else { throw KelvinError.invalidInput }
+                    return try loaded.get()
+                }
+                guard !Task.isCancelled, generation == importGeneration, phase == .active else { return }
+                data = bytes; fileName = url.lastPathComponent
+            } catch { if !Task.isCancelled, generation == importGeneration { notice = KelvinLanguage.text("Unable to open Kelvin.pass.") } }
+        }
     }
     private func run() async {
         guard ready else { return }

@@ -1,4 +1,5 @@
 """Regression guards for combining Private Intelligence with localization 01–04."""
+from kelvin_state_source import state_source, feature
 from pathlib import Path
 import unittest
 APP = Path(__file__).resolve().parents[1] / 'Kelvin/App'
@@ -21,7 +22,7 @@ class LocalizationMerge(unittest.TestCase):
         self.assertIn('model: nil',text)
         self.assertNotIn('guard let model = verified',text)
         self.assertNotIn('if verified == nil',text)
-        edit = source('KelvinApp.swift').split('func editVaultMetadata(',1)[1].split('func classifyVaultCard(',1)[0]
+        edit = state_source().split('func editVaultMetadata(',1)[1].split('func classifyVaultCard(',1)[0]
         self.assertIn('vault.updateMetadata',edit)
         self.assertIn('scheduleVaultSync()',edit)
         self.assertNotIn('persistVaultExchange',edit)

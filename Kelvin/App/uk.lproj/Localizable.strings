@@ -920,3 +920,4 @@
 "Favorites" = "Обране";
 "Add to favorites" = "Додати до обраного";
 "Remove from favorites" = "Видалити з обраного";
+"Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Ви вийшли з облікового запису на цьому пристрої. Відкликання серверного сеансу не підтверджено. Перевірте активні сеанси після підключення до інтернету.";

@@ -10,7 +10,7 @@ public final class AppleVault: @unchecked Sendable {
     public init(accountScope: String? = nil) { self.accountScope = accountScope; self.service = "com.kelvin.ac.vault.v1" + (accountScope.map { "." + $0 } ?? "") }
     private func query(_ account: String) -> [String: Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:account,kSecAttrSynchronizable as String:false] }
     private func read(_ account: String) throws -> Data { var q = query(account); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne; var out: CFTypeRef?; let status = SecItemCopyMatching(q as CFDictionary,&out); if status == errSecItemNotFound {throw KelvinError.noCredential}; guard status == errSecSuccess, let data = out as? Data else {throw KelvinError.denied}; return data }
-    private func save(_ bytes: Data, account: String) throws { let q = query(account); let status = SecItemUpdate(q as CFDictionary,[kSecValueData as String:bytes] as CFDictionary); if status == errSecItemNotFound {var add = q; add[kSecValueData as String] = bytes; add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly; guard SecItemAdd(add as CFDictionary,nil) == errSecSuccess else {throw KelvinError.denied}} else if status != errSecSuccess {throw KelvinError.denied} }
+    private func save(_ bytes: Data, account: String) throws { let q = query(account); let status = SecItemUpdate(q as CFDictionary,[kSecValueData as String:bytes,kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly] as CFDictionary); if status == errSecItemNotFound {var add = q; add[kSecValueData as String] = bytes; add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly; guard SecItemAdd(add as CFDictionary,nil) == errSecSuccess else {throw KelvinError.denied}} else if status != errSecSuccess {throw KelvinError.denied} }
     /// Enumerate only provider/service secret entries; never expose memory encryption keys.
     public func protectedValues() async throws -> [String] { try readProtectedValues() }
     private func readProtectedValues() throws -> [String] {
@@ -28,9 +28,13 @@ public final class AppleVault: @unchecked Sendable {
         }
     }
     public static func authorizeManagement(reason: String = "Authorize Kelvin Vault management", cancelTitle: String = "Cancel") async throws {
+        try Task.checkCancellation()
         let context = LAContext(); context.localizedCancelTitle = cancelTitle
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        defer { context.invalidate() }
         var error: NSError?; guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { throw KelvinError.denied }
         guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { throw KelvinError.denied }
+        try Task.checkCancellation()
     }
     private func itemAccount(_ id:UUID,workspace:UUID) -> String { "service/vault-item/\(workspace)/\(id)" }
     private func decodeItem(_ id:UUID,workspace:UUID) throws -> VaultItem {
@@ -45,6 +49,7 @@ public final class AppleVault: @unchecked Sendable {
         if code == errSecItemNotFound { return [] }; guard code == errSecSuccess, let rows = result as? [[String:Any]] else { throw KelvinError.denied }
         let prefix = "service/vault-item/\(workspace)/"
         return try rows.compactMap { row -> VaultItemSummary? in
+            try Task.checkCancellation()
             guard let name = row[kSecAttrAccount as String] as? String, name.hasPrefix(prefix) else { return nil }
             guard let id = UUID(uuidString:String(name.dropFirst(prefix.count))) else { throw KelvinError.denied }; if try isDeleted(.init(workspaceID: workspace, id: id)) { return nil }; return try decodeItem(id,workspace:workspace).summary
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -236,56 +241,91 @@ public final class AppleVault: @unchecked Sendable {
         try data.write(to: summaryURL(url), options: [.atomic])
         #endif
     }
-    private func readSummary(_ url: URL, workspace: UUID, cipher: AppleCipher) throws -> VaultDocumentSummary {
+    private func readSummary(_ url: URL, workspace: UUID, cipher: AppleCipher, decoded: VaultDocumentSummary? = nil) throws -> VaultDocumentSummary {
         if let data = try? Data(contentsOf: summaryURL(url)),
            let summary = try? JSONDecoder().decode(VaultDocumentSummary.self, from: cipher.open(data)),
            summary.id.uuidString == url.deletingPathExtension().lastPathComponent { return summary }
-        let summary = try decodeDocument(url, workspace: workspace, cipher: cipher).summary
+        let summary = try decoded ?? decodeDocument(url, workspace: workspace, cipher: cipher).summary
         try? writeSummary(summary, url: url, cipher: cipher)
         return summary
     }
+    // A batch is committed only when its encrypted intent marker is removed. Recovery
+    // rolls back an interrupted, unacknowledged batch before exposing any documents.
+    private struct DocumentBatch: Codable { let workspace: UUID; let ids: [UUID] }
+    private func batchMarker(_ folder: URL) -> URL { folder.appendingPathComponent(".kelvin-document-batch-v1") }
+    private func documentURL(_ id: UUID, folder: URL) -> URL { folder.appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc") }
+    private func writeProtected(_ bytes: Data, to url: URL) throws {
+        #if os(iOS) || os(tvOS) || os(watchOS)
+        try bytes.write(to: url, options: [.atomic, .completeFileProtection])
+        #else
+        try bytes.write(to: url, options: [.atomic])
+        #endif
+    }
+    private func removeIfPresent(_ url: URL) throws {
+        do { try FileManager.default.removeItem(at: url) }
+        catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError { }
+    }
+    private func recoverDocumentBatch(_ folder: URL, workspace: UUID) throws {
+        let marker = batchMarker(folder)
+        guard FileManager.default.fileExists(atPath: marker.path) else { return }
+        let cipher = try documentCipher(workspace, create: false)
+        let size = try marker.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= 16 * 1024 else { throw KelvinError.denied }
+        let batch = try JSONDecoder().decode(DocumentBatch.self, from: cipher.open(Data(contentsOf: marker)))
+        guard batch.workspace == workspace, !batch.ids.isEmpty, batch.ids.count <= 10, Set(batch.ids).count == batch.ids.count else { throw KelvinError.denied }
+        for id in batch.ids {
+            let url = documentURL(id, folder: folder)
+            try removeIfPresent(url); try removeIfPresent(summaryURL(url))
+        }
+        try removeIfPresent(marker)
+    }
+    private func documentIsDeleted(_ id: UUID, workspace: UUID) throws -> Bool {
+        do { _ = try read(documentDeletionName(id, workspace: workspace)); return true }
+        catch KelvinError.noCredential { return false }
+    }
+    private func activeDocumentURL(_ id: UUID, workspace: UUID) throws -> URL {
+        let folder = try documentDirectory(workspace)
+        try recoverDocumentBatch(folder, workspace: workspace)
+        guard !(try documentIsDeleted(id, workspace: workspace)) else { throw KelvinError.missingRecord }
+        let url = documentURL(id, folder: folder)
+        guard FileManager.default.fileExists(atPath: url.path) else { throw KelvinError.missingRecord }
+        return url
+    }
+    // The encrypted body is authoritative. Invalidate the derived cache before committing
+    // changes, so interruption cannot leave a valid but outdated cache after the write.
+    private func replaceDocument(_ document: VaultDocument, url: URL, cipher: AppleCipher) throws {
+        let data = try cipher.seal(JSONEncoder().encode(document))
+        try removeIfPresent(summaryURL(url))
+        try writeProtected(data, to: url)
+        try? writeSummary(document.summary, url: url, cipher: cipher)
+    }
     func categorizeDocument(_ id: UUID, workspace: UUID, category: VaultDocumentCategory) throws {
         lock.lock(); defer { lock.unlock() }
-        let url = try documentDirectory(workspace).appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc")
-        guard FileManager.default.fileExists(atPath: url.path) else { throw KelvinError.missingRecord }
+        let url = try activeDocumentURL(id, workspace: workspace)
         let cipher = try documentCipher(workspace, create: false)
-        var summary = try readSummary(url, workspace: workspace, cipher: cipher)
-        summary.category = category
-        try writeSummary(summary, url: url, cipher: cipher)
+        var document = try decodeDocument(url, workspace: workspace, cipher: cipher)
+        // Upgrade legacy sidecar-only categories before invalidating the cache.
+        let previous = try readSummary(url, workspace: workspace, cipher: cipher).category
+        if document.category != previous {
+            document.category = previous
+            try writeProtected(cipher.seal(JSONEncoder().encode(document)), to: url)
+        }
+        document.category = category
+        try replaceDocument(document, url: url, cipher: cipher)
     }
     /// Atomic replacement of only the filename. Preserve identity and bytes for private-file sync.
     func renameDocument(_ id: UUID, workspace: UUID, title: String) throws {
         lock.lock(); defer { lock.unlock() }
-        let url = try documentDirectory(workspace).appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc")
+        let url = try activeDocumentURL(id, workspace: workspace)
         let cipher = try documentCipher(workspace, create: false)
         var document = try decodeDocument(url, workspace: workspace, cipher: cipher)
-        let oldSummary = try readSummary(url, workspace: workspace, cipher: cipher)
-        // Persist the current category in the authoritative body before invalidating its cache.
-        if document.category != oldSummary.category {
-            document.category = oldSummary.category
-            let current = try cipher.seal(JSONEncoder().encode(document))
-            #if os(iOS) || os(tvOS) || os(watchOS)
-            try current.write(to: url, options: [.atomic, .completeFileProtection])
-            #else
-            try current.write(to: url, options: [.atomic])
-            #endif
+        let previous = try readSummary(url, workspace: workspace, cipher: cipher).category
+        if document.category != previous {
+            document.category = previous
+            try writeProtected(cipher.seal(JSONEncoder().encode(document)), to: url)
         }
         document = try document.renamed(to: title)
-        let data = try cipher.seal(JSONEncoder().encode(document))
-        let meta = summaryURL(url)
-        if FileManager.default.fileExists(atPath: meta.path) { try FileManager.default.removeItem(at: meta) }
-        do {
-            #if os(iOS) || os(tvOS) || os(watchOS)
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
-            #else
-            try data.write(to: url, options: [.atomic])
-            #endif
-        } catch {
-            try? writeSummary(oldSummary, url: url, cipher: cipher)
-            throw error
-        }
-        // The cache can be regenerated from the authoritative encrypted body.
-        try? writeSummary(document.summary, url: url, cipher: cipher)
+        try replaceDocument(document, url: url, cipher: cipher)
     }
     public func addDocument(_ document: VaultDocument) throws { try addDocuments([document]) }
     public func addDocuments(_ documents: [VaultDocument]) throws {
@@ -293,50 +333,61 @@ public final class AppleVault: @unchecked Sendable {
               documents.allSatisfy({ $0.workspaceID == workspace }), Set(documents.map(\.id)).count == documents.count else { throw KelvinError.invalidInput }
         lock.lock(); defer { lock.unlock() }
         let folder = try documentDirectory(workspace)
+        try recoverDocumentBatch(folder, workspace: workspace)
         let existing = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "kvdoc" }
         let cipher = try documentCipher(workspace, create: existing.isEmpty)
-        var written: [URL] = []
+        // Preflight the entire batch before publishing the intent. Never roll back a pre-existing row.
+        for document in documents {
+            guard !(try documentIsDeleted(document.id, workspace: workspace)) else { throw KelvinError.denied }
+            let url = documentURL(document.id, folder: folder)
+            guard !FileManager.default.fileExists(atPath: url.path) else { throw KelvinError.invalidInput }
+            try removeIfPresent(summaryURL(url))
+        }
+        let marker = batchMarker(folder)
+        let intent = DocumentBatch(workspace: workspace, ids: documents.map(\.id))
+        try writeProtected(cipher.seal(JSONEncoder().encode(intent)), to: marker)
         do {
             for document in documents {
-                do { _ = try read(documentDeletionName(document.id, workspace: workspace)); throw KelvinError.denied }
-                catch KelvinError.noCredential { }
-                let url = folder.appendingPathComponent(document.id.uuidString).appendingPathExtension("kvdoc")
-                guard !FileManager.default.fileExists(atPath: url.path) else { throw KelvinError.invalidInput }
-                let encrypted = try cipher.seal(JSONEncoder().encode(document))
-                #if os(iOS) || os(tvOS) || os(watchOS)
-                try encrypted.write(to: url, options: [.atomic, .completeFileProtection])
-                #else
-                try encrypted.write(to: url, options: [.atomic])
-                #endif
-                written.append(url)
-                try writeSummary(document.summary, url: url, cipher: cipher)
+                let url = documentURL(document.id, folder: folder)
+                try writeProtected(cipher.seal(JSONEncoder().encode(document)), to: url)
+                try? writeSummary(document.summary, url: url, cipher: cipher)
             }
+            try removeIfPresent(marker)
         } catch {
-            for url in written { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: summaryURL(url)) }
+            // Keep the marker if rollback itself fails; next access must retry recovery.
+            try recoverDocumentBatch(folder, workspace: workspace)
             throw error
         }
     }
     public func listDocuments(workspace: UUID) throws -> [VaultDocumentSummary] {
         lock.lock(); defer { lock.unlock() }
         let folder = try documentDirectory(workspace)
+        try recoverDocumentBatch(folder, workspace: workspace)
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "kvdoc" }
         guard !files.isEmpty else { return [] }; let cipher = try documentCipher(workspace, create: false)
-        return try files.map { try readSummary($0, workspace: workspace, cipher: cipher) }.sorted { $0.createdAt > $1.createdAt }
+        return try files.compactMap { url -> VaultDocumentSummary? in
+            try Task.checkCancellation()
+            guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { throw KelvinError.denied }
+            if try documentIsDeleted(id, workspace: workspace) { return nil }
+            return try readSummary(url, workspace: workspace, cipher: cipher)
+        }.sorted { $0.createdAt > $1.createdAt }
     }
     public func revealDocument(_ id: UUID, workspace: UUID) throws -> VaultDocument {
         lock.lock(); defer { lock.unlock() }
-        let url = try documentDirectory(workspace).appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc")
+        let url = try activeDocumentURL(id, workspace: workspace)
         let cipher = try documentCipher(workspace, create: false)
         var document = try decodeDocument(url, workspace: workspace, cipher: cipher)
-        document.category = try readSummary(url, workspace: workspace, cipher: cipher).category
+        document.category = try readSummary(url, workspace: workspace, cipher: cipher, decoded: document.summary).category
         return document
     }
     public func removeDocument(_ id: UUID, workspace: UUID, markForSync: Bool = true) throws {
         lock.lock(); defer { lock.unlock() }
-        let url = try documentDirectory(workspace).appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc")
+        let folder = try documentDirectory(workspace)
+        try recoverDocumentBatch(folder, workspace: workspace)
+        let url = documentURL(id, folder: folder)
         if markForSync { try save(Data([1]), account: documentDeletionName(id, workspace: workspace)) }
-        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-        try? FileManager.default.removeItem(at: summaryURL(url))
+        try removeIfPresent(url)
+        try removeIfPresent(summaryURL(url))
     }
     public func memoryCipher(existingStore: Bool) throws -> AppleCipher {lock.lock(); defer{lock.unlock()}; let name = "memory-encryption-key"; do {let data = try read(name); guard data.count == 32 else {throw KelvinError.denied}; return AppleCipher(key:SymmetricKey(data:data))} catch KelvinError.noCredential {guard !existingStore else {throw KelvinError.denied}; let key = SymmetricKey(size:.bits256); try save(key.withUnsafeBytes{Data($0)},account:name); return AppleCipher(key:key)} }
 }

@@ -8,6 +8,20 @@ public actor MemoryStore {
         let (database, state) = try EncryptedMemoryDatabase.open(file:file,cipher:cipher)
         self.database = database; self.state = state
     }
+    /// Explicit same-device recovery copy. Does not contain Keychain Vault or document bytes.
+    public func exportLocalRecovery(to destination: URL) throws {
+        try database.exportRecovery(to: destination, expected: state)
+    }
+    /// Only a deliberately empty store may accept a recovery copy. Never replace live data.
+    public func restoreLocalRecovery(from source: URL) throws {
+        guard state == State() else { throw KelvinError.denied }
+        let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= 128 * 1024 * 1024 else { throw KelvinError.invalidInput }
+        let bytes = try Data(contentsOf: source)
+        guard bytes.count == size else { throw KelvinError.invalidInput }
+        let recovered = try database.decodeRecovery(bytes)
+        try commit(recovered)
+    }
     private func commit(_ next: State) throws {
         try database.write(from:state,to:next); state = next
     }

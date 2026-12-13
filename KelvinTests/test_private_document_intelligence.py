@@ -1,10 +1,11 @@
 """Source wiring checks; SwiftPM tests exercise the actual router and selection engine."""
+from kelvin_state_source import state_source, feature
 from pathlib import Path
 import unittest
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'Kelvin/App'
 CHAT = (APP/'KelvinDirectSIWC.swift').read_text()
-STATE = (APP/'KelvinApp.swift').read_text()
+STATE = state_source()
 KIT = (ROOT/'Kelvin/KelvinPassKit/Sources/KelvinPassKit/PrivateDocumentIntent.swift').read_text()
 
 class PrivateDocumentIntelligence(unittest.TestCase):
@@ -15,7 +16,7 @@ class PrivateDocumentIntelligence(unittest.TestCase):
         self.assertIn('presentDocumentAction(intent, consumeDraft: true); return', review)
         send = CHAT.split('private func send(_ text: String)', 1)[1].split('// Local-only attachment cards.',1)[0]
         self.assertLess(send.index('KelvinPrivateDocumentIntent.route(text)'), send.index('state.vaultChatReply'))
-        reply = STATE.split('func vaultChatReply(',1)[1].split('private func directReply(',1)[0]
+        reply = STATE.split('func vaultChatReply(',1)[1].split('func directReply(',1)[0]
         self.assertLess(reply.index('KelvinPrivateDocumentIntent.route(text) == nil'), reply.index('directReply('))
     def test_reuses_transfer_and_viewer(self):
         sheet = CHAT.split('struct KelvinPrivateDocumentActionSheet: View',1)[1]

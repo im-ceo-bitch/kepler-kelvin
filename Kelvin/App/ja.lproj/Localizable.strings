@@ -920,3 +920,4 @@
 "Favorites" = "お気に入り";
 "Add to favorites" = "お気に入りに追加";
 "Remove from favorites" = "お気に入りから削除";
+"Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "このデバイスからサインアウトしました。サーバーセッションの無効化を確認できませんでした。オンラインになったらアクティブなセッションを確認してください。";

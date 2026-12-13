@@ -1,3 +1,4 @@
+from kelvin_state_source import state_source, feature
 from pathlib import Path
 import importlib.util, json, plistlib, shutil, subprocess, tempfile, unittest, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,12 +25,12 @@ class MobileSIWC(unittest.TestCase):
         self.assertIn('private var composer: some View', vault)
         self.assertIn('private func messageRow(_ turn: Message, linkedByMessage:', vault)
         # Working context is not tied to optional global history consent.
-        app=(B/'KelvinApp.swift').read_text()
+        app=state_source()
         reply=app.split('    func reply(',1)[1].split('    func vaultChatReply(',1)[0]
         self.assertIn('let history = projectedVaultDialogue(inheritedHistory', reply)
         self.assertIn('history: history, useMemory: useMemory && !webSearch, useRelated: useRelatedHistory && !webSearch', reply)
     def test_semantic_vault_wiring(self):
-        app=(B/'KelvinApp.swift').read_text()
+        app=state_source()
         for name in ('KelvinRoot.swift','KelvinDirectSIWC.swift','KelvinVaultItems.swift'):
             view=(B/name).read_text()
             self.assertNotIn('VaultIntent.detect(', view)
@@ -48,7 +49,7 @@ class MobileSIWC(unittest.TestCase):
             self.assertNotIn(forbidden, search)
         self.assertNotIn('projectedVaultDialogue(vaultMessages', app)
         self.assertNotIn('Verified existing record in Vault', app)
-        reply=app.split('    func vaultChatReply(',1)[1].split('    private func directReply(',1)[0]
+        reply=app.split('    func vaultChatReply(',1)[1].split('    func directReply(',1)[0]
         self.assertIn('directReply(text,', reply)
         self.assertNotIn('vaultMessages', reply)
         view=(B/'KelvinDirectSIWC.swift').read_text()

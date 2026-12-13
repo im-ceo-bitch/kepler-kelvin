@@ -67,8 +67,8 @@ enum KelvinCloudAPI {
     struct GoogleExchange: Encodable { let id: String; let code: String; let verifier: String }
     struct AppleExchange: Encodable { let id: String; let token: String }
     struct Upload: Encodable { let revision: String; let snapshot: KelvinCloudSnapshot }
-    static func request<R: Decodable>(_ path: String, method: String = "GET", token: String? = nil, data: Data? = nil, revision: String? = nil) async throws -> R {
-        var req = URLRequest(url: base.appendingPathComponent(path)); req.httpMethod = method; req.timeoutInterval = 40; req.cachePolicy = .reloadIgnoringLocalCacheData
+    static func request<R: Decodable>(_ path: String, method: String = "GET", token: String? = nil, data: Data? = nil, revision: String? = nil, timeout: TimeInterval = 40) async throws -> R {
+        var req = URLRequest(url: base.appendingPathComponent(path)); req.httpMethod = method; req.timeoutInterval = timeout; req.cachePolicy = .reloadIgnoringLocalCacheData
         if let revision { req.setValue(revision, forHTTPHeaderField: "X-Kelvin-Revision") }
         if let token {
             req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -83,7 +83,7 @@ enum KelvinCloudAPI {
         guard (200..<300).contains(http.statusCode) else { throw KelvinCloudError(code: (try? JSONDecoder().decode(KelvinAPIErrorBody.self, from: bytes).error) ?? "Kelvin HTTP \(http.statusCode)", status: http.statusCode) }
         return try JSONDecoder().decode(R.self, from: bytes)
     }
-    static func post<B: Encodable, R: Decodable>(_ path: String, _ value: B, token: String? = nil) async throws -> R { try await request(path, method: "POST", token: token, data: kelvinCanonical(value)) }
+    static func post<B: Encodable, R: Decodable>(_ path: String, _ value: B, token: String? = nil, timeout: TimeInterval = 40) async throws -> R { try await request(path, method: "POST", token: token, data: kelvinCanonical(value), timeout: timeout) }
 }
 enum KelvinSessionStore {
     private struct BoundSession: Codable { let installation: UUID; let session: KelvinSession }
@@ -197,7 +197,7 @@ enum KelvinSessionStore {
     static func save(_ session: KelvinSession) throws {
         guard valid(session), let id = try marker() else { throw KelvinError.denied }
         let data = try kelvinCanonical(BoundSession(installation: id, session: session))
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String:data] as CFDictionary)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String:data,kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly] as CFDictionary)
         if status == errSecItemNotFound { var q = query; q[kSecValueData as String] = data; q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly; guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw KelvinError.denied } }
         else if status != errSecSuccess { throw KelvinError.denied }
     }
@@ -277,7 +277,7 @@ enum KelvinSessionStore {
     }
     private func revoke(_ token: String) async throws {
         do {
-            let result: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("logout", KelvinCloudAPI.Empty(), token: token)
+            let result: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("logout", KelvinCloudAPI.Empty(), token: token, timeout: 5)
             guard result.ok else { throw KelvinError.invalidResponse }
         } catch let e as KelvinCloudError where e.status == 401 { /* Already revoked. */ }
     }
@@ -295,9 +295,17 @@ enum KelvinSessionStore {
     func logout() async -> Bool {
         guard let current = session, !working else { return false }
         working = true; error = ""; defer { working = false }
-        do { if !current.isLocal { try await revoke(current.token) } }
-        catch { self.error = error.localizedDescription; return false }
+        // Local sign-out is authoritative, even with no network. Do not keep a
+        // second copy of the bearer token on disk for deferred revocation.
         finishSession(current)
+        if !current.isLocal {
+            do { try await revoke(current.token) }
+            catch {
+                if installationReady {
+                    self.error = KelvinLanguage.text("Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online.")
+                }
+            }
+        }
         return true
     }
     // Only the matching account's newly authenticated token can authorize deletion.
@@ -410,7 +418,11 @@ enum KelvinSessionStore {
             }
         }
         .onOpenURL { url in receiveExternalDocument(url) }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in clearIncomingDocument() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            clearIncomingDocument(); attempt = UUID(); authorizing = false; unlockFailed = false
+            if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }
+            KelvinMarkdownCache.shared.clear()
+        }
         .alert("Kelvin", isPresented: $incomingError) {
             Button("OK", role: .cancel) { incomingError = false }
         } message: { Text("Invalid or unsupported Kelvin Pass document.") }
@@ -462,7 +474,7 @@ enum KelvinSessionStore {
             defer { if attempt == token { authorizing = false } }
             do {
                 try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel"))
-                guard attempt == token, identity.session?.account.id == id, phase != .background else { return }
+                guard attempt == token, identity.session?.account.id == id, phase != .background, UIApplication.shared.isProtectedDataAvailable else { return }
                 authorizedAccount = id
             } catch { if attempt == token { unlockFailed = true } }
         }
@@ -566,8 +578,37 @@ enum KelvinAttachments {
     static func accountFolder(_ account: String) -> URL { base.appendingPathComponent("Accounts", isDirectory: true).appendingPathComponent(account, isDirectory: true) }
     static func path(_ item: KelvinAttachment, account: String) -> URL { accountFolder(account).appendingPathComponent("Attachments", isDirectory: true).appendingPathComponent(item.id.uuidString) }
     static func exists(_ item: KelvinAttachment, account: String) -> Bool { FileManager.default.fileExists(atPath: path(item, account: account).path) }
-    static func importFile(_ url: URL, account: String) throws -> KelvinAttachment { let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }; let values = try url.resourceValues(forKeys: [.fileSizeKey,.isRegularFileKey,.contentTypeKey]); guard values.isRegularFile == true, let size = values.fileSize, size <= 100 * 1024 * 1024 else { throw KelvinError.invalidInput }; let data = try Data(contentsOf: url, options: .mappedIfSafe); guard data.count == size else { throw KelvinError.invalidInput }; let item = KelvinAttachment(name: url.lastPathComponent, byteCount: size, type: values.contentType?.identifier ?? "public.data", sha256: kelvinDigest(data)); try write(data, item: item, account: account); return item }
-    static func write(_ data: Data, item: KelvinAttachment, account: String) throws { guard data.count == item.byteCount, kelvinDigest(data) == item.sha256 else { throw KelvinError.invalidResponse }; let url = path(item, account: account); var folder = url.deletingLastPathComponent(); try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); var values = URLResourceValues(); values.isExcludedFromBackup = true; try folder.setResourceValues(values); try data.write(to: url, options: [.atomic,.completeFileProtection]) }
+    private static let maximumBytes = 100 * 1024 * 1024
+    static func importFile(_ url: URL, account: String) throws -> KelvinAttachment {
+        let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
+        var coordinationError: NSError?
+        var result: Result<KelvinAttachment, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { source in
+            result = Result {
+                let values = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentTypeKey])
+                guard values.isRegularFile == true, let size = values.fileSize, size >= 0, size <= maximumBytes else { throw KelvinError.invalidInput }
+                let item = KelvinAttachment(name: url.lastPathComponent, byteCount: size, type: values.contentType?.identifier ?? "public.data", sha256: "")
+                let digest = try copyVerified(source, item: item, account: account, expectedDigest: nil)
+                return KelvinAttachment(id: item.id, name: item.name, byteCount: size, type: item.type, sha256: digest)
+            }
+        }
+        if let coordinationError { if let item = try? result?.get() { try? FileManager.default.removeItem(at: path(item, account: account)) }; throw coordinationError }
+        guard let result else { throw KelvinError.invalidInput }
+        return try result.get()
+    }
+    private static func copyVerified(_ source: URL, item: KelvinAttachment, account: String, expectedDigest: String?) throws -> String {
+        guard item.byteCount >= 0, item.byteCount <= maximumBytes else { throw KelvinError.budgetExceeded }
+        let target = path(item, account: account)
+        var folder = target.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues(); values.isExcludedFromBackup = true; try folder.setResourceValues(values)
+        var hash = SHA256(); var digest = ""
+        try KelvinBoundedFile.copy(source, to: target, expected: item.byteCount, limit: maximumBytes, consumeChunk: { hash.update(data: $0) }, validate: {
+            digest = kelvinBase64(Data(hash.finalize()))
+            if let expectedDigest, digest != expectedDigest { throw KelvinError.invalidResponse }
+        })
+        return digest
+    }
     static func recordID(_ item: KelvinAttachment, account: String) -> CKRecord.ID { CKRecord.ID(recordName: account + "-" + item.id.uuidString) }
     static var container: CKContainer { CKContainer(identifier: "iCloud.com.kelvin.ac") }
     static func upload(_ item: KelvinAttachment, account: String) async throws {
@@ -597,7 +638,13 @@ enum KelvinAttachments {
         record["asset"] = CKAsset(fileURL: url)
         _ = try await db.save(record)
     }
-    static func download(_ item: KelvinAttachment, account: String) async throws { guard try await container.accountStatus() == .available else { throw KelvinError.noCredential }; let record = try await container.privateCloudDatabase.record(for: recordID(item, account: account)); guard record["sha256"] as? String == item.sha256, let asset = record["asset"] as? CKAsset, let url = asset.fileURL else { throw KelvinError.invalidResponse }; try write(Data(contentsOf: url, options: .mappedIfSafe), item: item, account: account) }
+    static func download(_ item: KelvinAttachment, account: String) async throws {
+        guard try await container.accountStatus() == .available else { throw KelvinError.noCredential }
+        let record = try await container.privateCloudDatabase.record(for: recordID(item, account: account))
+        guard record["sha256"] as? String == item.sha256, let asset = record["asset"] as? CKAsset, let url = asset.fileURL else { throw KelvinError.invalidResponse }
+        _ = try await KelvinBackground.run { try copyVerified(url, item: item, account: account, expectedDigest: item.sha256) }
+        try Task.checkCancellation()
+    }
 }
 @MainActor struct KelvinAttachmentRow: View {
     let item: KelvinAttachment; let account: String
@@ -898,7 +945,7 @@ struct KelvinPrivateFileSync: Sendable {
               let digest = record["sha256"] as? String else { throw KelvinError.invalidResponse }
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 0, size <= limit else { throw KelvinError.budgetExceeded }
-        let data = try Data(contentsOf: url)
+        let data = try KelvinBoundedFile.read(url, expected: size, limit: limit)
         guard data.count == size, kelvinDigest(data) == digest else { throw KelvinError.invalidResponse }
         return data
     }

@@ -7,7 +7,7 @@ test('anonymous cannot read another account',async()=>{const r=await worker.fetc
 test('bad JSON rejected',async()=>{const r=await worker.fetch(new Request('https://api.kelvin.ac/v1/identity/google/start',{method:'POST',headers:{'content-type':'application/json'},body:'bad'}),{});assert.equal(r.status,400)});
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-function fixture(){const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON;');db.exec(readFileSync(new URL('../migrations/0001_kelvin_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_kelvin_vault_cloud.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_kelvin_spyder_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_kelvin_session_security.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_kelvin_session_metadata.sql',import.meta.url),'utf8'));const bind=(sql,args=[])=>({bind:(...a)=>bind(sql,a),async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}}}});const env={DB:{prepare:sql=>bind(sql),async batch(stmts){db.exec('BEGIN');try{const result=[];for(const s of stmts)result.push(await s.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}},KELVIN_DATA_KEY:Buffer.alloc(32,7).toString('base64url')};return {db,env}}
+function fixture(){const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON;');db.exec(readFileSync(new URL('../migrations/0001_kelvin_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_kelvin_vault_cloud.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_kelvin_spyder_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_kelvin_session_security.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_kelvin_session_metadata.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_kelvin_snapshot_delta.sql',import.meta.url),'utf8'));const bind=(sql,args=[])=>({bind:(...a)=>bind(sql,a),async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}}}});const env={DB:{prepare:sql=>bind(sql),async batch(stmts){db.exec('BEGIN');try{const result=[];for(const s of stmts)result.push(await s.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}},KELVIN_DATA_KEY:Buffer.alloc(32,7).toString('base64url')};return {db,env}}
 const hashToken=async t=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t))).toString('base64url');
 async function account(db,provider,subject){const id=crypto.randomUUID(),token=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');db.prepare('INSERT INTO kelvin_identity_users VALUES(?,?,?,?,?)').run(id,provider,subject,null,Math.floor(Date.now()/1000));db.prepare('INSERT INTO kelvin_identity_sessions VALUES(?,?,?)').run(await hashToken(token),id,Math.floor(Date.now()/1000)+600);db.prepare("INSERT INTO kelvin_session_security(digest,public_id,method,issued_at) VALUES(?,?,?,?)").run(await hashToken(token),crypto.randomUUID(),provider,Math.floor(Date.now()/1000));return {id,token}}
 function req(path,token,method='GET',body,headers={}){return new Request('https://api.kelvin.ac/v1/identity/'+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{}),...headers},...(body?{body:JSON.stringify(body)}:{})})}
@@ -32,7 +32,7 @@ test('Google full PKCE start, callback, token exchange, stable account and repla
   const start=await googleStart(env);assert.equal(start.status,200);const url=new URL((await start.json()).url);assert.equal(url.hostname,'accounts.google.com');assert.equal(url.searchParams.get('code_challenge'),await hashToken(verifier));assert.equal(url.searchParams.get('code_challenge_method'),'S256');assert.match(url.searchParams.get('code_challenge'),/^[A-Za-z0-9_-]{43}$/);nonce=url.searchParams.get('nonce');const id=url.searchParams.get('state');assert.equal(db.prepare('SELECT verifier_hash FROM kelvin_identity_challenges WHERE id=?').get(id).verifier_hash,await hashToken(verifier));
   const callback=await worker.fetch(req('google/callback?'+new URLSearchParams({state:id,code:'example-code'})),env);assert.equal(callback.status,302);const redirect=new URL(callback.headers.get('Location'));assert.equal(redirect.protocol,'kelvin-identity:');assert.equal(redirect.searchParams.get('id'),id);assert.equal(redirect.searchParams.get('code'),'example-code');
   const invalid=await worker.fetch(req('google/exchange',null,'POST',{id,code:'example-code',verifier:Buffer.alloc(32,3).toString('base64url')}),env);assert.equal(invalid.status,401);assert.equal((await invalid.json()).error,'INVALID_VERIFIER');
-  const payload={id,code:'example-code',verifier};const response=await worker.fetch(req('google/exchange',null,'POST',payload),env);assert.equal(response.status,200);const session=await response.json();assert.equal(session.expiresAt,null);assert.equal(db.prepare('SELECT expires FROM kelvin_identity_sessions WHERE digest=?').get(await hashToken(session.token)).expires,253402300799);if(accountID)assert.equal(session.account.id,accountID);accountID=session.account.id;assert.equal((await worker.fetch(req('me',session.token),env)).status,200);assert.equal((await worker.fetch(req('google/exchange',null,'POST',payload),env)).status,401);
+  const payload={id,code:'example-code',verifier};const response=await worker.fetch(req('google/exchange',null,'POST',payload),env);assert.equal(response.status,200);const session=await response.json();assert.ok(session.expiresAt>Math.floor(Date.now()/1000)+7775990);assert.ok(session.expiresAt<=Math.floor(Date.now()/1000)+7776000);assert.equal(db.prepare('SELECT expires FROM kelvin_identity_sessions WHERE digest=?').get(await hashToken(session.token)).expires,session.expiresAt);if(accountID)assert.equal(session.account.id,accountID);accountID=session.account.id;assert.equal((await worker.fetch(req('me',session.token),env)).status,200);assert.equal((await worker.fetch(req('google/exchange',null,'POST',payload),env)).status,401);
  }assert.equal(exchanges,2);assert.equal(db.prepare('SELECT count(*) AS n FROM kelvin_identity_users').get().n,1);
  }finally{globalThis.fetch=original;db.close()}
 });
@@ -121,7 +121,7 @@ async function spyFixture(env){
  return {identity,device,start,sign,exchange:(proof,token)=>worker.fetch(req('spyder/exchange',token,'POST',proof),env),inactive:()=>active=false,lower:()=>height=41,stale:()=>stale=true,redirect:()=>redirect=true,close:()=>globalThis.fetch=original};
 }
 test('Spyder is unavailable when operator configuration is missing',async()=>{const {db,env}=fixture();try{assert.equal((await worker.fetch(req('spyder/status'),env)).status,503);assert.equal((await worker.fetch(req('spyder/challenge',null,'POST',{}),env)).status,503)}finally{db.close()}});
-test('Spyder genuine signature signs in, restores same Kelvin ID, and rejects replay',async()=>{const {db,env}=fixture(),s=await spyFixture(env);try{let id;for(let i=0;i<2;i++){const c=await(await s.start()).json();const proof=await s.sign(c),r=await s.exchange(proof);assert.equal(r.status,200);const session=await r.json();assert.equal(session.expiresAt,null);assert.equal(db.prepare('SELECT expires FROM kelvin_identity_sessions WHERE digest=?').get(await hashToken(session.token)).expires,253402300799);if(id)assert.equal(session.account.id,id);id=session.account.id;assert.equal((await worker.fetch(req('me',session.token),env)).status,200);assert.equal((await s.exchange(proof)).status,401)}assert.equal(db.prepare('SELECT count(*) AS n FROM kelvin_identity_users').get().n,1)}finally{s.close();db.close()}});
+test('Spyder genuine signature signs in, restores same Kelvin ID, and rejects replay',async()=>{const {db,env}=fixture(),s=await spyFixture(env);try{let id;for(let i=0;i<2;i++){const c=await(await s.start()).json();const proof=await s.sign(c),r=await s.exchange(proof);assert.equal(r.status,200);const session=await r.json();assert.ok(session.expiresAt>Math.floor(Date.now()/1000)+7775990);assert.ok(session.expiresAt<=Math.floor(Date.now()/1000)+7776000);assert.equal(db.prepare('SELECT expires FROM kelvin_identity_sessions WHERE digest=?').get(await hashToken(session.token)).expires,session.expiresAt);if(id)assert.equal(session.account.id,id);id=session.account.id;assert.equal((await worker.fetch(req('me',session.token),env)).status,200);assert.equal((await s.exchange(proof)).status,401)}assert.equal(db.prepare('SELECT count(*) AS n FROM kelvin_identity_users').get().n,1)}finally{s.close();db.close()}});
 test('Spyder links existing account without changing UUID and rejects another owner',async()=>{const {db,env}=fixture(),s=await spyFixture(env);try{const a=await account(db,'google','old'),b=await account(db,'apple','other');const p=await s.sign(await(await s.start(a.token)).json());assert.equal((await s.exchange(p,a.token)).status,200);const check=await(await worker.fetch(req('spyder/profile',a.token),env)).json();assert.equal(check.identity_id,s.identity);const r=await s.exchange(await s.sign(await(await s.start()).json()));assert.equal(r.status,200);assert.equal((await r.json()).account.id,a.id);assert.equal((await s.exchange(await s.sign(await(await s.start(b.token)).json()),b.token)).status,409);assert.equal(db.prepare('SELECT count(*) AS n FROM kelvin_identity_users').get().n,2)}finally{s.close();db.close()}});
 test('Spyder challenge tamper, bad signature and linked session substitution fail closed',async()=>{const {db,env}=fixture(),s=await spyFixture(env);try{const a=await account(db,'google','old'),b=await account(db,'apple','other');let p=await s.sign(await(await s.start()).json());p.challenge.minimum_height++;assert.equal((await s.exchange(p)).status,401);p=await s.sign(await(await s.start()).json());p.signature='00'.repeat(64);assert.equal((await s.exchange(p)).status,401);p=await s.sign(await(await s.start(a.token)).json());assert.equal((await s.exchange(p,b.token)).status,401);assert.equal(db.prepare('SELECT count(*) AS n FROM kelvin_spyder_links').get().n,0)}finally{s.close();db.close()}});
 test('Spyder fresh state rechecked at exchange: revoked or stale device denied',async()=>{for(const change of ['inactive','lower','stale','redirect']){const {db,env}=fixture(),s=await spyFixture(env);try{const p=await s.sign(await(await s.start()).json());s[change]();assert.equal((await s.exchange(p)).status,change==='redirect'?503:401);assert.equal(db.prepare('SELECT count(*) AS n FROM kelvin_identity_users').get().n,0)}finally{s.close();db.close()}}});
@@ -238,7 +238,7 @@ test('persistent session migration preserves active tokens, does not resurrect e
   db.prepare('UPDATE kelvin_session_security SET issued_at=? WHERE digest=?').run(1,await hashToken(a.token));
   assert.equal((await worker.fetch(req('me',a.token),env)).status,200);
   assert.equal((await worker.fetch(req('me',b.token),env)).status,401);
-  const list=await (await worker.fetch(req('sessions',a.token),env)).json();assert.equal(list.sessions[0].expires,null);
+  const list=await (await worker.fetch(req('sessions',a.token),env)).json();assert.ok(list.sessions[0].expires>Math.floor(Date.now()/1000)+7775990);assert.ok(list.sessions[0].expires<=Math.floor(Date.now()/1000)+7776000);
   assert.equal((await worker.fetch(req('account/delete',a.token,'POST',{confirmation:'DELETE_KELVIN_ACCOUNT'}),env)).status,403);
   assert.equal((await worker.fetch(req('logout',a.token,'POST',{}),env)).status,200);
   assert.equal((await worker.fetch(req('me',a.token),env)).status,401);
@@ -311,5 +311,76 @@ test('session metadata and atomic revoke others preserve current and other accou
  let r=await worker.fetch(req('sessions',a.token,'GET',undefined,h),env);assert.equal(r.status,200);const list=(await r.json()).sessions;const current=list.find(x=>x.current);assert.equal(current.device_model,'iPhone 11');assert.equal(current.platform,'iOS 26.0');assert.equal(current.app_version,'1.2 (40)');assert.ok(current.last_seen_at>0);assert.equal(list.find(x=>!x.current).device_model,null);
  r=await worker.fetch(req('sessions/revoke-others',a.token,'POST',{}),env);assert.equal(r.status,200);assert.equal((await worker.fetch(req('me',old),env)).status,401);assert.equal((await worker.fetch(req('me',a.token),env)).status,200);assert.equal((await worker.fetch(req('me',b.token),env)).status,200);
  assert.equal((await (await worker.fetch(req('sessions',a.token),env)).json()).sessions.length,1);
+ }finally{db.close()}
+});
+
+test('bounded migration caps legacy sessions without extending or resurrecting tokens',async()=>{
+ const {db,env}=fixture();try{
+  const a=await account(db,'google','legacy-ttl'),b=await account(db,'apple','finite-ttl'),c=await account(db,'google','expired-ttl'),d=await account(db,'apple','revoked-ttl');
+  const [ha,hb,hc,hd]=await Promise.all([a,b,c,d].map(x=>hashToken(x.token))),t=Math.floor(Date.now()/1000);
+  const set=(h,v)=>db.prepare('UPDATE kelvin_identity_sessions SET expires=? WHERE digest=?').run(v,h);
+  const get=h=>db.prepare('SELECT expires FROM kelvin_identity_sessions WHERE digest=?').get(h)?.expires;
+  set(ha,253402300799);set(hb,t+120);set(hc,t-1);db.prepare('DELETE FROM kelvin_identity_sessions WHERE digest=?').run(hd);
+  const migration=readFileSync(new URL('../migrations/0008_kelvin_bounded_sessions.sql',import.meta.url),'utf8');db.exec(migration);
+  const cap=get(ha);assert.ok(cap>=t+7776000&&cap<=Math.floor(Date.now()/1000)+7776000);db.exec(migration);
+  assert.equal(get(ha),cap);assert.equal(get(hb),t+120);assert.equal(get(hc),t-1);assert.equal(get(hd),undefined);
+  for(const x of [a,b])assert.equal((await worker.fetch(req('me',x.token),env)).status,200);
+  for(const x of [c,d])assert.equal((await worker.fetch(req('me',x.token),env)).status,401);
+  assert.equal(get(ha),cap);set(ha,t-1);
+  for(const path of ['me','snapshot','sessions'])assert.equal((await worker.fetch(req(path,a.token),env)).status,401);
+ }finally{db.close()}
+});
+test('legacy rollout token is capped once and cannot slide expiry',async()=>{
+ const {db,env}=fixture();try{
+  const a=await account(db,'google','rollout-legacy'),digest=await hashToken(a.token);
+  db.prepare('UPDATE kelvin_identity_sessions SET expires=? WHERE digest=?').run(253402300799,digest);
+  assert.equal((await worker.fetch(req('me',a.token),env)).status,200);
+  const get=()=>db.prepare('SELECT expires FROM kelvin_identity_sessions WHERE digest=?').get(digest).expires;
+  const first=get();assert.ok(first<=Math.floor(Date.now()/1000)+7776000);assert.ok(first>Math.floor(Date.now()/1000)+7775990);
+  assert.equal((await worker.fetch(req('me',a.token),env)).status,200);assert.equal(get(),first);
+ }finally{db.close()}
+});
+
+test('delta transport round-trip, revision CAS, encrypted journal, legacy reader and old-base fallback',async()=>{
+ const {db,env}=fixture();try{const a=await account(db,'apple','delta-a'),b=await account(db,'google','delta-b');
+ const w=snapshot.workspaces[0],c={id:crypto.randomUUID(),workspaceID:w.id,title:'first',messages:[]};
+ let r=await worker.fetch(req('snapshot',a.token,'PUT',{revision:'0',snapshot:{...snapshot,conversations:[c]}}),env);assert.equal(r.status,200);const first=(await r.json()).revision;
+ const changed={...c,title:'private delta text'},next={id:crypto.randomUUID(),workspaceID:w.id,title:'second',messages:[]};const delta={conversations:{upserts:[changed,next],removed:[]}};
+ r=await worker.fetch(req('snapshot/delta',a.token,'PUT',{revision:first,delta}),env);assert.equal(r.status,200);const second=(await r.json()).revision;
+ assert.equal(db.prepare('SELECT payload FROM kelvin_snapshot_delta WHERE user_id=?').get(a.id).payload.includes('private delta text'),false);
+ assert.deepEqual(await(await worker.fetch(req('snapshot/delta',a.token,'GET',undefined,{'X-Kelvin-Revision':first}),env)).json(),{revision:second,baseRevision:first,delta});
+ assert.deepEqual((await(await worker.fetch(req('snapshot',a.token),env)).json()).snapshot.conversations,[changed,next]);
+ assert.equal((await worker.fetch(req('snapshot/delta',a.token,'PUT',{revision:first,delta}),env)).status,409);
+ assert.deepEqual(await(await worker.fetch(req('snapshot/delta',b.token,'GET',undefined,{'X-Kelvin-Revision':first}),env)).json(),{revision:'0',snapshot:null});
+ assert.equal((await worker.fetch(req('snapshot/delta',null,'PUT',{revision:second,delta}),env)).status,401);
+ const reordered={...snapshot,conversations:[next,changed],links:[]};r=await worker.fetch(req('snapshot',a.token,'PUT',{revision:second,snapshot:reordered}),env);assert.equal(r.status,200);const third=(await r.json()).revision;
+ const downloaded=await(await worker.fetch(req('snapshot/delta',a.token,'GET',undefined,{'X-Kelvin-Revision':second}),env)).json();assert.equal(downloaded.revision,third);assert.deepEqual(downloaded.delta.conversations.order,[next.id,changed.id]);assert.deepEqual(downloaded.delta.links,{upserts:[],removed:[]});
+ assert.deepEqual(await(await worker.fetch(req('snapshot/delta',a.token,'GET',undefined,{'X-Kelvin-Revision':first}),env)).json(),{revision:third,snapshot:reordered});
+ assert.deepEqual(await(await worker.fetch(req('snapshot/delta',a.token,'GET',undefined,{'X-Kelvin-Revision':third}),env)).json(),{revision:third,snapshot:null,unchanged:true});
+ }finally{db.close()}
+});
+test('delta rejects duplicate IDs, bad order, orphan references and removal of deletion markers atomically',async()=>{
+ const {db,env}=fixture();try{const a=await account(db,'apple','delta-invalid');const w=snapshot.workspaces[0],c={id:crypto.randomUUID(),workspaceID:w.id,title:'',messages:[],deletedAt:1,forgetContext:true};
+ const initial={...snapshot,conversations:[c],deletedMemory:[{id:crypto.randomUUID(),workspaceID:w.id}]};let r=await worker.fetch(req('snapshot',a.token,'PUT',{revision:'0',snapshot:initial}),env);const rev=(await r.json()).revision;
+ for(const [delta,status] of [[{conversations:{upserts:[c,c],removed:[]}},400],[{conversations:{upserts:[],removed:[],order:[]}},400],[{workspaces:{upserts:[],removed:[w.id]}},400],[{conversations:{upserts:[],removed:[c.id]}},409],[{deletedMemory:{upserts:[],removed:[initial.deletedMemory[0].id],absent:true}},409],[{conversations:{upserts:[{...c,deletedAt:undefined,forgetContext:undefined,title:'resurrected'}],removed:[]}},409]]){
+  r=await worker.fetch(req('snapshot/delta',a.token,'PUT',{revision:rev,delta}),env);assert.equal(r.status,status);assert.deepEqual(await(await worker.fetch(req('snapshot',a.token),env)).json(),{revision:rev,snapshot:initial});
+ }
+ assert.equal(db.prepare('SELECT count(*) n FROM kelvin_snapshot_delta').get().n,0);
+ }finally{db.close()}
+});
+test('large transition falls back to full snapshot, journal is bounded and cascades on account deletion',async()=>{
+ const {db,env}=fixture();try{const a=await account(db,'apple','delta-large');let r=await worker.fetch(req('snapshot',a.token,'PUT',{revision:'0',snapshot}),env);const rev=(await r.json()).revision;
+ const c={id:crypto.randomUUID(),workspaceID:snapshot.workspaces[0].id,title:'big',messages:[1,2].map(i=>({id:crypto.randomUUID(),role:'user',text:'x'.repeat(150000),date:i}))};
+ r=await worker.fetch(req('snapshot/delta',a.token,'PUT',{revision:rev,delta:{conversations:{upserts:[c],removed:[]}}}),env);assert.equal(r.status,200);const second=(await r.json()).revision;
+ assert.equal(db.prepare('SELECT count(*) n FROM kelvin_snapshot_delta').get().n,0);assert.deepEqual((await(await worker.fetch(req('snapshot/delta',a.token,'GET',undefined,{'X-Kelvin-Revision':rev}),env)).json()).snapshot.conversations,[c]);
+ r=await worker.fetch(req('snapshot/delta',a.token,'PUT',{revision:second,delta:{preferences:{...snapshot.preferences,useMemory:true}}}),env);assert.equal(r.status,200);assert.equal(db.prepare('SELECT count(*) n FROM kelvin_snapshot_delta').get().n,1);
+ db.prepare('DELETE FROM kelvin_identity_users WHERE id=?').run(a.id);assert.equal(db.prepare('SELECT count(*) n FROM kelvin_snapshot_delta').get().n,0);
+ }finally{db.close()}
+});
+test('a damaged optional delta journal falls back to the authoritative snapshot',async()=>{
+ const {db,env}=fixture();try{const a=await account(db,'apple','delta-corrupt');let r=await worker.fetch(req('snapshot',a.token,'PUT',{revision:'0',snapshot}),env);const rev=(await r.json()).revision;
+ const updated={...snapshot,preferences:{...snapshot.preferences,useMemory:true}};r=await worker.fetch(req('snapshot/delta',a.token,'PUT',{revision:rev,delta:{preferences:updated.preferences}}),env);const next=(await r.json()).revision;
+ db.prepare('UPDATE kelvin_snapshot_delta SET payload=? WHERE user_id=?').run('invalid',a.id);
+ assert.deepEqual(await(await worker.fetch(req('snapshot/delta',a.token,'GET',undefined,{'X-Kelvin-Revision':rev}),env)).json(),{revision:next,snapshot:updated});
  }finally{db.close()}
 });
