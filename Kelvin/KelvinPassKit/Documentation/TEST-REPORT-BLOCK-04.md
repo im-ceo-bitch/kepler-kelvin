@@ -1,0 +1,5 @@
+# Block 04 verification
+
+Swift 6.2.1 Linux, no Apple SDK. Package Debug and optimized Release: 54/54 XCTest tests, zero failures, including 49 previous tests and 5 VaultProjectionTests (actual crypto, all source card kinds, custom secret classification, safe filenames, legacy exclusion, authenticated renderer projection and invalid input). Real Vault model executable PassDocumentChecks: passed (legacy decode, rename identity and bytes, unsafe names, three-way sync reference merge/conflict). VaultChecks: passed. Existing Python localization resource checks (6), secure polish (5), Kelvin ID wallet (6): all passed. Swift frontend parse of six changed app/engine files: passed (syntax only, not Apple typecheck). 15 application locale tables extended by 27 keys each; source coverage parity checked, native-speaker review not done. No real user credentials used.
+
+See VAULT-INTEGRATION.md for scope, design decisions, and outstanding release gates. Test logs in this folder. Archive overlay verified separately using original unpack workflow.

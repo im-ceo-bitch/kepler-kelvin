@@ -42,7 +42,7 @@ class MobileSIWC(unittest.TestCase):
             self.assertNotIn('PassSIWCAccount', block, name)
         self.assertIn('LocalVaultSearch.cards(items, query: query)', app)
         self.assertIn('LocalVaultSearch.documents(documents, query: query)', app)
-        search=(ROOT/'Kelvin/Sources/KelvinEngine/VaultItem.swift').read_text().split('enum LocalVaultSearch {',1)[1]
+        search=(ROOT/'Kelvin/Sources/KelvinEngine/VaultItem.swift').read_text().split('enum LocalVaultSearch {',1)[1].split('/// Portable wallet imports',1)[0]
         self.assertEqual(search.count('LocalVaultIntelligence.ranker(query)'), 2)
         for forbidden in ('directReply(', 'account.ask(', 'PassSIWCAccount', 'URLSession', '.secret', '.protectedValues', '.bytes'):
             self.assertNotIn(forbidden, search)

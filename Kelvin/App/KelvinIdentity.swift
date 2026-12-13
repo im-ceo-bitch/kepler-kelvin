@@ -1,4 +1,5 @@
 import SwiftUI
+import KelvinPassKit
 import AuthenticationServices
 import CryptoKit
 import Security
@@ -376,13 +377,17 @@ enum KelvinSessionStore {
     @State private var authorizing = false
     @State private var attempt = UUID()
     @State private var unlockFailed = false
+    @State private var incomingDocument: KelvinExternalPass?
+    @State private var incomingJob: Task<Void, Never>?
+    @State private var incomingGeneration = UUID()
+    @State private var incomingError = false
     var body: some View {
         Group {
             if !identity.installationReady {
                 VStack(spacing: 18) { KelvinWordmark(width: 145); Text(LocalizedStringKey(identity.error)).multilineTextAlignment(.center).foregroundStyle(.secondary); KelvinPrimaryButton(title: "Retry") { identity.prepareInstallation() } }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(KelvinDesign.background)
             } else if let session = identity.session {
                 if authorizedAccount == session.account.id || !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) {
-                    KelvinInterfaceHost(session: session, identity: identity).id(session.account.id)
+                    KelvinInterfaceHost(session: session, identity: identity, incomingDocument: $incomingDocument).id(session.account.id)
                         .onAppear { if !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) { authorizedAccount = session.account.id; try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("KelvinPassPreview", isDirectory: true)) } }
 
                 } else {
@@ -404,12 +409,48 @@ enum KelvinSessionStore {
                     .sheet(isPresented: $languageSheet) { loginLanguagePage }
             }
         }
+        .onOpenURL { url in receiveExternalDocument(url) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in clearIncomingDocument() }
+        .alert("Kelvin", isPresented: $incomingError) {
+            Button("OK", role: .cancel) { incomingError = false }
+        } message: { Text("Invalid or unsupported Kelvin Pass document.") }
         .overlay { if phase != .active { KelvinPrivacyShield(compact: false).accessibilityHidden(true).transaction { $0.disablesAnimations = true } } }
         .onChange(of: phase) { _, value in
-            if value == .background { if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }; attempt = UUID(); authorizing = false; unlockFailed = false; KelvinMarkdownCache.shared.clear() }
+            if value == .background { clearIncomingDocument(); if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }; attempt = UUID(); authorizing = false; unlockFailed = false; KelvinMarkdownCache.shared.clear() }
             if value == .active { identity.prepareInstallation(); if !unlockFailed { unlock() }; Task { await identity.validateSession() } }
         }
-        .onChange(of: identity.session?.account.id) { _, _ in authorizedAccount = nil; attempt = UUID(); authorizing = false; unlockFailed = false; unlock() }
+        .onChange(of: identity.session?.account.id) { previous, next in if previous != nil && previous != next { clearIncomingDocument() }; authorizedAccount = nil; attempt = UUID(); authorizing = false; unlockFailed = false; unlock() }
+    }
+    private func clearIncomingDocument() {
+        incomingGeneration = UUID(); incomingJob?.cancel(); incomingJob = nil
+        incomingDocument = nil; incomingError = false
+    }
+    private func receiveExternalDocument(_ url: URL) {
+        // Never intercept OAuth or remote links; accept one bounded request at a time.
+        guard url.isFileURL, incomingDocument == nil, incomingJob == nil else { return }
+        let generation = UUID(); incomingGeneration = generation
+        let account = identity.session?.account.id
+        incomingError = false
+        // Acquire the provider scope before leaving the URL delivery callback.
+        let scoped = url.startAccessingSecurityScopedResource()
+        incomingJob = Task { @MainActor in
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                if incomingGeneration == generation { incomingJob = nil }
+            }
+            do {
+                let incoming = try await Task.detached(priority: .userInitiated) {
+                    let temporary = try KelvinVaultFileReader.read(url, workspace: UUID())
+                    return try KelvinExternalPass(filename: temporary.title, bytes: temporary.bytes)
+                }.value
+                try Task.checkCancellation()
+                guard incomingGeneration == generation, account == nil || account == identity.session?.account.id else { return }
+                incomingDocument = incoming
+            } catch {
+                guard !Task.isCancelled, incomingGeneration == generation else { return }
+                incomingError = true
+            }
+        }
     }
     private func unlock() {
         guard phase == .active, let id = identity.session?.account.id, authorizedAccount != id, !authorizing else { return }
@@ -973,10 +1014,21 @@ struct KelvinPrivateFileSync: Sendable {
             try await check()
             if local.files[id] != nil {
                 var existing = try vault.revealDocument(document.id, workspace: workspace)
+                let oldTitle = existing.title
+                let oldCategory = existing.category
                 existing.category = document.category
-                guard existing == document else { throw KelvinError.denied }
-                if let category = document.category { try vault.categorizeDocument(document.id, workspace: workspace, category: category) }
-                else { throw KelvinError.denied }
+                if oldTitle != document.title {
+                    guard KelvinVaultProjection.claims(existing.bytes), document.mediaType == existing.mediaType,
+                          try KelvinVaultProjection.filename(document.title) == document.title else { throw KelvinError.denied }
+                    _ = try KelvinPassEnvelope.decode(existing.bytes)
+                    existing = try existing.renamed(to: document.title)
+                }
+                guard existing == document, oldCategory == document.category || document.category != nil else { throw KelvinError.denied }
+                if oldTitle != document.title { try vault.renameDocument(document.id, workspace: workspace, title: document.title) }
+                if oldCategory != document.category {
+                    if let category = document.category { try vault.categorizeDocument(document.id, workspace: workspace, category: category) }
+                    else { throw KelvinError.denied }
+                }
             } else { try vault.addDocument(document) }
         }
         // Logical tombstones prevent resurrection. Old encrypted immutable assets remain in iCloud.

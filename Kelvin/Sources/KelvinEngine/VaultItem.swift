@@ -31,6 +31,11 @@ public struct VaultItem: Codable, Equatable, Sendable, Identifiable {
         serviceName = source.serviceName; projectName = source.projectName; purpose = source.purpose
         metadataRevision = source.metadataRevision; createdAt = source.createdAt; lastRevealedAt = nil
     }
+    // Explicit initializer for validated portable records; never used to bypass the import validator.
+    fileprivate init(portableID: UUID, workspace: UUID, kind: Kind, title: String, username: String, secret: String, fields: [VaultSecretField]?, service: String?, project: String?, purpose: String?, revision: Int?, created: Date) {
+        id = portableID; workspaceID = workspace; self.kind = kind; self.title = title; self.username = username; self.secret = secret
+        self.fields = fields; serviceName = service; projectName = project; self.purpose = purpose; metadataRevision = revision; createdAt = created; lastRevealedAt = nil
+    }
     public var protectedValues: [String] { fields?.map(\.value) ?? [secret] }
     public var summary: VaultItemSummary { .init(id:id,workspaceID:workspaceID,kind:kind,title:title,username:username,lastRevealedAt:lastRevealedAt,serviceName:serviceName,projectName:projectName,purpose:purpose,fields:fields?.map { .init(id:$0.id,label:$0.label) } ?? [.init(id:id,label:kind == .password ? "Password" : kind == .apiKey ? "Access key" : "Secure note")]) }
 }
@@ -77,7 +82,7 @@ public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let workspaceID: UUID
     // Original filename; a user-entered card title is separate and optional.
-    public let title: String
+    public private(set) var title: String
     public let mediaType: String
     public let bytes: Data
     public let createdAt: Date
@@ -99,6 +104,11 @@ public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
         self.id = UUID(); self.workspaceID = workspace; self.title = name; self.mediaType = mediaType; self.bytes = bytes; self.createdAt = Date()
         self.cardTitle = heading.flatMap { $0.isEmpty ? nil : $0 }
         self.caption = description.flatMap { $0.isEmpty ? nil : $0 }
+    }
+    func renamed(to title: String) throws -> Self {
+        // Reuse the canonical filename validation; do not replace the record's identity.
+        let validated = try Self(workspace: workspaceID, title: title, mediaType: mediaType, bytes: bytes, cardTitle: cardTitle, caption: caption)
+        var result = self; result.title = validated.title; return result
     }
     public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt, cardTitle: cardTitle, caption: caption, category: category) }
     public var category: VaultDocumentCategory? = nil
@@ -310,3 +320,142 @@ struct KelvinFileIndex: Codable, Equatable, Sendable {
         return try result.checked()
     }
 }
+
+#if canImport(KelvinPassKit)
+import KelvinPassKit
+
+/// Native card metadata is carried inside the authenticated payload, not the public header.
+/// Secret values occur only in the projected fields. Earlier Block 04 documents remain readable.
+enum KelvinNativeTransfer {
+    static let metadataLabel = "Kelvin native metadata v1"
+    private struct Metadata: Codable {
+        let version: Int
+        let workspace: UUID
+        let created: Date
+        let username: String
+        let service: String?
+        let project: String?
+        let purpose: String?
+        let revision: Int?
+        let fieldIDs: [UUID]?
+    }
+    static func projection(_ item: VaultItem) throws -> KelvinRecord {
+        let kind: KelvinVaultProjection.SourceKind
+        switch item.kind { case .password: kind = .password; case .apiKey: kind = .accessKey; case .secureNote: kind = .secureNote }
+        return try KelvinVaultProjection.record(id: item.id, kind: kind, title: item.title, username: item.username, secret: item.secret,
+            custom: item.fields?.map { .init(label: $0.label, value: $0.value) }, service: item.serviceName, project: item.projectName, purpose: item.purpose, createdAt: item.createdAt)
+    }
+    static func record(_ item: VaultItem) throws -> KelvinRecord {
+        _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
+        let p = try projection(item)
+        let metadata = Metadata(version: 1, workspace: item.workspaceID, created: item.createdAt, username: item.username,
+            service: item.serviceName, project: item.projectName, purpose: item.purpose, revision: item.metadataRevision, fieldIDs: item.fields?.map(\.id))
+        let encoded = try JSONEncoder().encode(metadata).base64EncodedString()
+        return KelvinRecord(id: p.id, categoryID: nil, kind: p.kind, title: p.title, createdAtMilliseconds: p.createdAtMilliseconds,
+            updatedAtMilliseconds: p.updatedAtMilliseconds, fields: p.fields + [.init(kind: .customText, label: metadataLabel, value: encoded)])
+    }
+    static func document(title: String, items: [VaultItem]) throws -> KelvinPassKit.KelvinDocument {
+        // The native Vault snapshot is bounded to 1024 records. Empty wallets are valid backups.
+        let checked = try VaultCloudSnapshot(items: items, deleted: []).validated().items
+        let doc = KelvinPassKit.KelvinDocument(manifest: .init(title: title, createdAtMilliseconds: try KelvinVaultProjection.milliseconds(Date())), categories: [], records: try checked.map(record), interfaceSchema: try KelvinInterfaceSchema.standard.encoded())
+        try doc.validate(); return doc
+    }
+    private static func fieldID(_ id: UUID, _ index: Int) -> UUID {
+        var b = id.uuid; b.15 ^= UInt8(index + 1); b.14 ^= 0xA5; return UUID(uuid: b)
+    }
+    static func decode(_ r: KelvinRecord, fallback: UUID) throws -> VaultItem {
+        // Refuse fields the current Vault cannot represent instead of silently dropping data.
+        guard r.categoryID == nil, !r.favorite, r.updatedAtMilliseconds == r.createdAtMilliseconds else { throw KelvinError.invalidInput }
+        let kind: VaultItem.Kind, base: KelvinFieldKind
+        switch r.kind { case .account: kind = .password; base = .password; case .note: kind = .secureNote; base = .text; case .digitalKey: kind = .apiKey; base = .secretKey; default: throw KelvinError.invalidInput }
+        var fs = r.fields
+        var meta: Metadata?
+        if let last = fs.last, last.kind == .customText, last.label == metadataLabel {
+            guard last.value.utf8.count <= 16_384, let bytes = Data(base64Encoded: last.value) else { throw KelvinError.invalidInput }
+            let decoded = try JSONDecoder().decode(Metadata.self, from: bytes)
+            guard decoded.version == 1 else { throw KelvinError.unsupportedVersion }; meta = decoded; fs.removeLast()
+        }
+        var username = "", service: String?, project: String?, purpose: String?
+        if fs.first?.kind == .username, fs.first?.label == "Username" { username = fs.removeFirst().value }
+        if fs.first?.kind == .customText, fs.first?.label == "Service" { service = fs.removeFirst().value }
+        if fs.first?.kind == .customText, fs.first?.label == "Project" { project = fs.removeFirst().value }
+        if fs.first?.kind == .customText, fs.first?.label == "Purpose" { purpose = fs.removeFirst().value }
+        guard let first = fs.first, !first.value.isEmpty else { throw KelvinError.invalidInput }
+        let custom: [VaultSecretField]?
+        if fs.allSatisfy({ $0.kind == .customSecret }) {
+            guard fs.count <= 12, meta == nil || meta?.fieldIDs?.count == fs.count else { throw KelvinError.invalidInput }
+            custom = fs.enumerated().map { index, field in .init(id: meta?.fieldIDs?[index] ?? fieldID(r.id, index), label: field.label, value: field.value) }
+        } else {
+            guard fs.count == 1, first.kind == base, meta?.fieldIDs == nil else { throw KelvinError.invalidInput }; custom = nil
+        }
+        let item = VaultItem(portableID: r.id, workspace: meta?.workspace ?? fallback, kind: kind, title: r.title, username: meta?.username ?? username,
+            secret: first.value, fields: custom, service: meta == nil ? service : meta?.service, project: meta == nil ? project : meta?.project,
+            purpose: meta == nil ? purpose : meta?.purpose, revision: meta?.revision, created: meta?.created ?? Date(timeIntervalSince1970: Double(r.createdAtMilliseconds) / 1000))
+        _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
+        let projected = try projection(item)
+        // Float round-tripping of old millisecond timestamps can differ by one millisecond.
+        guard projected.fields == Array(r.fields.dropLast(meta == nil ? 0 : 1)),
+              meta == nil || projected.createdAtMilliseconds == r.createdAtMilliseconds else { throw KelvinError.invalidInput }
+        return item
+    }
+    struct Report: Equatable, Sendable {
+        var added = 0, duplicates = 0, conflicts = 0, deleted = 0, unsupported = 0, relocated = 0
+    }
+    struct Plan: Equatable, Sendable {
+        let baseline: VaultCloudSnapshot
+        let result: VaultCloudSnapshot
+        let report: Report
+    }
+    /// Portable transaction boundary for the native storage adapter. Writes must be create-only.
+    /// A process kill cannot be caught; a subsequent import safely detects already inserted IDs.
+    static func insertAdditions(_ plan: Plan, current: VaultCloudSnapshot,
+                                insert: (VaultCloudID, Data) throws -> Void,
+                                rollback: (VaultCloudID) throws -> Void) throws {
+        let local = try current.validated()
+        guard local == plan.baseline else { throw KelvinError.denied }
+        let result = try plan.result.validated()
+        let existing = Dictionary(uniqueKeysWithValues: local.items.map { ($0.cloudID, $0) })
+        let next = Dictionary(uniqueKeysWithValues: result.items.map { ($0.cloudID, $0) })
+        guard result.deleted == local.deleted, existing.allSatisfy({ next[$0.key] == $0.value }) else { throw KelvinError.denied }
+        let additions = try result.items.filter { existing[$0.cloudID] == nil }.map { ($0.cloudID, try JSONEncoder().encode($0)) }
+        guard additions.count == plan.report.added else { throw KelvinError.denied }
+        var inserted: [VaultCloudID] = []
+        do {
+            for (id, bytes) in additions { try insert(id, bytes); inserted.append(id) }
+        } catch {
+            var rollbackFailed = false
+            for id in inserted.reversed() { do { try rollback(id) } catch { rollbackFailed = true } }
+            if rollbackFailed { throw KelvinError.denied }
+            throw error
+        }
+    }
+    // Keep existing cards and tombstones. Conflicts and unsupported records require explicit review.
+    static func plan(records: [KelvinRecord], local: VaultCloudSnapshot, workspaces: Set<UUID>, fallback: UUID) throws -> Plan {
+        let local = try local.validated()
+        guard workspaces.contains(fallback), records.count <= KelvinPassLimits.maxRecords, Set(records.map(\.id)).count == records.count else { throw KelvinError.invalidInput }
+        let existing = Dictionary(grouping: local.items, by: \.id)
+        let deletedIDs = Set(local.deleted.map(\.id))
+        var additions: [VaultItem] = [], report = Report()
+        for r in records {
+            let source: VaultItem
+            do { source = try decode(r, fallback: fallback) } catch { report.unsupported += 1; continue }
+            if deletedIDs.contains(r.id) { report.deleted += 1; continue }
+            if let matches = existing[r.id] {
+                if matches.count == 1, let old = matches.first {
+                    let moved = VaultItem(relocating: source, to: old.workspaceID)
+                    if old == moved { report.duplicates += 1; continue }
+                    // A Block 04 projection lacked exact field IDs and timestamps. Compare the
+                    // original authenticated projection to the existing record without replacing it.
+                    if !(r.fields.last?.kind == .customText && r.fields.last?.label == metadataLabel), (try? projection(old)) == r { report.duplicates += 1; continue }
+                }
+                report.conflicts += 1; continue
+            }
+            let destination = workspaces.contains(source.workspaceID) ? source.workspaceID : fallback
+            if destination != source.workspaceID { report.relocated += 1 }
+            additions.append(VaultItem(relocating: source, to: destination)); report.added += 1
+        }
+        let result = try VaultCloudSnapshot(items: local.items + additions, deleted: local.deleted).validated()
+        return Plan(baseline: local, result: result, report: report)
+    }
+}
+#endif

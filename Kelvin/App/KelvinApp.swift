@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import Combine
+import KelvinPassKit
 
 @main struct KelvinApp: App {
     @AppStorage private var language: String
@@ -361,6 +362,7 @@ import Combine
         if delete { completed = await identity.deleteCloudAccount() }
         else { completed = await identity.logout() }
         if completed {
+            if delete { UserDefaults.standard.removeObject(forKey: transferHistoryKey) }
             vaultAuthorizationEpoch = UUID(); vaultRevealOwner = nil; vaultAuthorized = false
             store = nil; initialRestoreComplete = false
             KelvinMarkdownCache.shared.clear()
@@ -559,7 +561,7 @@ import Combine
         }
     }
     func vaultChatReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil) async throws -> String {
-        guard !busy, workspace == w else { throw KelvinError.denied }
+        guard KelvinPrivateDocumentIntent.route(text) == nil, !busy, workspace == w else { throw KelvinError.denied }
         busy = true; defer { busy = false }
         guard PassCloudPrivacy.permits(text, secrets: try await vault.protectedValues()) else { throw KelvinError.denied }
         let secrets = try await vault.protectedValues()
@@ -926,9 +928,10 @@ import Combine
 
     func loadPassDocuments(workspace w: UUID) async throws -> [VaultDocumentSummary] {
         try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
-        let localVault = vault
+        let localVault = vault; let epoch = vaultAuthorizationEpoch
         let result = try await Task.detached(priority: .userInitiated) { try localVault.listDocuments(workspace: w) }.value
-        try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }; return result
+        try Task.checkCancellation(); try checkTransfer(epoch)
+        guard workspace == w else { throw KelvinError.denied }; return result
     }
     func savePassDocuments(_ documents: [VaultDocument], workspace w: UUID) async throws {
         try requireVaultSession(); guard !privateFileSyncBusy, workspace == w, vaultAuthorized, documents.allSatisfy({ $0.workspaceID == w }) else { throw KelvinError.denied }
@@ -940,7 +943,8 @@ import Combine
         try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
         let localVault = vault; let epoch = vaultAuthorizationEpoch
         let document = try await Task.detached(priority: .userInitiated) { try localVault.revealDocument(id, workspace: w) }.value
-        try requireVaultSession(); guard workspace == w, vaultAuthorized, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }; return document
+        try Task.checkCancellation(); try checkTransfer(epoch)
+        guard workspace == w else { throw KelvinError.denied }; return document
     }
     func listVaultDocuments(workspace w: UUID) throws -> [VaultDocumentSummary] {
         try requireVaultSession(); guard workspace == w, !vaultFaceIDEnabled || vaultAuthorized else { throw KelvinError.denied }; return try vault.listDocuments(workspace: w)
@@ -973,7 +977,117 @@ extension AppState {
         vaultAuthorized = true
         return epoch
     }
-    func exportWallet(password: String) async throws -> Data {
+    // Account-scoped local operation history. Never contains filenames, passwords, keys or record titles.
+    struct KelvinTransferEvent: Codable, Identifiable {
+        enum Kind: String, Codable {
+            case export, imported, created
+            var title: String {
+                switch self { case .export: return "Encrypted export"; case .imported: return "Record import"; case .created: return "Document created" }
+            }
+            var symbol: String {
+                switch self { case .export: return "arrow.up.doc"; case .imported: return "arrow.down.doc"; case .created: return "doc.badge.plus" }
+            }
+        }
+        let id: UUID
+        let date: Date
+        let kind: Kind
+    }
+    private var transferHistoryKey: String { "kelvin.transfer.history.v1." + session.account.id }
+    var kelvinTransferHistory: [KelvinTransferEvent] {
+        guard let bytes = UserDefaults.standard.data(forKey: transferHistoryKey), bytes.count <= 64 * 1024,
+              let entries = try? JSONDecoder().decode([KelvinTransferEvent].self, from: bytes) else { return [] }
+        return Array(entries.prefix(50))
+    }
+    func recordKelvinTransfer(_ kind: KelvinTransferEvent.Kind) {
+        guard !sessionExpired, KelvinSessionStore.read() == session else { return }
+        let entries = Array(([KelvinTransferEvent(id: UUID(), date: Date(), kind: kind)] + kelvinTransferHistory).prefix(50))
+        if let bytes = try? JSONEncoder().encode(entries) { objectWillChange.send(); UserDefaults.standard.set(bytes, forKey: transferHistoryKey) }
+    }
+    // Export exactly the selected credential cards in the active workspace.
+    func createVaultKelvinPass(ids: Set<UUID>, workspace w: UUID, title: String, filename: String, password: String, recoveryKey: String? = nil) async throws {
+        guard workspace == w, !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        let name = try KelvinVaultProjection.filename(filename)
+        let epoch = try await authorizeTransfer()
+        guard workspace == w, !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        try checkTransfer(epoch)
+        busy = true; defer { busy = false }
+        let localVault = vault
+        let encrypted = try await Task.detached(priority: .userInitiated) {
+            let items = try localVault.selectedItems(ids, workspace: w)
+            let document = try KelvinNativeTransfer.document(title: title, items: items)
+            return try KelvinPassSecurityEngine.seal(document, password: password, recoveryKey: recoveryKey, kdf: .pbkdf2SHA256)
+        }.value
+        try Task.checkCancellation(); try checkTransfer(epoch)
+        guard workspace == w, !privateFileSyncBusy else { throw KelvinError.denied }
+        let document = try VaultDocument(workspace: w, title: name, mediaType: KelvinVaultProjection.mimeType, bytes: encrypted)
+        try vault.addDocument(document); vaultDocumentGeneration += 1; recordKelvinTransfer(.created)
+    }
+    func renameVaultKelvinPass(_ id: UUID, workspace w: UUID, filename: String) async throws {
+        guard workspace == w, !busy, !privateFileSyncBusy else { throw KelvinError.busy }
+        let name = try KelvinVaultProjection.filename(filename)
+        let epoch = try await authorizeTransfer()
+        try checkTransfer(epoch)
+        guard workspace == w, !busy, !privateFileSyncBusy else { throw KelvinError.busy }
+        let document = try vault.revealDocument(id, workspace: w)
+        guard KelvinVaultProjection.claims(document.bytes) else { throw KelvinError.invalidInput }
+        _ = try KelvinPassEnvelope.decode(document.bytes)
+        // Only the external filename changes. The encrypted payload and manifest remain byte-identical.
+        try vault.renameDocument(id, workspace: w, title: name); vaultDocumentGeneration += 1
+    }
+    // Block 02: shared engine entry points for the future Document Viewer / Transfer UI.
+    // No document is stored in chat state. Callers must discard unlocked documents on lock/background.
+    func sealKelvinPassDocument(_ document: KelvinPassKit.KelvinDocument, password: String, recoveryKey: String? = nil) async throws -> Data {
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        let epoch = try await authorizeTransfer()
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        try checkTransfer(epoch)
+        busy = true; defer { busy = false }
+        let bytes = try await Task.detached(priority: .userInitiated) {
+            try KelvinPassSecurityEngine.seal(document, password: password, recoveryKey: recoveryKey, kdf: .pbkdf2SHA256)
+        }.value
+        try Task.checkCancellation(); try checkTransfer(epoch)
+        return bytes
+    }
+    func openKelvinPassDocument(_ bytes: Data, password: String? = nil, recoveryKey: String? = nil) async throws -> KelvinPassKit.KelvinDocument {
+        guard (password == nil) != (recoveryKey == nil) else { throw KelvinError.invalidInput }
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        let epoch = try await authorizeTransfer()
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        try checkTransfer(epoch)
+        busy = true; defer { busy = false }
+        let document = try await Task.detached(priority: .userInitiated) {
+            if let password { return try KelvinPassSecurityEngine.open(bytes, password: password) }
+            guard let recoveryKey else { throw KelvinError.invalidInput }
+            return try KelvinPassSecurityEngine.recover(bytes, recoveryKey: recoveryKey)
+        }.value
+        try Task.checkCancellation(); try checkTransfer(epoch)
+        return document
+    }
+    // Block 03: authenticated presentation for the native renderer. Viewer (Block 05)
+    // must drop the presentation on vault/session lock and honor renderer onLock.
+    // Block 05: revalidate the host authorization independently of the document password.
+    func kelvinDocumentAuthorizationToken(workspace w: UUID) -> UUID? {
+        guard workspace == w, (try? checkTransfer(vaultAuthorizationEpoch)) != nil else { return nil }
+        return vaultAuthorizationEpoch
+    }
+    func openKelvinPassPresentation(_ bytes: Data, password: String? = nil, recoveryKey: String? = nil) async throws -> KelvinDocumentPresentation {
+        guard (password == nil) != (recoveryKey == nil) else { throw KelvinError.invalidInput }
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        let epoch = try await authorizeTransfer()
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        try checkTransfer(epoch)
+        busy = true; defer { busy = false }
+        let presentation = try await Task.detached(priority: .userInitiated) {
+            let authenticated: KelvinAuthenticatedDocument
+            if let password { authenticated = try KelvinPassSecurityEngine.openForRendering(bytes, password: password) }
+            else if let recoveryKey { authenticated = try KelvinPassSecurityEngine.recoverForRendering(bytes, recoveryKey: recoveryKey) }
+            else { throw KelvinError.invalidInput }
+            return try KelvinDocumentPresentation(authenticated)
+        }.value
+        try Task.checkCancellation(); try checkTransfer(epoch)
+        return presentation
+    }
+    func exportWallet(password: String, recoveryKey: String? = nil) async throws -> Data {
         guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
         let epoch = try await authorizeTransfer()
         guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
@@ -982,27 +1096,51 @@ extension AppState {
         let localVault = vault
         let data = try await Task.detached(priority: .userInitiated) {
             let snapshot = try localVault.cloudSnapshot()
-            return try KelvinPassArchive.seal(KelvinWalletPayload(items: snapshot.items), password: password)
+            let document = try KelvinNativeTransfer.document(title: "Kelvin Wallet", items: snapshot.items)
+            let sealed = try KelvinPassSecurityEngine.seal(document, password: password, recoveryKey: recoveryKey, kdf: .pbkdf2SHA256)
+            guard sealed.count <= VaultDocument.maximumBytes else { throw KelvinError.budgetExceeded }
+            return sealed
         }.value
-        try checkTransfer(epoch)
+        try Task.checkCancellation(); try checkTransfer(epoch)
         return data
     }
+    // Preview and commit use the authorization epoch of an already authenticated document.
+    // No second biometric prompt while the decrypted renderer is visible.
+    func previewKelvinImport(_ presentation: KelvinDocumentPresentation, ids: Set<UUID>, target: UUID, token: UUID) throws -> KelvinNativeTransfer.Plan {
+        try checkTransfer(token)
+        guard workspace == target, !busy, !vaultCloudBusy, !privateFileSyncBusy, !ids.isEmpty else { throw KelvinError.busy }
+        let records = presentation.recordOrder.filter { ids.contains($0) }.compactMap { presentation.record($0) }
+        guard records.count == ids.count else { throw KelvinError.invalidInput }
+        return try KelvinNativeTransfer.plan(records: records, local: vault.cloudSnapshot(), workspaces: Set(workspaces.map(\.id)), fallback: target)
+    }
+    func commitKelvinImport(_ plan: KelvinNativeTransfer.Plan, target: UUID, token: UUID) throws -> Int {
+        try checkTransfer(token)
+        guard workspace == target, !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        busy = true; defer { busy = false }
+        do { try vault.applyPortableImport(plan) }
+        catch { vaultCloudGeneration += 1; throw error }
+        scheduleVaultSync()
+        if plan.report.added > 0 { recordKelvinTransfer(.imported) }
+        return plan.report.added
+    }
+    // Legacy .pass import remains supported and additive; conflicts reject the legacy operation.
     func importWallet(data: Data, password: String) async throws -> Int {
         guard !busy, !vaultCloudBusy, !privateFileSyncBusy, let target = workspace else { throw KelvinError.busy }
         let epoch = try await authorizeTransfer()
         guard !busy, !vaultCloudBusy, !privateFileSyncBusy, target == workspace else { throw KelvinError.busy }
         try checkTransfer(epoch)
         busy = true; defer { busy = false }
-        let payload = try await Task.detached(priority: .userInitiated) { try KelvinPassArchive.open(data, password: password) }.value
-        try checkTransfer(epoch)
+        let payload = try await Task.detached(priority: .userInitiated) {
+            let decoded = try KelvinLegacyArchive.decode(KelvinWalletPayload.self, from: data, password: password)
+            _ = try decoded.checked(); return decoded
+        }.value
+        try Task.checkCancellation(); try checkTransfer(epoch)
         let local = try vault.cloudSnapshot()
         let merged = try payload.merging(into: local, workspaces: Set(workspaces.map(\.id)), fallback: target)
-        // Complete validation before the first Keychain write; an interrupted additive import can be retried.
-        // scheduleVaultSync publishes the updated generation on success.
-        do { try vault.applyCloudSnapshot(merged) }
+        let plan = KelvinNativeTransfer.Plan(baseline: local, result: merged, report: .init(added: merged.items.count - local.items.count))
+        do { try vault.applyPortableImport(plan) }
         catch { vaultCloudGeneration += 1; throw error }
-        scheduleVaultSync()
-        return merged.items.count - local.items.count
+        scheduleVaultSync(); if plan.report.added > 0 { recordKelvinTransfer(.imported) }; return plan.report.added
     }
     func disablePrivateFileSync() {
         guard !privateFileSyncBusy else { return }

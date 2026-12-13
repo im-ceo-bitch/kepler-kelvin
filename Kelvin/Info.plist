@@ -36,6 +36,17 @@
 	<string>Kelvin uses the microphone to turn your speech into editable text in chat.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Kelvin uses speech recognition to transcribe your voice into a message.</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Kelvin Interactive Document</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Owner</string>
+			<key>LSItemContentTypes</key><array><string>com.kelvin.ac.kelvinpass</string></array>
+			<key>CFBundleTypeIconFiles</key><array><string>KelvinPassIcon320.png</string><string>KelvinPassIcon640.png</string></array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
@@ -53,6 +64,22 @@
 				<array>
 					<string>pass</string>
 				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.kelvin.ac.kelvinpass</string>
+			<key>UTTypeDescription</key>
+			<string>Kelvin Interactive Document</string>
+			<key>UTTypeIconFiles</key><array><string>KelvinPassIcon320.png</string><string>KelvinPassIcon640.png</string></array>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>kelvinpass</string></array>
+				<key>public.mime-type</key>
+				<string>application/vnd.kelvin.pass</string>
 			</dict>
 		</dict>
 	</array>

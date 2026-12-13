@@ -1,4 +1,5 @@
 import SwiftUI
+import KelvinPassKit
 import Speech
 import UIKit
 import NativeComposerKit
@@ -184,6 +185,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var pendingLocalPreview: VaultDocumentSummary?
     @State private var pending: String?
     @State private var privateIntent: VaultIntent?
+    @State private var documentRequest: KelvinPrivateDocumentRequest?
     @StateObject private var secure = SecureVaultFlow()
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
@@ -191,13 +193,13 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var speech = KelvinAnswerSpeech()
     @State private var notice = ""
     init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void, navigationBlocked: @escaping (Bool) -> Void = { _ in }) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage; self.navigationBlocked = navigationBlocked }
-    private var preventsNavigation: Bool { job != nil || savingFiles || pending != nil || secure.capture || !secure.fields.isEmpty || !attachments.isEmpty || preview != nil || privateIntent != nil || showConnection || showLocalSearch }
+    private var preventsNavigation: Bool { job != nil || savingFiles || pending != nil || secure.capture || !secure.fields.isEmpty || !attachments.isEmpty || preview != nil || privateIntent != nil || documentRequest != nil || showConnection || showLocalSearch }
     private var verified: String? { state.passOfflineMode ? nil : account.status().confirmedModel }
     private var matchingLocalCredentials: [VaultItemSummary] {
         localCredentials.filter { item in localQuery.isEmpty || LocalVaultIntelligence.score(localQuery, [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue] + item.fields.map(\.label)) > 0 }
     }
     private var dnsUnavailable: Bool { notice.contains("DNS_LOOKUP_FAILED") }
-    private var canCompose: Bool { state.workspace != nil && selected != nil && selected == verified && !showConnection && job == nil && pending == nil && state.activeCount == 0 }
+    private var canCompose: Bool { state.workspace != nil && selected != nil && selected == verified && !showConnection && documentRequest == nil && job == nil && pending == nil && state.activeCount == 0 }
     private var config: ComposerConfiguration {
         var c = ComposerConfiguration()
         c.localize = { KelvinLanguage.text($0, locale: locale) }
@@ -209,7 +211,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         c.cameraTitle = KelvinLanguage.text("Camera", locale: locale); c.photoTitle = KelvinLanguage.text("Photos", locale: locale); c.fileTitle = KelvinLanguage.text("Files", locale: locale)
         c.importLimits = ComposerImportLimits(maxCount: 10, maxItemBytes: VaultDocument.maximumBytes, maxTotalBytes: 100 * 1024 * 1024)
         let ordinaryChat = secure.fields.isEmpty && !secure.capture
-        let unobstructed = !showConnection && !showLocalSearch && preview == nil && privateIntent == nil
+        let unobstructed = !showConnection && !showLocalSearch && preview == nil && privateIntent == nil && documentRequest == nil
         c.showMicrophone = ordinaryChat && unobstructed && state.vaultAuthorized; c.showModel = false
         c.privateInput = true
         c.allowPrivateTextSuggestions = ordinaryChat
@@ -234,7 +236,38 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 Label(LocalizedStringKey(verified == nil ? "Connect ChatGPT" : "ChatGPT connected"), systemImage: "sparkles").font(.caption.weight(.medium))
             }.disabled(state.busy || job != nil || savingFiles)
             if state.vaultCloudEnabled { Text("Encrypted Vault sync is enabled. It is separate from ChatGPT.").font(.caption).foregroundStyle(.secondary) }
+            privateDocumentShortcuts
+
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).accessibilityIdentifier("kelvin.pass.welcome")
+    }
+    private var privateDocumentShortcuts: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Kelvin Documents").font(.subheadline.weight(.semibold))
+            Text("Document commands stay on this device.").font(.caption).foregroundStyle(.secondary)
+            documentShortcut("Create Kelvin Pass", icon: "lock.doc", intent: .create(.choose))
+            documentShortcut("Open document", icon: "folder", intent: .open(query: ""))
+            documentShortcut("Download wallet", icon: "arrow.down.to.line", intent: .exportVault)
+            documentShortcut("Import wallet", icon: "arrow.up.doc", intent: .importFile)
+        }.padding(.top, 8).disabled(!documentActionsReady)
+    }
+    private func documentShortcut(_ title: String, icon: String, intent: KelvinPrivateDocumentIntent) -> some View {
+        Button { presentDocumentAction(intent) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(KelvinDesign.adaptive(0x7948C5, 0xB99AE8)).frame(width: 28)
+                Text(LocalizedStringKey(title)).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }.padding(.horizontal, 14).frame(minHeight: 46).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
+        }.buttonStyle(.plain)
+    }
+    private var documentActionsReady: Bool {
+        scenePhase == .active && state.vaultAuthorized && !state.sessionExpired && state.workspace != nil && !state.busy && job == nil && !savingFiles && pending == nil && documentRequest == nil && !showConnection && !showLocalSearch && preview == nil && privateIntent == nil && !secure.capture && secure.fields.isEmpty && attachments.isEmpty
+    }
+    private func presentDocumentAction(_ intent: KelvinPrivateDocumentIntent, consumeDraft: Bool = false) {
+        guard documentActionsReady, let w = state.workspace, let token = state.kelvinDocumentAuthorizationToken(workspace: w) else { return }
+        focused = false; speech.stop(); notice = ""
+        if consumeDraft { draft = "" }
+        documentRequest = .init(workspace: w, authorization: token, intent: intent)
     }
     private func documentRows(_ ids: [UUID], documentsByID: [UUID: VaultDocumentSummary], showCaption: Bool = false, outgoing: Bool = false) -> some View {
         VStack(alignment: outgoing ? .trailing : .leading, spacing: 6) {
@@ -379,7 +412,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private func canSubmit(_ submission: ComposerSubmission) -> Bool {
         let hasText = !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return !state.passChatAtLimit && scenePhase == .active && state.workspace != nil && state.vaultAuthorized && !state.busy && job == nil && !savingFiles && pending == nil && !showConnection && !showLocalSearch && preview == nil && privateIntent == nil && (hasText || !submission.attachments.isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500
+        return !state.passChatAtLimit && scenePhase == .active && state.workspace != nil && state.vaultAuthorized && !state.busy && job == nil && !savingFiles && pending == nil && !showConnection && !showLocalSearch && preview == nil && privateIntent == nil && documentRequest == nil && (hasText || !submission.attachments.isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500
     }
     private var composer: some View {
         VStack(spacing: 4) {
@@ -423,6 +456,12 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 let organizationEnabled = state.documentIntelligenceEnabled
                 let payloads = submission.attachments.map { (name: $0.name, data: $0.data) }
                 let values = try await Task.detached(priority: .userInitiated) { try payloads.map { attachment -> VaultDocument in
+                    // Treat the new protected container as opaque, never as image or generic preview data.
+                    if KelvinVaultProjection.claims(attachment.data) || KelvinVaultProjection.claims(name: attachment.name, mediaType: "") {
+                        _ = try KelvinPassEnvelope.decode(attachment.data)
+                        let name = try KelvinVaultProjection.filename((attachment.name as NSString).deletingPathExtension)
+                        return try VaultDocument(workspace: w, title: name, mediaType: KelvinVaultProjection.mimeType, bytes: attachment.data, caption: caption)
+                    }
                     let source = CGImageSourceCreateWithData(attachment.data as CFData, nil)
                     let imageType = source.flatMap { CGImageSourceGetType($0) }.flatMap { UTType($0 as String) }
                     let ext = (attachment.name as NSString).pathExtension
@@ -471,6 +510,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { focused = false; localQuery = ""; showLocalSearch = true } label: { Label("Search Vault", systemImage: "magnifyingglass") }
+                    Button { presentDocumentAction(.help) } label: { Label("Kelvin Documents", systemImage: "lock.doc") }.disabled(!documentActionsReady)
                     if account.status().confirmedModel != nil {
                         Button { state.setPassOfflineMode(!state.passOfflineMode) } label: { Label(LocalizedStringKey(state.passOfflineMode ? "Use ChatGPT" : "Use offline mode"), systemImage: state.passOfflineMode ? "sparkles" : "wifi.slash") }
                     }
@@ -530,27 +570,34 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .task { selected = verified; navigationBlocked(preventsNavigation); await reloadDocuments() }
         .onChange(of: preventsNavigation) { _, blocked in navigationBlocked(blocked) }
         .onChange(of: state.passNavigationRevision) { _, _ in
-            focused = false; speech.stop(); draft = ""; notice = ""; secure.reset(); attachments = []; visibleCount = 40; requestLatest()
+            focused = false; documentRequest = nil; speech.stop(); draft = ""; notice = ""; secure.reset(); attachments = []; visibleCount = 40; requestLatest()
         }
         .onChange(of: state.vaultDocumentGeneration) { _, _ in Task { await reloadDocuments() } }
         .onChange(of: state.vaultAuthorized) { _, allowed in
             if allowed { Task { await reloadDocuments() } }
-            else { focused = false; preview = nil; previewTask?.cancel(); documents = []; localCredentials = []; showLocalSearch = false; pending = nil; secure.reset() }
+            else { focused = false; documentRequest = nil; preview = nil; previewTask?.cancel(); documents = []; localCredentials = []; showLocalSearch = false; pending = nil; secure.reset() }
         }
-        .fullScreenCover(item: $preview) { document in KelvinPassDocumentViewer(document: document) }
+        .fullScreenCover(item: $preview) { document in
+            if KelvinVaultProjection.claims(document.bytes) || KelvinVaultProjection.claims(name: document.title, mediaType: document.mediaType) { KelvinVaultProtectedPassViewer(state: state, document: document) }
+            else { KelvinPassDocumentViewer(document: document) }
+        }
         .onChange(of: verified) { _, model in selected = model }
         .onChange(of: locale.identifier) { _, _ in speech.stop() }
-        .onDisappear { navigationBlocked(false); focused = false; keyboardVisibilityChanged(false); stop(); previewTask?.cancel(); preview = nil; unlockTask?.cancel() }
+        .onDisappear { navigationBlocked(false); focused = false; keyboardVisibilityChanged(false); stop(); documentRequest = nil; previewTask?.cancel(); preview = nil; unlockTask?.cancel() }
     }
     private var passPrivacySurface: some View {
         passLifecycleSurface
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { stop(); savingTask?.cancel(); previewTask?.cancel(); unlockTask?.cancel(); showConnection = false; privateIntent = nil; pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; draft = ""; preview = nil; documents = []; notice = ""; attachments = []; focused = false; secure.reset() } else if phase == .active { Task { await reloadDocuments() } }
+            if phase == .background { documentRequest = nil; stop(); savingTask?.cancel(); previewTask?.cancel(); unlockTask?.cancel(); showConnection = false; privateIntent = nil; pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; draft = ""; preview = nil; documents = []; notice = ""; attachments = []; focused = false; secure.reset() } else if phase == .active { Task { await reloadDocuments() } }
         }
-        .onChange(of: state.workspace) { _, _ in stop(); savingTask?.cancel(); previewTask?.cancel(); unlockTask?.cancel(); pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; secure.reset(); draft = ""; attachments = []; preview = nil; documents = []; visibleCount = 40; requestLatest(); Task { await reloadDocuments() } }
+        .onChange(of: state.workspace) { _, _ in documentRequest = nil; stop(); savingTask?.cancel(); previewTask?.cancel(); unlockTask?.cancel(); pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; secure.reset(); draft = ""; attachments = []; preview = nil; documents = []; visibleCount = 40; requestLatest(); Task { await reloadDocuments() } }
     }
     private var passReviewSurface: some View {
         passPrivacySurface
+        .onChange(of: state.sessionExpired) { _, expired in if expired { documentRequest = nil } }
+        .sheet(item: $documentRequest, onDismiss: { Task { await reloadDocuments() } }) { request in
+            KelvinPrivateDocumentActionSheet(state: state, request: request)
+        }
         .sheet(isPresented: $secure.capture) { SecureVaultCapture(flow: secure) }
         .sheet(item: $privateIntent) { intent in if let w = state.workspace { VaultIntentSheet(state: state, workspace: w, intent: intent) } }
         .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
@@ -579,6 +626,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!text.isEmpty || !secure.fields.isEmpty), text.utf8.count <= 2500 else { return }
         if !secure.fields.isEmpty { saveProtected(text); return }
+        // Document commands are handled first. Their text is not persisted or forwarded.
+        if let intent = KelvinPrivateDocumentIntent.route(text) {
+            presentDocumentAction(intent, consumeDraft: true); return
+        }
         // Local actions are resolved before any network review; no provider sees the query.
         if let followUp = PassLocalDialogue.followUp(text) {
             performLocal { w in try await state.followUpPass(text, followUp: followUp, workspace: w) }; return
@@ -655,6 +706,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         }
     }
     private func send(_ text: String) {
+        if let intent = KelvinPrivateDocumentIntent.route(text) { presentDocumentAction(intent, consumeDraft: true); return }
         guard job == nil, let w = state.workspace, let model = selected, model == verified else { notice = KelvinLanguage.text("Check the ChatGPT connection first."); return }
         let id = UUID(); generation = id; notice = ""; draft = ""; live.begin(id); speech.stop()
         job = Task { @MainActor in
@@ -858,4 +910,192 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     let url: URL
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [url], applicationActivities: nil) }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+// MARK: - Kelvin Private Intelligence / protected document actions
+// Requests carry only an ephemeral intent and its host authorization epoch. No history or provider data.
+struct KelvinPrivateDocumentRequest: Identifiable {
+    let id = UUID()
+    let workspace: UUID
+    let authorization: UUID
+    let intent: KelvinPrivateDocumentIntent
+    var prefersRecovery = false
+}
+
+@MainActor struct KelvinPrivateDocumentActionSheet: View {
+    @ObservedObject var state: AppState
+    let request: KelvinPrivateDocumentRequest
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var intent: KelvinPrivateDocumentIntent
+    @State private var records: [VaultItemSummary] = []
+    @State private var initialIDs = Set<UUID>()
+    @State private var documents: [VaultDocumentSummary] = []
+    @State private var query = ""
+    @State private var loaded = false
+    @State private var failure = false
+    @State private var filePicker = false
+    @State private var viewer: VaultDocument?
+    @State private var openJob: Task<Void, Never>?
+
+    init(state: AppState, request: KelvinPrivateDocumentRequest) {
+        self.state = state; self.request = request
+        _intent = State(initialValue: request.intent)
+        if case .open(let value) = request.intent { _query = State(initialValue: value) }
+    }
+    private var permitted: Bool {
+        phase == .active && state.workspace == request.workspace && state.vaultAuthorized && !state.sessionExpired &&
+        state.kelvinDocumentAuthorizationToken(workspace: request.workspace) == request.authorization
+    }
+    var body: some View {
+        Group {
+            if state.workspace == request.workspace && state.vaultAuthorized && !state.sessionExpired { content }
+            else { KelvinPrivacyShield(compact: true) }
+        }
+            .privacySensitive()
+            .overlay { if phase != .active { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
+            .onChange(of: phase) { _, value in if value == .background { close() } }
+            .onChange(of: state.workspace) { _, value in if value != request.workspace { close() } }
+            .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed { close() } }
+            .onChange(of: state.sessionExpired) { _, expired in if expired { close() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in close() }
+            .onDisappear { clear() }
+            .task(id: intent) { await prepare() }
+    }
+    @ViewBuilder private var content: some View {
+        switch intent {
+        case .create:
+            if loaded && !failure {
+                KelvinVaultPassCreateSheet(state: state, workspace: request.workspace, ids: initialIDs, items: records, onCreated: {})
+            } else { loadingPage }
+        case .exportVault:
+            NavigationStack { KelvinWalletTransferPage(state: state, mode: .export, modal: true) }
+        case .importFile:
+            NavigationStack { KelvinWalletTransferPage(state: state, mode: .importFile, modal: true) }
+        case .open:
+            browser
+        case .help:
+            chooser
+        }
+    }
+    private var loadingPage: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                if failure { Text("Operation not authorized or unavailable").foregroundStyle(.secondary) }
+                else { ProgressView() }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle("Kelvin Documents").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } } }
+        }
+    }
+    private var chooser: some View {
+        NavigationStack {
+            List {
+                Section { Text("Document commands stay on this device.").font(.subheadline).foregroundStyle(.secondary) }
+                Section {
+                    Button { choose(.create(.choose)) } label: { Label("Create Kelvin Pass", systemImage: "lock.doc") }
+                    Button { choose(.open(query: "")) } label: { Label("Open document", systemImage: "folder") }
+                    Button { choose(.exportVault) } label: { Label("Download wallet", systemImage: "arrow.down.to.line") }
+                    Button { choose(.importFile) } label: { Label("Import wallet", systemImage: "arrow.up.doc") }
+                }.disabled(state.busy)
+            }.navigationTitle("Kelvin Documents").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { close() } } }
+        }
+    }
+    private var matchingDocuments: [VaultDocumentSummary] {
+        documents.filter { KelvinPrivateDocumentSelection.matches(query: query, metadata: [$0.title, $0.cardTitle ?? ""]) }
+    }
+    private var browser: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button { guard permitted, openJob == nil else { return }; filePicker = true } label: { Label("Choose Kelvin Pass file", systemImage: "folder") }
+                        .disabled(openJob != nil || state.busy)
+                }
+                Section("Kelvin Documents") {
+                    if !loaded && !failure { ProgressView() }
+                    if loaded && matchingDocuments.isEmpty { Text("No matching records.").foregroundStyle(.secondary) }
+                    ForEach(matchingDocuments) { document in
+                        Button { openStored(document.id) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "lock.doc.fill").foregroundStyle(KelvinDesign.adaptive(0x7948C5, 0xB99AE8))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(verbatim: document.title).foregroundStyle(.primary)
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }.frame(minHeight: 44)
+                        }.disabled(openJob != nil || state.busy)
+                    }
+                }
+                if openJob != nil { ProgressView() }
+                if failure { Text("Unable to open Kelvin.pass.").font(.footnote).foregroundStyle(.secondary) }
+            }.searchable(text: $query, prompt: Text("Search on device"))
+                .navigationTitle("Open document").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { close() } } }
+                .fileImporter(isPresented: $filePicker, allowedContentTypes: [.data]) { result in
+                    if case .success(let url) = result { openExternal(url) }
+                }
+                .sheet(item: $viewer) { document in KelvinVaultProtectedPassViewer(state: state, document: document, prefersRecovery: request.prefersRecovery) }
+        }
+    }
+    private func choose(_ action: KelvinPrivateDocumentIntent) {
+        guard permitted, !state.busy else { return }
+        records = []; initialIDs = []; documents = []; loaded = false; failure = false; query = ""; intent = action
+    }
+    private func prepare() async {
+        guard permitted else { failure = true; return }
+        do {
+            switch intent {
+            case .create(let scope):
+                let items = try await state.listVaultItems(workspace: request.workspace)
+                try Task.checkCancellation(); guard permitted else { throw KelvinError.denied }
+                let candidates = items.filter { $0.workspaceID == request.workspace }.map { item -> KelvinPrivateDocumentCandidate in
+                    let kind: KelvinPrivateDocumentIntent.Kind
+                    switch item.kind { case .password: kind = .account; case .apiKey: kind = .key; case .secureNote: kind = .note }
+                    return .init(id: item.id, kind: kind, metadata: [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? ""])
+                }
+                records = items.filter { $0.workspaceID == request.workspace }
+                initialIDs = KelvinPrivateDocumentSelection.proposedIDs(scope: scope, candidates: candidates)
+            case .open:
+                let values = try await state.loadPassDocuments(workspace: request.workspace)
+                try Task.checkCancellation(); guard permitted else { throw KelvinError.denied }
+                documents = values.filter { KelvinVaultProjection.claims(name: $0.title, mediaType: $0.mediaType) }
+            case .help, .exportVault, .importFile: break
+            }
+            loaded = true
+        } catch is CancellationError {} catch { if !Task.isCancelled { failure = true } }
+    }
+    private func openStored(_ id: UUID) {
+        guard permitted, openJob == nil, documents.contains(where: { $0.id == id }) else { return }
+        failure = false
+        openJob = Task { @MainActor in
+            defer { openJob = nil }
+            do {
+                let document = try await state.loadPassDocument(id, workspace: request.workspace)
+                try show(document)
+            } catch { if !Task.isCancelled { failure = true } }
+        }
+    }
+    private func openExternal(_ url: URL) {
+        guard permitted, openJob == nil else { return }
+        failure = false; let w = request.workspace
+        openJob = Task { @MainActor in
+            defer { openJob = nil }
+            do {
+                let document = try await Task.detached(priority: .userInitiated) { try KelvinVaultFileReader.read(url, workspace: w) }.value
+                try show(document)
+            } catch { if !Task.isCancelled { failure = true } }
+        }
+    }
+    private func show(_ document: VaultDocument) throws {
+        try Task.checkCancellation()
+        guard permitted, document.workspaceID == request.workspace, KelvinVaultProjection.claims(document.bytes) else { throw KelvinError.denied }
+        _ = try KelvinPassEnvelope.decode(document.bytes)
+        viewer = document // viewer independently authenticates; no automatic save or import
+    }
+    private func clear() {
+        openJob?.cancel(); openJob = nil; records = []; initialIDs = []; documents = []; query = ""; viewer = nil; filePicker = false
+    }
+    private func close() { clear(); dismiss() }
 }

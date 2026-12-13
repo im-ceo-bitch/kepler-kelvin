@@ -1,4 +1,5 @@
 import SwiftUI
+import KelvinPassKit
 import Speech
 import UIKit
 import NativeComposerKit
@@ -14,7 +15,11 @@ import AVFoundation
     @StateObject private var state: AppState
     @ObservedObject var identity: KelvinIdentity
     @Environment(\.scenePhase) private var scenePhase
-    init(session: KelvinSession, identity: KelvinIdentity) { _state = StateObject(wrappedValue: AppState(session: session)); self.identity = identity }
+    @Binding var incomingDocument: KelvinExternalPass?
+    init(session: KelvinSession, identity: KelvinIdentity, incomingDocument: Binding<KelvinExternalPass?>) {
+        _state = StateObject(wrappedValue: AppState(session: session)); self.identity = identity
+        _incomingDocument = incomingDocument
+    }
     @State private var page: Page = .chat
     @State private var menu = false
     @State private var sidebarSearch = false
@@ -93,6 +98,9 @@ import AVFoundation
         .onChange(of: state.sessionExpired) { _, expired in if expired && identity.session == state.session && !identity.working { identity.expired() } }
         .onDisappear { KelvinMarkdownCache.shared.clear() }
 
+        .fullScreenCover(item: $incomingDocument) { incoming in
+            KelvinExternalDocumentSheet(state: state, incoming: incoming)
+        }
         .alert("Kelvin", isPresented: Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })) { Button("OK") { state.status = "" } } message: { Text(state.status) }
     }
     private var menuButton: some View {
@@ -109,6 +117,68 @@ import AVFoundation
     }
 }
 
+/// The external file remains an encrypted transient copy until the user explicitly opens it.
+/// The existing viewer performs password/recovery and import authorization independently.
+@MainActor private struct KelvinExternalDocumentSheet: View {
+    @ObservedObject var state: AppState
+    let incoming: KelvinExternalPass
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var viewer: VaultDocument?
+    @State private var job: Task<Void, Never>?
+    @State private var failure = false
+    var body: some View {
+        Group {
+            if let viewer {
+                KelvinVaultProtectedPassViewer(state: state, document: viewer)
+            } else {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Image("KelvinPassDocumentMark").resizable().scaledToFit().frame(width: 76, height: 88).accessibilityHidden(true)
+                                Text(verbatim: incoming.filename).font(.title2.bold()).lineLimit(3)
+                                Text("Encrypted document").foregroundStyle(.secondary)
+                                KelvinLocalizedByteCount(bytes: Int64(incoming.bytes.count)).font(.caption).foregroundStyle(.secondary)
+                            }.kelvinCard()
+                            Text("Open document").font(.headline)
+                            Text("Your information is not imported until you confirm.").font(.subheadline).foregroundStyle(.secondary)
+                            if state.workspace == nil || job != nil { ProgressView().frame(maxWidth: .infinity) }
+                            if failure { Text("Operation not authorized or unavailable").font(.footnote).foregroundStyle(.red) }
+                            KelvinPrimaryButton(title: "Open document") { open() }
+                                .disabled(state.workspace == nil || state.busy || state.sessionExpired || job != nil || phase != .active)
+                        }.padding(KelvinDesign.pageInset)
+                    }.background(KelvinDesign.dashboardBackground)
+                        .navigationTitle("Kelvin Document").navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { close() } } }
+                }
+            }
+        }.privacySensitive()
+            .overlay { if phase != .active { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
+            .onChange(of: phase) { _, value in if value == .background { close() } }
+            .onChange(of: state.sessionExpired) { _, expired in if expired { close() } }
+            .onChange(of: state.workspace) { previous, next in if previous != nil && previous != next { close() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in close() }
+            .onDisappear { job?.cancel(); job = nil }
+    }
+    private func open() {
+        guard let workspace = state.workspace, phase == .active, job == nil, !state.sessionExpired else { return }
+        failure = false
+        job = Task { @MainActor in
+            defer { job = nil }
+            do {
+                try await state.authorizeVaultAccess()
+                try Task.checkCancellation()
+                guard phase == .active, state.workspace == workspace,
+                      state.kelvinDocumentAuthorizationToken(workspace: workspace) != nil else { throw KelvinError.denied }
+                viewer = try VaultDocument(workspace: workspace, title: incoming.filename, mediaType: KelvinVaultProjection.mimeType, bytes: incoming.bytes)
+            } catch { if !Task.isCancelled { failure = true } }
+        }
+    }
+    private func close() { job?.cancel(); job = nil; viewer = nil; dismiss() }
+}
+
+// Sidebar owns paging/search state; changing a query never changes the active transcript.
 // Only encrypted Pass thread metadata is shown; search never changes the active thread.
 @MainActor private struct KelvinConversationMenu: View {
     @Environment(\.locale) private var locale
@@ -960,7 +1030,7 @@ private struct KelvinIDWalletCard: View {
     private var primarySettings: some View {
         KelvinSettingsGroup {
             link("iCloud", "icloud", .cyan) { iCloudPage }
-            link("Kelvin Pass", "lock.doc", .gray) { transferPage }
+            link("Kelvin Pass", "lock.doc", KelvinDesign.adaptive(0x7948C5, 0xB99AE8), value: ".kelvinpass") { transferPage }
             link("Devices", "iphone.and.arrow.forward", .blue) { devicesPage }
         }
     }
@@ -974,6 +1044,7 @@ private struct KelvinIDWalletCard: View {
     }
     private var projectSettings: some View {
         KelvinSettingsGroup {
+            link("Kelvin Technologies", "square.stack.3d.up", KelvinDesign.adaptive(0x7948C5, 0xB99AE8)) { KelvinTechnologiesPage() }
             link("About Kelvin", "info.circle", .gray) { aboutPage }
             link("Blog", "newspaper", .gray) { blogPage }
         }
@@ -986,15 +1057,7 @@ private struct KelvinIDWalletCard: View {
         }
     }
     private var iCloudPage: some View { KelvinPrivateFileSyncPage(state: state) }
-    private var transferPage: some View {
-        List {
-            Section { KelvinSettingsHeader(symbol: "lock.doc", color: .gray, title: "Kelvin Pass", detail: "Kelvin Passwords Wallet") }
-            Section {
-                NavigationLink { KelvinWalletTransferPage(state: state, mode: .export) } label: { Label("Download wallet", systemImage: "arrow.down.to.line") }
-                NavigationLink { KelvinWalletTransferPage(state: state, mode: .importFile) } label: { Label("Import wallet", systemImage: "arrow.up.from.line") }
-            } footer: { Text("Passwords, keys and private text only. No files or photos.") }
-        }.kelvinSettingsList().kelvinSettingsPage("Kelvin Pass")
-    }
+    private var transferPage: some View { KelvinPassCenterPage(state: state) }
     private var devicesPage: some View {
         KelvinAccountSessionsPage(token: state.session.isLocal ? nil : state.session.token)
     }
@@ -1199,7 +1262,7 @@ private enum KelvinEditorialArticle: String, CaseIterable, Identifiable {
     }
     func summary(_ ru: Bool) -> String {
         switch self {
-        case .wallet: return ru ? "Как перенести пароли и защищённые записи с помощью Kelvin.pass." : "Move passwords and protected records with Kelvin.pass."
+        case .wallet: return ru ? "Как перенести пароли и защищённые записи с помощью .kelvinpass." : "Move passwords and protected records with .kelvinpass."
         case .iCloud: return ru ? "Отдельная синхронизация документов, фотографий и архивов." : "Separate synchronization for documents, photos and archives."
         case .sessions: return ru ? "Как проверить доступ к аккаунту и завершить ненужный сеанс." : "Review account access and end a session you no longer need."
         case .privateChat: return ru ? "Чем локальный поиск отличается от запроса внешней модели." : "How local search differs from a request to an external model."
@@ -1209,10 +1272,10 @@ private enum KelvinEditorialArticle: String, CaseIterable, Identifiable {
         switch self {
         case .wallet: return ru ? [
             "Откройте Kelvin ID и нажмите «Скачать». Подтвердите личность, создайте пароль архива длиной не менее 12 символов и выберите место сохранения файла. Архив содержит защищённые текстовые записи, но не фотографии и документы.",
-            "На другом устройстве нажмите «Импортировать», выберите файл .pass и введите пароль архива. Совпадающие записи сохраняются, конфликтующие записи не заменяются автоматически. Записи из отсутствующих контекстов переносятся в выбранный контекст.",
+            "На другом устройстве нажмите «Импортировать», выберите файл .kelvinpass (или старый .pass) и введите пароль архива. Совпадающие записи сохраняются, конфликтующие записи не заменяются автоматически. Записи из отсутствующих контекстов переносятся в выбранный контекст.",
             "Храните пароль архива отдельно. Kelvin не может восстановить забытый пароль. Не отправляйте его вместе с файлом."] : [
             "Open Kelvin ID and tap Download. Authenticate, create an archive password of at least 12 characters, and choose where to save the file. The archive contains protected text records, not photos or documents.",
-            "On another device, tap Import, select the .pass file and enter its archive password. Matching records are retained and conflicting records are not automatically replaced. Records from missing contexts are imported into the selected context.",
+            "On another device, tap Import, select the .kelvinpass file (or a legacy .pass file) and enter its archive password. Matching records are retained and conflicting records are not automatically replaced. Records from missing contexts are imported into the selected context.",
             "Keep the archive password separately. Kelvin cannot recover a forgotten password. Do not send it together with the file."]
         case .iCloud: return ru ? [
             "В Kelvin ID откройте iCloud. Для синхронизации нужны аккаунт Kelvin, доступный iCloud и подключение к сети. При настройке создайте и сохраните код восстановления или введите существующий код.",
@@ -2021,24 +2084,151 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
     }
 }
 
-private enum KelvinWalletMode: String, Identifiable {
+// Shared document actions use the same authenticated request and viewer as the chat.
+@MainActor private struct KelvinPassCenterPage: View {
+    @ObservedObject var state: AppState
+    @Environment(\.scenePhase) private var phase
+    @State private var request: KelvinPrivateDocumentRequest?
+    @State private var authorizationJob: Task<Void, Never>?
+    @State private var failed = false
+    private var unavailable: Bool {
+        phase != .active || state.workspace == nil || state.sessionExpired || state.busy || authorizationJob != nil || request != nil
+    }
+    var body: some View {
+        List {
+            Section {
+                KelvinSettingsHeader(symbol: "lock.doc.fill", color: KelvinDesign.adaptive(0x7948C5, 0xB99AE8), title: "Kelvin Pass", detail: ".kelvinpass · 1.0")
+            }
+            Section {
+                Button { launch(.create(.choose)) } label: { Label("Create Kelvin Pass", systemImage: "doc.badge.plus") }
+                Button { launch(.open(query: "")) } label: { Label("Open document", systemImage: "folder") }
+            }.disabled(unavailable)
+            Section {
+                NavigationLink { KelvinWalletTransferPage(state: state, mode: .export) } label: { Label("Download wallet", systemImage: "arrow.down.to.line") }
+                NavigationLink { KelvinWalletTransferPage(state: state, mode: .importFile) } label: { Label("Import wallet", systemImage: "arrow.up.from.line") }
+            } footer: { Text("Passwords, keys and private text only. No files or photos.") }
+            .disabled(unavailable)
+            Section {
+                NavigationLink { KelvinTransferHistoryPage(state: state) } label: { Label("Transfer history", systemImage: "clock.arrow.circlepath") }
+                Button { launch(.open(query: ""), recovery: true) } label: { Label("Recover document", systemImage: "key.horizontal") }.disabled(unavailable)
+            } footer: { Text("Recovery requires the original file and its separately saved key.") }
+            Section {
+                NavigationLink { KelvinTechnologiesPage() } label: { Label("About format", systemImage: "info.circle") }
+            }
+            if authorizationJob != nil { Section { ProgressView().frame(maxWidth: .infinity) } }
+            if failed { Section { Text("Operation not authorized or unavailable").foregroundStyle(.secondary) } }
+        }
+        .kelvinSettingsList().kelvinSettingsPage("Kelvin Pass")
+        .sheet(item: $request) { value in KelvinPrivateDocumentActionSheet(state: state, request: value) }
+        .privacySensitive()
+        .overlay { if phase != .active { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
+        .onChange(of: phase) { _, value in if value == .background { reset() } }
+        .onChange(of: state.workspace) { _, _ in reset() }
+        .onChange(of: state.sessionExpired) { _, expired in if expired { reset() } }
+        .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed { reset() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in reset() }
+        .onDisappear { authorizationJob?.cancel() }
+    }
+    private func reset() { authorizationJob?.cancel(); request = nil; failed = false }
+    private func launch(_ intent: KelvinPrivateDocumentIntent, recovery: Bool = false) {
+        guard !unavailable, let workspace = state.workspace else { return }
+        failed = false
+        authorizationJob = Task { @MainActor in
+            defer { authorizationJob = nil }
+            do {
+                try await state.authorizeVaultAccess()
+                try Task.checkCancellation()
+                guard phase == .active, !state.busy, state.workspace == workspace,
+                      let token = state.kelvinDocumentAuthorizationToken(workspace: workspace) else { throw KelvinError.denied }
+                request = .init(workspace: workspace, authorization: token, intent: intent, prefersRecovery: recovery)
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+}
+
+@MainActor private struct KelvinTransferHistoryPage: View {
+    @ObservedObject var state: AppState
+    @Environment(\.scenePhase) private var phase
+    var body: some View {
+        List {
+            Section { KelvinSettingsHeader(symbol: "clock.arrow.circlepath", color: .gray, title: "Transfer history", detail: "On this device") }
+            if phase == .active && !state.sessionExpired {
+                KelvinTransferHistoryRows(events: state.kelvinTransferHistory, showEmpty: true)
+            }
+            Section { Text("History contains dates and operation types only, not secrets or file names.").font(.footnote).foregroundStyle(.secondary) }
+        }.kelvinSettingsList().kelvinSettingsPage("Transfer history")
+            .privacySensitive()
+            .overlay { if phase != .active || state.sessionExpired { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
+    }
+}
+
+@MainActor private struct KelvinTransferHistoryRows: View {
+    let events: [AppState.KelvinTransferEvent]
+    var showEmpty = false
+    var body: some View {
+        if !events.isEmpty || showEmpty {
+            Section("Transfer history") {
+                if events.isEmpty { Text("No transfers yet").foregroundStyle(.secondary) }
+                ForEach(events) { event in
+                    HStack {
+                        Label(LocalizedStringKey(event.kind.title), systemImage: event.kind.symbol)
+                        Spacer()
+                        Text(event.date, format: .dateTime.year().month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
+                    }.accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+}
+
+@MainActor private struct KelvinTechnologiesPage: View {
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 12) {
+                    Image("KelvinPassDocumentMark").resizable().scaledToFit().frame(width: 88, height: 104).accessibilityHidden(true)
+                    KelvinSettingsHeader(symbol: "lock.doc.fill", color: KelvinDesign.adaptive(0x7948C5, 0xB99AE8), title: "Kelvin Technologies", detail: "Engineered by Kelvin")
+                }.frame(maxWidth: .infinity)
+            }
+            Section("Kelvin Pass Format") {
+                LabeledContent("Version", value: "1.0")
+                LabeledContent("File extension", value: ".kelvinpass")
+                LabeledContent("Encryption", value: "AES-256-GCM")
+                Text("Renaming the file does not decrypt its contents.")
+                Text("Document data and interface are encrypted together.")
+            }
+            Section("Kelvin Document UI") {
+                Text("Kelvin renders the interface locally after unlocking the document.")
+                Text("The document cannot execute arbitrary code.")
+            }
+            Section("Recovery") {
+                Text("Recovery requires the original file and its separately saved key.")
+                Text("If both the password and recovery key are lost, Kelvin cannot restore the document.")
+                Text("Passwords, keys and private text only. No files or photos.")
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("Kelvin Technologies")
+    }
+}
+
+enum KelvinWalletMode: String, Identifiable {
     case export, importFile
     var id: String { rawValue }
 }
 private extension UTType {
     static var kelvinPass: UTType { UTType(exportedAs: "com.kelvin.ac.pass", conformingTo: .data) }
+    static var kelvinInteractivePass: UTType { UTType(exportedAs: "com.kelvin.ac.kelvinpass", conformingTo: .data) }
 }
 private struct KelvinPassFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.kelvinPass] }
+    static var readableContentTypes: [UTType] { [.kelvinInteractivePass] }
     var data: Data
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws {
-        guard let bytes = configuration.file.regularFileContents, bytes.count <= KelvinPassArchive.maximumBytes else { throw KelvinError.invalidInput }
+        guard let bytes = configuration.file.regularFileContents, bytes.count <= VaultDocument.maximumBytes else { throw KelvinError.invalidInput }
         data = bytes
     }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
-@MainActor private struct KelvinWalletTransferPage: View {
+@MainActor struct KelvinWalletTransferPage: View {
     @ObservedObject var state: AppState
     let mode: KelvinWalletMode
     var modal = false
@@ -2053,45 +2243,63 @@ private struct KelvinPassFile: FileDocument {
     @State private var exporter = false
     @State private var working = false
     @State private var notice = ""
+    @State private var recoveryKey = ""
+    @State private var recoverySaved = false
+    @State private var viewer: VaultDocument?
+    private var isInteractiveFile: Bool { data.map { KelvinVaultProjection.claims($0) } ?? false }
     private var exporting: Bool { mode == .export }
     private var ready: Bool {
-        !working && !state.busy && state.workspace != nil && (exporting ? password.count >= 12 && password == confirmation : data != nil && !password.isEmpty)
+        !working && !state.busy && state.workspace != nil && phase == .active && (exporting ? password.count >= 12 && password.utf8.count <= 1024 && password == confirmation && (recoveryKey.isEmpty || recoverySaved) : data != nil && (isInteractiveFile || !password.isEmpty))
     }
     var body: some View {
         List {
             Section { KelvinSettingsHeader(symbol: "lock.doc", color: .gray, title: exporting ? "Download wallet" : "Import wallet", detail: "Kelvin Passwords Wallet") }
             if !exporting { fileSection }
-            passwordSection
+            if exporting || !isInteractiveFile { passwordSection }
             actionSection
+            historySection
         }
         .kelvinSettingsList().kelvinSettingsPage(exporting ? "Download wallet" : "Import wallet")
         .toolbar { if modal { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) } } }
-        .fileImporter(isPresented: $importer, allowedContentTypes: [.kelvinPass, .data]) { result in selectFile(result) }
-        .fileExporter(isPresented: $exporter, document: file, contentType: .kelvinPass, defaultFilename: "Kelvin") { result in
+        .fileImporter(isPresented: $importer, allowedContentTypes: [.kelvinInteractivePass, .kelvinPass, .data]) { result in selectFile(result) }
+        .fileExporter(isPresented: $exporter, document: file, contentType: .kelvinInteractivePass, defaultFilename: "Kelvin") { result in
             file = nil
-            if case .success = result { notice = KelvinLanguage.text("Encrypted wallet exported.") }
+            if case .success = result { state.recordKelvinTransfer(.export); notice = KelvinLanguage.text("Encrypted wallet exported.") }
             else if case .failure = result { notice = KelvinLanguage.text("Wallet export was not completed.") }
         }
-        .onChange(of: phase) { _, value in if value == .background { password = ""; confirmation = "" } }
-        .onDisappear { password = ""; confirmation = ""; data = nil; if !exporter { file = nil } }
+        .sheet(item: $viewer) { document in KelvinVaultProtectedPassViewer(state: state, document: document) }
+        .onChange(of: phase) { _, value in if value == .background { password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false } }
+        .onDisappear { password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false; data = nil; if !exporter { file = nil } }
         .privacySensitive()
+        .overlay { if phase != .active { KelvinPrivacyShield(compact: true).transaction { $0.disablesAnimations = true } } }
     }
+    private var historySection: some View { KelvinTransferHistoryRows(events: state.kelvinTransferHistory) }
     private var fileSection: some View {
         Section {
-            Button { importer = true } label: { Label("Choose Kelvin.pass", systemImage: "folder") }.disabled(working)
+            Button { importer = true } label: { Label("Choose Kelvin Pass file", systemImage: "folder") }.disabled(working)
             if !fileName.isEmpty { Text(verbatim: fileName).font(.subheadline).foregroundStyle(.secondary) }
         } footer: { Text("Matching records are kept. Records from missing contexts are imported into the selected context.") }
     }
     private var passwordSection: some View {
         Section {
             SecureField("Archive password", text: $password).textContentType(exporting ? .newPassword : .password).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
-            if exporting { SecureField("Confirm archive password", text: $confirmation).textContentType(.newPassword).privacySensitive() }
+            if exporting {
+                SecureField("Confirm archive password", text: $confirmation).textContentType(.newPassword).privacySensitive()
+                if recoveryKey.isEmpty {
+                    Button("Generate recovery key") { do { recoveryKey = try KelvinPassSecurityEngine.generateRecoveryKey(); recoverySaved = false } catch { notice = KelvinLanguage.text("Wallet export failed.") } }
+                } else {
+                    Text(verbatim: recoveryKey).font(.system(.footnote, design: .monospaced)).privacySensitive()
+                            Button("Copy") { UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: recoveryKey]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)]) }
+                    Toggle("I saved the recovery key separately", isOn: $recoverySaved)
+                    Button("Remove recovery key", role: .destructive) { recoveryKey = ""; recoverySaved = false }
+                }
+            }
         } footer: { Text(LocalizedStringKey(exporting ? "Use at least 12 characters. Kelvin cannot recover this password." : "Enter the password used when this file was created.")) }
         .disabled(working)
     }
     private var actionSection: some View {
         Section {
-            KelvinPrimaryButton(title: exporting ? "Create encrypted wallet" : "Restore protected records") { Task { await run() } }.disabled(!ready)
+            KelvinPrimaryButton(title: exporting ? "Create encrypted wallet" : (isInteractiveFile ? "Open document" : "Restore protected records")) { Task { await run() } }.disabled(!ready)
             if working { ProgressView().frame(maxWidth: .infinity) }
             if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
         } footer: { Text("Passwords, keys and private text only. No files or photos.") }
@@ -2102,21 +2310,28 @@ private struct KelvinPassFile: FileDocument {
             let url = try result.get()
             let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
             let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard url.pathExtension.lowercased() == "pass", values.isRegularFile == true, let size = values.fileSize, size > 0, size <= KelvinPassArchive.maximumBytes else { throw KelvinError.invalidInput }
+            guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= VaultDocument.maximumBytes else { throw KelvinError.invalidInput }
             let bytes = try Data(contentsOf: url)
             guard bytes.count == size else { throw KelvinError.invalidInput }
+            if KelvinVaultProjection.claims(bytes) { _ = try KelvinPassEnvelope.decode(bytes) }
+            else { guard KelvinLegacyArchive.recognizes(bytes), bytes.count <= KelvinLegacyArchive.maximumBytes else { throw KelvinError.invalidInput } }
             data = bytes; fileName = url.lastPathComponent
         } catch { notice = KelvinLanguage.text("Unable to open Kelvin.pass.") }
     }
     private func run() async {
         guard ready else { return }
-        working = true; notice = ""; defer { working = false; password = ""; confirmation = "" }
+        working = true; notice = ""; defer { working = false; password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false }
         let secret = password
+        let recovery = recoveryKey.isEmpty ? nil : recoveryKey
         do {
             if exporting {
-                let bytes = try await state.exportWallet(password: secret)
+                let bytes = try await state.exportWallet(password: secret, recoveryKey: recovery)
                 guard phase == .active else { throw KelvinError.denied }
                 file = KelvinPassFile(data: bytes); exporter = true
+            } else if let bytes = data, isInteractiveFile, let workspace = state.workspace {
+                let name = try KelvinVaultProjection.filename((fileName as NSString).deletingPathExtension)
+                viewer = try VaultDocument(workspace: workspace, title: name, mediaType: KelvinVaultProjection.mimeType, bytes: bytes)
+                data = nil; fileName = ""
             } else if let bytes = data {
                 let count = try await state.importWallet(data: bytes, password: secret)
                 data = nil; fileName = ""; notice = KelvinLanguage.format("Imported records: %lld.", Int64(count))

@@ -1,0 +1,26 @@
+# Block 04 — Kelvin Vault Experience
+
+Base repository: kepler-kelvin-main 6.zip, commit 8c6c91002cc5688316cc3874c3c5e68eec23cb33. Cumulative overlay: Blocks 01–04. Existing tab ordering, storage, design primitives and legacy .pass wallet transfer remain intact.
+
+## User-facing paths
+- Vault > + > Create Kelvin Pass: select any subset of the active workspace's cards, enter an internal title, external filename, and independent password (12+ characters, confirmation). Creates a password-protected KUI 1.0 document in existing encrypted document storage. No credential is deleted or modified.
+- Long press card > Export to Kelvin Pass; Select > select cards (including Select all shown) > Create Kelvin Pass. Scope is the active workspace, not every account/workspace.
+- Vault > Kelvin Documents: encrypted documents with original filename and byte size; Open, Rename, Share encrypted file and Delete. Share exports only original ciphertext to a protected temporary file and uses the existing platform share mechanism. The name can be visible outside Kelvin. Send the password separately.
+- Vault > + > Document: coordinated, bounded file read from Files. Detects .kelvinpass or binary magic even when renamed; structural validation before saving. Valid containers are normalized to the canonical MIME type/extension. Structural validation is not authentication. Files over the existing Vault 50 MiB limit are not accepted, even though the engine allows larger payloads.
+- Document viewer: authentication by the existing local management policy and document password (or recovery key if present). Authenticated presentation uses KUI native renderer, including local search, category navigation and reveal. No Quick Look or plaintext temporary file. Locks on inactive/background/session change/protected data loss. The locked viewer can share ciphertext without the document password. Full selection-to-Vault import and trusted clipboard action are deferred to Blocks 05–06. Existing chat document entry routes to this protected viewer, not generic preview; no AI command functionality added.
+
+## Mapping and storage
+- Select only exact IDs in the current workspace under the AppleVault lock. Missing/deleted/wrong-workspace items fail the whole read. No provider keys, files, AI history, or cloud snapshot export. Existing three card kinds map to account/note/digitalKey. Usernames, all custom labels/values, service/project/purpose and source record UUID/creation time are carried. Custom fields are always secret, regardless of their label. A native card's legacy secret must match its first custom value.
+- Current KUI schema stores per-record UUID and timestamps to millisecond precision but does not carry field UUIDs, metadata revision, workspace ID, last reveal, or optional empty-versus-nil distinctions. These are not a full lossless backup contract. Block 06 must define/validate a reversible import mapping (and any format extensions) before replacing legacy wallet backup. Current Vault has no separate native bank-card/TOTP category; such custom values remain in existing records, not inferred or silently reclassified.
+- Manifest and schema encrypted with AES-256-GCM, portable PBKDF2-HMAC-SHA256 profile (600,000 iterations); Apple Argon2id remains a release gate. Creation UI does not yet issue a recovery key; already-existing recovery-key slots can be opened. No server needed for cryptography; local app session/management authorization is still required.
+- Stored in existing `VaultDocument` encrypted body + encrypted summary. Renaming changes only filename, keeps UUID, bytes, creation date and category. Body replacement atomic; cached summary invalidated/regenerated, previous summary restored on a known failed write. CloudKit sync is existing opt-in, with filename-only reconciliation for valid Kelvin Pass containers; conflicts still rejected. Mixed versions may reject renamed documents until upgraded. Real iCloud synchronization/device behavior not verified here.
+
+## Required Apple-device acceptance (not run on Linux)
+1. Build both Debug and TestFlight/Release with actual Apple SDK. No public rollout until security audit and device checks.
+2. On synthetic-only account: create from single, multiple, all shown, empty selection; cancel and wrong password; source cards untouched; rename, share via Files/AirDrop, delete only the document.
+3. Import same bytes under .kelvinpass, .txt, invalid/truncated and >50 MiB; no plaintext Quick Look; no partial write. Open, local search, reveal, navigation, lock and reopen.
+4. Background, screen lock, session revoke, workspace change, authentication cancel, share dismissal and interrupted storage. Inspect logs, previews, temporary folders and network traces for secrets.
+5. Two upgraded devices with opt-in iCloud: rename sync, conflict and deletion tests; check that ordinary documents and legacy wallet remain unchanged.
+6. VoiceOver, Dynamic Type, iPhone/iPad layouts, dark/light, 15 language tables (including RTL); visual verification and native-language review required.
+
+Block 04 is source-level integration; no Apple SDK/Xcode or physical device in this environment. Real password managers require independent cryptographic/security review before handling real credentials.

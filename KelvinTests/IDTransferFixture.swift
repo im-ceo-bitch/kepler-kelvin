@@ -1,4 +1,5 @@
 import Foundation
+import KelvinPassKit
 #if canImport(CryptoKit) && canImport(CommonCrypto) && canImport(Security)
 import CryptoKit
 import CommonCrypto
@@ -89,6 +90,7 @@ final class AppleVault: @unchecked Sendable {
     func listDocuments(workspace: UUID) throws -> [VaultDocumentSummary] { docs.values.filter { $0.workspaceID == workspace }.map(\.summary) }
     func revealDocument(_ id: UUID, workspace: UUID) throws -> VaultDocument { guard let d = docs[id], d.workspaceID == workspace else { throw KelvinError.missingRecord }; return d }
     func addDocument(_ d: VaultDocument) throws { guard docs[d.id] == nil, !(deleted[d.workspaceID] ?? []).contains(d.id.uuidString) else { throw KelvinError.denied }; docs[d.id] = d }
+    func renameDocument(_ id: UUID, workspace: UUID, title: String) throws { docs[id] = try revealDocument(id, workspace: workspace).renamed(to: title) }
     func categorizeDocument(_ id: UUID, workspace: UUID, category: VaultDocumentCategory) throws { var d = try revealDocument(id, workspace: workspace); d.category = category; docs[id] = d }
     func removeDocument(_ id: UUID, workspace: UUID) throws { docs.removeValue(forKey: id); deleted[workspace, default: []].insert(id.uuidString) }
 }

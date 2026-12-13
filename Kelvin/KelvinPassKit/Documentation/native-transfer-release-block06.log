@@ -1,0 +1,5 @@
+[0/1] Planning build
+Building for production...
+[0/1] Write swift-version--1BA0962812E73E12.txt
+Build complete! (0.13s)
+Native transfer checks passed: encrypted round-trip, recovery, exact metadata, relocation, selective import, repeat, legacy projection, conflict, tombstone, unsupported, empty backup, stale preview, injected rollback, malformed metadata, duplicate IDs

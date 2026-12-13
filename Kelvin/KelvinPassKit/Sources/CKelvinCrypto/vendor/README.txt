@@ -1,0 +1,1 @@
+No upstream source bundled in this archive. Apple builds compile using CryptoKit and CommonCrypto; Argon2id is explicitly unavailable until a verified upstream source is installed using Scripts/bootstrap-argon2.sh. Never silently substitute a KDF. Linux test builds use the locally installed reference libargon2.so.1 and OpenSSL.

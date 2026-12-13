@@ -1,0 +1,9 @@
+Original unpack-kelvin.yml Python validation executed successfully on a clean extraction of the supplied repository.
+All 48 overlay entries match exact applied bytes.
+All 652 non-overlay original repository files byte-identical.
+Existing repository files changed: ['Kelvin.xcodeproj/project.pbxproj', 'Kelvin/App/KelvinApp.swift']
+No workflow, backend, entitlements, localization, Info.plist or data store files changed.
+No actual user secrets or sample secret files in patch; test strings synthetic.
+/tmp/kelvin03-applied/kepler-kelvin-main/Kelvin.xcodeproj/project.pbxproj: OK
+Swift parser passed on applied package sources and app bridge (not Apple typecheck).
+Applied repository package Debug: 49 tests, 0 failures.

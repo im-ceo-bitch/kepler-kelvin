@@ -1,0 +1,121 @@
+[0/1] Planning build
+Building for production...
+[0/2] Write swift-version--1BA0962812E73E12.txt
+Build complete! (0.13s)
+Test Suite 'All tests' started at 2026-12-13 13:33:11.550
+Test Suite 'release.xctest' started at 2026-12-13 13:33:11.552
+Test Suite 'InterfaceSchemaTests' started at 2026-12-13 13:33:11.552
+Test Case 'InterfaceSchemaTests.testAllSelectorsRoundTripAndSlice' started at 2026-12-13 13:33:11.552
+Test Case 'InterfaceSchemaTests.testAllSelectorsRoundTripAndSlice' passed (0.002 seconds)
+Test Case 'InterfaceSchemaTests.testAuthenticatedRoundTripAndEncryptedLayout' started at 2026-12-13 13:33:11.554
+Test Case 'InterfaceSchemaTests.testAuthenticatedRoundTripAndEncryptedLayout' passed (0.434 seconds)
+Test Case 'InterfaceSchemaTests.testDeterministicSchemaFuzz' started at 2026-12-13 13:33:11.989
+Test Case 'InterfaceSchemaTests.testDeterministicSchemaFuzz' passed (0.004 seconds)
+Test Case 'InterfaceSchemaTests.testEmptyDocumentPresentation' started at 2026-12-13 13:33:11.993
+Test Case 'InterfaceSchemaTests.testEmptyDocumentPresentation' passed (0.101 seconds)
+Test Case 'InterfaceSchemaTests.testEveryNonemptyTruncationRejected' started at 2026-12-13 13:33:12.093
+Test Case 'InterfaceSchemaTests.testEveryNonemptyTruncationRejected' passed (0.0 seconds)
+Test Case 'InterfaceSchemaTests.testExactAndDescendantSelectorsAndCategoryTree' started at 2026-12-13 13:33:12.094
+Test Case 'InterfaceSchemaTests.testExactAndDescendantSelectorsAndCategoryTree' passed (0.0 seconds)
+Test Case 'InterfaceSchemaTests.testExactSchemaWireVector' started at 2026-12-13 13:33:12.094
+Test Case 'InterfaceSchemaTests.testExactSchemaWireVector' passed (0.1 seconds)
+Test Case 'InterfaceSchemaTests.testFirstMatchPartitionNoHiddenOrDuplicatedRecords' started at 2026-12-13 13:33:12.195
+Test Case 'InterfaceSchemaTests.testFirstMatchPartitionNoHiddenOrDuplicatedRecords' passed (0.0 seconds)
+Test Case 'InterfaceSchemaTests.testLegacyEmptySchemaUsesStandardAndRetainsBytes' started at 2026-12-13 13:33:12.195
+Test Case 'InterfaceSchemaTests.testLegacyEmptySchemaUsesStandardAndRetainsBytes' passed (0.199 seconds)
+Test Case 'InterfaceSchemaTests.testLocalSearchIgnoresAllValues' started at 2026-12-13 13:33:12.394
+Test Case 'InterfaceSchemaTests.testLocalSearchIgnoresAllValues' passed (0.001 seconds)
+Test Case 'InterfaceSchemaTests.testMalformedUTF8AndLabelLength' started at 2026-12-13 13:33:12.395
+Test Case 'InterfaceSchemaTests.testMalformedUTF8AndLabelLength' passed (0.1 seconds)
+Test Case 'InterfaceSchemaTests.testMaximumRecordCountPartition' started at 2026-12-13 13:33:12.495
+Test Case 'InterfaceSchemaTests.testMaximumRecordCountPartition' passed (0.46 seconds)
+Test Case 'InterfaceSchemaTests.testMissingAndWrongTypeReferencesRejected' started at 2026-12-13 13:33:12.955
+Test Case 'InterfaceSchemaTests.testMissingAndWrongTypeReferencesRejected' passed (0.0 seconds)
+Test Case 'InterfaceSchemaTests.testRendererLocalizationsComplete' started at 2026-12-13 13:33:12.955
+Test Case 'InterfaceSchemaTests.testRendererLocalizationsComplete' passed (0.006 seconds)
+Test Case 'InterfaceSchemaTests.testSchemaStructuralConstraints' started at 2026-12-13 13:33:12.962
+Test Case 'InterfaceSchemaTests.testSchemaStructuralConstraints' passed (0.0 seconds)
+Test Case 'InterfaceSchemaTests.testStableSortingAndOriginalOrder' started at 2026-12-13 13:33:12.962
+Test Case 'InterfaceSchemaTests.testStableSortingAndOriginalOrder' passed (0.0 seconds)
+Test Case 'InterfaceSchemaTests.testUnknownWireValuesAndTrailingBytesRejected' started at 2026-12-13 13:33:12.963
+Test Case 'InterfaceSchemaTests.testUnknownWireValuesAndTrailingBytesRejected' passed (0.0 seconds)
+Test Suite 'InterfaceSchemaTests' passed at 2026-12-13 13:33:12.963
+	 Executed 17 tests, with 0 failures (0 unexpected) in 1.41 (1.41) seconds
+Test Suite 'KelvinPassKitTests' started at 2026-12-13 13:33:12.963
+Test Case 'KelvinPassKitTests.testAllEnvelopeTruncationsRejected' started at 2026-12-13 13:33:12.963
+Test Case 'KelvinPassKitTests.testAllEnvelopeTruncationsRejected' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testAssociatedDataBoundaries' started at 2026-12-13 13:33:12.963
+Test Case 'KelvinPassKitTests.testAssociatedDataBoundaries' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testBoundedFileReadRegardlessOfExtension' started at 2026-12-13 13:33:12.963
+Test Case 'KelvinPassKitTests.testBoundedFileReadRegardlessOfExtension' passed (0.006 seconds)
+Test Case 'KelvinPassKitTests.testDeterministicMalformedInputFuzz' started at 2026-12-13 13:33:12.969
+Test Case 'KelvinPassKitTests.testDeterministicMalformedInputFuzz' passed (0.002 seconds)
+Test Case 'KelvinPassKitTests.testEmptyDocument' started at 2026-12-13 13:33:12.971
+Test Case 'KelvinPassKitTests.testEmptyDocument' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testEnvelopeRejectsInconsistentSlots' started at 2026-12-13 13:33:12.971
+Test Case 'KelvinPassKitTests.testEnvelopeRejectsInconsistentSlots' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testEnvelopeRoundTrip' started at 2026-12-13 13:33:12.971
+Test Case 'KelvinPassKitTests.testEnvelopeRoundTrip' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testEveryPayloadTruncationRejected' started at 2026-12-13 13:33:12.971
+Test Case 'KelvinPassKitTests.testEveryPayloadTruncationRejected' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testExactHeaderVector' started at 2026-12-13 13:33:12.971
+Test Case 'KelvinPassKitTests.testExactHeaderVector' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testLegacyRoutingFailsClosed' started at 2026-12-13 13:33:12.971
+Test Case 'KelvinPassKitTests.testLegacyRoutingFailsClosed' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testNonZeroDataSliceIndex' started at 2026-12-13 13:33:12.972
+Test Case 'KelvinPassKitTests.testNonZeroDataSliceIndex' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testPayloadRoundTripAllRecordAndFieldTypes' started at 2026-12-13 13:33:12.972
+Test Case 'KelvinPassKitTests.testPayloadRoundTripAllRecordAndFieldTypes' passed (0.001 seconds)
+Test Case 'KelvinPassKitTests.testRecognitionIndependentOfExtension' started at 2026-12-13 13:33:12.972
+Test Case 'KelvinPassKitTests.testRecognitionIndependentOfExtension' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testRejectCyclesAndOrphans' started at 2026-12-13 13:33:12.972
+Test Case 'KelvinPassKitTests.testRejectCyclesAndOrphans' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testRejectDuplicateIDs' started at 2026-12-13 13:33:12.973
+Test Case 'KelvinPassKitTests.testRejectDuplicateIDs' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testRejectExcessiveCategoryDepth' started at 2026-12-13 13:33:12.973
+Test Case 'KelvinPassKitTests.testRejectExcessiveCategoryDepth' passed (0.001 seconds)
+Test Case 'KelvinPassKitTests.testRejectInvalidDocumentValues' started at 2026-12-13 13:33:12.973
+Test Case 'KelvinPassKitTests.testRejectInvalidDocumentValues' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testRejectLengthManipulationAndTrailingBytes' started at 2026-12-13 13:33:12.973
+Test Case 'KelvinPassKitTests.testRejectLengthManipulationAndTrailingBytes' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testRejectMalformedPayload' started at 2026-12-13 13:33:12.973
+Test Case 'KelvinPassKitTests.testRejectMalformedPayload' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testRejectOversizedFieldsAndSchema' started at 2026-12-13 13:33:12.974
+Test Case 'KelvinPassKitTests.testRejectOversizedFieldsAndSchema' passed (0.121 seconds)
+Test Case 'KelvinPassKitTests.testRejectUnknownHeaderParameters' started at 2026-12-13 13:33:13.094
+Test Case 'KelvinPassKitTests.testRejectUnknownHeaderParameters' passed (0.1 seconds)
+Test Case 'KelvinPassKitTests.testRejectUnvalidatedInterfaceSchema' started at 2026-12-13 13:33:13.195
+Test Case 'KelvinPassKitTests.testRejectUnvalidatedInterfaceSchema' passed (0.0 seconds)
+Test Case 'KelvinPassKitTests.testTamperIsNotAuthentication' started at 2026-12-13 13:33:13.195
+Test Case 'KelvinPassKitTests.testTamperIsNotAuthentication' passed (0.0 seconds)
+Test Suite 'KelvinPassKitTests' passed at 2026-12-13 13:33:13.195
+	 Executed 23 tests, with 0 failures (0 unexpected) in 0.232 (0.232) seconds
+Test Suite 'SecurityTests' started at 2026-12-13 13:33:13.195
+Test Case 'SecurityTests.testAES256GCMKnownAnswer' started at 2026-12-13 13:33:13.195
+Test Case 'SecurityTests.testAES256GCMKnownAnswer' passed (0.0 seconds)
+Test Case 'SecurityTests.testArgon2KnownAnswerAndRoundTrip' started at 2026-12-13 13:33:13.196
+Test Case 'SecurityTests.testArgon2KnownAnswerAndRoundTrip' passed (0.566 seconds)
+Test Case 'SecurityTests.testIndependentLegacyFixture' started at 2026-12-13 13:33:13.762
+Test Case 'SecurityTests.testIndependentLegacyFixture' passed (0.298 seconds)
+Test Case 'SecurityTests.testNoRecoveryAndInvalidPassword' started at 2026-12-13 13:33:14.060
+Test Case 'SecurityTests.testNoRecoveryAndInvalidPassword' passed (0.098 seconds)
+Test Case 'SecurityTests.testPBKDF2KnownAnswer' started at 2026-12-13 13:33:14.159
+Test Case 'SecurityTests.testPBKDF2KnownAnswer' passed (0.095 seconds)
+Test Case 'SecurityTests.testPortableRoundTripAndRandomness' started at 2026-12-13 13:33:14.253
+Test Case 'SecurityTests.testPortableRoundTripAndRandomness' passed (0.389 seconds)
+Test Case 'SecurityTests.testRenamedRealCiphertext' started at 2026-12-13 13:33:14.642
+Test Case 'SecurityTests.testRenamedRealCiphertext' passed (0.586 seconds)
+Test Case 'SecurityTests.testTamperingEveryRegion' started at 2026-12-13 13:33:15.229
+Test Case 'SecurityTests.testTamperingEveryRegion' passed (1.27 seconds)
+Test Case 'SecurityTests.testWrongPasswordAndRecovery' started at 2026-12-13 13:33:16.499
+Test Case 'SecurityTests.testWrongPasswordAndRecovery' passed (0.278 seconds)
+Test Suite 'SecurityTests' passed at 2026-12-13 13:33:16.777
+	 Executed 9 tests, with 0 failures (0 unexpected) in 3.581 (3.581) seconds
+Test Suite 'release.xctest' passed at 2026-12-13 13:33:16.777
+	 Executed 49 tests, with 0 failures (0 unexpected) in 5.223 (5.223) seconds
+Test Suite 'All tests' passed at 2026-12-13 13:33:16.777
+	 Executed 49 tests, with 0 failures (0 unexpected) in 5.223 (5.223) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

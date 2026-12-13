@@ -49,8 +49,13 @@ class SecurePolish(unittest.TestCase):
         self.assertEqual(app.count('vaultMessages + [user, linked]'), 1)
 
     def test_preview_boundary(self):
-        app = (APP/'KelvinApp.swift').read_text().split('func loadPassDocument(_ id:',1)[1].split('func listVaultDocuments(',1)[0]
-        self.assertIn('epoch == vaultAuthorizationEpoch',app)
+        source = (APP/'KelvinApp.swift').read_text()
+        app = source.split('func loadPassDocument(_ id:',1)[1].split('func listVaultDocuments(',1)[0]
+        self.assertIn('let epoch = vaultAuthorizationEpoch',app)
+        self.assertIn('try checkTransfer(epoch)',app)
+        check = source.split('private func checkTransfer(',1)[1].split('private func authorizeTransfer(',1)[0]
+        self.assertIn('epoch == vaultAuthorizationEpoch',check)
+        self.assertIn('UIApplication.shared.applicationState == .active',check)
         card = (APP/'KelvinDirectSIWC.swift').read_text().split('struct KelvinPassDocumentCard: View {',1)[1].split('struct KelvinPassDocumentViewer:',1)[0]
         self.assertIn('scaledToFit()',card)
         self.assertIn('Task.detached(priority: .utility)',card)

@@ -49,6 +49,12 @@ public final class AppleVault: @unchecked Sendable {
             guard let id = UUID(uuidString:String(name.dropFirst(prefix.count))) else { throw KelvinError.denied }; if try isDeleted(.init(workspaceID: workspace, id: id)) { return nil }; return try decodeItem(id,workspace:workspace).summary
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
+    /// Exact selected records, read under one lock. No provider keys, tombstones or other workspaces.
+    func selectedItems(_ ids: Set<UUID>, workspace: UUID) throws -> [VaultItem] {
+        guard !ids.isEmpty, ids.count <= 50_000 else { throw KelvinError.invalidInput }
+        lock.lock(); defer { lock.unlock() }
+        return try ids.sorted { $0.uuidString < $1.uuidString }.map { try decodeItem($0, workspace: workspace) }
+    }
     public func addItem(_ item:VaultItem) throws {
         lock.lock(); defer { lock.unlock() }
         guard !(try isDeleted(item.cloudID)) else { throw KelvinError.denied }
@@ -124,6 +130,20 @@ public final class AppleVault: @unchecked Sendable {
         for id in merged.deleted where !previousDeletes.contains(id) { try markDeleted(id) }
         for id in merged.deleted { try deleteRecord(id) }
     }
+    #if canImport(KelvinPassKit)
+    /// Additive transfer only. Pre-encode every record; never overwrite an existing Keychain row.
+    /// Roll back rows inserted by this attempt on a reported write failure. Process termination
+    /// can interrupt a batch; replaying the same archive is safe and never changes existing rows.
+    func applyPortableImport(_ plan: KelvinNativeTransfer.Plan) throws {
+        lock.lock(); defer { lock.unlock() }
+        let local = try cloudSnapshotUnlocked()
+        try KelvinNativeTransfer.insertAdditions(plan, current: local, insert: { id, bytes in
+            var q = query(itemAccount(id.id, workspace: id.workspaceID)); q[kSecValueData as String] = bytes
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { throw KelvinError.denied }
+        }, rollback: { id in try deleteRecord(id) })
+    }
+    #endif
     // An account-scoped, hardware-bound envelope holds the recovery root and revision marker.
     func cloudKeyData() throws -> Data? {
         lock.lock(); defer { lock.unlock() }
@@ -232,6 +252,40 @@ public final class AppleVault: @unchecked Sendable {
         var summary = try readSummary(url, workspace: workspace, cipher: cipher)
         summary.category = category
         try writeSummary(summary, url: url, cipher: cipher)
+    }
+    /// Atomic replacement of only the filename. Preserve identity and bytes for private-file sync.
+    func renameDocument(_ id: UUID, workspace: UUID, title: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        let url = try documentDirectory(workspace).appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc")
+        let cipher = try documentCipher(workspace, create: false)
+        var document = try decodeDocument(url, workspace: workspace, cipher: cipher)
+        let oldSummary = try readSummary(url, workspace: workspace, cipher: cipher)
+        // Persist the current category in the authoritative body before invalidating its cache.
+        if document.category != oldSummary.category {
+            document.category = oldSummary.category
+            let current = try cipher.seal(JSONEncoder().encode(document))
+            #if os(iOS) || os(tvOS) || os(watchOS)
+            try current.write(to: url, options: [.atomic, .completeFileProtection])
+            #else
+            try current.write(to: url, options: [.atomic])
+            #endif
+        }
+        document = try document.renamed(to: title)
+        let data = try cipher.seal(JSONEncoder().encode(document))
+        let meta = summaryURL(url)
+        if FileManager.default.fileExists(atPath: meta.path) { try FileManager.default.removeItem(at: meta) }
+        do {
+            #if os(iOS) || os(tvOS) || os(watchOS)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            #else
+            try data.write(to: url, options: [.atomic])
+            #endif
+        } catch {
+            try? writeSummary(oldSummary, url: url, cipher: cipher)
+            throw error
+        }
+        // The cache can be regenerated from the authoritative encrypted body.
+        try? writeSummary(document.summary, url: url, cipher: cipher)
     }
     public func addDocument(_ document: VaultDocument) throws { try addDocuments([document]) }
     public func addDocuments(_ documents: [VaultDocument]) throws {
