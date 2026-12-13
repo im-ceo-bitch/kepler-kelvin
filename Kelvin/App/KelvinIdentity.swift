@@ -5,6 +5,8 @@ import Security
 import UIKit
 import CloudKit
 import UniformTypeIdentifiers
+import CommonCrypto
+import Darwin
 import SpyderIdentityKit
 
 struct KelvinAccount: Codable, Equatable { let id: String; let email: String?; let provider: String }
@@ -35,6 +37,24 @@ func kelvinDigest(_ data: Data) -> String { kelvinBase64(Data(SHA256.hash(data: 
 func kelvinCanonical<T: Encodable>(_ value: T) throws -> Data { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; return try e.encode(value) }
 private func kelvinRandom() throws -> String { var data = Data(count: 32); let count = data.count; guard data.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!) }) == errSecSuccess else { throw KelvinError.denied }; return kelvinBase64(data) }
 
+enum KelvinDeviceMetadata {
+    // Hardware model identifier, not the user's personally named device.
+    static func model() -> String {
+        var info = utsname(); uname(&info)
+        let capacity = MemoryLayout.size(ofValue: info.machine)
+        let hardware = withUnsafePointer(to: &info.machine) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: capacity) { String(cString: $0) }
+        }
+        let models: [String: String] = ["iPhone12,1": "iPhone 11", "iPhone12,3": "iPhone 11 Pro", "iPhone12,5": "iPhone 11 Pro Max", "iPhone14,4": "iPhone 13 mini", "iPhone14,5": "iPhone 13", "iPhone14,2": "iPhone 13 Pro", "iPhone14,3": "iPhone 13 Pro Max"]
+        return models[hardware] ?? (hardware.isEmpty ? "Unknown" : hardware)
+    }
+    @MainActor static func platform() -> String {
+        let device = UIDevice.current
+        return (device.userInterfaceIdiom == .pad ? "iPadOS" : "iOS") + " " + device.systemVersion
+    }
+    static var version: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") + ")" }
+}
+
 enum KelvinCloudAPI {
     private static let client: URLSession = { let c = URLSessionConfiguration.ephemeral; c.urlCache = nil; c.httpCookieStorage = nil; c.urlCredentialStorage = nil; return URLSession(configuration: c, delegate: KelvinNoRedirect(), delegateQueue: nil) }()
     static let base = URL(string: "https://api.kelvin.ac/v1/identity/")!
@@ -49,7 +69,13 @@ enum KelvinCloudAPI {
     static func request<R: Decodable>(_ path: String, method: String = "GET", token: String? = nil, data: Data? = nil, revision: String? = nil) async throws -> R {
         var req = URLRequest(url: base.appendingPathComponent(path)); req.httpMethod = method; req.timeoutInterval = 40; req.cachePolicy = .reloadIgnoringLocalCacheData
         if let revision { req.setValue(revision, forHTTPHeaderField: "X-Kelvin-Revision") }
-        if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let token {
+            req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            req.setValue(KelvinDeviceMetadata.model(), forHTTPHeaderField: "X-Kelvin-Device")
+            let platform = await KelvinDeviceMetadata.platform()
+            req.setValue(platform, forHTTPHeaderField: "X-Kelvin-Platform")
+            req.setValue(KelvinDeviceMetadata.version, forHTTPHeaderField: "X-Kelvin-Version")
+        }
         if let data { req.httpBody = data; req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (bytes, response) = try await client.data(for: req)
         guard let http = response as? HTTPURLResponse, http.url?.host == base.host else { throw KelvinError.invalidResponse }
@@ -358,7 +384,7 @@ enum KelvinSessionStore {
                 if authorizedAccount == session.account.id || !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) {
                     KelvinInterfaceHost(session: session, identity: identity).id(session.account.id)
                         .onAppear { if !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) { authorizedAccount = session.account.id; try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("KelvinPassPreview", isDirectory: true)) } }
-                        .overlay { if phase != .active { KelvinDesign.background.ignoresSafeArea().overlay { KelvinWordmark(width: 120) }.accessibilityHidden(true).transaction { $0.disablesAnimations = true } } }
+
                 } else {
                     VStack(spacing: 18) {
                         KelvinWordmark(width: 145)
@@ -378,6 +404,7 @@ enum KelvinSessionStore {
                     .sheet(isPresented: $languageSheet) { loginLanguagePage }
             }
         }
+        .overlay { if phase != .active { KelvinPrivacyShield(compact: false).accessibilityHidden(true).transaction { $0.disablesAnimations = true } } }
         .onChange(of: phase) { _, value in
             if value == .background { if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }; attempt = UUID(); authorizing = false; unlockFailed = false; KelvinMarkdownCache.shared.clear() }
             if value == .active { identity.prepareInstallation(); if !unlockFailed { unlock() }; Task { await identity.validateSession() } }
@@ -665,6 +692,36 @@ enum KelvinLegalDocument: String, CaseIterable, Identifiable {
     }
 }
 
+// A proposed revision is readable but never used to record acceptance until approved and activated.
+enum KelvinLegalRevision: String, CaseIterable {
+    case bundled, proposed
+    var version: String { self == .bundled ? KelvinLegalDocument.version : "1.1" }
+    func sections(_ document: KelvinLegalDocument, russian: Bool) -> [(String, String)] {
+        let original = document.sections(russian: russian)
+        guard self == .proposed else { return original }
+        let additions: [(String, String)]
+        switch (document, russian) {
+        case (.privacy, false): additions = [
+            ("Encrypted file synchronization", "If you enable private file synchronization, Kelvin encrypts protected Vault documents and their associated metadata on the device before transferring encrypted records to the private Apple CloudKit database. This requires a Kelvin account and iCloud access. The recovery code is separate from the wallet export password. Pausing synchronization does not erase previously uploaded records. Local deletion is represented by deletion records; it does not guarantee physical removal of every cloud copy."),
+            ("Wallet export and import", "Kelvin.pass is an encrypted portable file for protected text records such as passwords, account details, keys and notes. It excludes binary attachments. You choose the file destination and password. The chosen destination may retain a copy. Kelvin does not recover a forgotten archive password. Import preserves matching records and rejects conflicting records rather than silently replacing them."),
+            ("Device management", "The account service can store device model, platform, app version and session activity time when available, alongside authentication records. These details support session management. Revoking a session ends its account access, not the local copies of data already held by that device."),
+        ]
+        case (.privacy, true): additions = [
+            ("Зашифрованная синхронизация файлов", "Если включить приватную синхронизацию файлов, Kelvin шифрует защищённые документы Vault и связанные метаданные на устройстве перед передачей зашифрованных записей в личную базу Apple CloudKit. Для этого нужны аккаунт Kelvin и доступ к iCloud. Код восстановления отличается от пароля экспортируемого кошелька. Приостановка синхронизации не стирает ранее загруженные записи. Локальное удаление отражается в записях об удалении; оно не гарантирует физическое удаление всех облачных копий."),
+            ("Экспорт и импорт кошелька", "Kelvin.pass — зашифрованный переносимый файл для защищённых текстовых записей, включая пароли, данные аккаунтов, ключи и заметки. Он не содержит бинарных вложений. Вы выбираете место сохранения файла и пароль. Выбранное место хранения может сохранять копию. Kelvin не восстанавливает забытый пароль архива. Импорт сохраняет совпадающие записи и отклоняет конфликтующие вместо их автоматической замены."),
+            ("Управление устройствами", "Сервис аккаунтов может хранить модель устройства, платформу, версию приложения и время активности сеанса при наличии этих сведений вместе с записями авторизации. Эти сведения используются для управления сеансами. Отзыв сеанса прекращает его доступ к аккаунту, но не стирает локальные копии данных на устройстве."),
+        ]
+        case (.terms, false): additions = [
+            ("Portable archives and file sync", "Keep independent secure backups and store your archive password and file synchronization recovery code separately. Without them, restoration may be impossible. Exported copies are under your control. Synchronization depends on iCloud and account availability and may stop when conflicting changes are detected. Review errors and preserve local copies before retrying. Ending a session does not remotely erase stored data."),
+        ]
+        case (.terms, true): additions = [
+            ("Переносимые архивы и синхронизация файлов", "Создавайте независимые защищённые резервные копии и храните пароль архива отдельно от кода восстановления синхронизации. Без них восстановление может оказаться невозможным. Экспортированные копии находятся под вашим контролем. Синхронизация зависит от доступности iCloud и аккаунта и может остановиться при конфликтующих изменениях. Проверяйте ошибки и сохраняйте локальные копии перед повторной попыткой. Завершение сеанса не стирает удалённо сохранённые данные."),
+        ]
+        }
+        return original + additions
+    }
+}
+
 struct KelvinLegalLinks: View {
     var body: some View {
         Section {
@@ -679,7 +736,13 @@ struct KelvinLegalLinks: View {
 
 struct KelvinLegalPage: View {
     let document: KelvinLegalDocument
-    @State private var russian = KelvinLanguage.code == "ru"
+    var revision: KelvinLegalRevision = .bundled
+    @State private var russian: Bool
+    init(document: KelvinLegalDocument, revision: KelvinLegalRevision = .bundled, russian: Bool? = nil) {
+        self.document = document
+        self.revision = revision
+        _russian = State(initialValue: russian ?? (KelvinLanguage.code == "ru"))
+    }
     private var documentTitle: String {
         document == .privacy ? (russian ? "Политика конфиденциальности" : "Privacy Policy") : (russian ? "Условия использования" : "Terms of Use")
     }
@@ -693,9 +756,13 @@ struct KelvinLegalPage: View {
                     .pickerStyle(.segmented)
                 Image(systemName: document.symbol).font(.system(size: 36, weight: .light))
                 Text(verbatim: documentTitle).font(.largeTitle.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: (russian ? "Версия " : "Version ") + KelvinLegalDocument.version).font(.subheadline).foregroundStyle(.secondary)
-                ForEach(document.sections(russian: russian).indices, id: \.self) { index in
-                    let section = document.sections(russian: russian)[index]
+                Text(verbatim: (russian ? "Версия " : "Version ") + revision.version).font(.subheadline).foregroundStyle(.secondary)
+                if revision == .proposed {
+                    Text(verbatim: russian ? "Проект редакции. Не вступил в силу. Дата не установлена." : "Proposed revision. Not in effect. No effective date set.")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                }
+                ForEach(Array(revision.sections(document, russian: russian).enumerated()), id: \.offset) { entry in
+                    let section = entry.element
                     VStack(alignment: .leading, spacing: 8) {
                         Text(verbatim: section.0).font(.headline)
                         Text(verbatim: section.1).font(.body).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
@@ -704,5 +771,224 @@ struct KelvinLegalPage: View {
             }.padding(24).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
                 .environment(\.layoutDirection, .leftToRight).textSelection(.enabled)
         }.kelvinSettingsPage(document.title)
+    }
+}
+
+// MARK: - Portable wallet encryption (separate from provider and iCloud credentials)
+enum KelvinPassArchive {
+    static let maximumBytes = 32 * 1024 * 1024
+    private static let magic = Data("KELVINPASS\u{0}1".utf8)
+    private static func key(_ password: String, salt: Data) throws -> SymmetricKey {
+        let input = Data(password.utf8)
+        guard !input.isEmpty, input.count <= 1024, salt.count == 16 else { throw KelvinError.invalidInput }
+        var result = Data(count: 32)
+        let count = result.count
+        let status: Int32 = result.withUnsafeMutableBytes { output in
+            salt.withUnsafeBytes { saltBytes in
+                input.withUnsafeBytes { passwordBytes in
+                    CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2),
+                        passwordBytes.bindMemory(to: Int8.self).baseAddress, input.count,
+                        saltBytes.bindMemory(to: UInt8.self).baseAddress, salt.count,
+                        CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 600_000,
+                        output.bindMemory(to: UInt8.self).baseAddress, count)
+                }
+            }
+        }
+        guard status == kCCSuccess else { throw KelvinError.denied }
+        return SymmetricKey(data: result)
+    }
+    static func seal(_ payload: KelvinWalletPayload, password: String) throws -> Data {
+        guard password.count >= 12 else { throw KelvinError.invalidInput }
+        let items = try payload.checked()
+        let plain = try kelvinCanonical(KelvinWalletPayload(items: items))
+        guard plain.count <= maximumBytes - 128 else { throw KelvinError.budgetExceeded }
+        var salt = Data(count: 16)
+        let status = salt.withUnsafeMutableBytes { raw in SecRandomCopyBytes(kSecRandomDefault, 16, raw.baseAddress!) }
+        guard status == errSecSuccess else { throw KelvinError.denied }
+        let header = magic + salt
+        guard let encrypted = try AES.GCM.seal(plain, using: key(password, salt: salt), authenticating: header).combined else { throw KelvinError.denied }
+        return header + encrypted
+    }
+    static func open(_ data: Data, password: String) throws -> KelvinWalletPayload {
+        let headerSize = magic.count + 16
+        guard data.count <= maximumBytes, data.count >= headerSize + 28, data.starts(with: magic) else { throw KelvinError.invalidInput }
+        let header = Data(data.prefix(headerSize)), salt = Data(header.suffix(16))
+        let encrypted = Data(data.dropFirst(headerSize))
+        let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: key(password, salt: salt), authenticating: header)
+        let payload = try JSONDecoder().decode(KelvinWalletPayload.self, from: plain)
+        _ = try payload.checked()
+        return payload
+    }
+}
+
+// MARK: - Encrypted private file synchronization
+// Existing private CloudKit container and KelvinAttachment record schema are reused.
+// The manifest and each independent chunk are authenticated before any local write.
+struct KelvinPrivateFileSync: Sendable {
+    private let root: Data
+    private let account: String
+    private let vault: AppleVault
+    private static let chunkSize = 8 * 1024 * 1024
+    private static let documentLimit = VaultDocument.maximumBytes * 2
+    private static let indexLimit = 8 * 1024 * 1024
+    init(root: Data, account: String, vault: AppleVault) { self.root = root; self.account = account; self.vault = vault }
+    private var key: SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: root), salt: Data(account.utf8), info: Data("kelvin-private-files-v1".utf8), outputByteCount: 32)
+    }
+    private func indexName(_ workspace: UUID) -> String { "private-index-v1-" + kelvinDigest(Data((account + ":" + workspace.uuidString).utf8)) }
+    private func chunkName(_ workspace: UUID, _ id: String, _ ref: KelvinFileRef, _ part: Int) -> String {
+        let message = Data("chunk-v1:\(workspace.uuidString):\(id):\(ref.digest):\(ref.parts):\(part)".utf8)
+        return "private-part-v1-" + kelvinBase64(Data(HMAC<SHA256>.authenticationCode(for: message, using: key)))
+    }
+    private func seal(_ data: Data, name: String) throws -> Data {
+        guard let combined = try AES.GCM.seal(data, using: key, authenticating: Data(name.utf8)).combined else { throw KelvinError.denied }
+        return combined
+    }
+    private func open(_ data: Data, name: String) throws -> Data {
+        try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: key, authenticating: Data(name.utf8))
+    }
+    private func fetch(_ db: CKDatabase, name: String) async throws -> CKRecord? {
+        try Task.checkCancellation()
+        do { return try await db.record(for: CKRecord.ID(recordName: name)) }
+        catch let error as CKError where error.code == .unknownItem { return nil }
+    }
+    private func asset(_ record: CKRecord, limit: Int) throws -> Data {
+        guard record.recordType == "KelvinAttachment", let file = record["asset"] as? CKAsset, let url = file.fileURL,
+              let digest = record["sha256"] as? String else { throw KelvinError.invalidResponse }
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= limit else { throw KelvinError.budgetExceeded }
+        let data = try Data(contentsOf: url)
+        guard data.count == size, kelvinDigest(data) == digest else { throw KelvinError.invalidResponse }
+        return data
+    }
+    private func write(_ data: Data, db: CKDatabase, name: String, existing: CKRecord?) async throws {
+        try Task.checkCancellation()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        let record = existing ?? CKRecord(recordType: "KelvinAttachment", recordID: CKRecord.ID(recordName: name))
+        record["sha256"] = kelvinDigest(data) as CKRecordValue
+        record["asset"] = CKAsset(fileURL: url)
+        // save(record) uses the server change tag; a competing index update fails rather than overwriting.
+        _ = try await db.save(record)
+    }
+    private func reference(_ bytes: Data) throws -> KelvinFileRef {
+        guard !bytes.isEmpty, bytes.count <= Self.documentLimit else { throw KelvinError.budgetExceeded }
+        let ref = KelvinFileRef(digest: kelvinDigest(bytes), parts: (bytes.count + Self.chunkSize - 1) / Self.chunkSize)
+        guard ref.valid else { throw KelvinError.budgetExceeded }; return ref
+    }
+    private func upload(_ bytes: Data, ref: KelvinFileRef, workspace: UUID, id: String, db: CKDatabase, check: @Sendable () async throws -> Void) async throws {
+        guard try reference(bytes) == ref else { throw KelvinError.denied }
+        for part in 0..<ref.parts {
+            try await check()
+            let start = part * Self.chunkSize, end = min(bytes.count, start + Self.chunkSize)
+            let clear = bytes.subdata(in: start..<end), name = chunkName(workspace, id, ref, part)
+            if let existing = try await fetch(db, name: name) {
+                try await check()
+                let old = try open(asset(existing, limit: Self.chunkSize + 28), name: name)
+                guard old == clear else { throw KelvinError.denied }; continue
+            }
+            try await check()
+            do { try await write(seal(clear, name: name), db: db, name: name, existing: nil) }
+            catch let error as CKError where error.code == .serverRecordChanged {
+                guard let existing = try await fetch(db, name: name), try open(asset(existing, limit: Self.chunkSize + 28), name: name) == clear else { throw KelvinError.denied }
+            }
+        }
+    }
+    private func download(ref: KelvinFileRef, workspace: UUID, id: String, db: CKDatabase, check: @Sendable () async throws -> Void) async throws -> VaultDocument {
+        var bytes = Data()
+        for part in 0..<ref.parts {
+            try await check()
+            let name = chunkName(workspace, id, ref, part)
+            guard let record = try await fetch(db, name: name) else { throw KelvinError.missingRecord }
+            try await check()
+            let clear = try open(asset(record, limit: Self.chunkSize + 28), name: name)
+            guard !clear.isEmpty, clear.count <= Self.chunkSize, bytes.count + clear.count <= Self.documentLimit else { throw KelvinError.invalidResponse }
+            bytes.append(clear)
+        }
+        guard try reference(bytes) == ref else { throw KelvinError.denied }
+        let document = try JSONDecoder().decode(VaultDocument.self, from: bytes)
+        guard document.workspaceID == workspace, document.id.uuidString == id else { throw KelvinError.denied }
+        _ = try VaultDocument(workspace: workspace, title: document.title, mediaType: document.mediaType, bytes: document.bytes, cardTitle: document.cardTitle, caption: document.caption)
+        return document
+    }
+    func verifyRoot(create: Bool) async throws {
+        let container = KelvinAttachments.container
+        guard try await container.accountStatus() == .available else { throw KelvinError.noCredential }
+        let db = container.privateCloudDatabase
+        let name = "private-key-v1-" + kelvinDigest(Data(account.utf8))
+        let marker = Data("Kelvin private file key v1".utf8)
+        if let record = try await fetch(db, name: name) {
+            guard try open(asset(record, limit: 1024), name: name) == marker else { throw KelvinError.denied }
+        } else {
+            guard create else { throw KelvinError.missingRecord }
+            try await write(seal(marker, name: name), db: db, name: name, existing: nil)
+        }
+    }
+    func run(workspaces: [UUID], check: @escaping @Sendable () async throws -> Void) async throws -> Int {
+        guard root.count == 32, !workspaces.isEmpty else { throw KelvinError.denied }
+        let container = KelvinAttachments.container
+        guard try await container.accountStatus() == .available else { throw KelvinError.noCredential }
+        let db = container.privateCloudDatabase
+        var total = 0
+        for workspace in workspaces {
+            try await check()
+            total += try await sync(workspace: workspace, db: db, check: check)
+        }
+        return total
+    }
+    private func sync(workspace: UUID, db: CKDatabase, check: @escaping @Sendable () async throws -> Void) async throws -> Int {
+        let name = indexName(workspace), baseline = try vault.fileSyncBaseline(workspace: workspace)
+        let record = try await fetch(db, name: name)
+        let remote: KelvinFileIndex
+        if let record { remote = try JSONDecoder().decode(KelvinFileIndex.self, from: open(asset(record, limit: Self.indexLimit + 28), name: name)).checked() }
+        else { guard baseline == nil else { throw KelvinError.denied }; remote = KelvinFileIndex() }
+        var local = KelvinFileIndex()
+        local.deleted = try vault.documentDeletions(workspace: workspace)
+        // Preserve acknowledged deletions even if the local device lost a deletion marker.
+        local.deleted.formUnion(baseline?.deleted ?? [])
+        let summaries = try vault.listDocuments(workspace: workspace)
+        for summary in summaries where !local.deleted.contains(summary.id.uuidString) {
+            try await check()
+            let document = try vault.revealDocument(summary.id, workspace: workspace)
+            local.files[summary.id.uuidString] = try reference(kelvinCanonical(document))
+        }
+        let merged = try KelvinFileIndex.merge(local: local, remote: remote, baseline: baseline)
+        // Upload immutable chunks before publishing any reference to them.
+        for (id, ref) in merged.files where remote.files[id] != ref {
+            try await check()
+            guard local.files[id] == ref, let uuid = UUID(uuidString: id) else { throw KelvinError.denied }
+            let document = try vault.revealDocument(uuid, workspace: workspace)
+            try await upload(kelvinCanonical(document), ref: ref, workspace: workspace, id: id, db: db, check: check)
+        }
+        try await check()
+        if record == nil || merged != remote {
+            let encoded = try kelvinCanonical(merged)
+            guard encoded.count <= Self.indexLimit else { throw KelvinError.budgetExceeded }
+            try await write(seal(encoded, name: name), db: db, name: name, existing: record)
+        }
+        // Restore only authenticated records. An existing document can change category, not bytes.
+        for (id, ref) in merged.files where local.files[id] != ref {
+            let document = try await download(ref: ref, workspace: workspace, id: id, db: db, check: check)
+            try await check()
+            if local.files[id] != nil {
+                var existing = try vault.revealDocument(document.id, workspace: workspace)
+                existing.category = document.category
+                guard existing == document else { throw KelvinError.denied }
+                if let category = document.category { try vault.categorizeDocument(document.id, workspace: workspace, category: category) }
+                else { throw KelvinError.denied }
+            } else { try vault.addDocument(document) }
+        }
+        // Logical tombstones prevent resurrection. Old encrypted immutable assets remain in iCloud.
+        let present = Set(summaries.map { $0.id.uuidString })
+        let pendingDeletes = merged.deleted.subtracting(local.deleted).union(merged.deleted.intersection(present))
+        for id in pendingDeletes {
+            try await check()
+            guard let uuid = UUID(uuidString: id) else { throw KelvinError.denied }
+            try vault.removeDocument(uuid, workspace: workspace)
+        }
+        try await check()
+        try vault.saveFileSyncBaseline(merged, workspace: workspace)
+        return merged.files.count
     }
 }

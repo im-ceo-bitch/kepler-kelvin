@@ -36,5 +36,25 @@
 	<string>Kelvin uses the microphone to turn your speech into editable text in chat.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Kelvin uses speech recognition to transcribe your voice into a message.</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.kelvin.ac.pass</string>
+			<key>UTTypeDescription</key>
+			<string>Kelvin Passwords Wallet</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>pass</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>

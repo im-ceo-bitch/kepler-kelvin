@@ -60,8 +60,8 @@ import AVFoundation
                     }.privacySensitive(), page: .vault)
                 }.tabItem { Label("Vault", systemImage: "lock.shield.fill") }.tag(Page.vault)
                 NavigationStack {
-                    rootChrome(KelvinSimpleSettings(state: state, identity: identity).navigationTitle("You").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .you)
-                }.tabItem { Label("You", systemImage: "person.crop.circle.fill") }.tag(Page.you)
+                    rootChrome(KelvinSimpleSettings(state: state, identity: identity).navigationTitle("Kelvin ID").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .you)
+                }.tabItem { Label("Kelvin ID", systemImage: "person.crop.circle.fill") }.tag(Page.you)
             }
                 .onChange(of: page) { _, _ in focused = false; keyboard = false }
         } menu: {
@@ -83,11 +83,14 @@ import AVFoundation
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in systemKeyboard = false }
         .task { if !state.passOfflineMode { await PassSIWCAccount.shared.restoreConnection() } }
         .onChange(of: scenePhase) { _, phase in if phase == .active && !state.passOfflineMode { Task { await PassSIWCAccount.shared.restoreConnection() } } }
+        .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
+        .overlay(alignment: .top) { if page == .chat && !menu { KelvinEdgeBleedOverlay(edge: .top) } }
+        .overlay(alignment: .bottom) { if page == .chat && !menu && !systemKeyboard && !focused { KelvinEdgeBleedOverlay(edge: .bottom) } }
         .tint(KelvinDesign.accent(accent)).preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
-        .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud() } } }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud() } } }
+        .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
         .onChange(of: state.sessionExpired) { _, expired in if expired && identity.session == state.session && !identity.working { identity.expired() } }
         .onDisappear { KelvinMarkdownCache.shared.clear() }
 
@@ -748,6 +751,39 @@ struct KelvinAnswer: View {
 
 }
 
+// Kelvin ID Wallet is presentation only. It never loads secret values or recovery material.
+private struct KelvinIDWalletCard: View {
+    let account: KelvinAccount
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                KelvinBrandWordmark(width: 122)
+                Spacer(minLength: 12)
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 25, weight: .medium)).foregroundStyle(.white)
+                    .accessibilityHidden(true)
+            }
+            Spacer(minLength: 20)
+            Text("Kelvin ID").font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.66))
+            Text("Personal Account").font(.title2.weight(.semibold)).foregroundStyle(.white)
+            Text(verbatim: account.email ?? (account.provider == "local" ? KelvinLanguage.text("Local profile") : account.id))
+                .font(.subheadline).foregroundStyle(.white.opacity(0.74))
+                .lineLimit(2).truncationMode(.middle)
+            Spacer(minLength: 12)
+            Rectangle().fill(Color.white.opacity(0.16)).frame(height: 1)
+            Text(verbatim: "Kelvin Passwords Wallet")
+                .font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: 224)
+        .background(Color.black, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .privacySensitive()
+    }
+}
+
 @MainActor private struct KelvinSimpleSettings: View {
     @ObservedObject var state: AppState
     @ObservedObject var identity: KelvinIdentity
@@ -757,64 +793,128 @@ struct KelvinAnswer: View {
     @State private var logoutDialog = false
     @State private var deleteAccountDialog = false
     @State private var vaultProtectionChanging = false
+    @State private var walletMode: KelvinWalletMode?
     @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.system
     @AppStorage("kelvin.context.memory") private var useMemory = false
     @AppStorage("kelvin.context.suggestions") private var suggestMemory = false
     @AppStorage("kelvin.context.relatedHistory") private var useRelatedHistory = false
     @Environment(\.locale) private var locale
-    @State private var query = ""
     private var contextTitle: String? { state.workspaces.first { $0.id == state.workspace }?.name }
     private var personalContext: Workspace? { state.workspaces.first { $0.name.caseInsensitiveCompare("Personal") == .orderedSame } }
-    private func matches(_ title: String) -> Bool { query.isEmpty || KelvinLanguage.text(title, locale: locale).localizedCaseInsensitiveContains(query) || title.localizedCaseInsensitiveContains(query) }
     @ViewBuilder private func link<Destination: View>(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, @ViewBuilder destination: () -> Destination) -> some View {
-        if matches(title) {
-            NavigationLink { destination() } label: { KelvinSettingsRow(title: title, symbol: symbol, value: value, color: color) }
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-        }
+        NavigationLink { destination() } label: { KelvinSettingsRow(title: title, symbol: symbol, value: value, color: color) }
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
     var body: some View {
         List {
-            if query.isEmpty {
-                Section {
-                    VStack(spacing: 5) {
-                        Image(systemName: "person.crop.circle.fill").font(.system(size: 58)).foregroundStyle(Color.gray)
-                        Text("Kelvin ID").font(.title3.weight(.semibold))
-                        Text(state.session.account.email ?? state.session.account.provider.capitalized).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 4)
-                }.listRowBackground(Color.clear).listRowSeparator(.hidden)
-            }
-            if matches("My profile") { KelvinSettingsGroup { link("My profile", "person.crop.circle.fill", .red) { accountPage } } }
-            if ["Kelvin Cloud", "Devices", "Privacy"].contains(where: matches) {
-                KelvinSettingsGroup {
-                    if !state.session.isLocal {
-                        link("Kelvin Cloud", "icloud.fill", .cyan) { cloudPage }
-                        link("Devices", "iphone.and.arrow.forward", .orange) { KelvinAccountSessionsPage(token: state.session.token) }
-                    }
-                    link("Privacy", "lock.shield.fill", .gray) { privacyPage }
-                }
-            }
-            if ["Memory", "Contexts", "Connections"].contains(where: matches) {
-                KelvinSettingsGroup {
-                    link("Memory", "brain", .green) { KelvinMemoryPage(state: state, context: personalContext, personal: true) }
-                    link("Contexts", "square.stack.fill", .blue, value: contextTitle) { KelvinContextsPage(state: state) }
-                    link("Connections", "link", .purple, value: account.connected ? "ChatGPT" : nil) { connectionPage }
-                }
-            }
-            if ["Notifications and sounds", "Appearance", "Language"].contains(where: matches) {
-                KelvinSettingsGroup {
-                    link("Notifications and sounds", "bell.fill", .red) { KelvinNotificationsPage() }
-                    link("Appearance", "circle.lefthalf.filled", .cyan) { KelvinAppearancePage(state: state) }
-                    link("Language", "globe", .purple, value: KelvinLanguage.available().first(where: { $0.id == language })?.nativeName ?? KelvinLanguage.text("System Default", locale: locale)) { languagePage }
-                }
-            }
-            if ["Help", "About Kelvin"].contains(where: matches) {
-                KelvinSettingsGroup {
-                    link("Help", "questionmark.circle.fill", .orange) { helpPage }
-                    link("About Kelvin", "info.circle.fill", .cyan) { aboutPage }
-                }
-            }
-        }.kelvinSettingsList().searchable(text: $query, prompt: Text("Search settings"))
+            walletSection
+            primarySettings
+            projectSettings
+            legalSettings
+            preferencesSettings
+            KelvinSettingsGroup { link("My profile", "person.crop.circle.fill", .gray) { accountPage } }
+        }
+        .kelvinSettingsList()
+        .scrollContentBackground(.hidden)
+        .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
+        .privacySensitive()
+        .sheet(item: $walletMode) { mode in
+            NavigationStack { KelvinWalletTransferPage(state: state, mode: mode, modal: true) }
+        }
     }
+    private var walletSection: some View {
+        Section {
+            VStack(spacing: 12) {
+                KelvinIDWalletCard(account: state.session.account)
+                walletActions
+            }
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+    private var walletActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { downloadWallet; importWallet }
+            VStack(spacing: 10) { downloadWallet; importWallet }
+        }
+    }
+    private var downloadWallet: some View {
+        walletCapsule("Download wallet", symbol: "arrow.down.to.line", prominent: true, mode: .export)
+    }
+    private var importWallet: some View {
+        walletCapsule("Import wallet", symbol: "arrow.up.from.line", prominent: false, mode: .importFile)
+    }
+    private func walletCapsule(_ title: String, symbol: String, prominent: Bool, mode: KelvinWalletMode) -> some View {
+        Button { walletMode = mode } label: {
+            Label(LocalizedStringKey(title), systemImage: symbol)
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .padding(.horizontal, 12)
+                .foregroundStyle(prominent ? Color.white : Color.primary)
+                .background(prominent ? Color.black : KelvinDesign.surface, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(state.busy || state.workspace == nil)
+    }
+    private var primarySettings: some View {
+        KelvinSettingsGroup {
+            link("iCloud", "icloud", .cyan) { iCloudPage }
+            link("Kelvin Pass", "lock.doc", .gray) { transferPage }
+            link("Devices", "iphone.and.arrow.forward", .blue) { devicesPage }
+        }
+    }
+    private var preferencesSettings: some View {
+        KelvinSettingsGroup {
+            link("Privacy", "lock.shield.fill", .gray) { privacyPage }
+            link("Appearance", "circle.lefthalf.filled", .gray) { KelvinAppearancePage(state: state) }
+            link("Language", "globe", .gray) { languagePage }
+            link("More settings", "slider.horizontal.3", .gray) { moreSettingsPage }
+        }
+    }
+    private var projectSettings: some View {
+        KelvinSettingsGroup {
+            link("About Kelvin", "info.circle", .gray) { aboutPage }
+            link("Blog", "newspaper", .gray) { blogPage }
+        }
+    }
+    private var legalSettings: some View {
+        KelvinSettingsGroup {
+            link("Privacy Policy", "hand.raised", .gray) { KelvinLegalPage(document: .privacy) }
+            link("Terms of Use", "doc.text", .gray) { KelvinLegalPage(document: .terms) }
+            link("Legal history", "clock.arrow.circlepath", .gray) { legalHistoryPage }
+        }
+    }
+    private var iCloudPage: some View { KelvinPrivateFileSyncPage(state: state) }
+    private var transferPage: some View {
+        List {
+            Section { KelvinSettingsHeader(symbol: "lock.doc", color: .gray, title: "Kelvin Pass", detail: "Kelvin Passwords Wallet") }
+            Section {
+                NavigationLink { KelvinWalletTransferPage(state: state, mode: .export) } label: { Label("Download wallet", systemImage: "arrow.down.to.line") }
+                NavigationLink { KelvinWalletTransferPage(state: state, mode: .importFile) } label: { Label("Import wallet", systemImage: "arrow.up.from.line") }
+            } footer: { Text("Passwords, keys and private text only. No files or photos.") }
+        }.kelvinSettingsList().kelvinSettingsPage("Kelvin Pass")
+    }
+    private var devicesPage: some View {
+        KelvinAccountSessionsPage(token: state.session.isLocal ? nil : state.session.token)
+    }
+    private var moreSettingsPage: some View {
+        List {
+            if !state.session.isLocal { KelvinSettingsGroup { link("Kelvin Cloud", "icloud.fill", .cyan) { cloudPage } } }
+            KelvinSettingsGroup {
+                link("Memory", "brain", .green) { KelvinMemoryPage(state: state, context: personalContext, personal: true) }
+                link("Contexts", "square.stack.fill", .blue, value: contextTitle) { KelvinContextsPage(state: state) }
+                link("Connections", "link", .purple, value: account.connected ? "ChatGPT" : nil) { connectionPage }
+            }
+            KelvinSettingsGroup {
+                link("Notifications and sounds", "bell.fill", .red) { KelvinNotificationsPage() }
+                link("Help", "questionmark.circle", .orange) { helpPage }
+            }
+        }.kelvinSettingsList().kelvinSettingsPage("More settings")
+    }
+    private var blogPage: some View { KelvinEditorialBlogPage() }
+    private var legalHistoryPage: some View { KelvinLegalHistoryPage(accountID: state.session.account.id) }
     private var accountPage: some View {
         List {
             Section {
@@ -940,14 +1040,227 @@ struct KelvinAnswer: View {
             }
         }.kelvinSettingsList().kelvinSettingsPage("Help")
     }
-    private var aboutPage: some View {
+    private var aboutPage: some View { KelvinEditorialAboutPage() }
+}
+
+// MARK: - Offline project information, editorial guides and legal history
+// Public editorial text is independent of the Vault, account token and external AI.
+private struct KelvinEditorialLanguagePicker: View {
+    @Binding var russian: Bool
+    var body: some View {
+        Picker("Language", selection: $russian) {
+            Text(verbatim: "English").tag(false)
+            Text(verbatim: "Русский").tag(true)
+        }.pickerStyle(.segmented)
+    }
+}
+
+private struct KelvinEditorialHero: View {
+    let headline: String
+    let detail: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            KelvinBrandWordmark(width: 170)
+            Spacer(minLength: 16)
+            Text(verbatim: headline).font(.title2.weight(.semibold))
+                .foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: detail).font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 200, alignment: .leading)
+        .padding(22).background(Color.black, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+}
+
+private enum KelvinEditorialArticle: String, CaseIterable, Identifiable {
+    case wallet, iCloud, sessions, privateChat
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .wallet: return "lock.doc"
+        case .iCloud: return "icloud"
+        case .sessions: return "iphone.and.arrow.forward"
+        case .privateChat: return "bubble.left.and.bubble.right"
+        }
+    }
+    func title(_ ru: Bool) -> String {
+        switch self {
+        case .wallet: return ru ? "Ваш переносимый кошелёк" : "Your portable wallet"
+        case .iCloud: return ru ? "Файлы и iCloud" : "Files and iCloud"
+        case .sessions: return ru ? "Управляйте своими устройствами" : "Manage your devices"
+        case .privateChat: return ru ? "Приватность в диалоге" : "Privacy in conversation"
+        }
+    }
+    func category(_ ru: Bool) -> String {
+        switch self {
+        case .wallet, .iCloud: return ru ? "ХРАНИЛИЩЕ" : "VAULT"
+        case .sessions: return ru ? "БЕЗОПАСНОСТЬ" : "SECURITY"
+        case .privateChat: return ru ? "ПРИВАТНОСТЬ" : "PRIVACY"
+        }
+    }
+    func summary(_ ru: Bool) -> String {
+        switch self {
+        case .wallet: return ru ? "Как перенести пароли и защищённые записи с помощью Kelvin.pass." : "Move passwords and protected records with Kelvin.pass."
+        case .iCloud: return ru ? "Отдельная синхронизация документов, фотографий и архивов." : "Separate synchronization for documents, photos and archives."
+        case .sessions: return ru ? "Как проверить доступ к аккаунту и завершить ненужный сеанс." : "Review account access and end a session you no longer need."
+        case .privateChat: return ru ? "Чем локальный поиск отличается от запроса внешней модели." : "How local search differs from a request to an external model."
+        }
+    }
+    func paragraphs(_ ru: Bool) -> [String] {
+        switch self {
+        case .wallet: return ru ? [
+            "Откройте Kelvin ID и нажмите «Скачать». Подтвердите личность, создайте пароль архива длиной не менее 12 символов и выберите место сохранения файла. Архив содержит защищённые текстовые записи, но не фотографии и документы.",
+            "На другом устройстве нажмите «Импортировать», выберите файл .pass и введите пароль архива. Совпадающие записи сохраняются, конфликтующие записи не заменяются автоматически. Записи из отсутствующих контекстов переносятся в выбранный контекст.",
+            "Храните пароль архива отдельно. Kelvin не может восстановить забытый пароль. Не отправляйте его вместе с файлом."] : [
+            "Open Kelvin ID and tap Download. Authenticate, create an archive password of at least 12 characters, and choose where to save the file. The archive contains protected text records, not photos or documents.",
+            "On another device, tap Import, select the .pass file and enter its archive password. Matching records are retained and conflicting records are not automatically replaced. Records from missing contexts are imported into the selected context.",
+            "Keep the archive password separately. Kelvin cannot recover a forgotten password. Do not send it together with the file."]
+        case .iCloud: return ru ? [
+            "В Kelvin ID откройте iCloud. Для синхронизации нужны аккаунт Kelvin, доступный iCloud и подключение к сети. При настройке создайте и сохраните код восстановления или введите существующий код.",
+            "Документы из сейфа шифруются перед загрузкой. Используйте те же аккаунты Kelvin и iCloud и тот же код восстановления на другом устройстве. Синхронизация работает при открытом приложении, разблокированном сейфе и выключенном офлайн-режиме.",
+            "Проверяйте статус синхронизации. Если возник конфликт, не удаляйте локальные копии. Отключение синхронизации приостанавливает обмен, но не удаляет ранее загруженные данные."] : [
+            "Open iCloud in Kelvin ID. Sync requires a Kelvin account, available iCloud and a network connection. Create and save a recovery code during setup or enter an existing code.",
+            "Vault documents are encrypted before upload. Use the same Kelvin and iCloud accounts and recovery code on another device. Sync runs while the app is open, the Vault is unlocked and offline mode is off.",
+            "Check the sync status. If a conflict occurs, keep your local copies. Pausing synchronization stops further exchange but does not erase previously uploaded data."]
+        case .sessions: return ru ? [
+            "Откройте Kelvin ID → Устройства. Текущий сеанс отделён от других действующих сеансов. Если сервер не знает модель или время активности, Kelvin показывает, что сведения неизвестны.",
+            "Выберите ненужное устройство или используйте режим редактирования. Подтвердите завершение сеанса. Чтобы отозвать все остальные сеансы, используйте соответствующую красную кнопку в карточке текущего устройства.",
+            "Отзыв токена прекращает облачный доступ. Он не стирает сохранённые на другом устройстве локальные данные. Локальный профиль не имеет удалённых сеансов."] : [
+            "Open Kelvin ID → Devices. The current session is separate from other active sessions. If the server does not know a model or activity time, Kelvin shows that the information is unknown.",
+            "Select a device you no longer need or use Edit. Confirm the session termination. To revoke all other sessions, use the red action in the current device card.",
+            "Revoking a token ends cloud access. It does not erase local data already stored on another device. A device-only profile has no remote sessions."]
+        case .privateChat: return ru ? [
+            "Kelvin Pass поддерживает локальные команды сохранения и поиска. Например, запрос «Найди пароль от Google» ищет запись в сейфе. Секретные значения не нужны внешней модели для этого поиска.",
+            "Если включено подключение ChatGPT, обычный внешний запрос проходит отдельную проверку перед отправкой. Не включайте конфиденциальные данные в текст, который подтверждаете для передачи.",
+            "Раскрывайте секреты только при необходимости. Завершив работу, закройте карточку или заблокируйте устройство."] : [
+            "Kelvin Pass supports local save and search commands. For example, Find my Google password searches the Vault. An external model does not need secret values for this search.",
+            "If ChatGPT is connected, an ordinary external request goes through a separate review before sending. Do not include confidential information in text you approve for transmission.",
+            "Reveal secrets only when needed. Close the card or lock your device when finished."]
+        }
+    }
+}
+
+private struct KelvinEditorialBlogPage: View {
+    @State private var russian = KelvinLanguage.code == "ru"
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                KelvinEditorialHero(headline: "Kelvin Blog", detail: russian ? "Руководства по возможностям этой версии и цифровой приватности." : "Guides to this build and digital privacy.")
+                KelvinEditorialLanguagePicker(russian: $russian)
+                Text(verbatim: russian ? "Руководства" : "Guides").font(.title3.weight(.semibold))
+                ForEach(KelvinEditorialArticle.allCases) { article in
+                    NavigationLink { KelvinEditorialArticlePage(article: article, russian: russian) } label: {
+                        articleRow(article)
+                    }.buttonStyle(.plain)
+                }
+                Text(verbatim: russian ? "Материалы входят в приложение и доступны без сети. Это не лента онлайн-новостей." : "These articles are bundled and available offline. This is not a live news feed.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
+        }.background(KelvinDesign.dashboardBackground.ignoresSafeArea()).kelvinSettingsPage("Blog")
+    }
+    private func articleRow(_ article: KelvinEditorialArticle) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            KelvinSettingsIcon(symbol: article.symbol, color: .gray, size: 42)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: article.category(russian)).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                Text(verbatim: article.title(russian)).font(.headline).foregroundStyle(.primary)
+                Text(verbatim: article.summary(russian)).font(.subheadline).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        }.padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .accessibilityElement(children: .combine)
+    }
+}
+
+private struct KelvinEditorialArticlePage: View {
+    let article: KelvinEditorialArticle
+    @State var russian: Bool
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                KelvinEditorialHero(headline: article.title(russian), detail: article.summary(russian))
+                KelvinEditorialLanguagePicker(russian: $russian)
+                ForEach(Array(article.paragraphs(russian).enumerated()), id: \.offset) { entry in
+                    Text(verbatim: entry.element).font(.body).fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity, alignment: .center)
+                .textSelection(.enabled)
+        }.background(KelvinDesign.dashboardBackground.ignoresSafeArea()).kelvinSettingsPage("Blog")
+    }
+}
+
+private struct KelvinEditorialAboutPage: View {
+    @State private var russian = KelvinLanguage.code == "ru"
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—" }
+    private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—" }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                KelvinEditorialHero(headline: russian ? "Ваши данные. Ваш контроль." : "Your data. Your control.", detail: russian ? "Kelvin Passwords — защищённое хранилище и персональный интерфейс для работы с данными." : "Kelvin Passwords — a protected Vault and personal interface for your information.")
+                KelvinEditorialLanguagePicker(russian: $russian)
+                story(russian ? "Миссия" : "Mission", russian ? "Сделать управление паролями, ключами, документами и личными записями простым и понятным, не вынуждая передавать секреты внешнему ИИ." : "Make passwords, keys, documents and private records easier to manage without requiring secrets to be sent to external AI.")
+                story(russian ? "Принципы" : "Principles", russian ? "Локальные операции с сейфом, явное управление облачной синхронизацией и отдельное согласие на внешние запросы. Пользователь выбирает, что сохранять, экспортировать и отправлять." : "Local Vault operations, explicit control of cloud synchronization and separate review for external requests. You choose what to save, export and share.")
+                story(russian ? "Развитие продукта" : "Product development", russian ? "Kelvin Pass объединяет чат и защищённые записи. Kelvin ID добавляет переносимый кошелёк, управление файлами и сеансами. Подробности доступны в руководствах этой версии." : "Kelvin Pass brings conversation and protected records together. Kelvin ID adds wallet transfer, file management and sessions. See the bundled guides for details.")
+                VStack(spacing: 12) {
+                    LabeledContent("Version", value: version)
+                    Divider()
+                    LabeledContent("Build", value: build)
+                }.padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 22))
+                NavigationLink { KelvinEditorialBlogPage() } label: { KelvinSettingsRow(title: "Blog", symbol: "newspaper", color: .gray) }
+                NavigationLink { KelvinLegalPage(document: .privacy) } label: { KelvinSettingsRow(title: "Privacy Policy", symbol: "hand.raised", color: .gray) }
+            }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
+        }.background(KelvinDesign.dashboardBackground.ignoresSafeArea()).kelvinSettingsPage("About Kelvin")
+    }
+    private func story(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: title).font(.title3.weight(.semibold))
+            Text(verbatim: body).font(.body).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct KelvinLegalHistoryPage: View {
+    let accountID: String
+    @State private var russian = KelvinLanguage.code == "ru"
+    private var receipt: [String: String]? {
+        UserDefaults.standard.dictionary(forKey: "kelvin.legal.acceptance." + accountID) as? [String: String]
+    }
+    var body: some View {
         List {
-            Section { KelvinSettingsHeader(symbol: "waveform", color: .gray, title: "Kelvin", detail: "Personal intelligence") }
             Section {
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
-                LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
+                KelvinEditorialLanguagePicker(russian: $russian)
+                Text(verbatim: russian ? "В приложении доступна текущая редакция и проект следующей. Даты вступления в силу не подтверждены." : "The current bundled revision and a proposed revision are available. Effective dates have not been confirmed.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-        }.kelvinSettingsList().kelvinSettingsPage("About Kelvin")
+            Section {
+                NavigationLink { KelvinLegalPage(document: .privacy, russian: russian) } label: { revisionLabel(.privacy, revision: .bundled) }
+                NavigationLink { KelvinLegalPage(document: .terms, russian: russian) } label: { revisionLabel(.terms, revision: .bundled) }
+            } header: { Text(verbatim: russian ? "Текущая редакция в приложении" : "Current bundled revision") }
+            Section {
+                NavigationLink { KelvinLegalPage(document: .privacy, revision: .proposed, russian: russian) } label: { revisionLabel(.privacy, revision: .proposed) }
+                NavigationLink { KelvinLegalPage(document: .terms, revision: .proposed, russian: russian) } label: { revisionLabel(.terms, revision: .proposed) }
+            } header: { Text(verbatim: russian ? "Проект следующей редакции" : "Proposed next revision") }
+            footer: { Text(verbatim: russian ? "Проект не вступил в силу и не изменяет ранее принятое согласие." : "The proposal is not in effect and does not change prior acceptance.") }
+            Section {
+                if let receipt, let privacy = receipt["privacyVersion"], let terms = receipt["termsVersion"] {
+                    LabeledContent("Privacy Policy", value: privacy)
+                    LabeledContent("Terms of Use", value: terms)
+                    if let raw = receipt["acceptedAt"], let date = ISO8601DateFormatter().date(from: raw) {
+                        LabeledContent { KelvinLocalizedDate(date: date) } label: { Text(verbatim: russian ? "Дата согласия" : "Acceptance date") }
+                    }
+                } else {
+                    Text(verbatim: russian ? "На этом устройстве нет записи о согласии." : "No acceptance receipt on this device.").foregroundStyle(.secondary)
+                }
+            } header: { Text(verbatim: russian ? "Ваше согласие на этом устройстве" : "Your acceptance on this device") }
+        }.kelvinSettingsList().kelvinSettingsPage("Legal history").privacySensitive()
+    }
+    private func revisionLabel(_ document: KelvinLegalDocument, revision: KelvinLegalRevision) -> some View {
+        HStack(spacing: 12) {
+            KelvinSettingsIcon(symbol: document.symbol, color: .gray, size: 30)
+            Text(LocalizedStringKey(document.title))
+            Spacer(minLength: 8)
+            Text(verbatim: revision.version).font(.subheadline).foregroundStyle(.secondary)
+        }.frame(minHeight: 44)
     }
 }
 
@@ -1438,57 +1751,367 @@ private struct KelvinThemePreview: View {
     }
 }
 
+// MARK: - Kelvin ID / devices (Telegram-style grouped native rows)
 private struct KelvinAccountSessionRow: Decodable, Identifiable {
     let id: String, method: String, issued_at: Int
     let expires: Int?
     let device_key: String?
     let current: Bool
+    let device_model: String?
+    let platform: String?
+    let app_version: String?
+    let last_seen_at: Int?
+    var symbol: String {
+        let value = (device_model ?? "") + " " + (platform ?? "")
+        if value.localizedCaseInsensitiveContains("iPad") { return "ipad" }
+        if value.localizedCaseInsensitiveContains("Mac") { return "laptopcomputer" }
+        if value.localizedCaseInsensitiveContains("Windows") || value.localizedCaseInsensitiveContains("Web") { return "desktopcomputer" }
+        if value.localizedCaseInsensitiveContains("iPhone") || value.localizedCaseInsensitiveContains("iOS") || value.localizedCaseInsensitiveContains("Android") { return "iphone" }
+        return "desktopcomputer.and.arrow.down"
+    }
+    var iconColor: Color { (platform ?? "").localizedCaseInsensitiveContains("Android") ? .green : .blue }
 }
 private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinAccountSessionRow] }
 @MainActor private struct KelvinAccountSessionsPage: View {
-    let token: String
+    let token: String?
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var rows: [KelvinAccountSessionRow] = []
     @State private var loading = false
+    @State private var loaded = false
+    @State private var editing = false
     @State private var notice = ""
-    @State private var selected: String?
+    @State private var selected: KelvinAccountSessionRow?
     @State private var confirmation = false
+    @State private var allConfirmation = false
+    private var otherRows: [KelvinAccountSessionRow] { rows.filter { !$0.current } }
+    private var current: KelvinAccountSessionRow? { rows.first { $0.current } }
     var body: some View {
         List {
-            Section {
-                ForEach(rows) { row in
-                    HStack(alignment: .top, spacing: 12) {
-                        KelvinSettingsIcon(symbol: "iphone", color: row.current ? .green : .orange, size: 36)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(row.method.capitalized).font(.body.weight(.medium))
-                            if row.current { Text("This session").font(.caption).foregroundStyle(.green) }
-                            if row.issued_at > 0 { KelvinLocalizedDate(date: Date(timeIntervalSince1970: TimeInterval(row.issued_at))).font(.caption).foregroundStyle(.secondary) }
-                            if !row.current { Button("Sign out this session", role: .destructive) { selected = row.id; confirmation = true }.font(.subheadline).buttonStyle(.borderless) }
-                        }
-                        Spacer(minLength: 0)
-                    }.padding(.vertical, 4)
+            currentSection
+            if token != nil { otherSection }
+            if loading || !notice.isEmpty { statusSection }
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(30)
+        .scrollIndicators(.hidden)
+        .kelvinSettingsPage("Devices")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if token != nil {
+                    Button(LocalizedStringKey(editing ? "Done" : "Edit")) { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { editing.toggle() } }
+                        .disabled(loading || otherRows.isEmpty)
                 }
-                if loading { ProgressView() }
-                if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                Button("Refresh") { Task { await refresh() } }
-            } header: { Text("Kelvin sessions") } footer: { Text("Revoking a Kelvin session ends its cloud access. To revoke a Spyder identity device across the ecosystem, use the trusted Spyder application.") }
-        }.disabled(loading).kelvinSettingsList().kelvinSettingsPage("Devices")
+            }
+        }
+        .refreshable { await refresh() }
         .task { await refresh() }
+        .onChange(of: phase) { _, next in if next == .active { Task { await refresh() } } }
         .confirmationDialog("End this session?", isPresented: $confirmation, titleVisibility: .visible) {
-            Button("Sign out session", role: .destructive) { if let selected { Task { await revoke(selected) } } }
+            Button("Sign out session", role: .destructive) { if let row = selected { Task { await revoke(row.id) } } }
             Button("Cancel", role: .cancel) { selected = nil }
         }
+        .confirmationDialog("Terminate other sessions?", isPresented: $allConfirmation, titleVisibility: .visible) {
+            Button("Terminate other sessions", role: .destructive) { Task { await revoke(nil) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Sign out on all devices except this one.") }
+        .privacySensitive()
     }
+    private var currentSection: some View {
+        Section {
+            deviceRow(current, thisDevice: true)
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+            if token != nil {
+                Button(role: .destructive) { allConfirmation = true } label: {
+                    HStack(spacing: 13) {
+                        Image(systemName: "hand.raised").font(.system(size: 24)).frame(width: 32)
+                        Text("Terminate other sessions").font(.body)
+                    }.foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
+                }.disabled(loading || !loaded || otherRows.isEmpty)
+            }
+        } header: { Text("This device") }
+        footer: { Text(LocalizedStringKey(token == nil ? "A local profile has no remote sessions." : "Sign out on all devices except this one.")) }
+    }
+    private var otherSection: some View {
+        Section {
+            if loaded && otherRows.isEmpty { Text("No other active sessions").foregroundStyle(.secondary) }
+            ForEach(otherRows) { row in
+                HStack(spacing: 10) {
+                    if editing {
+                        Button(role: .destructive) { choose(row) } label: { Image(systemName: "minus.circle.fill").font(.title2).foregroundStyle(.red) }
+                            .buttonStyle(.borderless).accessibilityLabel("Sign out session")
+                    }
+                    Button { choose(row) } label: { deviceRow(row, thisDevice: false) }.buttonStyle(.plain)
+                }
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) { Button("Sign out session", role: .destructive) { choose(row) } }
+                .disabled(loading)
+            }
+        } header: { Text("Active sessions") }
+        footer: { Text("Revoking a session ends its Kelvin Cloud access, not copies already stored on the device.") }
+    }
+    private var statusSection: some View {
+        Section {
+            if loading { HStack { ProgressView(); Text("Checking…") } }
+            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary); Button("Refresh") { Task { await refresh() } }.disabled(loading) }
+        }
+    }
+    private func deviceRow(_ row: KelvinAccountSessionRow?, thisDevice: Bool) -> some View {
+        let model = thisDevice ? KelvinDeviceMetadata.model() : (row?.device_model ?? KelvinLanguage.text("Unknown device"))
+        let platform = thisDevice ? KelvinDeviceMetadata.platform() : (row?.platform ?? "")
+        let version = thisDevice ? KelvinDeviceMetadata.version : (row?.app_version ?? "")
+        let detail = ["Kelvin Passwords", platform, version].filter { !$0.isEmpty }.joined(separator: " · ")
+        let localSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let symbol = thisDevice ? localSymbol : (row?.symbol ?? "iphone")
+        let color: Color = thisDevice ? .blue : (row?.iconColor ?? .blue)
+        return HStack(alignment: .center, spacing: 13) {
+            KelvinSettingsIcon(symbol: symbol, color: color, size: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: model).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                Text(verbatim: detail).font(.subheadline).foregroundStyle(.primary)
+                if thisDevice && current != nil && loaded && notice.isEmpty {
+                    Text("This session").font(.subheadline).foregroundStyle(.secondary)
+                } else if thisDevice && token == nil {
+                    Text("Stored on this device").font(.subheadline).foregroundStyle(.secondary)
+                } else if let seen = row?.last_seen_at, seen > 0 {
+                    Text(verbatim: activity(seen)).font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Text("Last activity unknown").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(maxWidth: .infinity, minHeight: 60, alignment: .leading).contentShape(Rectangle())
+    }
+    private func activity(_ seconds: Int) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(seconds))
+        if Date().timeIntervalSince(date) >= 7 * 24 * 60 * 60 {
+            return KelvinLanguage.displayDate(date, locale: locale)
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = locale; formatter.unitsStyle = .full
+        return formatter.localizedString(for: date, relativeTo: Date())
+    }
+    private func choose(_ row: KelvinAccountSessionRow) { guard !loading, !row.current else { return }; selected = row; confirmation = true }
     private func refresh() async {
-        guard !loading else { return }; loading = true; notice = ""; defer { loading = false }
-        do { let result: KelvinAccountSessionsResponse = try await KelvinCloudAPI.request("sessions", token: token); rows = result.sessions }
-        catch { notice = error.localizedDescription }
-    }
-    private func revoke(_ id: String) async {
-        guard !loading else { return }; loading = true; notice = ""
+        guard let token, !loading else { return }
+        loading = true; notice = ""; defer { loading = false }
         do {
-            let result: KelvinCloudAPI.ResultOK = try await KelvinCloudAPI.post("sessions/revoke", ["id": id], token: token)
-            guard result.ok else { throw KelvinError.invalidResponse }; rows.removeAll { $0.id == id }; selected = nil
-        } catch { notice = error.localizedDescription }
-        loading = false
+            let result: KelvinAccountSessionsResponse = try await KelvinCloudAPI.request("sessions", token: token)
+            guard result.sessions.filter({ $0.current }).count == 1 else { throw KelvinError.invalidResponse }
+            rows = result.sessions; loaded = true
+            if otherRows.isEmpty { editing = false }
+        } catch { loaded = false; rows = []; editing = false; selected = nil; notice = KelvinLanguage.text("Unable to load sessions. Retry.") }
+    }
+    private func revoke(_ id: String?) async {
+        guard let token, !loading else { return }
+        loading = true; notice = ""
+        do {
+            try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel"))
+            guard phase == .active else { throw KelvinError.denied }
+            let result: KelvinCloudAPI.ResultOK
+            if let id { result = try await KelvinCloudAPI.post("sessions/revoke", ["id": id], token: token) }
+            else { result = try await KelvinCloudAPI.post("sessions/revoke-others", KelvinCloudAPI.Empty(), token: token) }
+            guard result.ok else { throw KelvinError.invalidResponse }
+            loading = false; selected = nil; editing = false
+            await refresh()
+        } catch {
+            // A lost reply can follow a successful revoke. Do not keep actionable stale sessions.
+            loading = false; loaded = false; rows = []; selected = nil; editing = false
+            notice = KelvinLanguage.text("Unable to end sessions. Retry.")
+        }
+    }
+}
+
+private enum KelvinWalletMode: String, Identifiable {
+    case export, importFile
+    var id: String { rawValue }
+}
+private extension UTType {
+    static var kelvinPass: UTType { UTType(exportedAs: "com.kelvin.ac.pass", conformingTo: .data) }
+}
+private struct KelvinPassFile: FileDocument {
+    static var readableContentTypes: [UTType] { [.kelvinPass] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents, bytes.count <= KelvinPassArchive.maximumBytes else { throw KelvinError.invalidInput }
+        data = bytes
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+@MainActor private struct KelvinWalletTransferPage: View {
+    @ObservedObject var state: AppState
+    let mode: KelvinWalletMode
+    var modal = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var data: Data?
+    @State private var file: KelvinPassFile?
+    @State private var fileName = ""
+    @State private var importer = false
+    @State private var exporter = false
+    @State private var working = false
+    @State private var notice = ""
+    private var exporting: Bool { mode == .export }
+    private var ready: Bool {
+        !working && !state.busy && state.workspace != nil && (exporting ? password.count >= 12 && password == confirmation : data != nil && !password.isEmpty)
+    }
+    var body: some View {
+        List {
+            Section { KelvinSettingsHeader(symbol: "lock.doc", color: .gray, title: exporting ? "Download wallet" : "Import wallet", detail: "Kelvin Passwords Wallet") }
+            if !exporting { fileSection }
+            passwordSection
+            actionSection
+        }
+        .kelvinSettingsList().kelvinSettingsPage(exporting ? "Download wallet" : "Import wallet")
+        .toolbar { if modal { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) } } }
+        .fileImporter(isPresented: $importer, allowedContentTypes: [.kelvinPass, .data]) { result in selectFile(result) }
+        .fileExporter(isPresented: $exporter, document: file, contentType: .kelvinPass, defaultFilename: "Kelvin") { result in
+            file = nil
+            if case .success = result { notice = KelvinLanguage.text("Encrypted wallet exported.") }
+            else if case .failure = result { notice = KelvinLanguage.text("Wallet export was not completed.") }
+        }
+        .onChange(of: phase) { _, value in if value == .background { password = ""; confirmation = "" } }
+        .onDisappear { password = ""; confirmation = ""; data = nil; if !exporter { file = nil } }
+        .privacySensitive()
+    }
+    private var fileSection: some View {
+        Section {
+            Button { importer = true } label: { Label("Choose Kelvin.pass", systemImage: "folder") }.disabled(working)
+            if !fileName.isEmpty { Text(verbatim: fileName).font(.subheadline).foregroundStyle(.secondary) }
+        } footer: { Text("Matching records are kept. Records from missing contexts are imported into the selected context.") }
+    }
+    private var passwordSection: some View {
+        Section {
+            SecureField("Archive password", text: $password).textContentType(exporting ? .newPassword : .password).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
+            if exporting { SecureField("Confirm archive password", text: $confirmation).textContentType(.newPassword).privacySensitive() }
+        } footer: { Text(LocalizedStringKey(exporting ? "Use at least 12 characters. Kelvin cannot recover this password." : "Enter the password used when this file was created.")) }
+        .disabled(working)
+    }
+    private var actionSection: some View {
+        Section {
+            KelvinPrimaryButton(title: exporting ? "Create encrypted wallet" : "Restore protected records") { Task { await run() } }.disabled(!ready)
+            if working { ProgressView().frame(maxWidth: .infinity) }
+            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+        } footer: { Text("Passwords, keys and private text only. No files or photos.") }
+    }
+    private func selectFile(_ result: Result<URL, Error>) {
+        data = nil; fileName = ""; notice = ""
+        do {
+            let url = try result.get()
+            let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard url.pathExtension.lowercased() == "pass", values.isRegularFile == true, let size = values.fileSize, size > 0, size <= KelvinPassArchive.maximumBytes else { throw KelvinError.invalidInput }
+            let bytes = try Data(contentsOf: url)
+            guard bytes.count == size else { throw KelvinError.invalidInput }
+            data = bytes; fileName = url.lastPathComponent
+        } catch { notice = KelvinLanguage.text("Unable to open Kelvin.pass.") }
+    }
+    private func run() async {
+        guard ready else { return }
+        working = true; notice = ""; defer { working = false; password = ""; confirmation = "" }
+        let secret = password
+        do {
+            if exporting {
+                let bytes = try await state.exportWallet(password: secret)
+                guard phase == .active else { throw KelvinError.denied }
+                file = KelvinPassFile(data: bytes); exporter = true
+            } else if let bytes = data {
+                let count = try await state.importWallet(data: bytes, password: secret)
+                data = nil; fileName = ""; notice = KelvinLanguage.format("Imported records: %lld.", Int64(count))
+            }
+        } catch { notice = KelvinLanguage.text(exporting ? "Wallet export failed." : "Import failed. Check the password or conflicting records.") }
+    }
+}
+
+@MainActor private struct KelvinPrivateFileSyncPage: View {
+    @ObservedObject var state: AppState
+    @Environment(\.scenePhase) private var phase
+    @State private var setup = false
+    @State private var creating = false
+    @State private var recovery = ""
+    @State private var acknowledged = false
+    @State private var working = false
+    @State private var notice = ""
+    var body: some View {
+        List {
+            Section { KelvinSettingsHeader(symbol: "icloud", color: .cyan, title: "iCloud", detail: "Documents and photos") }
+            if state.session.isLocal { Section { Text("Sign in to the same Kelvin account on your devices to sync encrypted files.") } }
+            else { settingsSection; categories; statusSection }
+        }
+        .kelvinSettingsList().kelvinSettingsPage("iCloud")
+        .sheet(isPresented: $setup) { NavigationStack { setupPage } }
+        .onChange(of: phase) { _, value in if value == .background { recovery = ""; acknowledged = false } }
+        .privacySensitive()
+    }
+    private var settingsSection: some View {
+        Section {
+            Toggle("iCloud file sync", isOn: Binding(get: { state.privateFileSyncEnabled }, set: { value in
+                if value { enableOrResume() } else { state.disablePrivateFileSync() }
+            })).disabled(working || state.busy || state.privateFileSyncBusy || state.passOfflineMode)
+            if state.privateFileSyncEnabled {
+                KelvinPrimaryButton(title: "Sync now") { Task { await state.syncPrivateFiles(interactive: true) } }
+                    .disabled(state.busy || state.privateFileSyncBusy || state.passOfflineMode || state.workspace == nil)
+            } else { Button("Set up encrypted sync") { enableOrResume() }.disabled(state.passOfflineMode || working || state.busy) }
+            if !notice.isEmpty && !setup { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+        } footer: { Text("Files are encrypted before upload. Use the same iCloud and Kelvin account on each device. Passwords are not included.") }
+    }
+    private var categories: some View {
+        Section {
+            Label("Documents", systemImage: "doc.text")
+            Label("Photos", systemImage: "photo")
+            Label("Archives", systemImage: "doc.zipper")
+            Label("Other files", systemImage: "folder")
+        } footer: { Text("Only Vault files in your available contexts are included. Deleted files stop appearing on other devices after sync; encrypted old cloud assets may remain.") }
+    }
+    private var statusSection: some View {
+        Section {
+            if state.privateFileSyncBusy { HStack { ProgressView(); Text("Syncing encrypted files…") } }
+            LabeledContent { Text(LocalizedStringKey(state.privateFileSyncStatus)) } label: { Text("Status") }
+            if let date = state.privateFileSyncLast { LabeledContent { KelvinLocalizedDate(date: date) } label: { Text("Last synchronization") } }
+            if let count = state.privateFileSyncCount { LabeledContent("Files", value: String(count)) }
+        } footer: { Text("Automatic sync runs while Kelvin is open, the Vault is unlocked and offline mode is off.") }
+    }
+    private var setupPage: some View {
+        List {
+            Section {
+                Button("Create recovery code") { creating = true; recovery = KelvinVaultCrypto.recoveryCode(); acknowledged = false; notice = "" }.disabled(working)
+                Button("Use existing recovery code") { creating = false; recovery = ""; acknowledged = false; notice = "" }.disabled(working)
+            }
+            Section {
+                if creating {
+                    Text(verbatim: recovery).font(.body.monospaced()).textSelection(.enabled).privacySensitive()
+                    Toggle("I saved this recovery code", isOn: $acknowledged)
+                } else { SecureField("Recovery code", text: $recovery).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive() }
+                KelvinPrimaryButton(title: "Enable encrypted sync") { Task { await configure() } }.disabled(working || state.busy || recovery.isEmpty || (creating && !acknowledged))
+                if working { ProgressView() }
+                if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+            } footer: { Text("Keep this code somewhere safe. It is separate from your wallet export password and is required on a new device.") }
+        }
+        .kelvinSettingsList().kelvinSettingsPage("iCloud")
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { setup = false; recovery = "" }.disabled(working) } }
+        .onDisappear { recovery = ""; creating = false; acknowledged = false }
+        .privacySensitive()
+    }
+    private func enableOrResume() {
+        guard !working, !state.busy else { return }
+        if state.privateFileSyncHasKey {
+            working = true; notice = ""
+            Task {
+                defer { working = false }
+                do { try await state.resumePrivateFileSync(); await state.syncPrivateFiles(interactive: true) }
+                catch { notice = KelvinLanguage.text("Unable to enable encrypted sync. Check iCloud and your recovery code.") }
+            }
+        } else { setup = true }
+    }
+    private func configure() async {
+        working = true; notice = ""; defer { working = false }
+        do {
+            try await state.configurePrivateFileSync(code: recovery, create: creating)
+            recovery = ""; setup = false
+            await state.syncPrivateFiles(interactive: true)
+        } catch { notice = KelvinLanguage.text("Unable to enable encrypted sync. Check iCloud and your recovery code.") }
     }
 }

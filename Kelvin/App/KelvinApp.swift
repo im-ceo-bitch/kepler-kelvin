@@ -102,6 +102,15 @@ import Combine
     @Published private(set) var vaultRevealOwner: UUID?
     func claimVaultReveal(_ owner: UUID) { vaultRevealOwner = owner }
     @Published private(set) var vaultDocumentGeneration = 0
+    @Published private(set) var privateFileSyncEnabled = false
+    @Published private(set) var privateFileSyncBusy = false
+    @Published private(set) var privateFileSyncStatus = "Not synced"
+    @Published private(set) var privateFileSyncLast: Date?
+    @Published private(set) var privateFileSyncCount: Int?
+    @Published private(set) var privateFileSyncHasKey = false
+    private var lastPrivateFileAttempt: Date?
+    private var privateFilePreference: String { "kelvin.icloud.privateFiles." + session.account.id }
+
     @Published private(set) var documentIntelligenceEnabled = false
     @Published private(set) var passOfflineMode = false
     func setPassOfflineMode(_ enabled: Bool) {
@@ -312,6 +321,11 @@ import Combine
                 return try MemoryStore(file: file, cipher: cipher)
             }.value
             store = loaded
+            privateFileSyncHasKey = (try? vault.privateFileSyncKey()) != nil
+            privateFileSyncEnabled = UserDefaults.standard.bool(forKey: privateFilePreference) && privateFileSyncHasKey
+            if privateFileSyncEnabled { privateFileSyncStatus = "Ready to sync" }
+            privateFileSyncLast = UserDefaults.standard.object(forKey: "kelvin.icloud.privateFiles.last." + session.account.id) as? Date
+
             if session.isLocal {
                 if await loaded.workspaces().isEmpty { _ = try await loaded.createWorkspace("Personal") }
                 initialRestoreComplete = true; cloudStatus = "Stored on this device"
@@ -824,7 +838,7 @@ import Combine
             // Separate encrypted file and transcript stores cannot share a single transaction.
             // Compensate on a known failure; a process crash can still leave a recoverable orphan.
             let ids = values.map(\.id)
-            await Task.detached(priority: .utility) { for id in ids { try? localVault.removeDocument(id, workspace: w) } }.value
+            await Task.detached(priority: .utility) { for id in ids { try? localVault.removeDocument(id, workspace: w, markForSync: false) } }.value
             throw error
         }
         do { try await refresh(w) } catch {
@@ -840,7 +854,7 @@ import Combine
         try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }; return result
     }
     func savePassDocuments(_ documents: [VaultDocument], workspace w: UUID) async throws {
-        try requireVaultSession(); guard workspace == w, vaultAuthorized, documents.allSatisfy({ $0.workspaceID == w }) else { throw KelvinError.denied }
+        try requireVaultSession(); guard !privateFileSyncBusy, workspace == w, vaultAuthorized, documents.allSatisfy({ $0.workspaceID == w }) else { throw KelvinError.denied }
         let localVault = vault
         try await Task.detached(priority: .userInitiated) { try localVault.addDocuments(documents) }.value
         vaultDocumentGeneration += 1
@@ -855,12 +869,132 @@ import Combine
         try requireVaultSession(); guard workspace == w, !vaultFaceIDEnabled || vaultAuthorized else { throw KelvinError.denied }; return try vault.listDocuments(workspace: w)
     }
     func addVaultDocument(_ document: VaultDocument) async throws {
-        try await authorizeVaultAccess(); guard workspace == document.workspaceID else { throw KelvinError.wrongWorkspace }; try vault.addDocument(document); vaultDocumentGeneration += 1
+        try await authorizeVaultAccess(); guard !busy, !privateFileSyncBusy, workspace == document.workspaceID else { throw KelvinError.wrongWorkspace }; try vault.addDocument(document); vaultDocumentGeneration += 1
     }
     func revealVaultDocument(_ id: UUID, workspace w: UUID) async throws -> VaultDocument {
         try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.revealDocument(id, workspace: w)
     }
     func removeVaultDocument(_ id: UUID, workspace w: UUID) async throws {
-        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeDocument(id, workspace: w); vaultDocumentGeneration += 1
+        try await authorizeVaultAccess(); guard !busy, !privateFileSyncBusy, workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeDocument(id, workspace: w); vaultDocumentGeneration += 1
+    }
+}
+
+// These operations deliberately use only the local Vault and private CloudKit assets.
+// No provider context, API token, or document contents are included in a .pass export.
+extension AppState {
+    private func checkTransfer(_ epoch: UUID) throws {
+        try requireVaultSession()
+        guard vaultAuthorized, epoch == vaultAuthorizationEpoch,
+              UIApplication.shared.applicationState == .active, !sessionExpired else { throw KelvinError.denied }
+    }
+    private func authorizeTransfer() async throws -> UUID {
+        try requireVaultSession()
+        let epoch = vaultAuthorizationEpoch
+        try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel"))
+        try requireVaultSession()
+        guard epoch == vaultAuthorizationEpoch, UIApplication.shared.applicationState == .active, !sessionExpired else { throw KelvinError.denied }
+        vaultAuthorized = true
+        return epoch
+    }
+    func exportWallet(password: String) async throws -> Data {
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        let epoch = try await authorizeTransfer()
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
+        try checkTransfer(epoch)
+        busy = true; defer { busy = false }
+        let localVault = vault
+        let data = try await Task.detached(priority: .userInitiated) {
+            let snapshot = try localVault.cloudSnapshot()
+            return try KelvinPassArchive.seal(KelvinWalletPayload(items: snapshot.items), password: password)
+        }.value
+        try checkTransfer(epoch)
+        return data
+    }
+    func importWallet(data: Data, password: String) async throws -> Int {
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy, let target = workspace else { throw KelvinError.busy }
+        let epoch = try await authorizeTransfer()
+        guard !busy, !vaultCloudBusy, !privateFileSyncBusy, target == workspace else { throw KelvinError.busy }
+        try checkTransfer(epoch)
+        busy = true; defer { busy = false }
+        let payload = try await Task.detached(priority: .userInitiated) { try KelvinPassArchive.open(data, password: password) }.value
+        try checkTransfer(epoch)
+        let local = try vault.cloudSnapshot()
+        let merged = try payload.merging(into: local, workspaces: Set(workspaces.map(\.id)), fallback: target)
+        // Complete validation before the first Keychain write; an interrupted additive import can be retried.
+        // scheduleVaultSync publishes the updated generation on success.
+        do { try vault.applyCloudSnapshot(merged) }
+        catch { vaultCloudGeneration += 1; throw error }
+        scheduleVaultSync()
+        return merged.items.count - local.items.count
+    }
+    func disablePrivateFileSync() {
+        guard !privateFileSyncBusy else { return }
+        privateFileSyncEnabled = false
+        UserDefaults.standard.set(false, forKey: privateFilePreference)
+        privateFileSyncStatus = "Paused"
+    }
+    func resumePrivateFileSync() async throws {
+        guard let root = try vault.privateFileSyncKey() else { throw KelvinError.noCredential }
+        try await configurePrivateFileSync(code: "KVC1-" + kelvinBase64(root), create: false)
+    }
+    func configurePrivateFileSync(code: String, create: Bool) async throws {
+        guard !session.isLocal, !passOfflineMode, !busy, !privateFileSyncBusy else { throw KelvinError.denied }
+        let epoch = try await authorizeTransfer()
+        guard !busy, !privateFileSyncBusy, !passOfflineMode else { throw KelvinError.busy }
+        try checkTransfer(epoch)
+        privateFileSyncBusy = true; busy = true
+        defer { privateFileSyncBusy = false; busy = false }
+        let root = try KelvinVaultCrypto.root(code)
+        if let old = try vault.privateFileSyncKey(), old != root { throw KelvinError.denied }
+        let remoteAccount: KelvinAccount = try await KelvinCloudAPI.request("me", token: session.token)
+        guard remoteAccount.id == session.account.id else { throw KelvinError.denied }
+        try checkTransfer(epoch)
+        let engine = KelvinPrivateFileSync(root: root, account: session.account.id, vault: vault)
+        try await engine.verifyRoot(create: create)
+        try checkTransfer(epoch)
+        guard !passOfflineMode else { throw KelvinError.denied }
+        try vault.savePrivateFileSyncKey(root)
+        privateFileSyncHasKey = true
+        UserDefaults.standard.set(true, forKey: privateFilePreference)
+        privateFileSyncEnabled = true
+        privateFileSyncStatus = "Ready to sync"
+    }
+    private func checkFileSync(_ epoch: UUID) throws {
+        try checkTransfer(epoch)
+        guard privateFileSyncEnabled, !passOfflineMode else { throw KelvinError.denied }
+    }
+    func syncPrivateFiles(interactive: Bool = false) async {
+        guard privateFileSyncEnabled, !session.isLocal, !passOfflineMode, !sessionExpired,
+              !busy, !privateFileSyncBusy, !workspaces.isEmpty, UIApplication.shared.applicationState == .active else { return }
+        if !interactive, let lastPrivateFileAttempt, Date().timeIntervalSince(lastPrivateFileAttempt) < 300 { return }
+        do {
+            if interactive { try await authorizeVaultAccess() }
+            guard !busy, !privateFileSyncBusy, vaultAuthorized else { return }
+            let epoch = vaultAuthorizationEpoch
+            try checkTransfer(epoch)
+            privateFileSyncBusy = true; busy = true; lastPrivateFileAttempt = Date()
+            privateFileSyncStatus = "Syncing encrypted files…"
+            defer { privateFileSyncBusy = false; busy = false; vaultDocumentGeneration += 1 }
+            guard let root = try vault.privateFileSyncKey() else { throw KelvinError.noCredential }
+            let remoteAccount: KelvinAccount = try await KelvinCloudAPI.request("me", token: session.token)
+            guard remoteAccount.id == session.account.id else { throw KelvinError.denied }
+            let engine = KelvinPrivateFileSync(root: root, account: session.account.id, vault: vault)
+            try await engine.verifyRoot(create: false)
+            try checkFileSync(epoch)
+            let ids = workspaces.map(\.id)
+            let count = try await engine.run(workspaces: ids) { [weak self] in
+                guard let self else { throw KelvinError.denied }
+                try await self.checkFileSync(epoch)
+            }
+            try checkFileSync(epoch)
+            let date = Date()
+            privateFileSyncCount = count; privateFileSyncLast = date
+            UserDefaults.standard.set(date, forKey: "kelvin.icloud.privateFiles.last." + session.account.id)
+            privateFileSyncStatus = "Encrypted files synced"
+        } catch let failure as KelvinCloudError where failure.status == 401 {
+            sessionExpired = true; privateFileSyncStatus = "Session revoked"
+        } catch {
+            privateFileSyncStatus = "iCloud sync failed — local data preserved"
+        }
     }
 }

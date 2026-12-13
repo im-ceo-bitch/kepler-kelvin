@@ -24,6 +24,13 @@ public struct VaultItem: Codable, Equatable, Sendable, Identifiable {
         try self.init(workspace: workspace, kind: classifiedKind ?? (fields.allSatisfy { $0.label == "Password" } ? .password : .apiKey), title: title, username: "", secret: fields[0].value)
         self.fields = fields; serviceName = service; projectName = project
     }
+    // Preserve record identity on portable import, even into a different local workspace.
+    init(relocating source: VaultItem, to workspace: UUID) {
+        id = source.id; workspaceID = workspace; kind = source.kind; title = source.title
+        username = source.username; secret = source.secret; fields = source.fields
+        serviceName = source.serviceName; projectName = source.projectName; purpose = source.purpose
+        metadataRevision = source.metadataRevision; createdAt = source.createdAt; lastRevealedAt = nil
+    }
     public var protectedValues: [String] { fields?.map(\.value) ?? [secret] }
     public var summary: VaultItemSummary { .init(id:id,workspaceID:workspaceID,kind:kind,title:title,username:username,lastRevealedAt:lastRevealedAt,serviceName:serviceName,projectName:projectName,purpose:purpose,fields:fields?.map { .init(id:$0.id,label:$0.label) } ?? [.init(id:id,label:kind == .password ? "Password" : kind == .apiKey ? "Access key" : "Secure note")]) }
 }
@@ -223,5 +230,83 @@ enum LocalVaultSearch {
             return left.item.id.uuidString < right.item.id.uuidString
         }
         return ranked.prefix(10).map { $0.item }
+    }
+}
+
+/// Portable wallet imports are additive; the archive never carries deletion instructions.
+struct KelvinWalletPayload: Codable, Sendable {
+    let version: Int
+    let items: [VaultItem]
+    init(items: [VaultItem]) { version = 1; self.items = items }
+    func checked() throws -> [VaultItem] {
+        guard version == 1 else { throw KelvinError.unsupportedVersion }
+        return try VaultCloudSnapshot(items: items, deleted: []).validated().items
+    }
+    func merging(into local: VaultCloudSnapshot, workspaces: Set<UUID>, fallback: UUID) throws -> VaultCloudSnapshot {
+        guard workspaces.contains(fallback) else { throw KelvinError.wrongWorkspace }
+        let existing = try local.validated()
+        var byID = Dictionary(uniqueKeysWithValues: existing.items.map { ($0.cloudID, $0) })
+        let deleted = Set(existing.deleted)
+        for source in try checked() {
+            // If an earlier import relocated this record, keep it there and avoid a duplicate.
+            let matches = byID.values.filter { $0.id == source.id }
+            guard matches.count <= 1 else { throw KelvinError.denied }
+            // Preserve local deletion decisions even if a portable archive changes context.
+            guard !deleted.contains(where: { $0.id == source.id }) else { continue }
+            let target = matches.count == 1 ? matches[0].workspaceID : (workspaces.contains(source.workspaceID) ? source.workspaceID : fallback)
+            let item = VaultItem(relocating: source, to: target)
+            guard !deleted.contains(item.cloudID) else { continue }
+            if let old = byID[item.cloudID] {
+                // Never replace existing secret material or metadata during import.
+                guard old.kind == item.kind, old.username == item.username, old.secret == item.secret,
+                      old.fields == item.fields, old.createdAt == item.createdAt else { throw KelvinError.denied }
+            } else { byID[item.cloudID] = item }
+        }
+        return try VaultCloudSnapshot(items: Array(byID.values), deleted: existing.deleted).validated()
+    }
+}
+
+/// The index is encrypted before CloudKit sees it. Digests identify immutable ciphertext assets.
+struct KelvinFileRef: Codable, Equatable, Sendable {
+    let digest: String
+    let parts: Int
+    var valid: Bool {
+        guard (1...10).contains(parts), digest.utf8.count == 43 else { return false }
+        return digest.utf8.allSatisfy { byte in
+            if (65...90).contains(byte) || (97...122).contains(byte) { return true }
+            return (48...57).contains(byte) || byte == 45 || byte == 95
+        }
+    }
+}
+struct KelvinFileIndex: Codable, Equatable, Sendable {
+    var version = 1
+    var files: [String: KelvinFileRef] = [:]
+    var deleted: Set<String> = []
+    func checked() throws -> Self {
+        guard version == 1, files.count <= 10000, deleted.count <= 50000,
+              Set(files.keys).isDisjoint(with: deleted),
+              (Array(files.keys) + Array(deleted)).allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 }),
+              files.values.allSatisfy(\.valid) else { throw KelvinError.invalidInput }
+        return self
+    }
+    static func merge(local: Self, remote: Self, baseline: Self?) throws -> Self {
+        _ = try local.checked(); _ = try remote.checked(); if let baseline { _ = try baseline.checked() }
+        var result = Self(); result.deleted = local.deleted.union(remote.deleted)
+        let ids = Set(local.files.keys).union(remote.files.keys)
+        for id in ids {
+            let l = local.files[id], r = remote.files[id], b = baseline?.files[id]
+            if result.deleted.contains(id) {
+                // A deletion racing an edit is a conflict, not a silent data loss.
+                if let l, remote.deleted.contains(id), l != b { throw KelvinError.denied }
+                if let r, local.deleted.contains(id), r != b { throw KelvinError.denied }
+                continue
+            }
+            if let l, let r, l != r {
+                if l == b { result.files[id] = r }
+                else if r == b { result.files[id] = l }
+                else { throw KelvinError.denied }
+            } else { result.files[id] = l ?? r }
+        }
+        return try result.checked()
     }
 }

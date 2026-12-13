@@ -793,7 +793,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             if image == nil && copyURL == nil { do { copyURL = try makeCopy() } catch { notice = "Unable to prepare file preview." } }
             preparing = false
         }
-        .overlay { if phase != .active { KelvinDesign.background.ignoresSafeArea() } }
+        .overlay { if phase != .active { KelvinPrivacyShield(compact: true).accessibilityHidden(true).transaction { $0.disablesAnimations = true } } }
         .sheet(isPresented: $export) { if let url = copyURL { KelvinPassExportPicker(url: url) } }
         .sheet(isPresented: $sharing) { if let url = copyURL { KelvinPassShareSheet(url: url) } }
         .alert("Kelvin Pass", isPresented: Binding(get: { !notice.isEmpty }, set: { if !$0 { notice = "" } })) { Button("OK") { notice = "" } } message: { Text(notice) }

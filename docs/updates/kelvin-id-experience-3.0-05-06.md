@@ -1,0 +1,20 @@
+# Kelvin ID Experience 3.0 — blocks 05–06
+
+## Block 05: project and legal
+- About page with a branded black hero, mission, privacy principles, product development, real bundle version/build, and links to the bundled blog and privacy policy.
+- Offline blog contains four complete feature guides (Kelvin.pass, encrypted iCloud files, device management, private conversation). No invented publication dates or remote feed, no network requests or access to the Vault from editorial pages. Editorial and legal text is available in English and Russian with a language switcher; other app locales keep their localized navigation and may select either editorial language. The site/blog URL has not been confirmed, so no external URL is hardcoded.
+- Legal history shows the actual bundled 1.0 texts and full proposed 1.1 texts. Version 1.1 adds disclosures for encrypted document sync, portable wallet archives, and device metadata. It is explicitly a proposal, not effective, with no assumed effective date. Existing acceptance stays tied to 1.0. The per-account local acceptance receipt, if present, displays document versions and its recorded date, never an invented consent. No change to login consent, cloud audit, or acceptance records. Publication requires owner/legal review, confirmed effective date, contact/retention details, and a planned activation/consent migration.
+
+## Block 06: safety and release quality
+- Recheck authorization before each file chunk and before writes/decryption after a fetch. A lost authorization stops the remaining operation before publishing a new index; a retry can reuse already uploaded immutable encrypted chunks.
+- Failed session revocation invalidates stale actionable rows. Refresh reloads the server state. Edit mode respects Reduce Motion. iCloud toggle is disabled while a conflicting operation is busy.
+- Added tests for real Foundation legal version/receipt logic, exact source/document correspondence, offline article navigation, chunk authorization boundaries, and session failures. The CloudKit fixture includes an interruption during a multi-part upload followed by retry.
+- Release gate: `bash KelvinTests/verify_id_release.sh` on macOS with Xcode 26 SDK, Node, Rust and required package access. Runs portable checks, prepares native identity dependency, archives the iOS Release target without signing, checks embedded privacy manifest/orientations. `--portable-only` does not build iOS. Signed TestFlight archive and iPhone validation remain required. Existing CI workflows and signing configuration are not changed. The archive installer does not accept CI workflow changes.
+
+## Device acceptance checklist (not run on Linux)
+1. Open Kelvin ID in light/dark mode, at large text size and in RTL. Verify the wallet card and both capsules, Back navigation, blog cards, articles, language picker, current/draft document labels, receipt date and no layout clipping.
+2. Check local profile and cloud profile. On two actual devices verify session rows, cancel, individual revocation, revoke all except current, stale/error recovery, current-device access and behavior of the revoked client. Install the previously supplied backend migration 0007 if not already deployed.
+3. Export and import .pass across devices: wrong password, tampered file, duplicates, conflicting secrets, original local records intact. No binary files in the archive. Test authentication and cancel/back navigation.
+4. With two real iCloud devices and identical Kelvin context IDs, test encrypted document sync, photo/ZIP round-trip, multiple chunks, interrupted transfer, conflict, deletion, pause, wrong code and revoked account. CloudKit production schema/permissions must be deployed and validated. Old encrypted cloud chunks may remain.
+5. Verify composer typing/cursor/spelling, keyboard, dictation, compact images/files, local save/lookup/follow-up, protected reveal/copy, app-switcher privacy and splash with actual iPhone hardware.
+6. Run unsigned Release gate and existing signed TestFlight workflow. Do not treat parse-only checks as successful iOS compilation. Review Apple privacy disclosures and legal drafts before distribution.

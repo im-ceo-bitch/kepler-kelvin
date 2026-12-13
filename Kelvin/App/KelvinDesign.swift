@@ -64,7 +64,80 @@ struct KelvinWordmark: View {
     var width: CGFloat = 108
     var body: some View {
         Image("KelvinWordmark").resizable().scaledToFit().frame(width: width)
-            .accessibilityLabel("Kelvin")
+            .accessibilityLabel("Kelvin passwords")
+    }
+}
+
+struct KelvinLockMark: View {
+    var size: CGFloat = 84
+    var body: some View {
+        Image("KelvinLockMark")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+struct KelvinBrandWordmark: View {
+    var width: CGFloat = 210
+    var body: some View {
+        Image("KelvinBrandMark")
+            .resizable()
+            .scaledToFit()
+            .frame(width: width)
+            .accessibilityLabel("Kelvin passwords")
+    }
+}
+
+struct KelvinPrivacyShield: View {
+    var compact = false
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: compact ? 16 : 22) {
+                KelvinLockMark(size: compact ? 68 : 92)
+                KelvinBrandWordmark(width: compact ? 184 : 240)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, compact ? 6 : 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Kelvin passwords")
+    }
+}
+
+struct KelvinEdgeBleedOverlay: View {
+    enum Edge {
+        case top
+        case bottom
+    }
+    let edge: Edge
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var body: some View {
+        Group {
+            if reduceTransparency {
+                LinearGradient(
+                    colors: edge == .top ? [KelvinDesign.background.opacity(0.94), KelvinDesign.background.opacity(0.66), .clear] : [.clear, KelvinDesign.background.opacity(0.68), KelvinDesign.background.opacity(0.96)],
+                    startPoint: edge == .top ? .top : .top,
+                    endPoint: edge == .top ? .bottom : .bottom
+                )
+            } else {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .mask(
+                        LinearGradient(
+                            colors: edge == .top ? [.black, .black.opacity(0.74), .clear] : [.clear, .black.opacity(0.72), .black],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            }
+        }
+        .frame(height: edge == .top ? 96 : 120)
+        .ignoresSafeArea(.container, edges: edge == .top ? .top : .bottom)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
