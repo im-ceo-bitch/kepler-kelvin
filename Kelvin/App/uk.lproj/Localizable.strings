@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "Неправильний робочий простір";
 "Русский" = "Російська";
+
+// Kelvin Intelligence 01
+"Analysis period" = "Період аналізу";
+"Cancelled" = "Скасовано";
+"Choose the original mailbox" = "Виберіть початкову скриньку";
+"Connect mail" = "Підключити пошту";
+"Connected Mail" = "Підключена пошта";
+"Connection verified" = "Підключення перевірено";
+"Days · future analysis" = "Дні · майбутній аналіз";
+"Disconnect mail?" = "Відключити пошту?";
+"I allow mail access" = "Дозволяю доступ до пошти";
+"Invalid provider response" = "Некоректна відповідь провайдера";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "Остання перевірка";
+"Mail access denied" = "Доступ до пошти відхилено";
+"Mail analysis not available yet" = "Аналіз пошти поки недоступний";
+"Mail connection failed" = "Не вдалося підключити пошту";
+"Mail disconnected locally" = "Пошту відключено на пристрої";
+"Mail metadata only" = "Лише метадані листів";
+"Mail storage unavailable" = "Сховище пошти недоступне";
+"Mailbox already connected" = "Скриньку вже підключено";
+"Manage provider access" = "Керування доступом у провайдера";
+"No external AI access" = "Без доступу зовнішнього ШІ";
+"No mail sent or deleted" = "Без надсилання та видалення листів";
+"On-device processing" = "Обробка на пристрої";
+"Private mail connections" = "Приватні підключення пошти";
+"Provider not configured" = "Провайдера не налаштовано";
+"Read-only access" = "Доступ лише для читання";
+"Reconnect" = "Перепідключити";
+"Reconnect required" = "Потрібне перепідключення";
+"Remove provider access separately" = "Відкличте доступ окремо у провайдера";
+"Space" = "Простір";
+"Verify connection" = "Перевірити підключення";

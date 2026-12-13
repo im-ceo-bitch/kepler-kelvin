@@ -21,6 +21,10 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 	</array>
+	<key>KelvinMailGoogleClientID</key>
+	<string>38589370978-mr1q6ulh7bd278o4e9fr59gqern4dgvb.apps.googleusercontent.com</string>
+	<key>KelvinMailMicrosoftClientID</key>
+	<string></string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -29,6 +33,8 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>kelvin-identity</string>
+				<string>msauth.com.kelvin.ac</string>
+				<string>com.googleusercontent.apps.38589370978-mr1q6ulh7bd278o4e9fr59gqern4dgvb</string>
 			</array>
 		</dict>
 	</array>

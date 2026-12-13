@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "مساحة عمل غير صحيحة";
 "Русский" = "الروسية";
+
+// Kelvin Intelligence 01
+"Analysis period" = "فترة التحليل";
+"Cancelled" = "تم الإلغاء";
+"Choose the original mailbox" = "اختر صندوق البريد الأصلي";
+"Connect mail" = "ربط البريد";
+"Connected Mail" = "البريد المتصل";
+"Connection verified" = "تم التحقق من الاتصال";
+"Days · future analysis" = "أيام · تحليل لاحق";
+"Disconnect mail?" = "هل تريد فصل البريد؟";
+"I allow mail access" = "أسمح بالوصول إلى البريد";
+"Invalid provider response" = "استجابة مزود غير صالحة";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "آخر تحقق";
+"Mail access denied" = "تم رفض الوصول إلى البريد";
+"Mail analysis not available yet" = "تحليل البريد غير متاح بعد";
+"Mail connection failed" = "فشل اتصال البريد";
+"Mail disconnected locally" = "تم فصل البريد محليًا";
+"Mail metadata only" = "بيانات البريد الوصفية فقط";
+"Mail storage unavailable" = "تخزين البريد غير متاح";
+"Mailbox already connected" = "صندوق البريد متصل بالفعل";
+"Manage provider access" = "إدارة وصول المزود";
+"No external AI access" = "لا وصول لذكاء اصطناعي خارجي";
+"No mail sent or deleted" = "لا إرسال أو حذف للبريد";
+"On-device processing" = "المعالجة على الجهاز";
+"Private mail connections" = "اتصالات بريد خاصة";
+"Provider not configured" = "المزود غير مهيأ";
+"Read-only access" = "وصول للقراءة فقط";
+"Reconnect" = "إعادة الاتصال";
+"Reconnect required" = "إعادة الاتصال مطلوبة";
+"Remove provider access separately" = "ألغِ الوصول لدى المزود بشكل منفصل";
+"Space" = "مساحة";
+"Verify connection" = "التحقق من الاتصال";

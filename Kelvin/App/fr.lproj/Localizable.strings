@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "Espace de travail incorrect";
 "Русский" = "Русский";
+
+// Kelvin Intelligence 01
+"Analysis period" = "Période d’analyse";
+"Cancelled" = "Annulé";
+"Choose the original mailbox" = "Choisir la boîte d’origine";
+"Connect mail" = "Connecter une boîte";
+"Connected Mail" = "Messagerie connectée";
+"Connection verified" = "Connexion vérifiée";
+"Days · future analysis" = "Jours · analyse future";
+"Disconnect mail?" = "Déconnecter la boîte ?";
+"I allow mail access" = "J’autorise l’accès aux e-mails";
+"Invalid provider response" = "Réponse du fournisseur invalide";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "Dernière vérification";
+"Mail access denied" = "Accès aux e-mails refusé";
+"Mail analysis not available yet" = "Analyse des e-mails pas encore disponible";
+"Mail connection failed" = "Échec de la connexion de messagerie";
+"Mail disconnected locally" = "Messagerie déconnectée localement";
+"Mail metadata only" = "Métadonnées uniquement";
+"Mail storage unavailable" = "Stockage de messagerie indisponible";
+"Mailbox already connected" = "Boîte déjà connectée";
+"Manage provider access" = "Gérer l’accès fournisseur";
+"No external AI access" = "Aucun accès d’IA externe";
+"No mail sent or deleted" = "Aucun envoi ni suppression";
+"On-device processing" = "Traitement sur l’appareil";
+"Private mail connections" = "Connexions de messagerie privées";
+"Provider not configured" = "Fournisseur non configuré";
+"Read-only access" = "Accès en lecture seule";
+"Reconnect" = "Reconnecter";
+"Reconnect required" = "Reconnexion nécessaire";
+"Remove provider access separately" = "Révoquer l’accès chez le fournisseur";
+"Space" = "Espace";
+"Verify connection" = "Vérifier la connexion";

@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "Spazio di lavoro errato";
 "Русский" = "Russo";
+
+// Kelvin Intelligence 01
+"Analysis period" = "Periodo di analisi";
+"Cancelled" = "Annullato";
+"Choose the original mailbox" = "Scegli la casella originale";
+"Connect mail" = "Collega posta";
+"Connected Mail" = "Posta collegata";
+"Connection verified" = "Connessione verificata";
+"Days · future analysis" = "Giorni · analisi futura";
+"Disconnect mail?" = "Scollegare la posta?";
+"I allow mail access" = "Autorizzo l’accesso alla posta";
+"Invalid provider response" = "Risposta del provider non valida";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "Ultima verifica";
+"Mail access denied" = "Accesso alla posta negato";
+"Mail analysis not available yet" = "Analisi della posta non ancora disponibile";
+"Mail connection failed" = "Connessione alla posta non riuscita";
+"Mail disconnected locally" = "Posta scollegata localmente";
+"Mail metadata only" = "Solo metadati della posta";
+"Mail storage unavailable" = "Archivio posta non disponibile";
+"Mailbox already connected" = "Casella già collegata";
+"Manage provider access" = "Gestisci accesso del provider";
+"No external AI access" = "Nessun accesso IA esterno";
+"No mail sent or deleted" = "Nessun invio o eliminazione";
+"On-device processing" = "Elaborazione sul dispositivo";
+"Private mail connections" = "Connessioni di posta private";
+"Provider not configured" = "Provider non configurato";
+"Read-only access" = "Accesso in sola lettura";
+"Reconnect" = "Riconnetti";
+"Reconnect required" = "Riconnessione necessaria";
+"Remove provider access separately" = "Revoca l’accesso presso il provider";
+"Space" = "Spazio";
+"Verify connection" = "Verifica connessione";

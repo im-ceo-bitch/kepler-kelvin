@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "Ruang kerja salah";
 "Русский" = "Rusia";
+
+// Kelvin Intelligence 01
+"Analysis period" = "Periode analisis";
+"Cancelled" = "Dibatalkan";
+"Choose the original mailbox" = "Pilih kotak surat asal";
+"Connect mail" = "Hubungkan email";
+"Connected Mail" = "Email terhubung";
+"Connection verified" = "Koneksi terverifikasi";
+"Days · future analysis" = "Hari · analisis mendatang";
+"Disconnect mail?" = "Putuskan email?";
+"I allow mail access" = "Saya izinkan akses email";
+"Invalid provider response" = "Respons penyedia tidak valid";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "Terakhir diverifikasi";
+"Mail access denied" = "Akses email ditolak";
+"Mail analysis not available yet" = "Analisis email belum tersedia";
+"Mail connection failed" = "Koneksi email gagal";
+"Mail disconnected locally" = "Email diputus secara lokal";
+"Mail metadata only" = "Hanya metadata email";
+"Mail storage unavailable" = "Penyimpanan email tidak tersedia";
+"Mailbox already connected" = "Kotak surat sudah terhubung";
+"Manage provider access" = "Kelola akses penyedia";
+"No external AI access" = "Tanpa akses AI eksternal";
+"No mail sent or deleted" = "Tanpa mengirim atau menghapus email";
+"On-device processing" = "Pemrosesan di perangkat";
+"Private mail connections" = "Koneksi email privat";
+"Provider not configured" = "Penyedia belum dikonfigurasi";
+"Read-only access" = "Akses hanya baca";
+"Reconnect" = "Hubungkan kembali";
+"Reconnect required" = "Perlu koneksi ulang";
+"Remove provider access separately" = "Cabut akses di penyedia secara terpisah";
+"Space" = "Ruang";
+"Verify connection" = "Verifikasi koneksi";

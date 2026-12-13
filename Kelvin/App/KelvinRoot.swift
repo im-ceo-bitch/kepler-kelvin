@@ -1032,6 +1032,7 @@ private struct KelvinIDWalletCard: View {
             link("iCloud", "icloud", .cyan) { iCloudPage }
             link("Kelvin Pass", "lock.doc", KelvinDesign.adaptive(0x7948C5, 0xB99AE8), value: ".kelvinpass") { transferPage }
             link("Devices", "iphone.and.arrow.forward", .blue) { devicesPage }
+            link("Connected Mail", "envelope.badge", KelvinDesign.adaptive(0x7948C5, 0xB99AE8)) { KelvinConnectedMailPage(state: state) }
         }
     }
     private var preferencesSettings: some View {

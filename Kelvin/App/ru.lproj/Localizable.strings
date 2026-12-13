@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "Неверное рабочее пространство";
 "Русский" = "Русский";
+
+// Kelvin Intelligence 01
+"Analysis period" = "Период анализа";
+"Cancelled" = "Отменено";
+"Choose the original mailbox" = "Выберите исходный ящик";
+"Connect mail" = "Подключить почту";
+"Connected Mail" = "Подключённая почта";
+"Connection verified" = "Подключение проверено";
+"Days · future analysis" = "Дни · для будущего анализа";
+"Disconnect mail?" = "Отключить почту?";
+"I allow mail access" = "Разрешаю доступ к почте";
+"Invalid provider response" = "Некорректный ответ провайдера";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "Последняя проверка";
+"Mail access denied" = "Доступ к почте отклонён";
+"Mail analysis not available yet" = "Анализ почты пока недоступен";
+"Mail connection failed" = "Не удалось подключить почту";
+"Mail disconnected locally" = "Почта отключена на устройстве";
+"Mail metadata only" = "Только метаданные писем";
+"Mail storage unavailable" = "Хранилище почты недоступно";
+"Mailbox already connected" = "Ящик уже подключён";
+"Manage provider access" = "Управление доступом у провайдера";
+"No external AI access" = "Без доступа внешнего ИИ";
+"No mail sent or deleted" = "Без отправки и удаления писем";
+"On-device processing" = "Обработка на устройстве";
+"Private mail connections" = "Приватные подключения почты";
+"Provider not configured" = "Провайдер не настроен";
+"Read-only access" = "Доступ только для чтения";
+"Reconnect" = "Переподключить";
+"Reconnect required" = "Требуется переподключение";
+"Remove provider access separately" = "Отзовите доступ отдельно у провайдера";
+"Space" = "Пространство";
+"Verify connection" = "Проверить подключение";

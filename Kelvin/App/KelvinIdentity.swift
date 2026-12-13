@@ -103,7 +103,7 @@ enum KelvinSessionStore {
         let defaults = UserDefaults.standard
         guard let account = defaults.string(forKey: pendingDeletionKey) else { return }
         guard UUID(uuidString: account) != nil else { throw KelvinError.denied }
-        for service in ["com.kelvin.ac.vault.v1." + account, "com.kelvin.ac.siwc.v1." + account] {
+        for service in ["com.kelvin.ac.vault.v1." + account, "com.kelvin.ac.siwc.v1." + account, "com.kelvin.ac.mail.v1." + account] {
             let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
             let result = SecItemDelete(q as CFDictionary)
             guard result == errSecSuccess || result == errSecItemNotFound else { throw KelvinError.denied }
@@ -143,14 +143,14 @@ enum KelvinSessionStore {
     // independent Wallet credentials, or the light client's anti-rollback checkpoint.
     static func clearProviderCredentials(account: String? = nil) throws {
         var services = Set<String>()
-        if let account { services.insert("com.kelvin.ac.siwc.v1." + account) }
+        if let account { services.insert("com.kelvin.ac.siwc.v1." + account); services.insert("com.kelvin.ac.mail.v1." + account) }
         else {
             let search: [String: Any] = [kSecClass as String:kSecClassGenericPassword, kSecReturnAttributes as String:true, kSecMatchLimit as String:kSecMatchLimitAll]
             var out: CFTypeRef?; let status = SecItemCopyMatching(search as CFDictionary, &out)
             guard status == errSecSuccess || status == errSecItemNotFound else { throw KelvinError.denied }
             if status == errSecSuccess {
                 guard let items = out as? [[String: Any]] else { throw KelvinError.denied }
-                for item in items { if let service = item[kSecAttrService as String] as? String, service == "com.kelvin.ac.siwc.v1" || service.hasPrefix("com.kelvin.ac.siwc.v1.") { services.insert(service) } }
+                for item in items { if let service = item[kSecAttrService as String] as? String, service == "com.kelvin.ac.siwc.v1" || service.hasPrefix("com.kelvin.ac.siwc.v1.") || service.hasPrefix("com.kelvin.ac.mail.v1.") { services.insert(service) } }
             }
             services.insert("com.kelvin.ac.siwc.v1")
             services.insert("com.spyder.identitykit.v1.com.kelvin.ac.kelvin")

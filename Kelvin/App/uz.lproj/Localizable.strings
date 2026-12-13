@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "Noto‘g‘ri ish maydoni";
 "Русский" = "Ruscha";
+
+// Kelvin Intelligence 01
+"Analysis period" = "Tahlil davri";
+"Cancelled" = "Bekor qilindi";
+"Choose the original mailbox" = "Asl pochta qutisini tanlang";
+"Connect mail" = "Pochtani ulash";
+"Connected Mail" = "Ulangan pochta";
+"Connection verified" = "Ulanish tekshirildi";
+"Days · future analysis" = "Kun · kelgusi tahlil";
+"Disconnect mail?" = "Pochta uzilsinmi?";
+"I allow mail access" = "Pochta ruxsatini beraman";
+"Invalid provider response" = "Provayder javobi noto‘g‘ri";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "Oxirgi tekshiruv";
+"Mail access denied" = "Pochta ruxsati rad etildi";
+"Mail analysis not available yet" = "Pochta tahlili hali mavjud emas";
+"Mail connection failed" = "Pochta ulanmasi muvaffaqiyatsiz";
+"Mail disconnected locally" = "Pochta qurilmadan uzildi";
+"Mail metadata only" = "Faqat pochta metama’lumotlari";
+"Mail storage unavailable" = "Pochta xotirasi mavjud emas";
+"Mailbox already connected" = "Pochta qutisi allaqachon ulangan";
+"Manage provider access" = "Provayder ruxsatini boshqarish";
+"No external AI access" = "Tashqi AI ruxsati yo‘q";
+"No mail sent or deleted" = "Xat yuborilmaydi va o‘chirilmaydi";
+"On-device processing" = "Qurilmada qayta ishlash";
+"Private mail connections" = "Maxfiy pochta ulanishlari";
+"Provider not configured" = "Provayder sozlanmagan";
+"Read-only access" = "Faqat o‘qish uchun ruxsat";
+"Reconnect" = "Qayta ulash";
+"Reconnect required" = "Qayta ulash talab etiladi";
+"Remove provider access separately" = "Ruxsatni provayderda alohida bekor qiling";
+"Space" = "Makon";
+"Verify connection" = "Ulanishni tekshirish";

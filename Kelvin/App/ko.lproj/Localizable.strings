@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "잘못된 작업 공간";
 "Русский" = "러시아어";
+
+// Kelvin Intelligence 01
+"Analysis period" = "분석 기간";
+"Cancelled" = "취소됨";
+"Choose the original mailbox" = "기존 사서함 선택";
+"Connect mail" = "메일 연결";
+"Connected Mail" = "연결된 메일";
+"Connection verified" = "연결 확인 완료";
+"Days · future analysis" = "일수 · 향후 분석";
+"Disconnect mail?" = "메일 연결을 해제할까요?";
+"I allow mail access" = "메일 접근을 허용합니다";
+"Invalid provider response" = "잘못된 제공업체 응답";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "마지막 확인";
+"Mail access denied" = "메일 접근 거부";
+"Mail analysis not available yet" = "메일 분석은 아직 사용할 수 없습니다";
+"Mail connection failed" = "메일 연결 실패";
+"Mail disconnected locally" = "기기에서 메일 연결 해제";
+"Mail metadata only" = "메일 메타데이터만";
+"Mail storage unavailable" = "메일 저장소 사용 불가";
+"Mailbox already connected" = "이미 연결된 사서함";
+"Manage provider access" = "제공업체 접근 관리";
+"No external AI access" = "외부 AI 접근 없음";
+"No mail sent or deleted" = "메일 전송 및 삭제 없음";
+"On-device processing" = "기기 내 처리";
+"Private mail connections" = "개인정보 보호 메일 연결";
+"Provider not configured" = "제공업체 미설정";
+"Read-only access" = "읽기 전용 접근";
+"Reconnect" = "다시 연결";
+"Reconnect required" = "다시 연결 필요";
+"Remove provider access separately" = "제공업체에서 별도로 접근 권한 취소";
+"Space" = "공간";
+"Verify connection" = "연결 확인";

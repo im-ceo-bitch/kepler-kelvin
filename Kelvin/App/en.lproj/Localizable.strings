@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "wrongWorkspace";
 "Русский" = "Русский";
+
+// Kelvin Intelligence 01
+"Analysis period" = "Analysis period";
+"Cancelled" = "Cancelled";
+"Choose the original mailbox" = "Choose the original mailbox";
+"Connect mail" = "Connect mail";
+"Connected Mail" = "Connected Mail";
+"Connection verified" = "Connection verified";
+"Days · future analysis" = "Days · future analysis";
+"Disconnect mail?" = "Disconnect mail?";
+"I allow mail access" = "I allow mail access";
+"Invalid provider response" = "Invalid provider response";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "Last verified";
+"Mail access denied" = "Mail access denied";
+"Mail analysis not available yet" = "Mail analysis not available yet";
+"Mail connection failed" = "Mail connection failed";
+"Mail disconnected locally" = "Mail disconnected locally";
+"Mail metadata only" = "Mail metadata only";
+"Mail storage unavailable" = "Mail storage unavailable";
+"Mailbox already connected" = "Mailbox already connected";
+"Manage provider access" = "Manage provider access";
+"No external AI access" = "No external AI access";
+"No mail sent or deleted" = "No mail sent or deleted";
+"On-device processing" = "On-device processing";
+"Private mail connections" = "Private mail connections";
+"Provider not configured" = "Provider not configured";
+"Read-only access" = "Read-only access";
+"Reconnect" = "Reconnect";
+"Reconnect required" = "Reconnect required";
+"Remove provider access separately" = "Remove provider access separately";
+"Space" = "Space";
+"Verify connection" = "Verify connection";

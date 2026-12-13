@@ -882,3 +882,36 @@
 "username.spyder" = "username.spyder";
 "wrongWorkspace" = "Yanlış çalışma alanı";
 "Русский" = "Rusça";
+
+// Kelvin Intelligence 01
+"Analysis period" = "Analiz dönemi";
+"Cancelled" = "İptal edildi";
+"Choose the original mailbox" = "Asıl posta kutusunu seçin";
+"Connect mail" = "Posta bağla";
+"Connected Mail" = "Bağlı posta";
+"Connection verified" = "Bağlantı doğrulandı";
+"Days · future analysis" = "Gün · gelecekteki analiz";
+"Disconnect mail?" = "Posta bağlantısı kesilsin mi?";
+"I allow mail access" = "Posta erişimine izin veriyorum";
+"Invalid provider response" = "Geçersiz sağlayıcı yanıtı";
+"Kelvin Intelligence" = "Kelvin Intelligence";
+"Last verified" = "Son doğrulama";
+"Mail access denied" = "Posta erişimi reddedildi";
+"Mail analysis not available yet" = "Posta analizi henüz kullanılamıyor";
+"Mail connection failed" = "Posta bağlantısı başarısız";
+"Mail disconnected locally" = "Posta cihazdan ayrıldı";
+"Mail metadata only" = "Yalnızca posta üst verileri";
+"Mail storage unavailable" = "Posta depolaması kullanılamıyor";
+"Mailbox already connected" = "Posta kutusu zaten bağlı";
+"Manage provider access" = "Sağlayıcı erişimini yönet";
+"No external AI access" = "Harici yapay zekâ erişimi yok";
+"No mail sent or deleted" = "Posta gönderilmez veya silinmez";
+"On-device processing" = "Cihaz üzerinde işleme";
+"Private mail connections" = "Özel posta bağlantıları";
+"Provider not configured" = "Sağlayıcı yapılandırılmadı";
+"Read-only access" = "Salt okunur erişim";
+"Reconnect" = "Yeniden bağla";
+"Reconnect required" = "Yeniden bağlantı gerekli";
+"Remove provider access separately" = "Erişimi sağlayıcıdan ayrıca kaldırın";
+"Space" = "Alan";
+"Verify connection" = "Bağlantıyı doğrula";
