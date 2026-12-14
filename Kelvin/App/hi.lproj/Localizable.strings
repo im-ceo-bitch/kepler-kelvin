@@ -921,3 +921,43 @@
 "Add to favorites" = "पसंदीदा में जोड़ें";
 "Remove from favorites" = "पसंदीदा से हटाएँ";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "आप इस डिवाइस पर साइन आउट हो गए हैं। सर्वर सत्र रद्द होने की पुष्टि नहीं हो सकी। इंटरनेट से जुड़ने पर सक्रिय सत्रों की जाँच करें।";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "प्रदाता का साइन इन नहीं खुल सका";
+"Mail connection timed out" = "मेल कनेक्शन का समय समाप्त हो गया";
+"Mail provider refused access" = "मेल प्रदाता ने पहुँच अस्वीकार की";
+"Mail provider is busy. Try again later" = "मेल प्रदाता व्यस्त है। बाद में फिर प्रयास करें";
+"Opening provider sign-in" = "प्रदाता का साइन इन खोला जा रहा है";
+"Verifying mail access" = "मेल पहुँच की पुष्टि हो रही है";
+"Mailbox overview" = "मेलबॉक्स का अवलोकन";
+"Inbox messages" = "इनबॉक्स संदेश";
+"Mailbox messages" = "मेलबॉक्स संदेश";
+"Unread messages" = "अपठित संदेश";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "खाते का संकेत वॉल्ट में सहेजा गया";
+"Account clues" = "संभावित खाते";
+"Analyzing mail headers" = "मेल हेडर का विश्लेषण हो रहा है";
+"Change provider" = "प्रदाता बदलें";
+"Choose your mail service" = "अपनी मेल सेवा चुनें";
+"Clear" = "साफ़ करें";
+"Detecting mail provider" = "मेल प्रदाता की पहचान हो रही है";
+"Enter your email address" = "अपना ईमेल पता डालें";
+"Existing Vault sync settings apply." = "वॉल्ट की मौजूदा सिंक सेटिंग लागू होंगी।";
+"Headers checked" = "जाँचे गए हेडर";
+"Last analysis" = "पिछला विश्लेषण";
+"Mail insights" = "मेल विश्लेषण";
+"Mail provider is not supported yet" = "यह मेल प्रदाता अभी समर्थित नहीं है";
+"Matching messages" = "मिलते-जुलते संदेश";
+"No matching clues in scanned mail" = "जाँचे गए मेल में कोई संकेत नहीं मिला";
+"Only the domain is checked using Google DNS." = "Google DNS से केवल डोमेन की जाँच होती है।";
+"Partial scan — more mail may be available" = "आंशिक स्कैन — और मेल उपलब्ध हो सकते हैं";
+"Possible matches from message headers, not verified accounts." = "हेडर से संभावित मिलान, सत्यापित खाते नहीं।";
+"Refresh all mail" = "सभी मेल रीफ़्रेश करें";
+"Save a secure note, not a verified login or password." = "सुरक्षित नोट सहेजें, सत्यापित लॉगिन या पासवर्ड नहीं।";
+"Save account clue?" = "खाते का संकेत सहेजें?";
+"Security notices" = "सुरक्षा सूचनाएँ";
+"Subscription clues" = "संभावित सदस्यताएँ";
+"The authorized email differs from the entered address" = "अधिकृत ईमेल दर्ज किए गए पते से अलग है";
+"Travel and document clues" = "यात्रा और दस्तावेज़ के संकेत";
+"Your provider may ask you to confirm sign-in." = "आपका प्रदाता साइन-इन की पुष्टि माँग सकता है।";

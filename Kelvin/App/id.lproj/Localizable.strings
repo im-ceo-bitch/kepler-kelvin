@@ -921,3 +921,43 @@
 "Add to favorites" = "Tambahkan ke favorit";
 "Remove from favorites" = "Hapus dari favorit";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Anda telah keluar dari akun di perangkat ini. Pencabutan sesi server belum dapat dikonfirmasi. Periksa sesi aktif saat terhubung ke internet.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "Tidak dapat membuka login penyedia";
+"Mail connection timed out" = "Waktu koneksi email habis";
+"Mail provider refused access" = "Penyedia email menolak akses";
+"Mail provider is busy. Try again later" = "Penyedia email sibuk. Coba lagi nanti";
+"Opening provider sign-in" = "Membuka login penyedia";
+"Verifying mail access" = "Memverifikasi akses email";
+"Mailbox overview" = "Ringkasan kotak surat";
+"Inbox messages" = "Pesan masuk";
+"Mailbox messages" = "Pesan dalam kotak surat";
+"Unread messages" = "Pesan belum dibaca";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "Petunjuk akun disimpan di brankas";
+"Account clues" = "Kemungkinan akun";
+"Analyzing mail headers" = "Menganalisis header email";
+"Change provider" = "Ganti penyedia";
+"Choose your mail service" = "Pilih layanan email Anda";
+"Clear" = "Hapus";
+"Detecting mail provider" = "Mendeteksi penyedia email";
+"Enter your email address" = "Masukkan alamat email Anda";
+"Existing Vault sync settings apply." = "Pengaturan sinkronisasi brankas yang ada berlaku.";
+"Headers checked" = "Header yang diperiksa";
+"Last analysis" = "Analisis terakhir";
+"Mail insights" = "Analisis email";
+"Mail provider is not supported yet" = "Penyedia email ini belum didukung";
+"Matching messages" = "Pesan yang cocok";
+"No matching clues in scanned mail" = "Tidak ada petunjuk dalam email yang dipindai";
+"Only the domain is checked using Google DNS." = "Hanya domain yang diperiksa melalui Google DNS.";
+"Partial scan — more mail may be available" = "Pemindaian sebagian — mungkin ada email lainnya";
+"Possible matches from message headers, not verified accounts." = "Kemungkinan kecocokan dari header, bukan akun terverifikasi.";
+"Refresh all mail" = "Perbarui semua email";
+"Save a secure note, not a verified login or password." = "Simpan catatan aman, bukan login atau sandi terverifikasi.";
+"Save account clue?" = "Simpan petunjuk akun?";
+"Security notices" = "Pemberitahuan keamanan";
+"Subscription clues" = "Kemungkinan langganan";
+"The authorized email differs from the entered address" = "Email yang diotorisasi berbeda dari alamat yang dimasukkan";
+"Travel and document clues" = "Petunjuk perjalanan dan dokumen";
+"Your provider may ask you to confirm sign-in." = "Penyedia Anda mungkin meminta konfirmasi masuk.";

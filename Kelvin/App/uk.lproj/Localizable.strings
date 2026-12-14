@@ -921,3 +921,43 @@
 "Add to favorites" = "Додати до обраного";
 "Remove from favorites" = "Видалити з обраного";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Ви вийшли з облікового запису на цьому пристрої. Відкликання серверного сеансу не підтверджено. Перевірте активні сеанси після підключення до інтернету.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "Не вдалося відкрити вхід до пошти";
+"Mail connection timed out" = "Час очікування підключення вичерпано";
+"Mail provider refused access" = "Поштовий провайдер відмовив у доступі";
+"Mail provider is busy. Try again later" = "Поштовий провайдер перевантажений. Спробуйте пізніше";
+"Opening provider sign-in" = "Відкриваємо вхід до пошти";
+"Verifying mail access" = "Перевіряємо доступ до пошти";
+"Mailbox overview" = "Огляд поштової скриньки";
+"Inbox messages" = "Вхідні листи";
+"Mailbox messages" = "Листи у скриньці";
+"Unread messages" = "Непрочитані листи";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "Підказку про обліковий запис збережено в сейфі";
+"Account clues" = "Можливі облікові записи";
+"Analyzing mail headers" = "Аналіз заголовків листів";
+"Change provider" = "Змінити провайдера";
+"Choose your mail service" = "Виберіть поштовий сервіс";
+"Clear" = "Очистити";
+"Detecting mail provider" = "Визначення поштового сервісу";
+"Enter your email address" = "Введіть адресу електронної пошти";
+"Existing Vault sync settings apply." = "Діють поточні налаштування синхронізації сейфа.";
+"Headers checked" = "Перевірено заголовків";
+"Last analysis" = "Останній аналіз";
+"Mail insights" = "Аналіз пошти";
+"Mail provider is not supported yet" = "Цей поштовий сервіс поки не підтримується";
+"Matching messages" = "Відповідні листи";
+"No matching clues in scanned mail" = "У перевірених листах збігів немає";
+"Only the domain is checked using Google DNS." = "Через Google DNS перевіряється лише домен.";
+"Partial scan — more mail may be available" = "Частковий аналіз — можуть бути інші листи";
+"Possible matches from message headers, not verified accounts." = "Можливі збіги за заголовками, а не підтверджені облікові записи.";
+"Refresh all mail" = "Оновити всю пошту";
+"Save a secure note, not a verified login or password." = "Зберегти захищену нотатку, а не підтверджений логін чи пароль.";
+"Save account clue?" = "Зберегти підказку про обліковий запис?";
+"Security notices" = "Сповіщення безпеки";
+"Subscription clues" = "Можливі підписки";
+"The authorized email differs from the entered address" = "Авторизована адреса відрізняється від введеної";
+"Travel and document clues" = "Можливі подорожі та документи";
+"Your provider may ask you to confirm sign-in." = "Поштовий сервіс може попросити підтвердити вхід.";

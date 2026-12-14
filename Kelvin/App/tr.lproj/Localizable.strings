@@ -921,3 +921,43 @@
 "Add to favorites" = "Favorilere ekle";
 "Remove from favorites" = "Favorilerden kaldır";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Bu cihazda oturumunuzu kapattınız. Sunucu oturumunun iptali doğrulanamadı. İnternete bağlandığınızda etkin oturumları kontrol edin.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "Sağlayıcının giriş ekranı açılamadı";
+"Mail connection timed out" = "Posta bağlantısı zaman aşımına uğradı";
+"Mail provider refused access" = "Posta sağlayıcısı erişimi reddetti";
+"Mail provider is busy. Try again later" = "Posta sağlayıcısı meşgul. Daha sonra tekrar deneyin";
+"Opening provider sign-in" = "Sağlayıcının giriş ekranı açılıyor";
+"Verifying mail access" = "Posta erişimi doğrulanıyor";
+"Mailbox overview" = "Posta kutusu özeti";
+"Inbox messages" = "Gelen kutusundaki iletiler";
+"Mailbox messages" = "Posta kutusundaki iletiler";
+"Unread messages" = "Okunmamış iletiler";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "Hesap ipucu kasaya kaydedildi";
+"Account clues" = "Olası hesaplar";
+"Analyzing mail headers" = "E-posta başlıkları analiz ediliyor";
+"Change provider" = "Sağlayıcıyı değiştir";
+"Choose your mail service" = "E-posta hizmetini seç";
+"Clear" = "Temizle";
+"Detecting mail provider" = "E-posta sağlayıcısı belirleniyor";
+"Enter your email address" = "E-posta adresini gir";
+"Existing Vault sync settings apply." = "Mevcut kasa eşitleme ayarları geçerlidir.";
+"Headers checked" = "Kontrol edilen başlıklar";
+"Last analysis" = "Son analiz";
+"Mail insights" = "E-posta analizi";
+"Mail provider is not supported yet" = "Bu e-posta sağlayıcısı henüz desteklenmiyor";
+"Matching messages" = "Eşleşen iletiler";
+"No matching clues in scanned mail" = "Taranan e-postalarda eşleşen ipucu yok";
+"Only the domain is checked using Google DNS." = "Google DNS ile yalnızca alan adı kontrol edilir.";
+"Partial scan — more mail may be available" = "Kısmi tarama — başka iletiler bulunabilir";
+"Possible matches from message headers, not verified accounts." = "Başlıklardan elde edilen olası eşleşmeler, doğrulanmış hesaplar değil.";
+"Refresh all mail" = "Tüm e-postaları yenile";
+"Save a secure note, not a verified login or password." = "Doğrulanmış giriş bilgileri değil, güvenli not kaydet.";
+"Save account clue?" = "Hesap ipucu kaydedilsin mi?";
+"Security notices" = "Güvenlik bildirimleri";
+"Subscription clues" = "Olası abonelikler";
+"The authorized email differs from the entered address" = "Yetkilendirilen e-posta girilen adresten farklı";
+"Travel and document clues" = "Olası seyahatler ve belgeler";
+"Your provider may ask you to confirm sign-in." = "Sağlayıcın oturum açmayı onaylamanı isteyebilir.";

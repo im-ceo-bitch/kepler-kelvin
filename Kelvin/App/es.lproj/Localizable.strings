@@ -921,3 +921,43 @@
 "Add to favorites" = "Añadir a favoritos";
 "Remove from favorites" = "Quitar de favoritos";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Has cerrado sesión en este dispositivo. No se pudo confirmar la revocación de la sesión en el servidor. Revisa las sesiones activas cuando tengas conexión.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "No se pudo abrir el inicio de sesión del proveedor";
+"Mail connection timed out" = "Se agotó el tiempo de conexión al correo";
+"Mail provider refused access" = "El proveedor de correo denegó el acceso";
+"Mail provider is busy. Try again later" = "El proveedor está ocupado. Inténtalo más tarde";
+"Opening provider sign-in" = "Abriendo inicio de sesión del proveedor";
+"Verifying mail access" = "Verificando acceso al correo";
+"Mailbox overview" = "Resumen del buzón";
+"Inbox messages" = "Mensajes de la bandeja de entrada";
+"Mailbox messages" = "Mensajes del buzón";
+"Unread messages" = "Mensajes sin leer";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "Indicio de cuenta guardado en la caja fuerte";
+"Account clues" = "Posibles cuentas";
+"Analyzing mail headers" = "Analizando encabezados de correo";
+"Change provider" = "Cambiar proveedor";
+"Choose your mail service" = "Elige tu servicio de correo";
+"Clear" = "Borrar";
+"Detecting mail provider" = "Detectando proveedor de correo";
+"Enter your email address" = "Introduce tu dirección de correo";
+"Existing Vault sync settings apply." = "Se aplica la configuración de sincronización actual de la caja fuerte.";
+"Headers checked" = "Encabezados comprobados";
+"Last analysis" = "Último análisis";
+"Mail insights" = "Análisis de correo";
+"Mail provider is not supported yet" = "Este proveedor aún no es compatible";
+"Matching messages" = "Mensajes coincidentes";
+"No matching clues in scanned mail" = "No se encontraron indicios en los correos analizados";
+"Only the domain is checked using Google DNS." = "Solo se comprueba el dominio mediante Google DNS.";
+"Partial scan — more mail may be available" = "Análisis parcial: puede haber más correos";
+"Possible matches from message headers, not verified accounts." = "Posibles coincidencias de encabezados, no cuentas verificadas.";
+"Refresh all mail" = "Actualizar todo el correo";
+"Save a secure note, not a verified login or password." = "Guardar una nota segura, no un usuario o contraseña verificados.";
+"Save account clue?" = "¿Guardar indicio de cuenta?";
+"Security notices" = "Avisos de seguridad";
+"Subscription clues" = "Posibles suscripciones";
+"The authorized email differs from the entered address" = "El correo autorizado difiere del introducido";
+"Travel and document clues" = "Posibles viajes y documentos";
+"Your provider may ask you to confirm sign-in." = "Tu proveedor puede pedirte que confirmes el inicio de sesión.";

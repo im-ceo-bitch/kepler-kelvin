@@ -921,3 +921,43 @@
 "Add to favorites" = "Add to favorites";
 "Remove from favorites" = "Remove from favorites";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "Unable to open provider sign-in";
+"Mail connection timed out" = "Mail connection timed out";
+"Mail provider refused access" = "Mail provider refused access";
+"Mail provider is busy. Try again later" = "Mail provider is busy. Try again later";
+"Opening provider sign-in" = "Opening provider sign-in";
+"Verifying mail access" = "Verifying mail access";
+"Mailbox overview" = "Mailbox overview";
+"Inbox messages" = "Inbox messages";
+"Mailbox messages" = "Mailbox messages";
+"Unread messages" = "Unread messages";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "Account clue saved in Vault";
+"Account clues" = "Account clues";
+"Analyzing mail headers" = "Analyzing mail headers";
+"Change provider" = "Change provider";
+"Choose your mail service" = "Choose your mail service";
+"Clear" = "Clear";
+"Detecting mail provider" = "Detecting mail provider";
+"Enter your email address" = "Enter your email address";
+"Existing Vault sync settings apply." = "Existing Vault sync settings apply.";
+"Headers checked" = "Headers checked";
+"Last analysis" = "Last analysis";
+"Mail insights" = "Mail insights";
+"Mail provider is not supported yet" = "Mail provider is not supported yet";
+"Matching messages" = "Matching messages";
+"No matching clues in scanned mail" = "No matching clues in scanned mail";
+"Only the domain is checked using Google DNS." = "Only the domain is checked using Google DNS.";
+"Partial scan — more mail may be available" = "Partial scan — more mail may be available";
+"Possible matches from message headers, not verified accounts." = "Possible matches from message headers, not verified accounts.";
+"Refresh all mail" = "Refresh all mail";
+"Save a secure note, not a verified login or password." = "Save a secure note, not a verified login or password.";
+"Save account clue?" = "Save account clue?";
+"Security notices" = "Security notices";
+"Subscription clues" = "Subscription clues";
+"The authorized email differs from the entered address" = "The authorized email differs from the entered address";
+"Travel and document clues" = "Travel and document clues";
+"Your provider may ask you to confirm sign-in." = "Your provider may ask you to confirm sign-in.";

@@ -921,3 +921,43 @@
 "Add to favorites" = "お気に入りに追加";
 "Remove from favorites" = "お気に入りから削除";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "このデバイスからサインアウトしました。サーバーセッションの無効化を確認できませんでした。オンラインになったらアクティブなセッションを確認してください。";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "プロバイダのログイン画面を開けませんでした";
+"Mail connection timed out" = "メール接続がタイムアウトしました";
+"Mail provider refused access" = "メールプロバイダがアクセスを拒否しました";
+"Mail provider is busy. Try again later" = "メールプロバイダが混雑しています。後でもう一度お試しください";
+"Opening provider sign-in" = "プロバイダのログイン画面を開いています";
+"Verifying mail access" = "メールへのアクセスを確認しています";
+"Mailbox overview" = "メールボックスの概要";
+"Inbox messages" = "受信トレイのメッセージ";
+"Mailbox messages" = "メールボックスのメッセージ";
+"Unread messages" = "未読メッセージ";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "アカウントの手がかりを保管庫に保存しました";
+"Account clues" = "アカウントの候補";
+"Analyzing mail headers" = "メールヘッダーを分析中";
+"Change provider" = "プロバイダを変更";
+"Choose your mail service" = "メールサービスを選択";
+"Clear" = "クリア";
+"Detecting mail provider" = "メールプロバイダを検出中";
+"Enter your email address" = "メールアドレスを入力";
+"Existing Vault sync settings apply." = "現在の保管庫の同期設定が適用されます。";
+"Headers checked" = "確認したヘッダー";
+"Last analysis" = "最終分析";
+"Mail insights" = "メール分析";
+"Mail provider is not supported yet" = "このメールプロバイダにはまだ対応していません";
+"Matching messages" = "一致するメッセージ";
+"No matching clues in scanned mail" = "分析したメールに手がかりはありません";
+"Only the domain is checked using Google DNS." = "Google DNSでドメインのみを確認します。";
+"Partial scan — more mail may be available" = "部分的な分析：他にもメールがある可能性があります";
+"Possible matches from message headers, not verified accounts." = "ヘッダーに基づく候補であり、確認済みのアカウントではありません。";
+"Refresh all mail" = "すべてのメールを更新";
+"Save a secure note, not a verified login or password." = "確認済みのログイン情報ではなく、安全なメモを保存します。";
+"Save account clue?" = "アカウントの手がかりを保存しますか？";
+"Security notices" = "セキュリティ通知";
+"Subscription clues" = "サブスクリプションの候補";
+"The authorized email differs from the entered address" = "認証されたメールアドレスが入力内容と異なります";
+"Travel and document clues" = "旅行や書類の手がかり";
+"Your provider may ask you to confirm sign-in." = "プロバイダからログインの確認を求められる場合があります。";

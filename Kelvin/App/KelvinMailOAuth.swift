@@ -26,6 +26,12 @@ enum KelvinMailError: String, Error {
     case mismatch = "Choose the original mailbox"
     case cancelled = "Cancelled"
     case expired = "Reconnect required"
+    case presentation = "Unable to open provider sign-in"
+    case timeout = "Mail connection timed out"
+    case providerAccess = "Mail provider refused access"
+    case unsupported = "Mail provider is not supported yet"
+    case emailMismatch = "The authorized email differs from the entered address"
+    case rateLimited = "Mail provider is busy. Try again later"
 }
 
 struct KelvinMailOAuth {
@@ -46,9 +52,10 @@ struct KelvinMailOAuth {
         }
         guard registeredSchemes.contains(scheme) else { throw KelvinMailError.configuration }
     }
-    func authorization(state: String, challenge: String) throws -> URL {
+    func authorization(state: String, challenge: String, email: String? = nil) throws -> URL {
         var params = ["client_id": client, "redirect_uri": redirect.absoluteString, "response_type": "code", "scope": provider.scopes.joined(separator: " "), "state": state, "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"]
-        if provider.google { params["access_type"] = "offline"; params["prompt"] = "consent select_account" }
+        if let email { params["login_hint"] = email; params.removeValue(forKey: "prompt") }
+        if provider.google { params["access_type"] = "offline"; params["prompt"] = email == nil ? "consent select_account" : "consent" }
         else { params["response_mode"] = "query" }
         var parts = URLComponents(url: provider.authorize, resolvingAgainstBaseURL: false)!
         parts.queryItems = params.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -71,5 +78,81 @@ struct KelvinMailOAuth {
         // Do not retain credentials with broader mail access or unexpected API permissions.
         let allowed = Set(required + (provider.google ? [] : ["offline_access", "openid", "profile", "email"]))
         return Set(required).isSubset(of: granted) && granted.isSubset(of: allowed)
+    }
+}
+
+// Email-first routing. Unknown/custom domains require explicit provider confirmation.
+struct KelvinMailAddress {
+    let value: String
+    let domain: String
+    init?(_ raw: String) {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = value.split(separator: "@", omittingEmptySubsequences: false)
+        guard value.utf8.count <= 254, parts.count == 2, !parts[0].isEmpty, parts[0].utf8.count <= 64,
+              !parts[0].hasPrefix("."), !parts[0].hasSuffix("."), !parts[0].contains(".."),
+              parts[0].range(of: #"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$"#, options: .regularExpression) != nil else { return nil }
+        let domain = parts[1].lowercased()
+        let labels = domain.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty && $0.count <= 63 && !$0.hasPrefix("-") && !$0.hasSuffix("-") && $0.range(of: #"^[a-z0-9-]+$"#, options: .regularExpression) != nil }) else { return nil }
+        self.value = String(parts[0]) + "@" + domain; self.domain = domain
+    }
+    var provider: KelvinMailProvider? {
+        if ["gmail.com", "googlemail.com"].contains(domain) { return .gmail }
+        if ["outlook.com", "hotmail.com", "live.com", "msn.com", "outlook.fr", "hotmail.co.uk", "hotmail.fr", "live.co.uk"].contains(domain) { return .outlook }
+        return nil
+    }
+    var unsupportedConsumer: Bool { ["icloud.com", "me.com", "mac.com", "yahoo.com", "ymail.com", "aol.com", "proton.me", "protonmail.com"].contains(domain) }
+    static func provider(mxHosts: [String]) -> KelvinMailProvider? {
+        let hosts = mxHosts.map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+        func matches(_ h: String, _ suffix: String) -> Bool { h == suffix || h.hasSuffix("." + suffix) }
+        let google = hosts.contains { matches($0, "aspmx.l.google.com") || matches($0, "googlemail.com") || $0 == "smtp.google.com" }
+        let microsoft = hosts.contains { matches($0, "mail.protection.outlook.com") }
+        guard google != microsoft else { return nil }
+        return google ? .workspace : .microsoft365
+    }
+    func matches(_ verified: String) -> Bool {
+        guard let other = Self(verified) else { return false }
+        // Do not strip dots, plus tags or assume aliases are equivalent.
+        return value.caseInsensitiveCompare(other.value) == .orderedSame
+    }
+}
+
+// Local, conservative classification of message headers. Never infer a verified account,
+// subscription status or genuine security incident from a subject line alone.
+enum KelvinMailFindingKind: String, CaseIterable, Hashable, Codable, Sendable {
+    case account = "Account clues", subscription = "Subscription clues", security = "Security notices", travel = "Travel and document clues"
+}
+struct KelvinMailFinding: Identifiable, Codable, Equatable, Sendable {
+    let kind: KelvinMailFindingKind
+    let domain: String
+    var count: Int
+    var id: String { kind.rawValue + ":" + domain }
+}
+struct KelvinMailAnalysis: Codable, Equatable, Sendable {
+    var inspected = 0
+    var matchedPeriod = 0
+    var partial = false
+    var findings: [KelvinMailFinding] = []
+    mutating func inspect(sender: String, subject: String, date: Date?, since: Date, now: Date) {
+        inspected += 1
+        guard let date, date >= since, date <= now.addingTimeInterval(300) else { return }
+        matchedPeriod += 1
+        let address = sender.lastIndex(of: "<").flatMap { start -> String? in
+            guard let end = sender[start...].firstIndex(of: ">") else { return nil }
+            return String(sender[sender.index(after: start)..<end])
+        } ?? sender
+        guard let mailbox = KelvinMailAddress(address) else { return }
+        let text = String(subject.prefix(1024)).lowercased()
+        let patterns: [(KelvinMailFindingKind, [String])] = [
+            (.account, ["verify your email", "confirm your email", "welcome to", "account created", "registration confirmation", "подтвердите почту", "подтвердите email", "регистрация", "аккаунт создан"]),
+            (.subscription, ["subscription", "renewal", "invoice", "receipt", "payment confirmation", "подписк", "продление", "квитанция", "счет на оплату", "счёт на оплату"]),
+            (.security, ["security alert", "new sign-in", "new login", "password reset", "verification code", "новый вход", "сброс пароля", "код подтверждения", "безопасност"]),
+            (.travel, ["booking confirmation", "boarding pass", "e-ticket", "reservation confirmation", "itinerary", "бронирован", "посадочный талон", "электронный билет"])
+        ]
+        for (kind, words) in patterns where words.contains(where: { text.contains($0) }) {
+            let id = kind.rawValue + ":" + mailbox.domain
+            if let index = findings.firstIndex(where: { $0.id == id }) { findings[index].count += 1 }
+            else { findings.append(.init(kind: kind, domain: mailbox.domain, count: 1)) }
+        }
     }
 }

@@ -921,3 +921,43 @@
 "Add to favorites" = "Sevimlilarga qo‘shish";
 "Remove from favorites" = "Sevimlilardan olib tashlash";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Ushbu qurilmada hisobdan chiqdingiz. Server seansi bekor qilingani tasdiqlanmadi. Internetga ulangach, faol seanslarni tekshiring.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "Pochta tizimiga kirishni ochib bo‘lmadi";
+"Mail connection timed out" = "Pochtaga ulanish vaqti tugadi";
+"Mail provider refused access" = "Pochta provayderi ruxsat bermadi";
+"Mail provider is busy. Try again later" = "Pochta provayderi band. Keyinroq urinib ko‘ring";
+"Opening provider sign-in" = "Pochtaga kirish ochilmoqda";
+"Verifying mail access" = "Pochtaga kirish tekshirilmoqda";
+"Mailbox overview" = "Pochta qutisi haqida";
+"Inbox messages" = "Kiruvchi xatlar";
+"Mailbox messages" = "Qutidagi xatlar";
+"Unread messages" = "O‘qilmagan xatlar";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "Akkaunt haqidagi ma’lumot seyfga saqlandi";
+"Account clues" = "Ehtimoliy akkauntlar";
+"Analyzing mail headers" = "Xat sarlavhalari tahlil qilinmoqda";
+"Change provider" = "Provayderni almashtirish";
+"Choose your mail service" = "Pochta xizmatini tanlang";
+"Clear" = "Tozalash";
+"Detecting mail provider" = "Pochta provayderi aniqlanmoqda";
+"Enter your email address" = "Elektron pochta manzilingizni kiriting";
+"Existing Vault sync settings apply." = "Seyfning amaldagi sinxronlash sozlamalari qo‘llanadi.";
+"Headers checked" = "Tekshirilgan sarlavhalar";
+"Last analysis" = "Oxirgi tahlil";
+"Mail insights" = "Pochta tahlili";
+"Mail provider is not supported yet" = "Bu pochta xizmati hozircha qo‘llanmaydi";
+"Matching messages" = "Mos xatlar";
+"No matching clues in scanned mail" = "Tekshirilgan xatlarda mos belgilar yo‘q";
+"Only the domain is checked using Google DNS." = "Google DNS orqali faqat domen tekshiriladi.";
+"Partial scan — more mail may be available" = "Qisman tahlil — boshqa xatlar ham bo‘lishi mumkin";
+"Possible matches from message headers, not verified accounts." = "Sarlavhalardagi ehtimoliy mosliklar, tasdiqlangan akkauntlar emas.";
+"Refresh all mail" = "Barcha pochtani yangilash";
+"Save a secure note, not a verified login or password." = "Tasdiqlangan login yoki parol emas, himoyalangan eslatmani saqlash.";
+"Save account clue?" = "Akkaunt haqidagi ma’lumot saqlansinmi?";
+"Security notices" = "Xavfsizlik bildirishnomalari";
+"Subscription clues" = "Ehtimoliy obunalar";
+"The authorized email differs from the entered address" = "Tasdiqlangan manzil kiritilgan manzildan farq qiladi";
+"Travel and document clues" = "Ehtimoliy sayohatlar va hujjatlar";
+"Your provider may ask you to confirm sign-in." = "Pochta xizmati kirishni tasdiqlashni so‘rashi mumkin.";

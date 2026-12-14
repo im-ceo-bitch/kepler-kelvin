@@ -921,3 +921,43 @@
 "Add to favorites" = "إضافة إلى المفضلة";
 "Remove from favorites" = "إزالة من المفضلة";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "تم تسجيل خروجك من هذا الجهاز. تعذر تأكيد إلغاء جلسة الخادم. راجع الجلسات النشطة عند الاتصال بالإنترنت.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "تعذر فتح تسجيل الدخول لدى مزود البريد";
+"Mail connection timed out" = "انتهت مهلة اتصال البريد";
+"Mail provider refused access" = "رفض مزود البريد الوصول";
+"Mail provider is busy. Try again later" = "مزود البريد مشغول. حاول مرة أخرى لاحقًا";
+"Opening provider sign-in" = "جارٍ فتح تسجيل الدخول لدى المزود";
+"Verifying mail access" = "جارٍ التحقق من الوصول إلى البريد";
+"Mailbox overview" = "نظرة عامة على صندوق البريد";
+"Inbox messages" = "رسائل البريد الوارد";
+"Mailbox messages" = "رسائل صندوق البريد";
+"Unread messages" = "رسائل غير مقروءة";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "تم حفظ مؤشر الحساب في الخزنة";
+"Account clues" = "حسابات محتملة";
+"Analyzing mail headers" = "جارٍ تحليل رؤوس الرسائل";
+"Change provider" = "تغيير المزوّد";
+"Choose your mail service" = "اختر خدمة بريدك";
+"Clear" = "مسح";
+"Detecting mail provider" = "جارٍ تحديد مزوّد البريد";
+"Enter your email address" = "أدخل عنوان بريدك الإلكتروني";
+"Existing Vault sync settings apply." = "تسري إعدادات مزامنة الخزنة الحالية.";
+"Headers checked" = "رؤوس الرسائل المفحوصة";
+"Last analysis" = "آخر تحليل";
+"Mail insights" = "تحليل البريد";
+"Mail provider is not supported yet" = "مزوّد البريد غير مدعوم بعد";
+"Matching messages" = "الرسائل المطابقة";
+"No matching clues in scanned mail" = "لا توجد مؤشرات مطابقة في البريد المفحوص";
+"Only the domain is checked using Google DNS." = "يتم التحقق من النطاق فقط عبر Google DNS.";
+"Partial scan — more mail may be available" = "تحليل جزئي — قد تتوفر رسائل أخرى";
+"Possible matches from message headers, not verified accounts." = "تطابقات محتملة من رؤوس الرسائل وليست حسابات مؤكدة.";
+"Refresh all mail" = "تحديث كل البريد";
+"Save a secure note, not a verified login or password." = "احفظ ملاحظة آمنة لا بيانات دخول أو كلمة مرور مؤكدة.";
+"Save account clue?" = "هل تريد حفظ مؤشر الحساب؟";
+"Security notices" = "إشعارات الأمان";
+"Subscription clues" = "اشتراكات محتملة";
+"The authorized email differs from the entered address" = "عنوان البريد المصرّح به يختلف عن العنوان المدخل";
+"Travel and document clues" = "مؤشرات السفر والوثائق";
+"Your provider may ask you to confirm sign-in." = "قد يطلب منك المزوّد تأكيد تسجيل الدخول.";

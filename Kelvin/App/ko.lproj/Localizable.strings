@@ -921,3 +921,43 @@
 "Add to favorites" = "즐겨찾기에 추가";
 "Remove from favorites" = "즐겨찾기에서 삭제";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "이 기기에서 로그아웃했습니다. 서버 세션이 해제되었는지 확인하지 못했습니다. 인터넷에 연결되면 활성 세션을 확인하세요.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "제공업체 로그인 화면을 열 수 없습니다";
+"Mail connection timed out" = "메일 연결 시간이 초과되었습니다";
+"Mail provider refused access" = "메일 제공업체가 접근을 거부했습니다";
+"Mail provider is busy. Try again later" = "메일 제공업체가 사용 중입니다. 나중에 다시 시도하세요";
+"Opening provider sign-in" = "제공업체 로그인 화면을 여는 중";
+"Verifying mail access" = "메일 접근 확인 중";
+"Mailbox overview" = "메일함 개요";
+"Inbox messages" = "받은 편지함 메시지";
+"Mailbox messages" = "메일함 메시지";
+"Unread messages" = "읽지 않은 메시지";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "계정 단서가 보관함에 저장되었습니다";
+"Account clues" = "가능한 계정";
+"Analyzing mail headers" = "메일 헤더 분석 중";
+"Change provider" = "제공업체 변경";
+"Choose your mail service" = "메일 서비스 선택";
+"Clear" = "지우기";
+"Detecting mail provider" = "메일 제공업체 확인 중";
+"Enter your email address" = "이메일 주소를 입력하세요";
+"Existing Vault sync settings apply." = "기존 보관함 동기화 설정이 적용됩니다.";
+"Headers checked" = "확인한 헤더";
+"Last analysis" = "최근 분석";
+"Mail insights" = "메일 분석";
+"Mail provider is not supported yet" = "아직 지원하지 않는 메일 제공업체입니다";
+"Matching messages" = "일치하는 메시지";
+"No matching clues in scanned mail" = "분석한 메일에서 단서를 찾지 못했습니다";
+"Only the domain is checked using Google DNS." = "Google DNS로 도메인만 확인합니다.";
+"Partial scan — more mail may be available" = "부분 분석 — 다른 메일이 더 있을 수 있습니다";
+"Possible matches from message headers, not verified accounts." = "헤더에서 찾은 가능성으로 확인된 계정이 아닙니다.";
+"Refresh all mail" = "모든 메일 새로 고침";
+"Save a secure note, not a verified login or password." = "확인된 로그인이나 비밀번호가 아닌 보안 메모를 저장합니다.";
+"Save account clue?" = "계정 단서를 저장할까요?";
+"Security notices" = "보안 알림";
+"Subscription clues" = "가능한 구독";
+"The authorized email differs from the entered address" = "인증된 이메일 주소가 입력한 주소와 다릅니다";
+"Travel and document clues" = "여행 및 문서 단서";
+"Your provider may ask you to confirm sign-in." = "제공업체에서 로그인 확인을 요청할 수 있습니다.";

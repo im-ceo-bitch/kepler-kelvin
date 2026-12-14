@@ -921,3 +921,43 @@
 "Add to favorites" = "В избранное";
 "Remove from favorites" = "Удалить из избранного";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Вы вышли из аккаунта на этом устройстве. Отзыв серверной сессии не подтверждён. Проверьте активные сеансы после подключения к интернету.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "Не удалось открыть вход в почту";
+"Mail connection timed out" = "Время ожидания подключения истекло";
+"Mail provider refused access" = "Почтовый провайдер отказал в доступе";
+"Mail provider is busy. Try again later" = "Почтовый провайдер перегружен. Повторите позже";
+"Opening provider sign-in" = "Открываем вход в почту";
+"Verifying mail access" = "Проверяем доступ к почте";
+"Mailbox overview" = "Обзор почтового ящика";
+"Inbox messages" = "Входящие письма";
+"Mailbox messages" = "Письма в ящике";
+"Unread messages" = "Непрочитанные письма";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "Подсказка об аккаунте сохранена в сейфе";
+"Account clues" = "Возможные аккаунты";
+"Analyzing mail headers" = "Анализ заголовков писем";
+"Change provider" = "Сменить провайдера";
+"Choose your mail service" = "Выберите почтовый сервис";
+"Clear" = "Очистить";
+"Detecting mail provider" = "Определение почтового сервиса";
+"Enter your email address" = "Введите адрес электронной почты";
+"Existing Vault sync settings apply." = "Действуют текущие настройки синхронизации сейфа.";
+"Headers checked" = "Проверено заголовков";
+"Last analysis" = "Последний анализ";
+"Mail insights" = "Анализ почты";
+"Mail provider is not supported yet" = "Этот почтовый сервис пока не поддерживается";
+"Matching messages" = "Подходящих писем";
+"No matching clues in scanned mail" = "В проверенных письмах совпадений нет";
+"Only the domain is checked using Google DNS." = "Через Google DNS проверяется только домен.";
+"Partial scan — more mail may be available" = "Частичный анализ — могут быть и другие письма";
+"Possible matches from message headers, not verified accounts." = "Возможные совпадения по заголовкам, а не подтверждённые аккаунты.";
+"Refresh all mail" = "Обновить всю почту";
+"Save a secure note, not a verified login or password." = "Сохранить защищённую заметку, а не подтверждённый логин или пароль.";
+"Save account clue?" = "Сохранить подсказку об аккаунте?";
+"Security notices" = "Уведомления безопасности";
+"Subscription clues" = "Возможные подписки";
+"The authorized email differs from the entered address" = "Авторизованный адрес отличается от введённого";
+"Travel and document clues" = "Возможные поездки и документы";
+"Your provider may ask you to confirm sign-in." = "Почтовый сервис может запросить подтверждение входа.";

@@ -921,3 +921,43 @@
 "Add to favorites" = "Zu Favoriten hinzufügen";
 "Remove from favorites" = "Aus Favoriten entfernen";
 "Signed out on this device. Server session revocation could not be confirmed. Review active sessions when online." = "Du wurdest auf diesem Gerät abgemeldet. Der Widerruf der Serversitzung konnte nicht bestätigt werden. Prüfe die aktiven Sitzungen, sobald du online bist.";
+
+// Connected Mail recovery
+"Unable to open provider sign-in" = "Anmeldung beim Anbieter konnte nicht geöffnet werden";
+"Mail connection timed out" = "Zeitüberschreitung der Mailverbindung";
+"Mail provider refused access" = "Mailanbieter hat Zugriff verweigert";
+"Mail provider is busy. Try again later" = "Mailanbieter ist ausgelastet. Später erneut versuchen";
+"Opening provider sign-in" = "Anmeldung beim Anbieter wird geöffnet";
+"Verifying mail access" = "Mailzugriff wird geprüft";
+"Mailbox overview" = "Postfachübersicht";
+"Inbox messages" = "Nachrichten im Posteingang";
+"Mailbox messages" = "Nachrichten im Postfach";
+"Unread messages" = "Ungelesene Nachrichten";
+
+/* Kelvin Mail Intelligence 2.0 */
+"Account clue saved in Vault" = "Kontohinweis im Tresor gespeichert";
+"Account clues" = "Mögliche Konten";
+"Analyzing mail headers" = "E-Mail-Kopfzeilen werden analysiert";
+"Change provider" = "Anbieter wechseln";
+"Choose your mail service" = "Wähle deinen E-Mail-Dienst";
+"Clear" = "Löschen";
+"Detecting mail provider" = "E-Mail-Anbieter wird ermittelt";
+"Enter your email address" = "Gib deine E-Mail-Adresse ein";
+"Existing Vault sync settings apply." = "Die bestehenden Tresor-Synchronisierungseinstellungen gelten.";
+"Headers checked" = "Geprüfte Kopfzeilen";
+"Last analysis" = "Letzte Analyse";
+"Mail insights" = "E-Mail-Analyse";
+"Mail provider is not supported yet" = "Dieser E-Mail-Anbieter wird noch nicht unterstützt";
+"Matching messages" = "Passende Nachrichten";
+"No matching clues in scanned mail" = "Keine Hinweise in den geprüften E-Mails";
+"Only the domain is checked using Google DNS." = "Nur die Domain wird über Google DNS geprüft.";
+"Partial scan — more mail may be available" = "Teilanalyse – weitere E-Mails können vorhanden sein";
+"Possible matches from message headers, not verified accounts." = "Mögliche Treffer in Kopfzeilen, keine verifizierten Konten.";
+"Refresh all mail" = "Alle E-Mails aktualisieren";
+"Save a secure note, not a verified login or password." = "Eine sichere Notiz speichern, keine verifizierten Zugangsdaten.";
+"Save account clue?" = "Kontohinweis speichern?";
+"Security notices" = "Sicherheitshinweise";
+"Subscription clues" = "Mögliche Abonnements";
+"The authorized email differs from the entered address" = "Die autorisierte Adresse weicht von der eingegebenen ab";
+"Travel and document clues" = "Mögliche Reisen und Dokumente";
+"Your provider may ask you to confirm sign-in." = "Dein Anbieter kann eine Anmeldebestätigung verlangen.";
