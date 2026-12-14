@@ -110,6 +110,12 @@ public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
         let validated = try Self(workspace: workspaceID, title: title, mediaType: mediaType, bytes: bytes, cardTitle: cardTitle, caption: caption)
         var result = self; result.title = validated.title; return result
     }
+    /// A copy has a new identity; its bytes and user metadata remain unchanged.
+    func copied(to workspace: UUID) throws -> Self {
+        var result = try Self(workspace: workspace, title: title, mediaType: mediaType, bytes: bytes, cardTitle: cardTitle, caption: caption)
+        result.category = category
+        return result
+    }
     public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt, cardTitle: cardTitle, caption: caption, category: category) }
     public var category: VaultDocumentCategory? = nil
 }

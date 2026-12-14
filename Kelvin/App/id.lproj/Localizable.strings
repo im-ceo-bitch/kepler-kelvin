@@ -961,3 +961,35 @@
 "The authorized email differs from the entered address" = "Email yang diotorisasi berbeda dari alamat yang dimasukkan";
 "Travel and document clues" = "Petunjuk perjalanan dan dokumen";
 "Your provider may ask you to confirm sign-in." = "Penyedia Anda mungkin meminta konfirmasi masuk.";
+
+// Vault Experience 3.0
+"Videos" = "Video";
+"Audio" = "Audio";
+"Date" = "Tanggal";
+"Size" = "Ukuran";
+"Sort by" = "Urutkan menurut";
+"Reverse order" = "Urutan terbalik";
+"List view" = "Tampilan daftar";
+"Grid view" = "Tampilan kisi";
+"Search by meaning" = "Cari berdasarkan makna";
+
+/* Vault Experience 3.0 Block 02 */
+"Create workspace" = "Buat ruang kerja";
+"Rename workspace" = "Ganti nama ruang kerja";
+"Rename file" = "Ganti nama file";
+"Select files" = "Pilih file";
+"Delete selected files?" = "Hapus file yang dipilih?";
+"Duplicate" = "Duplikat";
+"Export selected files?" = "Ekspor file yang dipilih?";
+"File information" = "Informasi file";
+"Kelvin Pass files stay encrypted." = "File Kelvin Pass tetap terenkripsi.";
+"More" = "Lainnya";
+"Move" = "Pindahkan";
+"Move to another workspace?" = "Pindahkan ke ruang kerja lain?";
+"Ordinary exported files are not encrypted outside Kelvin." = "File biasa yang diekspor tidak terenkripsi di luar Kelvin.";
+"The destination is verified before the original is deleted." = "Tujuan diverifikasi sebelum file asli dihapus.";
+"Unable to prepare file export." = "Tidak dapat menyiapkan ekspor file.";
+"Unpin" = "Lepas sematan";
+"Some files were not processed. Review the remaining files before retrying." = "Beberapa file tidak diproses. Periksa file yang tersisa sebelum mencoba lagi.";
+"Links to the original file may stop working." = "Tautan ke file asli mungkin tidak berfungsi lagi.";
+"Move interrupted. Check both workspaces before retrying." = "Pemindahan terputus. Periksa kedua ruang kerja sebelum mencoba lagi.";

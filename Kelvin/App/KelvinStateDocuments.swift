@@ -152,7 +152,127 @@ extension AppState {
         let document = try await KelvinBackground.run { try localVault.revealDocument(id, workspace: w) }
         try checkTransfer(epoch); guard workspace == w else { throw KelvinError.wrongWorkspace }; return document
     }
+    enum VaultFileMutation: Sendable {
+        case rename(String), category(VaultDocumentCategory), duplicate, move(UUID), delete
+    }
+    // Each selected file is committed independently. On failure the caller receives the
+    // completed IDs; never silently retry a copy or remove an unverified source.
+    func mutateVaultFiles(_ ids: [UUID], workspace w: UUID, action: VaultFileMutation) async throws -> Set<UUID> {
+        guard !ids.isEmpty, Set(ids).count == ids.count, !busy, !privateFileSyncBusy, workspace == w else { throw KelvinError.denied }
+        let epoch = try await authorizeTransfer()
+        try checkTransfer(epoch)
+        guard workspace == w, !privateFileSyncBusy, !busy, let operation = beginOperation(.documents) else { throw KelvinError.busy }
+        defer { endOperation(operation); vaultDocumentGeneration += 1 }
+        let localVault = vault
+        var completed = Set<UUID>()
+        for id in ids {
+            do {
+                try checkTransfer(epoch); guard workspace == w else { throw KelvinError.wrongWorkspace }
+                switch action {
+                case .rename(let name):
+                    let source = try await KelvinBackground.run { try localVault.revealDocument(id, workspace: w) }
+                    try checkTransfer(epoch)
+                    // Do not change the physical file format or misrepresent a protected pass.
+                    let ext = (source.title as NSString).pathExtension
+                    let base = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !base.isEmpty else { throw KelvinError.invalidInput }
+                    let filename: String
+                    if KelvinVaultProjection.claims(name: source.title, mediaType: source.mediaType) || KelvinVaultProjection.claims(source.bytes) {
+                        _ = try KelvinPassEnvelope.decode(source.bytes)
+                        filename = try KelvinVaultProjection.filename(base)
+                    } else { filename = ext.isEmpty ? base : base + "." + ext }
+                    try await KelvinBackground.run { try localVault.renameDocument(id, workspace: w, title: filename) }
+                case .category(let category):
+                    try await KelvinBackground.run { try localVault.categorizeDocument(id, workspace: w, category: category) }
+                case .duplicate, .move:
+                    let destination: UUID
+                    if case .move(let target) = action {
+                        guard target != w, workspaces.contains(where: { $0.id == target }) else { throw KelvinError.wrongWorkspace }
+                        destination = target
+                    } else { destination = w }
+                    let copy = try await KelvinBackground.run {
+                        let source = try localVault.revealDocument(id, workspace: w)
+                        let copy = try source.copied(to: destination)
+                        try localVault.addDocument(copy)
+                        let verified = try localVault.revealDocument(copy.id, workspace: destination)
+                        guard verified == copy else { throw KelvinError.denied }
+                        return copy.id
+                    }
+                    try checkTransfer(epoch); guard workspace == w else { throw KelvinError.wrongWorkspace }
+                    if case .move = action {
+                        // If interrupted here, both encrypted copies remain. The source is
+                        // never removed before the destination has been read back and verified.
+                        try await KelvinBackground.run { try localVault.removeDocument(id, workspace: w) }
+                        for prefix in ["kelvin.vault.favorites.", "kelvin.vault.pinned."] {
+                            let sourceKey = prefix + session.account.id + "." + w.uuidString
+                            let destinationKey = prefix + session.account.id + "." + destination.uuidString
+                            var sourceIDs = Set(UserDefaults.standard.stringArray(forKey: sourceKey) ?? [])
+                            if sourceIDs.remove(id.uuidString) != nil {
+                                var targetIDs = Set(UserDefaults.standard.stringArray(forKey: destinationKey) ?? []); targetIDs.insert(copy.uuidString)
+                                UserDefaults.standard.set(targetIDs.sorted(), forKey: destinationKey)
+                                UserDefaults.standard.set(sourceIDs.sorted(), forKey: sourceKey)
+                            }
+                        }
+                    }
+                case .delete:
+                    try await KelvinBackground.run { _ = try localVault.revealDocument(id, workspace: w); try localVault.removeDocument(id, workspace: w) }
+                }
+                completed.insert(id)
+            } catch {
+                if completed.isEmpty { throw error }
+                return completed
+            }
+        }
+        return completed
+    }
     func removeVaultDocument(_ id: UUID, workspace w: UUID) async throws {
         try await authorizeVaultAccess(); guard !busy, !privateFileSyncBusy, workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeDocument(id, workspace: w); vaultDocumentGeneration += 1
+    }
+}
+
+// A user-confirmed export session. Files are not part of chat attachments or AI input.
+struct FileExportSession: Identifiable, Sendable {
+    let id = UUID()
+    let folder: URL
+    let urls: [URL]
+}
+
+extension AppState {
+    func prepareVaultFileExport(_ ids: [UUID], workspace w: UUID, encryptedOnly: Bool) async throws -> FileExportSession {
+        guard !ids.isEmpty, ids.count <= 100, Set(ids).count == ids.count, workspace == w, !busy, !privateFileSyncBusy else { throw KelvinError.denied }
+        let epoch = try await authorizeTransfer()
+        try checkTransfer(epoch)
+        guard workspace == w, !busy, !privateFileSyncBusy, let operation = beginOperation(.transfer) else { throw KelvinError.busy }
+        defer { endOperation(operation) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("KelvinUserFileExports", isDirectory: true)
+        let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let localVault = vault
+        do {
+            // Startup sweeps the dedicated export directory; each live session owns its own subfolder.
+            try await KelvinBackground.run {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+            }
+            var urls: [URL] = [], total = 0
+            for id in ids {
+                try checkTransfer(epoch); guard workspace == w else { throw KelvinError.wrongWorkspace }
+                let remaining = 100 * 1024 * 1024 - total
+                let result = try await KelvinBackground.run { () -> (URL, Int) in
+                    let document = try localVault.revealDocument(id, workspace: w)
+                    guard document.bytes.count <= remaining else { throw KelvinError.budgetExceeded }
+                    if encryptedOnly { _ = try KelvinPassEnvelope.decode(document.bytes) }
+                    let name = document.title
+                    guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"),
+                          !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw KelvinError.invalidInput }
+                    let directory = folder.appendingPathComponent(id.uuidString, isDirectory: true)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
+                    let url = directory.appendingPathComponent(name)
+                    try document.bytes.write(to: url, options: [.atomic, .completeFileProtection])
+                    return (url, document.bytes.count)
+                }
+                urls.append(result.0); total += result.1
+            }
+            try checkTransfer(epoch); guard workspace == w else { throw KelvinError.wrongWorkspace }
+            return FileExportSession(folder: folder, urls: urls)
+        } catch { try? FileManager.default.removeItem(at: folder); throw error }
     }
 }

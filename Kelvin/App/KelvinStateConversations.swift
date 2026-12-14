@@ -73,6 +73,20 @@ extension AppState {
         guard let operation = beginOperation(.conversation) else { return }; defer { endOperation(operation) }
         do { _ = try await store.createWorkspace(name); workspaces = await store.workspaces(); memoryRevision = UUID(); scheduleCloudSync() } catch { reportOperationError(error) }
     }
+    func saveVaultWorkspace(_ name: String, rename id: UUID? = nil) async throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 120, !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              !busy, initialRestoreComplete, !cloudConflict, let store else { throw KelvinError.invalidInput }
+        try requireInteractiveSession()
+        guard vaultAuthorized, let operation = beginOperation(.conversation) else { throw KelvinError.denied }
+        defer { endOperation(operation) }
+        let epoch = vaultAuthorizationEpoch
+        try TrustEngine.rejectSecrets([name], protectedValues: try await vault.protectedValues())
+        try checkTransfer(epoch)
+        if let id { try await store.renameWorkspace(id, name: name) }
+        else { _ = try await store.createWorkspace(name) }
+        workspaces = await store.workspaces(); memoryRevision = UUID(); scheduleCloudSync()
+    }
     func newChat() { if !busy { conversation = nil; current = nil; inheritedSegments = []; chatResetGeneration = UUID() } }
     func deleteChat(_ id: UUID, forgetContext: Bool = false) async {
         guard !busy, !sessionExpired, !cloudConflict, let w = workspace, let store else { return }

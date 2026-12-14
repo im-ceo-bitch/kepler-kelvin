@@ -961,3 +961,35 @@
 "The authorized email differs from the entered address" = "The authorized email differs from the entered address";
 "Travel and document clues" = "Travel and document clues";
 "Your provider may ask you to confirm sign-in." = "Your provider may ask you to confirm sign-in.";
+
+// Vault Experience 3.0
+"Videos" = "Videos";
+"Audio" = "Audio";
+"Date" = "Date";
+"Size" = "Size";
+"Sort by" = "Sort by";
+"Reverse order" = "Reverse order";
+"List view" = "List view";
+"Grid view" = "Grid view";
+"Search by meaning" = "Search by meaning";
+
+/* Vault Experience 3.0 Block 02 */
+"Create workspace" = "Create workspace";
+"Rename workspace" = "Rename workspace";
+"Rename file" = "Rename file";
+"Select files" = "Select files";
+"Delete selected files?" = "Delete selected files?";
+"Duplicate" = "Duplicate";
+"Export selected files?" = "Export selected files?";
+"File information" = "File information";
+"Kelvin Pass files stay encrypted." = "Kelvin Pass files stay encrypted.";
+"More" = "More";
+"Move" = "Move";
+"Move to another workspace?" = "Move to another workspace?";
+"Ordinary exported files are not encrypted outside Kelvin." = "Ordinary exported files are not encrypted outside Kelvin.";
+"The destination is verified before the original is deleted." = "The destination is verified before the original is deleted.";
+"Unable to prepare file export." = "Unable to prepare file export.";
+"Unpin" = "Unpin";
+"Some files were not processed. Review the remaining files before retrying." = "Some files were not processed. Review the remaining files before retrying.";
+"Links to the original file may stop working." = "Links to the original file may stop working.";
+"Move interrupted. Check both workspaces before retrying." = "Move interrupted. Check both workspaces before retrying.";

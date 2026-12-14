@@ -21,6 +21,8 @@ import AVFoundation
         _incomingDocument = incomingDocument
     }
     @State private var page: Page = .chat
+    @State private var vaultSearch = ""
+    @State private var vaultSearchPresented = false
     @State private var menu = false
     @State private var sidebarSearch = false
     @State private var passNavigationBlocked = false
@@ -52,11 +54,11 @@ import AVFoundation
                     rootChrome(KelvinVaultChat(state: state, focused: $focused, keyboardVisibilityChanged: { keyboard = $0 }, openStorage: { _ in page = .vault }, navigationBlocked: { passNavigationBlocked = $0 }).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .chat)
                 }.toolbar(keyboard || systemKeyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin Pass", systemImage: "message") }.tag(Page.chat)
                 NavigationStack {
-                    rootChrome(ScrollView {
+                    rootChrome(Group {
                         if let w = state.workspace {
-                            VaultItemSections(state: state, workspace: w, rootDashboard: true).id(w).padding(.horizontal, 20).padding(.vertical, 12)
+                            VaultItemSections(state: state, workspace: w, search: $vaultSearch, rootDashboard: true).id(w)
                         } else { ProgressView().padding(20) }
-                    }.scrollEdgeEffectHidden(true, for: .all).navigationTitle("Kelvin.passwords").navigationBarTitleDisplayMode(.inline)
+                    }.navigationTitle("Kelvin.passwords").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) { menuButton }
                         ToolbarItem(placement: .principal) {
@@ -65,13 +67,18 @@ import AVFoundation
                                 Text("passwords").font(.system(size: 12, weight: .bold)).foregroundStyle(.primary)
                             }.accessibilityElement(children: .ignore).accessibilityLabel("Kelvin passwords")
                         }
-                    }.privacySensitive(), page: .vault)
-                }.tabItem { Label("Vault", systemImage: "lock.shield.fill") }.tag(Page.vault)
+                    }.searchable(text: $vaultSearch, isPresented: $vaultSearchPresented, placement: .automatic, prompt: Text("Search Vault"))
+                    .searchToolbarBehavior(.minimize)
+                    .privacySensitive(), page: .vault)
+                }.toolbar(vaultSearchPresented ? .hidden : .visible, for: .tabBar).tabItem { Label("Vault", systemImage: "lock.shield.fill") }.tag(Page.vault)
                 NavigationStack {
                     rootChrome(KelvinSimpleSettings(state: state, identity: identity).navigationTitle("Kelvin ID").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .you)
                 }.tabItem { Label("Kelvin ID", systemImage: "person.crop.circle.fill") }.tag(Page.you)
             }
-                .onChange(of: page) { _, _ in focused = false; keyboard = false; pendingMenuOpen = false }
+                .onChange(of: page) { _, _ in focused = false; keyboard = false; pendingMenuOpen = false; vaultSearchPresented = false; vaultSearch = "" }
+                .onChange(of: state.workspace) { _, _ in vaultSearchPresented = false; vaultSearch = "" }
+                .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed { vaultSearchPresented = false; vaultSearch = "" } }
+                .onChange(of: scenePhase) { _, phase in if phase == .background { vaultSearchPresented = false; vaultSearch = "" } }
                 // Native navigation and composer provide their own materials. Never overlay the entire TabView: it obscures the controls.
         } menu: {
             KelvinConversationMenu(state: state, searchPresented: $sidebarSearch, chatSelected: page == .chat,
@@ -95,7 +102,7 @@ import AVFoundation
         .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { pendingMenuOpen = false; menu = false; sidebarSearch = false; state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
-            pendingMenuOpen = false; menu = false; sidebarSearch = false
+            pendingMenuOpen = false; menu = false; sidebarSearch = false; vaultSearchPresented = false; vaultSearch = ""
             state.lockVaultAccess(); KelvinMarkdownCache.shared.clear()
         }
         .onChange(of: state.sessionExpired) { _, expired in if expired && identity.session == state.session && !identity.working { identity.expired() } }

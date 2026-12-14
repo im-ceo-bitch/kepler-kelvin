@@ -58,8 +58,14 @@ class SecurePolish(unittest.TestCase):
         self.assertIn('epoch == vaultAuthorizationEpoch',check)
         self.assertIn('UIApplication.shared.applicationState == .active',check)
         card = (APP/'KelvinDirectSIWC.swift').read_text().split('struct KelvinPassDocumentCard: View {',1)[1].split('struct KelvinPassDocumentViewer:',1)[0]
-        self.assertIn('scaledToFit()',card)
-        self.assertIn('Task.detached(priority: .utility)',card)
-        self.assertIn('phase == .active, state.vaultAuthorized, state.workspace == workspace',card)
+        # The shared preview replaces per-message decoding; assert the new gate.
+        self.assertIn('KelvinFilePreview(state: state, workspace: workspace',card)
+        self.assertIn('fitImage: true',card)
+        preview = (APP/'KelvinFilePreview.swift').read_text()
+        self.assertIn('KelvinBackground.run(priority: .utility)',preview)
+        self.assertIn('state.kelvinDocumentAuthorizationToken(workspace: workspace) == authorization',preview)
+        self.assertIn('phase == .active && token != nil',preview)
+        self.assertIn('thumbnailToken == token',preview)
+        self.assertIn('protectedDataWillBecomeUnavailableNotification',preview)
 
 if __name__ == '__main__': unittest.main()

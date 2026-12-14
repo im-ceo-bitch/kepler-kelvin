@@ -70,6 +70,13 @@ public actor MemoryStore {
     }
     public func workspaces() -> [Workspace] { state.workspaces }
     public func createWorkspace(_ name: String) throws -> Workspace { guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 120 else { throw KelvinError.invalidInput }; let w = Workspace(name: name); var n = state; n.workspaces.append(w); try commit(n); return w }
+    public func renameWorkspace(_ id: UUID, name: String) throws {
+        try check(id)
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 120, !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              let index = state.workspaces.firstIndex(where: { $0.id == id }) else { throw KelvinError.invalidInput }
+        var next = state; next.workspaces[index] = Workspace(id: id, name: name); try commit(next)
+    }
     public func records(_ workspace: UUID) throws -> [MemoryRecord] { try check(workspace); return state.records.filter{$0.workspaceID == workspace} }
     public func add(_ record: MemoryRecord, workspace: UUID) throws { try check(workspace); guard record.workspaceID == workspace else { throw KelvinError.wrongWorkspace }; try Self.validate(record); guard !state.records.contains(where: {$0.id == record.id}), !(state.deletedMemory ?? []).contains(where: {$0.id == record.id}) else { throw KelvinError.invalidInput }; var n = state; n.records.append(record); try commit(n) }
     private static func validate(_ r: MemoryRecord) throws { guard !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, r.text.utf8.count <= 100_000, r.source.utf8.count <= 1000, r.revisions.allSatisfy({ $0.text.utf8.count <= 100_000 }), r.updatedAt >= r.createdAt, (0...1).contains(r.confidence) else { throw KelvinError.invalidInput } }

@@ -40,7 +40,13 @@ private final class FixtureCipher: DataCipher, @unchecked Sendable {
         let record = MemoryRecord(workspaceID: workspace.id, category: .identity, text: "Original")
         try await store.add(record, workspace: workspace.id)
         let stale = try MemoryStore(file: primary, cipher: cipher)
-        let second = try await store.createWorkspace("Second")
+        let secondOriginal = try await store.createWorkspace("Second")
+        try await store.renameWorkspace(secondOriginal.id, name: "  Work  ")
+        let second = Workspace(id: secondOriginal.id, name: "Work")
+        let renamedSpaces = await store.workspaces()
+        precondition(renamedSpaces.contains(second))
+        await expectFailure { try await store.renameWorkspace(secondOriginal.id, name: " ") }
+        await expectFailure { try await store.renameWorkspace(UUID(), name: "Missing") }
         await expectFailure { _ = try await stale.createWorkspace("Stale writer") }
         await expectFailure { try await stale.exportLocalRecovery(to: file("stale")) }
         precondition(!fm.fileExists(atPath: file("stale").path))

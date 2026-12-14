@@ -47,6 +47,19 @@ final class FixtureVault {
         let category = try vault.revealDocument(doc.id, workspace: w).category; precondition(category == .work)
         try vault.renameDocument(doc.id, workspace: w, title: "renamed.txt")
         let renamed = try vault.revealDocument(doc.id, workspace: w); precondition(renamed.title == "renamed.txt" && renamed.category == .work && renamed.bytes == doc.bytes)
+        let target = UUID()
+        let copy = try renamed.copied(to: target)
+        precondition(copy.id != renamed.id && copy.workspaceID == target && copy.category == renamed.category && copy.bytes == renamed.bytes)
+        try vault.addDocument(copy)
+        let verified = try vault.revealDocument(copy.id, workspace: target)
+        precondition(verified == copy)
+        fails { _ = try vault.revealDocument(copy.id, workspace: w) }
+        fails { _ = try vault.revealDocument(doc.id, workspace: target) }
+        let duplicate = try renamed.copied(to: w)
+        try vault.addDocument(duplicate)
+        let duplicateRead = try vault.revealDocument(duplicate.id, workspace: w)
+        precondition(duplicateRead == duplicate && duplicate.id != renamed.id)
+        try vault.removeDocument(duplicate.id, workspace: w)
         fails { try vault.addDocuments([other, doc]) }
         precondition(!fm.fileExists(atPath: body(other.id).path))
         // Simulate termination after one file of a new batch was written.
@@ -60,6 +73,8 @@ final class FixtureVault {
         let visible = try vault.listDocuments(workspace: w); precondition(visible.isEmpty)
         fails { _ = try vault.revealDocument(doc.id, workspace: w) }
         fails { try vault.addDocument(doc) }
+        let movedRead = try vault.revealDocument(copy.id, workspace: target)
+        precondition(movedRead == copy)
         try Data([0]).write(to: marker)
         fails { _ = try vault.listDocuments(workspace: w) }
         precondition(fm.fileExists(atPath: marker.path))

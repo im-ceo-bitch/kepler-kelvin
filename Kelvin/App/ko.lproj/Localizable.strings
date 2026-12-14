@@ -961,3 +961,35 @@
 "The authorized email differs from the entered address" = "인증된 이메일 주소가 입력한 주소와 다릅니다";
 "Travel and document clues" = "여행 및 문서 단서";
 "Your provider may ask you to confirm sign-in." = "제공업체에서 로그인 확인을 요청할 수 있습니다.";
+
+// Vault Experience 3.0
+"Videos" = "동영상";
+"Audio" = "오디오";
+"Date" = "날짜";
+"Size" = "크기";
+"Sort by" = "정렬 기준";
+"Reverse order" = "역순";
+"List view" = "목록 보기";
+"Grid view" = "격자 보기";
+"Search by meaning" = "의미로 검색";
+
+/* Vault Experience 3.0 Block 02 */
+"Create workspace" = "작업 공간 만들기";
+"Rename workspace" = "작업 공간 이름 변경";
+"Rename file" = "파일 이름 변경";
+"Select files" = "파일 선택";
+"Delete selected files?" = "선택한 파일을 삭제할까요?";
+"Duplicate" = "복제";
+"Export selected files?" = "선택한 파일을 내보낼까요?";
+"File information" = "파일 정보";
+"Kelvin Pass files stay encrypted." = "Kelvin Pass 파일은 암호화된 상태로 유지됩니다.";
+"More" = "더 보기";
+"Move" = "이동";
+"Move to another workspace?" = "다른 작업 공간으로 이동할까요?";
+"Ordinary exported files are not encrypted outside Kelvin." = "내보낸 일반 파일은 Kelvin 외부에서 암호화되지 않습니다.";
+"The destination is verified before the original is deleted." = "원본을 삭제하기 전에 대상 파일을 검증합니다.";
+"Unable to prepare file export." = "파일 내보내기를 준비할 수 없습니다.";
+"Unpin" = "고정 해제";
+"Some files were not processed. Review the remaining files before retrying." = "일부 파일은 처리되지 않았습니다. 다시 시도하기 전에 남은 파일을 확인하세요.";
+"Links to the original file may stop working." = "원본 파일의 링크가 작동하지 않을 수 있습니다.";
+"Move interrupted. Check both workspaces before retrying." = "이동이 중단되었습니다. 다시 시도하기 전에 두 작업 공간을 확인하세요.";

@@ -28,6 +28,9 @@ extension AppState {
         guard store == nil, let operation = beginOperation(.startup) else { return }
         defer { endOperation(operation) }
         do {
+            // Clear abandoned user-confirmed exports from a previous process, not the Vault.
+            let exportRoot = FileManager.default.temporaryDirectory.appendingPathComponent("KelvinUserFileExports", isDirectory: true)
+            try? FileManager.default.removeItem(at: exportRoot)
             let vault = self.vault; let account = session.account.id
             let openStore = dependencies.openStore
             let loaded = try await openStore(account, vault)

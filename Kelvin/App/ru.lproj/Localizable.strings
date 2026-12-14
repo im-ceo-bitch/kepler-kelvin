@@ -961,3 +961,35 @@
 "The authorized email differs from the entered address" = "Авторизованный адрес отличается от введённого";
 "Travel and document clues" = "Возможные поездки и документы";
 "Your provider may ask you to confirm sign-in." = "Почтовый сервис может запросить подтверждение входа.";
+
+// Vault Experience 3.0
+"Videos" = "Видео";
+"Audio" = "Аудио";
+"Date" = "Дата";
+"Size" = "Размер";
+"Sort by" = "Сортировка";
+"Reverse order" = "Обратный порядок";
+"List view" = "Список";
+"Grid view" = "Сетка";
+"Search by meaning" = "Поиск по смыслу";
+
+/* Vault Experience 3.0 Block 02 */
+"Create workspace" = "Создать пространство";
+"Rename workspace" = "Переименовать пространство";
+"Rename file" = "Переименовать файл";
+"Select files" = "Выбрать файлы";
+"Delete selected files?" = "Удалить выбранные файлы?";
+"Duplicate" = "Создать копию";
+"Export selected files?" = "Экспортировать выбранные файлы?";
+"File information" = "Информация о файле";
+"Kelvin Pass files stay encrypted." = "Файлы Kelvin Pass остаются зашифрованными.";
+"More" = "Ещё";
+"Move" = "Переместить";
+"Move to another workspace?" = "Переместить в другое пространство?";
+"Ordinary exported files are not encrypted outside Kelvin." = "Обычные экспортированные файлы вне Kelvin не зашифрованы.";
+"The destination is verified before the original is deleted." = "Перед удалением оригинала проверяется файл в новом пространстве.";
+"Unable to prepare file export." = "Не удалось подготовить экспорт файлов.";
+"Unpin" = "Открепить";
+"Some files were not processed. Review the remaining files before retrying." = "Некоторые файлы не обработаны. Проверьте оставшиеся файлы перед повтором.";
+"Links to the original file may stop working." = "Ссылки на исходный файл могут перестать работать.";
+"Move interrupted. Check both workspaces before retrying." = "Перенос прерван. Проверьте оба пространства перед повтором.";

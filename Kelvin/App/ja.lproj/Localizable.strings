@@ -961,3 +961,35 @@
 "The authorized email differs from the entered address" = "認証されたメールアドレスが入力内容と異なります";
 "Travel and document clues" = "旅行や書類の手がかり";
 "Your provider may ask you to confirm sign-in." = "プロバイダからログインの確認を求められる場合があります。";
+
+// Vault Experience 3.0
+"Videos" = "動画";
+"Audio" = "オーディオ";
+"Date" = "日付";
+"Size" = "サイズ";
+"Sort by" = "並べ替え";
+"Reverse order" = "逆順";
+"List view" = "リスト表示";
+"Grid view" = "グリッド表示";
+"Search by meaning" = "意味で検索";
+
+/* Vault Experience 3.0 Block 02 */
+"Create workspace" = "ワークスペースを作成";
+"Rename workspace" = "ワークスペース名を変更";
+"Rename file" = "ファイル名を変更";
+"Select files" = "ファイルを選択";
+"Delete selected files?" = "選択したファイルを削除しますか？";
+"Duplicate" = "複製";
+"Export selected files?" = "選択したファイルをエクスポートしますか？";
+"File information" = "ファイル情報";
+"Kelvin Pass files stay encrypted." = "Kelvin Passファイルは暗号化されたままです。";
+"More" = "その他";
+"Move" = "移動";
+"Move to another workspace?" = "別のワークスペースに移動しますか？";
+"Ordinary exported files are not encrypted outside Kelvin." = "通常のエクスポートファイルはKelvinの外では暗号化されません。";
+"The destination is verified before the original is deleted." = "元のファイルを削除する前に移動先を検証します。";
+"Unable to prepare file export." = "ファイルのエクスポートを準備できませんでした。";
+"Unpin" = "固定解除";
+"Some files were not processed. Review the remaining files before retrying." = "一部のファイルが処理されませんでした。再試行前に残りのファイルを確認してください。";
+"Links to the original file may stop working." = "元のファイルへのリンクが機能しなくなる場合があります。";
+"Move interrupted. Check both workspaces before retrying." = "移動が中断されました。再試行前に両方のワークスペースを確認してください。";

@@ -715,36 +715,17 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     let document: VaultDocumentSummary
     var showCaption = false
     let open: () -> Void
-    @State private var thumbnail: UIImage?
-    @Environment(\.scenePhase) private var phase
-    private var isImage: Bool { document.mediaType.hasPrefix("image/") }
-    private func displaySize(_ image: UIImage) -> CGSize {
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return CGSize(width: 60, height: 60) }
-        let width: CGFloat = size.height > size.width ? 190 : 280
-        let scale = min(1, min(width / size.width, 340 / size.height))
-        return CGSize(width: size.width * scale, height: size.height * scale)
-    }
+    private var fileIdentity: KelvinFileIdentity { .init(name: document.title, mediaType: document.mediaType) }
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             if showCaption, let title = document.cardTitle, !title.isEmpty { Text(title).font(.subheadline.weight(.semibold)).lineLimit(2) }
             Button(action: open) {
-                if isImage {
-                    Group {
-                        if let thumbnail {
-                            let size = displaySize(thumbnail)
-                            Image(uiImage: thumbnail).resizable().scaledToFit()
-                                .frame(width: size.width, height: size.height)
-                        } else {
-                            HStack(spacing: 8) { Image(systemName: "photo").font(.title3); Text(document.title).font(.caption).lineLimit(1) }
-                                .padding(12).frame(minHeight: 60).background(KelvinDesign.surface)
-                        }
-                    }.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                if fileIdentity.isVisual {
+                    KelvinFilePreview(state: state, workspace: workspace, document: document, size: 200, previewPixels: 640, fitImage: true)
+                        .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 16))
                 } else {
                     HStack(spacing: 9) {
-                        Image(systemName: document.resolvedCategory == .archives || document.title.lowercased().hasSuffix(".zip") ? "doc.zipper" : "doc.fill")
-                            .font(.system(size: 20, weight: .medium)).foregroundStyle(Color(red: 121/255.0, green: 72/255.0, blue: 197/255.0))
-                            .frame(width: 42, height: 42).background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 12))
+                        KelvinFileIcon(identity: fileIdentity, size: 48)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(document.title).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
                             KelvinLocalizedByteCount(bytes: Int64(document.byteCount)).font(.caption).foregroundStyle(.secondary)
@@ -760,19 +741,6 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 Label(KelvinLanguage.text(document.resolvedCategory.rawValue.capitalized), systemImage: "lock").font(.caption2).foregroundStyle(.secondary)
             }
         }.privacySensitive()
-        .task(id: "\(document.id)-\(state.vaultAuthorized)-\(phase)") {
-            guard phase == .active, state.vaultAuthorized, isImage, thumbnail == nil else { return }
-            if let record = try? await state.loadPassDocument(document.id, workspace: workspace), !Task.isCancelled {
-                let decoded = await Task.detached(priority: .utility) { () -> CGImage? in
-                let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1600, kCGImageSourceShouldCacheImmediately: true]
-                guard let source = CGImageSourceCreateWithData(record.bytes as CFData, nil) else { return nil }; return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-                }.value
-                if let decoded, !Task.isCancelled, phase == .active, state.vaultAuthorized, state.workspace == workspace { thumbnail = UIImage(cgImage: decoded) }
-            }
-        }
-        .onDisappear { thumbnail = nil }
-        .onChange(of: phase) { _, value in if value != .active { thumbnail = nil } }
-        .onChange(of: state.vaultAuthorized) { _, value in if !value { thumbnail = nil } }
         .contextMenu {
             Menu("Category") {
                 ForEach(VaultDocumentCategory.allCases, id: \.self) { category in
@@ -813,7 +781,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     ProgressView()
                 } else {
                     VStack(spacing: 10) {
-                        Image(systemName: document.title.lowercased().hasSuffix(".zip") ? "doc.zipper" : "doc.fill").font(.system(size: 70, weight: .light)).foregroundStyle(.secondary)
+                        KelvinFileIcon(identity: .init(name: document.title, mediaType: document.mediaType), size: 100)
                         Text(document.title).font(.headline).multilineTextAlignment(.center)
                         KelvinLocalizedByteCount(bytes: Int64(document.bytes.count)).font(.subheadline).foregroundStyle(.secondary)
                         Text("Preview unavailable. You can save or share the original file.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)

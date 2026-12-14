@@ -961,3 +961,35 @@
 "The authorized email differs from the entered address" = "L’indirizzo autorizzato differisce da quello inserito";
 "Travel and document clues" = "Possibili viaggi e documenti";
 "Your provider may ask you to confirm sign-in." = "Il provider potrebbe chiederti di confermare l’accesso.";
+
+// Vault Experience 3.0
+"Videos" = "Video";
+"Audio" = "Audio";
+"Date" = "Data";
+"Size" = "Dimensione";
+"Sort by" = "Ordina per";
+"Reverse order" = "Ordine inverso";
+"List view" = "Vista elenco";
+"Grid view" = "Vista griglia";
+"Search by meaning" = "Cerca per significato";
+
+/* Vault Experience 3.0 Block 02 */
+"Create workspace" = "Crea spazio";
+"Rename workspace" = "Rinomina spazio";
+"Rename file" = "Rinomina file";
+"Select files" = "Seleziona file";
+"Delete selected files?" = "Eliminare i file selezionati?";
+"Duplicate" = "Duplica";
+"Export selected files?" = "Esportare i file selezionati?";
+"File information" = "Informazioni file";
+"Kelvin Pass files stay encrypted." = "I file Kelvin Pass restano cifrati.";
+"More" = "Altro";
+"Move" = "Sposta";
+"Move to another workspace?" = "Spostare in un altro spazio?";
+"Ordinary exported files are not encrypted outside Kelvin." = "I file ordinari esportati non sono cifrati fuori da Kelvin.";
+"The destination is verified before the original is deleted." = "La destinazione viene verificata prima di eliminare l’originale.";
+"Unable to prepare file export." = "Impossibile preparare l’esportazione.";
+"Unpin" = "Rimuovi fissaggio";
+"Some files were not processed. Review the remaining files before retrying." = "Alcuni file non sono stati elaborati. Controlla i file rimanenti prima di riprovare.";
+"Links to the original file may stop working." = "I collegamenti al file originale potrebbero non funzionare più.";
+"Move interrupted. Check both workspaces before retrying." = "Spostamento interrotto. Controlla entrambi gli spazi prima di riprovare.";

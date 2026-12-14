@@ -1,0 +1,22 @@
+# Kelvin Vault Experience 3.0 — Block 02 (Update 12)
+
+Base: the recovered `kepler-kelvin-main 4.zip` plus updates 07–11 as used for Block 01. Update 12 is cumulative for Vault Experience Blocks 01–02; it is not a complete repository. Apply after Mail Intelligence 10 and earlier fixes. No backend migration, dependency change or workflow replacement is needed.
+
+## Implemented
+- Root Vault and Vault intent sheet use a native SwiftUI `List`; file list rows have leading Move/Pin and trailing More/Favorites/Delete actions with `allowsFullSwipe: false`. Grid mode uses separate two-column list rows and context menus instead of row swipes. Existing search, eight dashboard cards, workspace menu, identity/thumbnail engine, and independent filters remain. No fourth tab.
+- Context menu supports open, share, rename, favorite, pin, move/category, duplicate, file information, selection and confirmed delete. The existing protected Kelvin Pass share path is retained.
+- File selection (both layouts), select all shown, count, bottom action controls, batch favorites, category change, move, share and delete. Scope is current visible selection in the current workspace; filter/search changes and lock clear selection. Pin and favorite IDs are device-local account/workspace-scoped preferences.
+- Workspace creation and rename persist through MemoryStore and its existing sync path. Rename preserves workspace UUID. No workspace deletion (not safe to expose without a separate retention/recovery design).
+- Document mutation acquires fresh management authorization, checks active session/epoch, and holds the existing operation lease. A cross-workspace move creates a new UUID and encrypts using destination storage, reads back and verifies the copy, checks authorization again, then deletes the source. Existing references to the old document ID can stop working. A failed/interrupted move can leave two encrypted copies; check both workspaces before retrying. Batch operations commit individually and stop on failure rather than claiming all-or-nothing semantics.
+- Batch share is explicitly confirmed and reauthorized; limit 100 files / 100 MiB combined, file staging uses iOS complete file protection and cleanup on dismiss, lock and next startup. Ordinary files become ordinary plaintext outside Kelvin; valid `.kelvinpass` files retain their original encryption. No new password-encrypted arbitrary-file container is introduced. Native share extensions may keep their own copies. Existing 50 MiB per-document limit remains.
+- 19 new string keys across all 15 languages (not native-speaker reviewed). New source tests and extended SQLite/document filesystem tests. No change to cryptographic algorithms, mail providers or app icon.
+
+## Verification
+56 targeted unittest cases passed across several runs, including portable Swift file identity, operation ledger, real SQLite recovery and rename, bounded 100 MiB copying, and actual document filesystem operations with test-only cipher/Keychain substitutes. 32 targeted cases rerun after extracting the SwiftUI presentation sections. Modified Swift sources parse successfully. These are not a full iOS type-check/build, device run, production security audit or full regression run. The real iOS List swipe presentation, drawer gestures, Face ID, native share sheets, cloud multi-device conflict behavior and performance need testing on iPhone. Test with disposable copies first.
+
+## Device acceptance
+1. Open all three tabs; check no crashes. Open Vault search and close it. Select Photos and verify grid, thumbnails, filters, list toggle and context menu.
+2. Use disposable files in list mode: swipe left and right, check no full-swipe deletion; select multiple rows and perform a category change, pin, duplicate, rename, info, cancel delete and confirm delete on a disposable copy.
+3. Create and rename a second workspace. Move a disposable document there; verify destination bytes and category; switch back and verify source is removed. Interrupt a transfer and verify the source or verified copy is present.
+4. Export a disposable ordinary file and an existing Kelvin Pass, check authorization, warning, correct extensions and encrypted pass contents. Cancel the share and lock/background the app. Verify no previews remain exposed. Confirm settings, mail and chat still work.
+5. Test cloud synchronization between two devices with disposable data before moving important files.
