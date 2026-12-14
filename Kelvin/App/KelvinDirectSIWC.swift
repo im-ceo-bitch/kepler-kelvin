@@ -207,7 +207,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         c.accent = accentName == "Black" ? KelvinDesign.adaptive(0x7948C5, 0x7948C5) : KelvinDesign.accent(accentName)
         c.useLiquidGlass = true; c.useStableChatDock = true; c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.sendForeground = accentName == "Black" ? .white : KelvinDesign.accentLabel(accentName)
         c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
-        c.inlineAttachmentMenu = true; c.showCamera = secure.fields.isEmpty; c.builtInCamera = true; c.compactCamera = true; c.showPhotos = secure.fields.isEmpty; c.showFiles = secure.fields.isEmpty; c.showPlugins = false; c.showPassword = attachments.isEmpty; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.hasProtectedAttachment = !secure.fields.isEmpty
+        c.inlineAttachmentMenu = false; c.compactAttachmentMenu = true; c.showCamera = secure.fields.isEmpty; c.builtInCamera = true; c.compactCamera = true; c.showPhotos = secure.fields.isEmpty; c.showFiles = secure.fields.isEmpty; c.showPlugins = false; c.showPassword = attachments.isEmpty; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.hasProtectedAttachment = !secure.fields.isEmpty
         c.cameraTitle = KelvinLanguage.text("Camera", locale: locale); c.photoTitle = KelvinLanguage.text("Photos", locale: locale); c.fileTitle = KelvinLanguage.text("Files", locale: locale)
         c.importLimits = ComposerImportLimits(maxCount: 10, maxItemBytes: VaultDocument.maximumBytes, maxTotalBytes: 100 * 1024 * 1024)
         let ordinaryChat = secure.fields.isEmpty && !secure.capture
@@ -225,14 +225,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         c.clearOnSend = false; c.dismissKeyboardOnSend = false
         c.inputLocked = state.passChatAtLimit || !state.vaultAuthorized || savingFiles || job != nil || pending != nil || state.busy || state.workspace == nil || !unobstructed || secure.capture
         c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale)
-        if documentActionsReady {
-            c.extraActions = [
-                .init(id: "kelvin.create", icon: "lock.doc", title: KelvinLanguage.text("Create Kelvin Pass", locale: locale), run: { presentDocumentAction(.create(.choose)) }),
-                .init(id: "kelvin.open", icon: "folder", title: KelvinLanguage.text("Open document", locale: locale), run: { presentDocumentAction(.open(query: "")) }),
-                .init(id: "kelvin.export", icon: "arrow.down.to.line", title: KelvinLanguage.text("Download wallet", locale: locale), run: { presentDocumentAction(.exportVault) }),
-                .init(id: "kelvin.import", icon: "arrow.up.doc", title: KelvinLanguage.text("Import wallet", locale: locale), run: { presentDocumentAction(.importFile) })
-            ]
-        }
+        // The plus button is for chat input only. Document commands remain in Kelvin Documents.
         return c
     }
     private var welcome: some View {

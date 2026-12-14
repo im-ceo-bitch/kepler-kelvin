@@ -295,7 +295,14 @@
     private var stableControls: some View {
           HStack(alignment: .center, spacing: 4) {
           if menuAvailable {
-            if configuration.inlineAttachmentMenu {
+            if configuration.compactAttachmentMenu && hosted {
+              Button { softImpact(0.4); toggleMenu() } label: {
+                Image(systemName: "plus").font(.system(size: 24, weight: .medium)).foregroundStyle(Color.primary)
+                  .frame(width: 44, height: 44).contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityLabel(configuration.attachmentTitle)
+                .anchorPreference(key: PlusAnchor.self, value: .bounds) { $0 }
+                .disabled(configuration.inputLocked || importing || isGenerating)
+            } else if configuration.inlineAttachmentMenu {
               Menu {
                 ForEach(menuItems()) { item in Button(action: item.run) { Label(item.title, systemImage: item.icon) } }
               } label: { Image(systemName: "plus").font(.system(size: 24, weight: .medium)).foregroundStyle(Color.primary).frame(width: 44, height: 44).contentShape(Rectangle()) }
@@ -449,6 +456,7 @@
       focusLifecycleSurface
       .onChange(of: configuration.dictationContextID) { _, _ in
         dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false
+        if configuration.compactAttachmentMenu && portal.panel == .menu { portal.dismiss() }
       }
       .onChange(of: pendingDictationSend) { _, send in
         if send {
@@ -459,7 +467,10 @@
         }
       }
       .onChange(of: configuration.inputLocked) { _, locked in
-        if locked { dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false }
+        if locked {
+          dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false
+          if configuration.compactAttachmentMenu && portal.panel == .menu { portal.dismiss() }
+        }
       }
     }
     private var voiceAvailabilitySurface: some View {
@@ -471,7 +482,10 @@
         if !visible { dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false }
       }
       .onChange(of: isGenerating) { _, generating in
-        if generating { dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false }
+        if generating {
+          dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false
+          if configuration.compactAttachmentMenu && portal.panel == .menu { portal.dismiss() }
+        }
       }
       .onChange(of: dictation.active) { _, active in if active { focused = false; softImpact(0.55) } }
       .onChange(of: text) { _, new in
@@ -516,6 +530,7 @@
         portal.dismiss()
       }
       .onChange(of: scenePhase) { _, phase in
+        if phase != .active && configuration.compactAttachmentMenu && portal.panel == .menu { portal.dismiss() }
         if phase == .background {
           if configuration.privateInput { importTask?.cancel(); photos = []; restorePickerFocus = false; cameraPicker = false; photoPicker = false; filePicker = false }
           dictation.cancel(); pendingDictationSend = false; revealDictation = false
@@ -643,7 +658,7 @@
       if configuration.showFiles {
         items.append(
           .init(
-            id: "files", icon: "doc", title: configuration.fileTitle,
+            id: "files", icon: configuration.compactAttachmentMenu ? "paperclip" : "doc", title: configuration.fileTitle,
             run: {
               portal.dismiss()
               if let onFiles { onFiles(); return }
@@ -675,14 +690,16 @@
     }
     private func toggleMenu() {
       if portal.panel == .menu { portal.dismiss(); return }
+      guard !configuration.inputLocked, !isGenerating, !importing, scenePhase == .active else { return }
       let items = menuItems()
       guard !items.isEmpty else { return }
-      if stableDockEnabled {
+      if stableDockEnabled && !(configuration.compactAttachmentMenu && hosted) {
         pendingSheetAction = nil; sheetActions = items
         focused = false; attachmentSheet = true
         return
       }
       portal.menuActions = items
+      portal.compactMenu = configuration.compactAttachmentMenu && stableDockEnabled && hosted
       portal.useGlass = configuration.useLiquidGlass
       toggle(.menu)
     }

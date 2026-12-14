@@ -8,9 +8,13 @@ class UnifiedExperience(unittest.TestCase):
         chat=(APP/'KelvinDirectSIWC.swift').read_text()
         welcome=chat.split('private var welcome: some View',1)[1].split('private var documentActionsReady',1)[0]
         self.assertNotIn('documentShortcut',welcome)
-        for intent in ('presentDocumentAction(.create(.choose))','presentDocumentAction(.open(query: ""))','presentDocumentAction(.exportVault)','presentDocumentAction(.importFile)'):
+        config=chat.split('private var config: ComposerConfiguration',1)[1].split('private var welcome:',1)[0]
+        self.assertNotIn('c.extraActions',config)
+        self.assertIn('c.compactAttachmentMenu = true',config)
+        self.assertIn('c.showPlugins = false',config)
+        self.assertIn('presentDocumentAction(.help)',chat)
+        for intent in ('choose(.create(.choose))','choose(.open(query: ""))','choose(.exportVault)','choose(.importFile)'):
             self.assertIn(intent,chat)
-        self.assertIn('c.extraActions = [',chat)
         self.assertIn('.scrollEdgeEffectHidden(true, for: .all)',chat)
         self.assertIn('configuration.extraActions', (ROOT/'Kelvin/NativeComposerKit/Sources/NativeComposerKit/Composer.swift').read_text())
     def test_no_active_root_privacy_overlay(self):

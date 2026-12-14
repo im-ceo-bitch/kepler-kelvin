@@ -13,6 +13,7 @@
     @Published var panel: ComposerPanel = .none
     var menuActions: [ComposerMenuAction] = []
     var useGlass = true
+    var compactMenu = false
     var animation: Animation = .spring(response: 0.36, dampingFraction: 0.86)
     func dismiss() {
       withAnimation(animation) { panel = .none }
@@ -65,7 +66,16 @@
     let actions: [ComposerMenuAction]
     let glass: Bool
     let width: CGFloat
+    var maxHeight: CGFloat? = nil
     var body: some View {
+      Group {
+        if let maxHeight {
+          ScrollView { rows }.scrollBounceBehavior(.basedOnSize).frame(height: maxHeight)
+        } else { rows }
+      }.padding(8).frame(width: width).modifier(ComposerGlass(radius: 28, enabled: glass))
+        .accessibilityAddTraits(.isModal)
+    }
+    private var rows: some View {
       VStack(alignment: .leading, spacing: 0) {
         ForEach(actions) { item in
           Button(action: item.run) {
@@ -77,8 +87,7 @@
             }.padding(.horizontal, 10).frame(minHeight: 58).contentShape(Rectangle())
           }.buttonStyle(.plain)
         }
-      }.padding(8).frame(width: width).modifier(ComposerGlass(radius: 28, enabled: glass))
-        .accessibilityAddTraits(.isModal)
+      }
     }
   }
   /// Full-width screen integration. Hosts one composer; outside taps dismiss the active panel.
@@ -131,10 +140,18 @@
             let rect = proxy[anchor]
             let w = min(CGFloat(260), max(1, proxy.size.width - 16))
             let x = min(max(8, rect.minX - 2), max(8, proxy.size.width - w - 8))
-            let h = CGFloat(portal.menuActions.count) * 58 + 16
-            ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: w)
+            let naturalHeight = CGFloat(portal.menuActions.count) * 58 + 16
+            let availableAbove = max(0, rect.minY - 16)
+            let availableHeight = availableAbove >= 74 ? availableAbove : max(16, proxy.size.height - 16)
+            let h = portal.compactMenu ? min(naturalHeight, availableHeight) : naturalHeight
+            let clippedRows: CGFloat? = portal.compactMenu && h < naturalHeight ? max(0, h - 16) : nil
+            let compactY = min(max(h / 2 + 8, rect.minY - h / 2 - 6), max(h / 2 + 8, proxy.size.height - h / 2 - 8))
+            if portal.compactMenu {
+              Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }.accessibilityHidden(true)
+            }
+            ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: w, maxHeight: clippedRows)
               .accessibilityAction(.escape) { portal.dismiss() }
-              .position(x: x + w / 2, y: max(h / 2 + 8, rect.midY - h / 2 + 14))
+              .position(x: x + w / 2, y: portal.compactMenu ? compactY : max(h / 2 + 8, rect.midY - h / 2 + 14))
               .transition(.scale(scale: 0.16, anchor: .bottomLeading).combined(with: .opacity))
           }
         }.allowsHitTesting(portal.panel == .menu)

@@ -59,6 +59,8 @@
     public var allowPrivateOnDeviceDictation = false
     public var secureEntry = false
     public var inlineAttachmentMenu = false
+    /// Opt-in anchored glass attachment panel for a hosted stable chat dock.
+    public var compactAttachmentMenu = false
     public var inputLocked = false
     public var microphoneSymbol = "mic"
     /// Use a discrete system menu for named providers instead of a continuous reasoning slider.
