@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 90
     env:
       BUNDLE_ID: com.kelvin.ac
+      EXTENSION_BUNDLE_ID: com.kelvin.ac.QuickWidgets
       APP_STORE_DIST: ${{ inputs.app_store_distribution }}
       EXPECTED_PROFILE: Kelvin iOS App Store
       EXPECTED_TEAM: HVT4U96286
@@ -76,12 +77,13 @@ jobs:
           BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
           BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          KELVIN_WIDGET_PROVISION_PROFILE_BASE64: ${{ secrets.KELVIN_WIDGET_PROVISION_PROFILE_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
         run: |
           set -euo pipefail
-          for var in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64; do
+          for var in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 KELVIN_WIDGET_PROVISION_PROFILE_BASE64 ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64; do
             test -n "${!var:-}" || { echo "Missing GitHub secret: $var"; exit 1; }
           done
 
@@ -116,8 +118,13 @@ jobs:
           data = json.loads(subprocess.check_output(['/usr/bin/plutil', '-convert', 'json', '-o', '-', str(project/'project.pbxproj')]))
           objects = data['objects']; root = objects[data['rootObject']]
           apps = [(i, objects[i]) for i in root['targets'] if objects[i].get('productType') == 'com.apple.product-type.application']
-          if len(apps) != 1 or len(root['targets']) != 1:
-              sys.exit('Expected one app target; extensions require explicit signing mappings')
+          extensions = [objects[i] for i in root['targets'] if objects[i].get('productType') == 'com.apple.product-type.app-extension']
+          if len(apps) != 1 or len(extensions) != 1 or len(root['targets']) != 2:
+              sys.exit('Expected Kelvin app and exactly one QuickWidgets extension')
+          ext = extensions[0]
+          ext_configs = [objects[i] for i in objects[ext['buildConfigurationList']]['buildConfigurations']]
+          if ext.get('name') != 'KelvinQuickWidgets' or any(c['buildSettings'].get('PRODUCT_BUNDLE_IDENTIFIER') != os.environ['EXTENSION_BUNDLE_ID'] or c['buildSettings'].get('DEVELOPMENT_TEAM') != os.environ['EXPECTED_TEAM'] for c in ext_configs):
+              sys.exit('Unexpected widget extension identity')
           target_id, target = apps[0]
           scheme = ET.parse(project/'xcshareddata'/'xcschemes'/(os.environ['SCHEME']+'.xcscheme'))
           archive = scheme.find('ArchiveAction')
@@ -255,6 +262,39 @@ jobs:
             cp "$dir/profile.mobileprovision" "$profile_dir/$uuid.mobileprovision"
           done
           rm -f "$dir/certificate.p12"
+
+      - name: Install and validate WidgetKit distribution profile
+        shell: bash
+        env:
+          KELVIN_WIDGET_PROVISION_PROFILE_BASE64: ${{ secrets.KELVIN_WIDGET_PROVISION_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/kelvin-signing"
+          python3 - "$dir/widget.mobileprovision" <<'PY'
+          import base64, os, pathlib, sys
+          pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(''.join(os.environ['KELVIN_WIDGET_PROVISION_PROFILE_BASE64'].split()), validate=True))
+          PY
+          security cms -D -i "$dir/widget.mobileprovision" > "$dir/widget.plist"
+          python3 - "$dir/widget.plist" <<'PY'
+          import datetime, hashlib, os, plistlib, re, sys
+          p = plistlib.load(open(sys.argv[1], 'rb')); e = p['Entitlements']; team = os.environ['EXPECTED_TEAM']
+          if p.get('TeamIdentifier') != [team] or e.get('application-identifier') != team+'.'+os.environ['EXTENSION_BUNDLE_ID'] or e.get('com.apple.developer.team-identifier') != team:
+              sys.exit('Widget profile identity mismatch')
+          if 'iOS' not in p.get('Platform', []) or p.get('ProvisionedDevices') or p.get('ProvisionsAllDevices') or e.get('get-task-allow') is not False:
+              sys.exit('Expected WidgetKit App Store distribution profile')
+          if p['ExpirationDate'] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None): sys.exit('Expired widget profile')
+          uuid = p['UUID']
+          if not re.fullmatch(r'[A-Fa-f0-9-]{36}', uuid): sys.exit('Invalid widget profile UUID')
+          if os.environ['SIGNING_SHA'] not in {hashlib.sha1(c).hexdigest().upper() for c in p.get('DeveloperCertificates', [])}: sys.exit('Widget profile does not authorize existing distribution certificate')
+          with open(os.environ['GITHUB_ENV'], 'a') as out: out.write('EXTENSION_PROFILE_UUID='+uuid+'\n')
+          print('WidgetKit signing identity and validity checked.')
+          PY
+          uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$dir/widget.plist")"
+          for profile_dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            mkdir -p "$profile_dir"
+            cp "$dir/widget.mobileprovision" "$profile_dir/$uuid.mobileprovision"
+          done
 
       - name: Reserve next iOS build number
         shell: bash
@@ -502,59 +542,51 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Scope signing and release metadata to the app target, never to SPM targets.
-          # Changes are local to this ephemeral runner; the repository is not modified.
+          # Configure only the two reviewed native targets; never alter package signing.
           python3 - <<'PY'
           import copy, json, os, pathlib, re, subprocess, sys
           path = pathlib.Path(os.environ['PROJECT']) / 'project.pbxproj'
           def load_project():
               return json.loads(subprocess.check_output(['plutil', '-convert', 'json', '-o', '-', '--', str(path)]))
-          before = load_project()
-          objects = before['objects']; project = objects[before['rootObject']]
-          apps = [objects[i] for i in project['targets'] if objects[i].get('productType') == 'com.apple.product-type.application']
-          if len(apps) != 1 or len(project['targets']) != 1:
-              sys.exit('Expected exactly one app target')
-          app = apps[0]
-          configs = objects[app['buildConfigurationList']]['buildConfigurations']
-          release = [i for i in configs if objects[i]['name'] == 'Release']
-          if len(release) != 1:
-              sys.exit('Expected exactly one app Release configuration')
-          config_id = release[0]; settings = objects[config_id]['buildSettings']
-          if settings.get('PRODUCT_BUNDLE_IDENTIFIER') != os.environ['BUNDLE_ID'] or settings.get('DEVELOPMENT_TEAM') != os.environ['EXPECTED_TEAM'] or settings.get('CODE_SIGN_ENTITLEMENTS') != 'Kelvin/KelvinCloud.entitlements':
-              sys.exit('Unexpected app signing configuration')
-          values = {'CODE_SIGN_STYLE': 'Manual', 'DEVELOPMENT_TEAM': os.environ['EXPECTED_TEAM'],
-                    'CODE_SIGN_IDENTITY': os.environ['SIGNING_SHA'], 'PROVISIONING_PROFILE_SPECIFIER': os.environ['PROFILE_UUID'],
-                    'MARKETING_VERSION': os.environ['RELEASE_VERSION'], 'CURRENT_PROJECT_VERSION': os.environ['RELEASE_BUILD']}
-          for key, value in values.items():
-              if not re.fullmatch(r'[A-Za-z0-9.-]+', value):
-                  sys.exit('Unexpected value for ' + key)
-          if not re.fullmatch(r'[A-Fa-f0-9]{40}', values['CODE_SIGN_IDENTITY']) or not re.fullmatch(r'[A-Fa-f0-9-]{36}', values['PROVISIONING_PROFILE_SPECIFIER']):
-              sys.exit('Invalid signing identity or profile UUID')
-          original = path.read_text()
-          pattern = r'(?m)^([ \t]*' + re.escape(config_id) + r'(?:[ \t]+/\*[^\n]*?\*/)?[ \t]*=[ \t]*\{\s*isa\s*=\s*XCBuildConfiguration\s*;\s*buildSettings\s*=\s*\{)([^{}]*)(\}\s*;\s*name\s*=\s*Release\s*;\s*\}\s*;)'
-          def replace(match):
-              body = match.group(2)
+          before = load_project(); objects = before['objects']; project = objects[before['rootObject']]
+          targets = [objects[i] for i in project['targets']]
+          expected_ids = {os.environ['BUNDLE_ID']: ('Kelvin', 'com.apple.product-type.application', os.environ['PROFILE_UUID']),
+                          os.environ['EXTENSION_BUNDLE_ID']: ('KelvinQuickWidgets', 'com.apple.product-type.app-extension', os.environ['EXTENSION_PROFILE_UUID'])}
+          if len(targets) != 2: sys.exit('Expected exactly two native targets')
+          original = path.read_text(); updated = original; expected = copy.deepcopy(before); seen = set()
+          for target in targets:
+              configs = objects[target['buildConfigurationList']]['buildConfigurations']
+              release = [i for i in configs if objects[i]['name'] == 'Release']
+              if len(release) != 1: sys.exit('Expected one Release configuration per native target')
+              config_id = release[0]; settings = objects[config_id]['buildSettings']; bundle = settings.get('PRODUCT_BUNDLE_IDENTIFIER')
+              if bundle not in expected_ids or bundle in seen: sys.exit('Unexpected native target bundle')
+              seen.add(bundle); name, kind, profile = expected_ids[bundle]
+              if target.get('name') != name or target.get('productType') != kind or settings.get('DEVELOPMENT_TEAM') != os.environ['EXPECTED_TEAM']: sys.exit('Unexpected native target identity')
+              if bundle == os.environ['BUNDLE_ID'] and settings.get('CODE_SIGN_ENTITLEMENTS') != 'Kelvin/KelvinCloud.entitlements': sys.exit('Main app entitlements changed')
+              if bundle == os.environ['EXTENSION_BUNDLE_ID'] and settings.get('CODE_SIGN_ENTITLEMENTS'): sys.exit('Widget must not have privileged entitlements')
+              values = {'CODE_SIGN_STYLE': 'Manual', 'DEVELOPMENT_TEAM': os.environ['EXPECTED_TEAM'], 'CODE_SIGN_IDENTITY': os.environ['SIGNING_SHA'], 'PROVISIONING_PROFILE_SPECIFIER': profile, 'MARKETING_VERSION': os.environ['RELEASE_VERSION'], 'CURRENT_PROJECT_VERSION': os.environ['RELEASE_BUILD']}
               for key, value in values.items():
-                  item = r'(?<![A-Za-z0-9_])' + re.escape(key) + r'\s*=\s*(?:"[^"\n]*"|[^;]*);'
-                  body, n = re.subn(item, lambda _: key + ' = "' + value + '";', body)
-                  if n > 1:
-                      sys.exit('Duplicate build setting: ' + key)
-                  if not n:
-                      body += '\n                ' + key + ' = "' + value + '";\n'
-              return match.group(1) + body + match.group(3)
-          updated, count = re.subn(pattern, replace, original)
-          if count != 1:
-              sys.exit('App Release project format changed; refusing an unsafe signing edit')
-          expected = copy.deepcopy(before)
-          expected['objects'][config_id]['buildSettings'].update(values)
+                  if not re.fullmatch(r'[A-Za-z0-9.-]+', value): sys.exit('Unexpected signing setting: '+key)
+              if not re.fullmatch(r'[A-Fa-f0-9]{40}', values['CODE_SIGN_IDENTITY']) or not re.fullmatch(r'[A-Fa-f0-9-]{36}', profile): sys.exit('Invalid signing identity or profile UUID')
+              pattern = r'(?m)^([ \t]*' + re.escape(config_id) + r'(?:[ \t]+/\*[^\n]*?\*/)?[ \t]*=[ \t]*\{\s*isa\s*=\s*XCBuildConfiguration\s*;\s*buildSettings\s*=\s*\{)([^{}]*)(\}\s*;\s*name\s*=\s*Release\s*;\s*\}\s*;)'
+              def replace(match):
+                  body = match.group(2)
+                  for key, value in values.items():
+                      item = r'(?<![A-Za-z0-9_])' + re.escape(key) + r'\s*=\s*(?:"[^"\n]*"|[^;]*);'
+                      body, n = re.subn(item, lambda _: key + ' = "' + value + '";', body)
+                      if n > 1: sys.exit('Duplicate build setting: '+key)
+                      if not n: body += '\n                ' + key + ' = "' + value + '";\n'
+                  return match.group(1) + body + match.group(3)
+              updated, count = re.subn(pattern, replace, updated)
+              if count != 1: sys.exit('Unexpected native target Release format')
+              expected['objects'][config_id]['buildSettings'].update(values)
+          if seen != set(expected_ids): sys.exit('Missing signing mapping')
           path.write_text(updated)
           try:
-              if load_project() != expected:
-                  raise ValueError('Unexpected project changes outside the intended app Release settings')
+              if load_project() != expected: raise ValueError('Unexpected project changes outside native Release settings')
           except BaseException:
-              path.write_text(original)
-              raise
-          print('App-target-only signing configured and verified; Swift packages remain untouched.')
+              path.write_text(original); raise
+          print('App and WidgetKit target signing configured; packages untouched.')
           PY
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Kelvin.xcarchive" \
@@ -576,11 +608,17 @@ jobs:
               if info.get(k)!=expected: sys.exit('Unexpected archived '+k)
           if not (app/'PrivacyInfo.xcprivacy').is_file(): sys.exit('Privacy manifest not embedded in app resources')
           if not (app/'embedded.mobileprovision').is_file(): sys.exit('Archive has no embedded profile')
-          if list(app.rglob('*.appex')): sys.exit('Extensions detected; add individual signing mappings before deploying')
+          extensions=list((app/'PlugIns').glob('*.appex'))
+          if len(extensions)!=1 or extensions[0].name!='KelvinQuickWidgets.appex': sys.exit('Unexpected embedded extensions')
+          ext=extensions[0]; ext_info=plistlib.load((ext/'Info.plist').open('rb'))
+          for key, expected in [('CFBundleIdentifier',os.environ['EXTENSION_BUNDLE_ID']),('CFBundleShortVersionString',os.environ['RELEASE_VERSION']),('CFBundleVersion',os.environ['RELEASE_BUILD'])]:
+              if ext_info.get(key)!=expected: sys.exit('Unexpected extension '+key)
+          if not (ext/'PrivacyInfo.xcprivacy').is_file() or not (ext/'embedded.mobileprovision').is_file(): sys.exit('Missing widget privacy manifest or profile')
+          (root/'kelvin-widget-path.txt').write_text(str(ext))
           (root/'kelvin-app-path.txt').write_text(str(app))
           options={'method':'app-store-connect','destination':'upload','signingStyle':'manual',
                    'teamID':os.environ['EXPECTED_TEAM'],'signingCertificate':os.environ['SIGNING_SHA'],
-                   'provisioningProfiles':{os.environ['BUNDLE_ID']:os.environ['PROFILE_UUID']},
+                   'provisioningProfiles':{os.environ['BUNDLE_ID']:os.environ['PROFILE_UUID'], os.environ['EXTENSION_BUNDLE_ID']:os.environ['EXTENSION_PROFILE_UUID']},
                    'manageAppVersionAndBuildNumber':False,'uploadSymbols':True,
                    'testFlightInternalTestingOnly':os.environ.get('APP_STORE_DIST')!='true','iCloudContainerEnvironment':'Production'}
           with (root/'KelvinExportOptions.plist').open('wb') as f: plistlib.dump(options,f)
@@ -609,7 +647,19 @@ jobs:
               elif actual != value:
                   sys.exit('Signed application missing entitlement: '+key)
           PY
-          echo 'Signed archive validated locally.'
+          ext="$(cat "$RUNNER_TEMP/kelvin-widget-path.txt")"
+          codesign --verify --strict --verbose=2 "$ext"
+          security cms -D -i "$ext/embedded.mobileprovision" > "$RUNNER_TEMP/kelvin-widget-embedded.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/kelvin-widget-embedded.plist")" = "$EXTENSION_PROFILE_UUID"
+          codesign -d --entitlements :- "$ext" > "$RUNNER_TEMP/kelvin-widget-entitlements.plist"
+          python3 - "$RUNNER_TEMP/kelvin-widget-entitlements.plist" <<'PY'
+          import os, plistlib, sys
+          signed=plistlib.load(open(sys.argv[1], 'rb')); team=os.environ['EXPECTED_TEAM']
+          if signed.get('application-identifier') != team+'.'+os.environ['EXTENSION_BUNDLE_ID'] or signed.get('com.apple.developer.team-identifier') != team or signed.get('get-task-allow', False): sys.exit('Invalid signed widget identity')
+          for key in ('com.apple.security.application-groups','com.apple.developer.icloud-services','com.apple.developer.applesignin'):
+              if signed.get(key): sys.exit('Unexpected privileged widget entitlement: '+key)
+          PY
+          echo 'Signed app and widget archive validated locally.' 
 
       - name: Upload TestFlight build (internal-only unless app_store_distribution)
         shell: bash
@@ -641,6 +691,9 @@ jobs:
         shell: bash
         run: |
           set -u
+          if [[ -n "${EXTENSION_PROFILE_UUID:-}" ]]; then
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$EXTENSION_PROFILE_UUID.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$EXTENSION_PROFILE_UUID.mobileprovision"
+          fi
           if [[ -n "${PROFILE_UUID:-}" ]]; then
             rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision" \
               "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
