@@ -993,3 +993,41 @@
 "Some files were not processed. Review the remaining files before retrying." = "Alcuni file non sono stati elaborati. Controlla i file rimanenti prima di riprovare.";
 "Links to the original file may stop working." = "I collegamenti al file originale potrebbero non funzionare più.";
 "Move interrupted. Check both workspaces before retrying." = "Spostamento interrotto. Controlla entrambi gli spazi prima di riprovare.";
+
+// Kelvin Quick Access
+"Kelvin Quick Access" = "Accesso rapido Kelvin";
+"Quick chat" = "Chat rapida";
+"Save password" = "Salva password";
+"Save private note" = "Salva nota privata";
+"Saved in Vault" = "Salvato nel Vault";
+"Continue in Kelvin" = "Continua in Kelvin";
+"Listening…" = "Ascolto…";
+"Speaking…" = "Sto parlando…";
+"Saving…" = "Salvataggio…";
+"Finish or close the current entry first." = "Completa o chiudi prima la voce corrente.";
+"Protected entry opens Kelvin." = "L’inserimento protetto apre Kelvin.";
+"Use the full Kelvin chat for this private action." = "Usa la chat Kelvin completa per questa azione privata.";
+"Quick Access" = "Accesso rapido";
+"Open assistant" = "Apri assistente";
+"Kelvin Quick Access mode" = "Modalità di accesso rapido Kelvin";
+"Choose a private Kelvin action." = "Scegli un’azione privata di Kelvin.";
+"Kelvin Quick Access menu" = "Menu di accesso rapido Kelvin";
+"Open Kelvin assistant" = "Apri assistente Kelvin";
+"Open the authenticated Kelvin assistant for chat or protected entry." = "Apre l’assistente Kelvin autenticato per la chat o l’inserimento protetto.";
+
+/* Kelvin Quick Access 2.0 */
+"Ask Kelvin" = "Chiedi a Kelvin";
+"Ask a question. Never enter secrets." = "Fai una domanda. Non inserire dati segreti.";
+"Ask another question" = "Fai un’altra domanda";
+"Create and save a random password in this workspace?" = "Creare e salvare una password casuale in questo spazio di lavoro?";
+"Enter a service name, not a password." = "Inserisci il nome del servizio, non la password.";
+"Generate and save password" = "Genera e salva password";
+"Kelvin result" = "Risultato Kelvin";
+"Open Kelvin and try again." = "Apri Kelvin e riprova.";
+"Question (no secrets)" = "Domanda (senza segreti)";
+"Result reference" = "Riferimento del risultato";
+"Saved" = "Salvato";
+"Send this question to ChatGPT? Never enter secrets." = "Inviare questa domanda a ChatGPT? Non inserire dati segreti.";
+"Service name (no secrets)" = "Nome del servizio (senza segreti)";
+"Open Kelvin" = "Apri Kelvin";
+"Working…" = "Elaborazione…";

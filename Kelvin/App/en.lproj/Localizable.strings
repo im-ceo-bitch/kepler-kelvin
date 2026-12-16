@@ -993,3 +993,41 @@
 "Some files were not processed. Review the remaining files before retrying." = "Some files were not processed. Review the remaining files before retrying.";
 "Links to the original file may stop working." = "Links to the original file may stop working.";
 "Move interrupted. Check both workspaces before retrying." = "Move interrupted. Check both workspaces before retrying.";
+
+// Kelvin Quick Access
+"Kelvin Quick Access" = "Kelvin Quick Access";
+"Quick chat" = "Quick chat";
+"Save password" = "Save password";
+"Save private note" = "Save private note";
+"Saved in Vault" = "Saved in Vault";
+"Continue in Kelvin" = "Continue in Kelvin";
+"Listening…" = "Listening…";
+"Speaking…" = "Speaking…";
+"Saving…" = "Saving…";
+"Finish or close the current entry first." = "Finish or close the current entry first.";
+"Protected entry opens Kelvin." = "Protected entry opens Kelvin.";
+"Use the full Kelvin chat for this private action." = "Use the full Kelvin chat for this private action.";
+"Quick Access" = "Quick Access";
+"Open assistant" = "Open assistant";
+"Kelvin Quick Access mode" = "Kelvin Quick Access mode";
+"Choose a private Kelvin action." = "Choose a private Kelvin action.";
+"Kelvin Quick Access menu" = "Kelvin Quick Access menu";
+"Open Kelvin assistant" = "Open Kelvin assistant";
+"Open the authenticated Kelvin assistant for chat or protected entry." = "Open the authenticated Kelvin assistant for chat or protected entry.";
+
+/* Kelvin Quick Access 2.0 */
+"Ask Kelvin" = "Ask Kelvin";
+"Ask a question. Never enter secrets." = "Ask a question. Never enter secrets.";
+"Ask another question" = "Ask another question";
+"Create and save a random password in this workspace?" = "Create and save a random password in this workspace?";
+"Enter a service name, not a password." = "Enter a service name, not a password.";
+"Generate and save password" = "Generate and save password";
+"Kelvin result" = "Kelvin result";
+"Open Kelvin and try again." = "Open Kelvin and try again.";
+"Question (no secrets)" = "Question (no secrets)";
+"Result reference" = "Result reference";
+"Saved" = "Saved";
+"Send this question to ChatGPT? Never enter secrets." = "Send this question to ChatGPT? Never enter secrets.";
+"Service name (no secrets)" = "Service name (no secrets)";
+"Open Kelvin" = "Open Kelvin";
+"Working…" = "Working…";

@@ -993,3 +993,41 @@
 "Some files were not processed. Review the remaining files before retrying." = "कुछ फ़ाइलें संसाधित नहीं हुईं। फिर से प्रयास करने से पहले शेष फ़ाइलें जाँचें।";
 "Links to the original file may stop working." = "मूल फ़ाइल के लिंक काम करना बंद कर सकते हैं।";
 "Move interrupted. Check both workspaces before retrying." = "स्थानांतरण बाधित हुआ। फिर से प्रयास करने से पहले दोनों कार्यक्षेत्र जाँचें।";
+
+// Kelvin Quick Access
+"Kelvin Quick Access" = "Kelvin त्वरित पहुँच";
+"Quick chat" = "त्वरित चैट";
+"Save password" = "पासवर्ड सहेजें";
+"Save private note" = "निजी नोट सहेजें";
+"Saved in Vault" = "वॉल्ट में सहेजा गया";
+"Continue in Kelvin" = "Kelvin में जारी रखें";
+"Listening…" = "सुन रहा है…";
+"Speaking…" = "बोल रहा है…";
+"Saving…" = "सहेज रहा है…";
+"Finish or close the current entry first." = "पहले मौजूदा प्रविष्टि पूरी करें या बंद करें।";
+"Protected entry opens Kelvin." = "सुरक्षित प्रविष्टि Kelvin खोलती है।";
+"Use the full Kelvin chat for this private action." = "इस निजी कार्रवाई के लिए पूरा Kelvin चैट उपयोग करें।";
+"Quick Access" = "त्वरित पहुँच";
+"Open assistant" = "सहायक खोलें";
+"Kelvin Quick Access mode" = "Kelvin त्वरित पहुँच मोड";
+"Choose a private Kelvin action." = "Kelvin की निजी कार्रवाई चुनें।";
+"Kelvin Quick Access menu" = "Kelvin त्वरित पहुँच मेनू";
+"Open Kelvin assistant" = "Kelvin सहायक खोलें";
+"Open the authenticated Kelvin assistant for chat or protected entry." = "चैट या सुरक्षित प्रविष्टि के लिए प्रमाणित Kelvin सहायक खोलता है।";
+
+/* Kelvin Quick Access 2.0 */
+"Ask Kelvin" = "Kelvin से पूछें";
+"Ask a question. Never enter secrets." = "प्रश्न पूछें। गोपनीय जानकारी न डालें।";
+"Ask another question" = "एक और प्रश्न पूछें";
+"Create and save a random password in this workspace?" = "इस कार्यक्षेत्र में एक यादृच्छिक पासवर्ड बनाकर सहेजें?";
+"Enter a service name, not a password." = "पासवर्ड नहीं, सेवा का नाम डालें।";
+"Generate and save password" = "पासवर्ड बनाएँ और सहेजें";
+"Kelvin result" = "Kelvin का परिणाम";
+"Open Kelvin and try again." = "Kelvin खोलें और फिर प्रयास करें।";
+"Question (no secrets)" = "प्रश्न (बिना गोपनीय जानकारी)";
+"Result reference" = "परिणाम संदर्भ";
+"Saved" = "सहेजा गया";
+"Send this question to ChatGPT? Never enter secrets." = "यह प्रश्न ChatGPT को भेजें? गोपनीय जानकारी न डालें।";
+"Service name (no secrets)" = "सेवा का नाम (बिना गोपनीय जानकारी)";
+"Open Kelvin" = "Kelvin खोलें";
+"Working…" = "प्रक्रिया जारी…";

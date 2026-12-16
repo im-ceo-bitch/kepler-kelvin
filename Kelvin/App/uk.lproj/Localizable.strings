@@ -993,3 +993,41 @@
 "Some files were not processed. Review the remaining files before retrying." = "Деякі файли не оброблено. Перевірте решту файлів перед повторною спробою.";
 "Links to the original file may stop working." = "Посилання на початковий файл можуть перестати працювати.";
 "Move interrupted. Check both workspaces before retrying." = "Переміщення перервано. Перевірте обидва простори перед повторною спробою.";
+
+// Kelvin Quick Access
+"Kelvin Quick Access" = "Швидкий доступ Kelvin";
+"Quick chat" = "Швидкий чат";
+"Save password" = "Зберегти пароль";
+"Save private note" = "Зберегти приватну нотатку";
+"Saved in Vault" = "Збережено у сховищі";
+"Continue in Kelvin" = "Продовжити в Kelvin";
+"Listening…" = "Слухаю…";
+"Speaking…" = "Говорю…";
+"Saving…" = "Зберігаю…";
+"Finish or close the current entry first." = "Спочатку завершіть або закрийте поточне введення.";
+"Protected entry opens Kelvin." = "Захищене введення відкриває Kelvin.";
+"Use the full Kelvin chat for this private action." = "Для цієї приватної дії використовуйте повний чат Kelvin.";
+"Quick Access" = "Швидкий доступ";
+"Open assistant" = "Відкрити асистента";
+"Kelvin Quick Access mode" = "Режим швидкого доступу Kelvin";
+"Choose a private Kelvin action." = "Оберіть приватну дію Kelvin.";
+"Kelvin Quick Access menu" = "Меню швидкого доступу Kelvin";
+"Open Kelvin assistant" = "Відкрити асистента Kelvin";
+"Open the authenticated Kelvin assistant for chat or protected entry." = "Відкриває автентифікованого асистента Kelvin для чату або захищеного введення.";
+
+/* Kelvin Quick Access 2.0 */
+"Ask Kelvin" = "Запитати Kelvin";
+"Ask a question. Never enter secrets." = "Поставте запитання. Не вводьте секретні дані.";
+"Ask another question" = "Поставити ще запитання";
+"Create and save a random password in this workspace?" = "Створити й зберегти випадковий пароль у цьому робочому просторі?";
+"Enter a service name, not a password." = "Введіть назву сервісу, а не пароль.";
+"Generate and save password" = "Створити й зберегти пароль";
+"Kelvin result" = "Результат Kelvin";
+"Open Kelvin and try again." = "Відкрийте Kelvin і спробуйте знову.";
+"Question (no secrets)" = "Запитання (без секретів)";
+"Result reference" = "Ідентифікатор результату";
+"Saved" = "Збережено";
+"Send this question to ChatGPT? Never enter secrets." = "Надіслати запитання до ChatGPT? Не вводьте секретні дані.";
+"Service name (no secrets)" = "Назва сервісу (без секретів)";
+"Open Kelvin" = "Відкрити Kelvin";
+"Working…" = "Обробка…";

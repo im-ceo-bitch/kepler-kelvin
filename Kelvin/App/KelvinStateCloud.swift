@@ -73,7 +73,7 @@ extension AppState {
         if await currentSnapshot(store) != snapshot { requestSync(.memorySync) }
     }
     func reloadSelection(_ store: MemoryStore) async {
-        workspaces = await store.workspaces(); memoryRevision = UUID(); let previous = workspace; let selected = workspace.flatMap { id in workspaces.first { $0.id == id }?.id } ?? workspaces.first?.id
+        workspaces = await store.workspaces(); memoryRevision = UUID(); let previous = workspace; let remembered = UserDefaults.standard.string(forKey: "kelvin.quick.workspace." + session.account.id).flatMap(UUID.init(uuidString:)); let selected = workspace.flatMap { id in workspaces.first { $0.id == id }?.id } ?? remembered.flatMap { id in workspaces.first { $0.id == id }?.id } ?? workspaces.first?.id
         guard let selected else { workspace = nil; conversations = []; current = nil; inheritedSegments = []; vaultMessages = []; passConversations = []; passConversation = nil; passCatalogWorkspace = nil; passHistoryRevision = UUID(); memories = []; conversation = nil; historyRevision = UUID(); return }
         do { let records = try await store.records(selected); let preferred: UUID?; if previous != selected { preferred = try await store.catalog(selected).first(where: { !$0.archived })?.id } else { preferred = conversation }; try await setChats(store, workspace: selected, preferred: preferred); memories = records } catch { reportOperationError(error) }
     }

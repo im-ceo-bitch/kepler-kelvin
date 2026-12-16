@@ -18,6 +18,7 @@ import KelvinPassKit
                 .environment(\.locale, Locale(identifier: code))
                 .environment(\.kelvinRegionalLocale, KelvinLanguage.regionalLocale(code, device: deviceLocale))
                 .environment(\.layoutDirection, KelvinLanguage.descriptor(code).isRightToLeft ? .rightToLeft : .leftToRight)
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in KelvinQuickRuntime.shared.invalidate() }
                 .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in preferredLanguages = Locale.preferredLanguages; deviceLocale = Locale.current }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in preferredLanguages = Locale.preferredLanguages; deviceLocale = Locale.current }
                 .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { note in

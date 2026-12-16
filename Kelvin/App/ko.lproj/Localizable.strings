@@ -993,3 +993,41 @@
 "Some files were not processed. Review the remaining files before retrying." = "일부 파일은 처리되지 않았습니다. 다시 시도하기 전에 남은 파일을 확인하세요.";
 "Links to the original file may stop working." = "원본 파일의 링크가 작동하지 않을 수 있습니다.";
 "Move interrupted. Check both workspaces before retrying." = "이동이 중단되었습니다. 다시 시도하기 전에 두 작업 공간을 확인하세요.";
+
+// Kelvin Quick Access
+"Kelvin Quick Access" = "Kelvin 빠른 접근";
+"Quick chat" = "빠른 채팅";
+"Save password" = "비밀번호 저장";
+"Save private note" = "비공개 메모 저장";
+"Saved in Vault" = "보관함에 저장됨";
+"Continue in Kelvin" = "Kelvin에서 계속";
+"Listening…" = "듣는 중…";
+"Speaking…" = "말하는 중…";
+"Saving…" = "저장 중…";
+"Finish or close the current entry first." = "먼저 현재 입력을 완료하거나 닫으세요.";
+"Protected entry opens Kelvin." = "보호된 입력은 Kelvin에서 열립니다.";
+"Use the full Kelvin chat for this private action." = "이 비공개 작업은 Kelvin 전체 채팅에서 수행하세요.";
+"Quick Access" = "빠른 접근";
+"Open assistant" = "어시스턴트 열기";
+"Kelvin Quick Access mode" = "Kelvin 빠른 접근 모드";
+"Choose a private Kelvin action." = "Kelvin 비공개 작업을 선택하세요.";
+"Kelvin Quick Access menu" = "Kelvin 빠른 접근 메뉴";
+"Open Kelvin assistant" = "Kelvin 어시스턴트 열기";
+"Open the authenticated Kelvin assistant for chat or protected entry." = "채팅 또는 보호된 입력을 위해 인증된 Kelvin 어시스턴트를 엽니다.";
+
+/* Kelvin Quick Access 2.0 */
+"Ask Kelvin" = "Kelvin에 질문하기";
+"Ask a question. Never enter secrets." = "질문을 입력하세요. 비밀 정보는 입력하지 마세요.";
+"Ask another question" = "다른 질문하기";
+"Create and save a random password in this workspace?" = "이 작업 공간에 무작위 암호를 생성하고 저장할까요?";
+"Enter a service name, not a password." = "암호가 아닌 서비스 이름을 입력하세요.";
+"Generate and save password" = "암호 생성 및 저장";
+"Kelvin result" = "Kelvin 결과";
+"Open Kelvin and try again." = "Kelvin을 열고 다시 시도하세요.";
+"Question (no secrets)" = "질문 (비밀 정보 제외)";
+"Result reference" = "결과 참조";
+"Saved" = "저장됨";
+"Send this question to ChatGPT? Never enter secrets." = "이 질문을 ChatGPT에 보낼까요? 비밀 정보를 입력하지 마세요.";
+"Service name (no secrets)" = "서비스 이름 (비밀 정보 제외)";
+"Open Kelvin" = "Kelvin 열기";
+"Working…" = "처리 중…";

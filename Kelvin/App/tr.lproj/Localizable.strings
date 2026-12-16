@@ -993,3 +993,41 @@
 "Some files were not processed. Review the remaining files before retrying." = "Bazı dosyalar işlenmedi. Yeniden denemeden önce kalan dosyaları kontrol edin.";
 "Links to the original file may stop working." = "Orijinal dosyaya bağlantılar artık çalışmayabilir.";
 "Move interrupted. Check both workspaces before retrying." = "Taşıma kesildi. Yeniden denemeden önce iki çalışma alanını da kontrol edin.";
+
+// Kelvin Quick Access
+"Kelvin Quick Access" = "Kelvin Hızlı Erişim";
+"Quick chat" = "Hızlı sohbet";
+"Save password" = "Parolayı kaydet";
+"Save private note" = "Özel notu kaydet";
+"Saved in Vault" = "Kasaya kaydedildi";
+"Continue in Kelvin" = "Kelvin’de devam et";
+"Listening…" = "Dinliyorum…";
+"Speaking…" = "Konuşuyorum…";
+"Saving…" = "Kaydediliyor…";
+"Finish or close the current entry first." = "Önce mevcut girişi tamamlayın veya kapatın.";
+"Protected entry opens Kelvin." = "Korumalı giriş Kelvin’i açar.";
+"Use the full Kelvin chat for this private action." = "Bu özel işlem için tam Kelvin sohbetini kullanın.";
+"Quick Access" = "Hızlı erişim";
+"Open assistant" = "Asistanı aç";
+"Kelvin Quick Access mode" = "Kelvin hızlı erişim modu";
+"Choose a private Kelvin action." = "Özel bir Kelvin işlemi seçin.";
+"Kelvin Quick Access menu" = "Kelvin hızlı erişim menüsü";
+"Open Kelvin assistant" = "Kelvin asistanını aç";
+"Open the authenticated Kelvin assistant for chat or protected entry." = "Sohbet veya korumalı giriş için kimliği doğrulanmış Kelvin asistanını açar.";
+
+/* Kelvin Quick Access 2.0 */
+"Ask Kelvin" = "Kelvin’a sor";
+"Ask a question. Never enter secrets." = "Bir soru sor. Gizli bilgi girme.";
+"Ask another question" = "Başka soru sor";
+"Create and save a random password in this workspace?" = "Bu çalışma alanında rastgele bir parola oluşturulup kaydedilsin mi?";
+"Enter a service name, not a password." = "Parola değil, hizmet adı gir.";
+"Generate and save password" = "Parola oluştur ve kaydet";
+"Kelvin result" = "Kelvin sonucu";
+"Open Kelvin and try again." = "Kelvin’ı aç ve tekrar dene.";
+"Question (no secrets)" = "Soru (gizli bilgi yok)";
+"Result reference" = "Sonuç referansı";
+"Saved" = "Kaydedildi";
+"Send this question to ChatGPT? Never enter secrets." = "Bu soru ChatGPT’ye gönderilsin mi? Gizli bilgi girme.";
+"Service name (no secrets)" = "Hizmet adı (gizli bilgi yok)";
+"Open Kelvin" = "Kelvin’ı aç";
+"Working…" = "İşleniyor…";

@@ -5,6 +5,29 @@ import KelvinPassKit
 
 // Main-actor isolation is inherited from AppState.
 extension AppState {
+    // System intents may open an existing local database without creating or syncing an account.
+    // No independent store instance if the foreground state is already loaded.
+    func prepareSystemQuickState() async throws {
+        try requireVaultSession()
+        if store != nil { return }
+        guard let lease = beginOperation(.startup) else { throw KelvinError.busy }
+        defer { endOperation(lease) }
+        let path = KelvinAttachments.accountFolder(session.account.id).appendingPathComponent("memory-v1.enc")
+        guard FileManager.default.fileExists(atPath: path.path) else { throw KelvinError.denied }
+        let loaded = try await dependencies.openStore(session.account.id, vault)
+        let spaces = await loaded.workspaces()
+        try requireVaultSession()
+        let preferred = UserDefaults.standard.string(forKey: "kelvin.quick.workspace." + session.account.id).flatMap(UUID.init(uuidString:))
+        guard let selected = preferred.flatMap({ id in spaces.first(where: { $0.id == id })?.id }) ?? (spaces.count == 1 ? spaces.first?.id : nil) else { throw KelvinError.wrongWorkspace }
+        let records = try await loaded.records(selected)
+        try requireVaultSession()
+        workspaces = spaces
+        try await setChats(loaded, workspace: selected, preferred: nil)
+        try requireVaultSession()
+        memories = records
+        store = loaded
+        initialRestoreComplete = session.isLocal || marker != nil
+    }
     func requestSecureComposer() { secureComposerRequested = true; secureComposerRequest = UUID() }
     func consumeSecureComposerRequest() -> Bool { let requested = secureComposerRequested; secureComposerRequested = false; return requested }
     // Block background sync and mutations for the duration of account management.

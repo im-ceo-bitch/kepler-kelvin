@@ -41,6 +41,8 @@
     public var dictationContextID: String? = nil
     /// Prefer on-device recognition. Explicit opt-in to Apple server recognition if unavailable locally.
     public var allowsNetworkDictation = false
+    /// Optional visual-only signal for host ambience; never includes speech or transcript.
+    public var onDictationActivity: (Bool, Double) -> Void = { _, _ in }
     public var dictationPreviewMaxHeight: CGFloat = 220
     public var dictationTitle = "Голосовой ввод"
     public var dictationRevealTitle = "Показать текст диктовки"

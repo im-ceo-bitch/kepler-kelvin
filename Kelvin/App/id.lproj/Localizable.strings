@@ -993,3 +993,41 @@
 "Some files were not processed. Review the remaining files before retrying." = "Beberapa file tidak diproses. Periksa file yang tersisa sebelum mencoba lagi.";
 "Links to the original file may stop working." = "Tautan ke file asli mungkin tidak berfungsi lagi.";
 "Move interrupted. Check both workspaces before retrying." = "Pemindahan terputus. Periksa kedua ruang kerja sebelum mencoba lagi.";
+
+// Kelvin Quick Access
+"Kelvin Quick Access" = "Akses cepat Kelvin";
+"Quick chat" = "Obrolan cepat";
+"Save password" = "Simpan kata sandi";
+"Save private note" = "Simpan catatan pribadi";
+"Saved in Vault" = "Disimpan di brankas";
+"Continue in Kelvin" = "Lanjutkan di Kelvin";
+"Listening…" = "Mendengarkan…";
+"Speaking…" = "Berbicara…";
+"Saving…" = "Menyimpan…";
+"Finish or close the current entry first." = "Selesaikan atau tutup isian saat ini dahulu.";
+"Protected entry opens Kelvin." = "Entri terlindungi membuka Kelvin.";
+"Use the full Kelvin chat for this private action." = "Gunakan obrolan Kelvin lengkap untuk tindakan pribadi ini.";
+"Quick Access" = "Akses cepat";
+"Open assistant" = "Buka asisten";
+"Kelvin Quick Access mode" = "Mode akses cepat Kelvin";
+"Choose a private Kelvin action." = "Pilih tindakan pribadi Kelvin.";
+"Kelvin Quick Access menu" = "Menu akses cepat Kelvin";
+"Open Kelvin assistant" = "Buka asisten Kelvin";
+"Open the authenticated Kelvin assistant for chat or protected entry." = "Membuka asisten Kelvin yang terautentikasi untuk obrolan atau entri terlindungi.";
+
+/* Kelvin Quick Access 2.0 */
+"Ask Kelvin" = "Tanya Kelvin";
+"Ask a question. Never enter secrets." = "Ajukan pertanyaan. Jangan masukkan informasi rahasia.";
+"Ask another question" = "Ajukan pertanyaan lain";
+"Create and save a random password in this workspace?" = "Buat dan simpan kata sandi acak di ruang kerja ini?";
+"Enter a service name, not a password." = "Masukkan nama layanan, bukan kata sandi.";
+"Generate and save password" = "Buat dan simpan kata sandi";
+"Kelvin result" = "Hasil Kelvin";
+"Open Kelvin and try again." = "Buka Kelvin dan coba lagi.";
+"Question (no secrets)" = "Pertanyaan (tanpa rahasia)";
+"Result reference" = "Referensi hasil";
+"Saved" = "Tersimpan";
+"Send this question to ChatGPT? Never enter secrets." = "Kirim pertanyaan ini ke ChatGPT? Jangan masukkan informasi rahasia.";
+"Service name (no secrets)" = "Nama layanan (tanpa rahasia)";
+"Open Kelvin" = "Buka Kelvin";
+"Working…" = "Memproses…";

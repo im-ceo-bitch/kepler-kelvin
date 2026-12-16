@@ -24,7 +24,7 @@ extension AppState {
             status = "Conversation saved; refresh unavailable"; if !privateChat { scheduleCloudSync() }
         }
     }
-    func saveVaultCard(workspace w: UUID, metadata: VaultCardMetadata, fields: [VaultSecretField], description: String, privateChat: Bool = false) async throws -> VaultItemSummary {
+    func saveVaultCard(workspace w: UUID, metadata: VaultCardMetadata, fields: [VaultSecretField], description: String, privateChat: Bool = false, quickPermit: KelvinQuickPermit? = nil) async throws -> VaultItemSummary {
         guard privateChat || (!chatReadOnly && !reachedChatLimit) else { throw KelvinError.conversationLimit }
         guard !busy, workspace == w else { throw KelvinError.busy }
         guard let operation = beginOperation(.vault) else { throw KelvinError.busy }; defer { endOperation(operation) }
@@ -37,7 +37,7 @@ extension AppState {
         let reply = privateChat ? KelvinLanguage.format("Saved on this device in %@.", category) : KelvinLanguage.format("Saved in Vault: %@.", metadata.title)
         try TrustEngine.rejectSecrets([metadata.title, metadata.service, metadata.project, metadata.purpose ?? "", message, reply] + fields.map(\.label), protectedValues: known)
         _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
-        try await authorizeVaultAccess(); try Task.checkCancellation()
+        if let quickPermit { try quickPermit.check(self) } else { try await authorizeVaultAccess() }; try Task.checkCancellation()
         guard workspace == w, !vaultCloudBusy else { throw KelvinError.denied }
         try vault.addItem(item)
         var receipt = Message(role: .assistant, text: reply, vaultCardIDs: [item.id])

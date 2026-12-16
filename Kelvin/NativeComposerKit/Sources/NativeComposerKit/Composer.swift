@@ -487,7 +487,15 @@
           if configuration.compactAttachmentMenu && portal.panel == .menu { portal.dismiss() }
         }
       }
-      .onChange(of: dictation.active) { _, active in if active { focused = false; softImpact(0.55) } }
+      .onChange(of: dictation.active) { _, active in
+        if active { focused = false; softImpact(0.55) }
+        configuration.onDictationActivity(active, 0)
+      }
+      .onChange(of: dictation.levels) { _, levels in
+        guard dictation.active else { return }
+        configuration.onDictationActivity(true, min(1, max(0, Double(levels.last ?? 0))))
+      }
+      .onDisappear { configuration.onDictationActivity(false, 0) }
       .onChange(of: text) { _, new in
         if (dictation.active || dictation.pending) && new != dictation.draft.original {
           dictation.cancel(); revealDictation = false

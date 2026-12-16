@@ -993,3 +993,41 @@
 "Some files were not processed. Review the remaining files before retrying." = "Ba’zi fayllar qayta ishlanmadi. Qayta urinishdan oldin qolgan fayllarni tekshiring.";
 "Links to the original file may stop working." = "Asl faylga havolalar ishlamay qolishi mumkin.";
 "Move interrupted. Check both workspaces before retrying." = "Ko‘chirish uzildi. Qayta urinishdan oldin ikkala joyni tekshiring.";
+
+// Kelvin Quick Access
+"Kelvin Quick Access" = "Kelvin tezkor kirish";
+"Quick chat" = "Tezkor chat";
+"Save password" = "Parolni saqlash";
+"Save private note" = "Maxfiy qaydni saqlash";
+"Saved in Vault" = "Seyfga saqlandi";
+"Continue in Kelvin" = "Kelvin’da davom etish";
+"Listening…" = "Tinglayapman…";
+"Speaking…" = "Gapiryapman…";
+"Saving…" = "Saqlanmoqda…";
+"Finish or close the current entry first." = "Avval joriy kiritishni yakunlang yoki yoping.";
+"Protected entry opens Kelvin." = "Himoyalangan kiritish Kelvin’ni ochadi.";
+"Use the full Kelvin chat for this private action." = "Bu maxfiy amal uchun Kelvin’ning to‘liq chatidan foydalaning.";
+"Quick Access" = "Tezkor kirish";
+"Open assistant" = "Yordamchini ochish";
+"Kelvin Quick Access mode" = "Kelvin tezkor kirish rejimi";
+"Choose a private Kelvin action." = "Kelvin maxfiy amalini tanlang.";
+"Kelvin Quick Access menu" = "Kelvin tezkor kirish menyusi";
+"Open Kelvin assistant" = "Kelvin yordamchisini ochish";
+"Open the authenticated Kelvin assistant for chat or protected entry." = "Chat yoki himoyalangan kiritish uchun tasdiqlangan Kelvin yordamchisini ochadi.";
+
+/* Kelvin Quick Access 2.0 */
+"Ask Kelvin" = "Kelvin’dan so‘rash";
+"Ask a question. Never enter secrets." = "Savol bering. Maxfiy ma’lumot kiritmang.";
+"Ask another question" = "Yana savol berish";
+"Create and save a random password in this workspace?" = "Bu ish maydonida tasodifiy parol yaratilsin va saqlansinmi?";
+"Enter a service name, not a password." = "Parol emas, xizmat nomini kiriting.";
+"Generate and save password" = "Parol yaratish va saqlash";
+"Kelvin result" = "Kelvin natijasi";
+"Open Kelvin and try again." = "Kelvin’ni ochib, qayta urinib ko‘ring.";
+"Question (no secrets)" = "Savol (maxfiy ma’lumotsiz)";
+"Result reference" = "Natija identifikatori";
+"Saved" = "Saqlandi";
+"Send this question to ChatGPT? Never enter secrets." = "Savol ChatGPT’ga yuborilsinmi? Maxfiy ma’lumot kiritmang.";
+"Service name (no secrets)" = "Xizmat nomi (maxfiy ma’lumotsiz)";
+"Open Kelvin" = "Kelvin’ni ochish";
+"Working…" = "Bajarilmoqda…";

@@ -17,10 +17,12 @@ import AVFoundation
     @Environment(\.scenePhase) private var scenePhase
     @Binding var incomingDocument: KelvinExternalPass?
     init(session: KelvinSession, identity: KelvinIdentity, incomingDocument: Binding<KelvinExternalPass?>) {
-        _state = StateObject(wrappedValue: AppState(session: session)); self.identity = identity
+        _state = StateObject(wrappedValue: KelvinQuickRuntime.shared.state(for: session)); self.identity = identity
         _incomingDocument = incomingDocument
     }
     @State private var page: Page = .chat
+    @ObservedObject private var quickRouter = KelvinQuickAccessRouter.shared
+    @State private var quickMode: KelvinQuickMode?
     @State private var vaultSearch = ""
     @State private var vaultSearchPresented = false
     @State private var menu = false
@@ -38,7 +40,7 @@ import AVFoundation
     private var drawerConfig: OverlayConfiguration {
         var config = OverlayConfiguration.kelvinReference
         config.edgeWidth = 24
-        config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch && !passNavigationBlocked
+        config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch && !passNavigationBlocked && quickMode == nil
         config.hapticsEnabled = false
         config.closingSwipeEnabled = !systemKeyboard && !keyboard
         return config
@@ -51,7 +53,7 @@ import AVFoundation
         NavigationOverlay(isPresented: $menu, configuration: drawerConfig, onClosed: { sidebarSearch = false }) {
             TabView(selection: $page) {
                 NavigationStack {
-                    rootChrome(KelvinVaultChat(state: state, focused: $focused, keyboardVisibilityChanged: { keyboard = $0 }, openStorage: { _ in page = .vault }, navigationBlocked: { passNavigationBlocked = $0 }).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .chat)
+                    rootChrome(KelvinVaultChat(state: state, focused: $focused, keyboardVisibilityChanged: { keyboard = $0 }, openStorage: { _ in page = .vault }, navigationBlocked: { passNavigationBlocked = $0 }).toolbar { ToolbarItemGroup(placement: .topBarLeading) { menuButton; quickAccessButton } }, page: .chat)
                 }.toolbar(keyboard || systemKeyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin Pass", systemImage: "message") }.tag(Page.chat)
                 NavigationStack {
                     rootChrome(Group {
@@ -97,13 +99,28 @@ import AVFoundation
         .onChange(of: scenePhase) { _, phase in if phase == .active && !state.passOfflineMode { Task { await PassSIWCAccount.shared.restoreConnection() } } }
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
         .tint(KelvinDesign.accent(accent)).preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
+        .accessibilityHidden(quickMode != nil)
+        .allowsHitTesting(quickMode == nil)
+        .overlay {
+            if let mode = quickMode {
+                KelvinAmbientExperience(state: state, initialMode: mode, close: { dismissQuickAccess() }, continueChat: { page = .chat; dismissQuickAccess() })
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .zIndex(2)
+            }
+        }
         .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
+        .onChange(of: quickRouter.pending?.id) { _, _ in receiveQuickAccess() }
+        .onChange(of: launch) { _, _ in receiveQuickAccess() }
+        .onChange(of: state.workspace) { _, _ in KelvinQuickRuntime.rememberWorkspace(state); KelvinQuickRuntime.shared.invalidate(); receiveQuickAccess() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { receiveQuickAccess() } }
+        .onChange(of: incomingDocument != nil) { _, present in if present { dismissQuickAccess() } else { receiveQuickAccess() } }
+        .onAppear { receiveQuickAccess() }
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
         .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { pendingMenuOpen = false; menu = false; sidebarSearch = false; state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
             pendingMenuOpen = false; menu = false; sidebarSearch = false; vaultSearchPresented = false; vaultSearch = ""
-            state.lockVaultAccess(); KelvinMarkdownCache.shared.clear()
+            state.lockVaultAccess(); KelvinQuickRuntime.shared.invalidate(); KelvinMarkdownCache.shared.clear()
         }
         .onChange(of: state.sessionExpired) { _, expired in if expired && identity.session == state.session && !identity.working { identity.expired() } }
         .onDisappear { KelvinMarkdownCache.shared.clear() }
@@ -112,6 +129,30 @@ import AVFoundation
             KelvinExternalDocumentSheet(state: state, incoming: incoming)
         }
         .alert("Kelvin", isPresented: Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })) { Button("OK") { state.status = "" } } message: { Text(state.status) }
+    }
+    private var quickAccessButton: some View {
+        Button { openQuickAccess(.chat) } label: {
+            Image(systemName: "sparkles").font(.system(size: 19, weight: .medium))
+        }.accessibilityLabel("Kelvin Quick Access")
+            .disabled(launch || state.workspace == nil || passNavigationBlocked || state.busy || incomingDocument != nil || quickMode != nil)
+    }
+    private func receiveQuickAccess() {
+        guard scenePhase == .active, !launch, state.workspace != nil, incomingDocument == nil, quickRouter.pending != nil else { return }
+        guard let mode = quickRouter.consume(account: state.session.account.id) else { return }
+        guard !passNavigationBlocked, quickMode == nil, !state.sessionExpired else {
+            state.status = KelvinLanguage.text("Finish or close the current entry first."); return
+        }
+        openQuickAccess(mode)
+    }
+    private func openQuickAccess(_ mode: KelvinQuickMode) {
+        guard !launch, !passNavigationBlocked, state.workspace != nil, incomingDocument == nil, quickMode == nil, !state.sessionExpired else { return }
+        focused = false; menu = false; pendingMenuOpen = false; sidebarSearch = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        withAnimation(reducedMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) { quickMode = mode }
+    }
+    private func dismissQuickAccess() {
+        guard quickMode != nil else { return }
+        withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.24)) { quickMode = nil }
     }
     private var menuButton: some View {
         // System toolbar provides the glass surround; do not nest another glass circle.

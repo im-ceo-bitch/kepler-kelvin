@@ -993,3 +993,41 @@
 "Some files were not processed. Review the remaining files before retrying." = "لم تتم معالجة بعض الملفات. تحقق من الملفات المتبقية قبل إعادة المحاولة.";
 "Links to the original file may stop working." = "قد تتوقف الروابط إلى الملف الأصلي عن العمل.";
 "Move interrupted. Check both workspaces before retrying." = "انقطع النقل. تحقق من المساحتين قبل إعادة المحاولة.";
+
+// Kelvin Quick Access
+"Kelvin Quick Access" = "الوصول السريع إلى Kelvin";
+"Quick chat" = "دردشة سريعة";
+"Save password" = "حفظ كلمة المرور";
+"Save private note" = "حفظ ملاحظة خاصة";
+"Saved in Vault" = "تم الحفظ في الخزنة";
+"Continue in Kelvin" = "المتابعة في Kelvin";
+"Listening…" = "أستمع…";
+"Speaking…" = "أتحدث…";
+"Saving…" = "جارٍ الحفظ…";
+"Finish or close the current entry first." = "أكمل الإدخال الحالي أو أغلقه أولاً.";
+"Protected entry opens Kelvin." = "يفتح الإدخال المحمي تطبيق Kelvin.";
+"Use the full Kelvin chat for this private action." = "استخدم دردشة Kelvin الكاملة لهذا الإجراء الخاص.";
+"Quick Access" = "وصول سريع";
+"Open assistant" = "فتح المساعد";
+"Kelvin Quick Access mode" = "وضع الوصول السريع إلى Kelvin";
+"Choose a private Kelvin action." = "اختر إجراءً خاصاً في Kelvin.";
+"Kelvin Quick Access menu" = "قائمة الوصول السريع إلى Kelvin";
+"Open Kelvin assistant" = "فتح مساعد Kelvin";
+"Open the authenticated Kelvin assistant for chat or protected entry." = "يفتح مساعد Kelvin بعد المصادقة للدردشة أو الإدخال المحمي.";
+
+/* Kelvin Quick Access 2.0 */
+"Ask Kelvin" = "اسأل Kelvin";
+"Ask a question. Never enter secrets." = "اطرح سؤالاً. لا تدخل أي بيانات سرية.";
+"Ask another question" = "اطرح سؤالاً آخر";
+"Create and save a random password in this workspace?" = "هل تريد إنشاء كلمة مرور عشوائية وحفظها في مساحة العمل هذه؟";
+"Enter a service name, not a password." = "أدخل اسم الخدمة وليس كلمة المرور.";
+"Generate and save password" = "إنشاء كلمة مرور وحفظها";
+"Kelvin result" = "نتيجة Kelvin";
+"Open Kelvin and try again." = "افتح Kelvin وحاول مجدداً.";
+"Question (no secrets)" = "السؤال (دون أسرار)";
+"Result reference" = "مرجع النتيجة";
+"Saved" = "تم الحفظ";
+"Send this question to ChatGPT? Never enter secrets." = "هل تريد إرسال السؤال إلى ChatGPT؟ لا تدخل بيانات سرية.";
+"Service name (no secrets)" = "اسم الخدمة (دون أسرار)";
+"Open Kelvin" = "فتح Kelvin";
+"Working…" = "جارٍ المعالجة…";
