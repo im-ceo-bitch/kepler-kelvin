@@ -49,128 +49,331 @@ import AVFoundation
         view.onAppear { visibleRoots.insert(root) }
             .onDisappear { visibleRoots.remove(root) }
     }
-    var body: some View {
-        NavigationOverlay(isPresented: $menu, configuration: drawerConfig, onClosed: { sidebarSearch = false }) {
-            TabView(selection: $page) {
-                NavigationStack {
-                    rootChrome(KelvinVaultChat(state: state, focused: $focused, keyboardVisibilityChanged: { keyboard = $0 }, openStorage: { _ in page = .vault }, navigationBlocked: { passNavigationBlocked = $0 }).toolbar { ToolbarItemGroup(placement: .topBarLeading) { menuButton; quickAccessButton } }, page: .chat)
-                }.toolbar(keyboard || systemKeyboard || focused ? .hidden : .visible, for: .tabBar).tabItem { Label("Kelvin Pass", systemImage: "message") }.tag(Page.chat)
-                NavigationStack {
-                    rootChrome(Group {
-                        if let w = state.workspace {
-                            VaultItemSections(state: state, workspace: w, search: $vaultSearch, rootDashboard: true, rootActive: page == .vault).id(w)
-                        } else {
-                            VStack(spacing: 14) {
-                                if state.bootstrapPhase == .idle || state.bootstrapPhase == .opening || state.bootstrapPhase == .restoring {
-                                    ProgressView()
-                                    if !state.session.isLocal { Text("Restoring Kelvin Cloud…").foregroundStyle(.secondary) }
-                                } else {
-                                    Text(LocalizedStringKey(state.store == nil ? "Unable to open local memory" : "Not synced"))
-                                        .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                                    Button("Retry") { Task { await state.start() } }
-                                        .buttonStyle(.borderedProminent)
-                                        .disabled(state.foregroundBusy)
-                                }
-                            }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(20)
-                        }
-                    }.navigationTitle("Kelvin.passwords").navigationBarTitleDisplayMode(.inline)
+    // Keep independent opaque view types at each composition boundary. The
+    // Release compiler must not infer the tabs, overlays, notifications and
+    // async lifecycle handlers as one enormous SwiftUI expression.
+    private var chatTab: some View {
+        NavigationStack {
+            rootChrome(
+                KelvinVaultChat(
+                    state: state,
+                    focused: $focused,
+                    keyboardVisibilityChanged: { keyboard = $0 },
+                    openStorage: { _ in page = .vault },
+                    navigationBlocked: { passNavigationBlocked = $0 }
+                )
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        menuButton
+                        quickAccessButton
+                    }
+                },
+                page: .chat
+            )
+        }
+        .toolbar(keyboard || systemKeyboard || focused ? .hidden : .visible, for: .tabBar)
+        .tabItem { Label("Kelvin Pass", systemImage: "message") }
+        .tag(Page.chat)
+    }
+
+    private var vaultPlaceholder: some View {
+        VStack(spacing: 14) {
+            if state.bootstrapPhase == .idle || state.bootstrapPhase == .opening || state.bootstrapPhase == .restoring {
+                ProgressView()
+                if !state.session.isLocal {
+                    Text("Restoring Kelvin Cloud…").foregroundStyle(.secondary)
+                }
+            } else {
+                Text(LocalizedStringKey(state.store == nil ? "Unable to open local memory" : "Not synced"))
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("Retry") { Task { await state.start() } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(state.foregroundBusy)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(20)
+    }
+
+    @ViewBuilder private var vaultContent: some View {
+        if let w = state.workspace {
+            VaultItemSections(state: state, workspace: w, search: $vaultSearch, rootDashboard: true, rootActive: page == .vault)
+                .id(w)
+        } else {
+            vaultPlaceholder
+        }
+    }
+
+    private var vaultTab: some View {
+        NavigationStack {
+            rootChrome(
+                vaultContent
+                    .navigationTitle("Kelvin.passwords")
+                    .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) { menuButton }
                         ToolbarItem(placement: .principal) {
                             VStack(alignment: .leading, spacing: 0) {
                                 KelvinWordmark(width: 72)
                                 Text("passwords").font(.system(size: 12, weight: .bold)).foregroundStyle(.primary)
-                            }.accessibilityElement(children: .ignore).accessibilityLabel("Kelvin passwords")
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Kelvin passwords")
                         }
-                    }.searchable(text: $vaultSearch, isPresented: $vaultSearchPresented, placement: .automatic, prompt: Text("Search Vault"))
+                    }
+                    .searchable(text: $vaultSearch, isPresented: $vaultSearchPresented, placement: .automatic, prompt: Text("Search Vault"))
                     .searchToolbarBehavior(.minimize)
-                    .privacySensitive(), page: .vault)
-                }.toolbar(vaultSearchPresented ? .hidden : .visible, for: .tabBar).tabItem { Label("Vault", systemImage: "lock.shield.fill") }.tag(Page.vault)
-                NavigationStack {
-                    rootChrome(KelvinSimpleSettings(state: state, identity: identity).navigationTitle("Kelvin ID").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }, page: .you)
-                }.tabItem { Label("Kelvin ID", systemImage: "person.crop.circle.fill") }.tag(Page.you)
-            }
-                .onChange(of: page) { _, _ in focused = false; keyboard = false; pendingMenuOpen = false; vaultSearchPresented = false; vaultSearch = "" }
-                .onChange(of: state.workspace) { _, _ in vaultSearchPresented = false; vaultSearch = "" }
-                .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed { vaultSearchPresented = false; vaultSearch = "" } }
-                .onChange(of: scenePhase) { _, phase in if phase == .background { vaultSearchPresented = false; vaultSearch = "" } }
-                // Native navigation and composer provide their own materials. Never overlay the entire TabView: it obscures the controls.
+                    .privacySensitive(),
+                page: .vault
+            )
+        }
+        .toolbar(vaultSearchPresented ? .hidden : .visible, for: .tabBar)
+        .tabItem { Label("Vault", systemImage: "lock.shield.fill") }
+        .tag(Page.vault)
+    }
+
+    private var identityTab: some View {
+        NavigationStack {
+            rootChrome(
+                KelvinSimpleSettings(state: state, identity: identity)
+                    .navigationTitle("Kelvin ID")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } },
+                page: .you
+            )
+        }
+        .tabItem { Label("Kelvin ID", systemImage: "person.crop.circle.fill") }
+        .tag(Page.you)
+    }
+
+    private func resetVaultSearch() {
+        vaultSearchPresented = false
+        vaultSearch = ""
+    }
+
+    private var tabs: some View {
+        TabView(selection: $page) {
+            chatTab
+            vaultTab
+            identityTab
+        }
+        .onChange(of: page) { _, _ in
+            focused = false
+            keyboard = false
+            pendingMenuOpen = false
+            resetVaultSearch()
+        }
+        .onChange(of: state.workspace) { _, _ in resetVaultSearch() }
+        .onChange(of: state.vaultAuthorized) { _, allowed in
+            if !allowed { resetVaultSearch() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { resetVaultSearch() }
+        }
+    }
+
+    private var drawerMenu: some View {
+        KelvinConversationMenu(state: state, searchPresented: $sidebarSearch, chatSelected: page == .chat,
+            navigationBlocked: passNavigationBlocked,
+            onDismiss: { menu = false },
+            onOpen: { page = .chat; menu = false },
+            onHome: { page = .chat; menu = false },
+            onVault: { page = .vault; menu = false },
+            onAccount: { page = .you; menu = false })
+    }
+
+    private var drawerSurface: some View {
+        NavigationOverlay(isPresented: $menu, configuration: drawerConfig, onClosed: { sidebarSearch = false }) {
+            tabs
         } menu: {
-            KelvinConversationMenu(state: state, searchPresented: $sidebarSearch, chatSelected: page == .chat,
-                navigationBlocked: passNavigationBlocked,
-                onDismiss: { menu = false },
-                onOpen: { page = .chat; menu = false },
-                onHome: { page = .chat; menu = false },
-                onVault: { page = .vault; menu = false },
-                onAccount: { page = .you; menu = false })
+            drawerMenu
         } closedControls: { EmptyView() } openControls: { EmptyView() }
-        .onChange(of: menu) { _, opened in if !opened && sidebarSearch && systemKeyboard { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) } }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in systemKeyboard = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in systemKeyboard = false }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in if pendingMenuOpen { pendingMenuOpen = false; menu = true } }
-        .task { if !state.passOfflineMode { await PassSIWCAccount.shared.restoreConnection() } }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { PassSIWCAccount.shared.suspendNetwork(owner: state.session.account.id) }
-            else if phase == .active && !state.passOfflineMode { Task { await PassSIWCAccount.shared.restoreConnection() } }
-        }
-        .onChange(of: state.passOfflineMode) { _, offline in
-            if !offline && scenePhase == .active { Task { await PassSIWCAccount.shared.restoreConnection() } }
-        }
-        .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
-        .tint(KelvinDesign.accent(accent)).preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
-        .accessibilityHidden(quickMode != nil)
-        .allowsHitTesting(quickMode == nil)
-        .overlay {
-            if let mode = quickMode {
-                KelvinAmbientExperience(state: state, initialMode: mode, close: { dismissQuickAccess() }, continueChat: { page = .chat; dismissQuickAccess() })
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                    .zIndex(2)
-            }
-        }
-        .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
-        .onChange(of: quickRouter.pending?.id) { _, _ in receiveQuickAccess() }
-        .onChange(of: launch) { _, _ in receiveQuickAccess() }
-        .onChange(of: state.workspace) { _, _ in KelvinQuickRuntime.rememberWorkspace(state); KelvinQuickRuntime.shared.invalidate(); receiveQuickAccess() }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { receiveQuickAccess() } }
-        .onChange(of: incomingDocument != nil) { _, present in if present { dismissQuickAccess() } else { receiveQuickAccess() } }
-        .onAppear { receiveQuickAccess() }
-        .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
-        .task {
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(45)) } catch { break }
-                if scenePhase == .active { state.requestAllSync() }
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                pendingMenuOpen = false; menu = false; sidebarSearch = false
-                state.suspendScheduledSync(clearBaseline: true)
-                state.lockVaultAccess(); KelvinMarkdownCache.shared.clear()
-            } else if phase == .active {
-                Task {
-                    if state.workspace == nil && state.bootstrapPhase != .restoring { await state.start() }
-                    state.resumeScheduledSync()
+    }
+
+    private var keyboardSurface: some View {
+        drawerSurface
+            .onChange(of: menu) { _, opened in
+                if !opened && sidebarSearch && systemKeyboard {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in systemKeyboard = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in systemKeyboard = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                if pendingMenuOpen { pendingMenuOpen = false; menu = true }
+            }
+    }
+
+    private func restoreProviderIfOnline() async {
+        guard !Task.isCancelled, !state.passOfflineMode else { return }
+        await PassSIWCAccount.shared.restoreConnection()
+    }
+
+    private func providerSceneChanged(_ phase: ScenePhase) {
+        if phase == ScenePhase.background {
+            PassSIWCAccount.shared.suspendNetwork(owner: state.session.account.id)
+        } else if phase == ScenePhase.active && !state.passOfflineMode {
+            Task { await restoreProviderIfOnline() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
-            if scenePhase == .active {
-                Task { if state.workspace == nil && state.bootstrapPhase != .restoring { await state.start() }; state.resumeScheduledSync() }
+    }
+
+    private var providerSurface: some View {
+        keyboardSurface
+            .task { await restoreProviderIfOnline() }
+            .onChange(of: scenePhase) { _, phase in providerSceneChanged(phase) }
+            .onChange(of: state.passOfflineMode) { _, offline in
+                if !offline && scenePhase == ScenePhase.active {
+                    Task { await restoreProviderIfOnline() }
+                }
+            }
+    }
+
+    private var preferredScheme: ColorScheme? {
+        if appearance == "Dark" { return .dark }
+        if appearance == "Light" { return .light }
+        return nil
+    }
+
+    @ViewBuilder private var quickOverlay: some View {
+        if let mode = quickMode {
+            KelvinAmbientExperience(state: state, initialMode: mode, close: { dismissQuickAccess() }, continueChat: { page = .chat; dismissQuickAccess() })
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .zIndex(2)
+        }
+    }
+
+    private var presentationSurface: some View {
+        providerSurface
+            .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
+            .tint(KelvinDesign.accent(accent))
+            .preferredColorScheme(preferredScheme)
+            .accessibilityHidden(quickMode != nil)
+            .allowsHitTesting(quickMode == nil)
+            .overlay { quickOverlay }
+            .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
+    }
+
+    private var quickAccessSurface: some View {
+        presentationSurface
+            .onChange(of: quickRouter.pending?.id) { _, _ in receiveQuickAccess() }
+            .onChange(of: launch) { _, _ in receiveQuickAccess() }
+            .onChange(of: state.workspace) { _, _ in
+                KelvinQuickRuntime.rememberWorkspace(state)
+                KelvinQuickRuntime.shared.invalidate()
+                receiveQuickAccess()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == ScenePhase.active { receiveQuickAccess() }
+            }
+            .onChange(of: incomingDocument != nil) { _, present in
+                if present { dismissQuickAccess() } else { receiveQuickAccess() }
+            }
+            .onAppear { receiveQuickAccess() }
+    }
+
+    private func bootstrapHost() async {
+        await state.start()
+        if !reducedMotion {
+            do { try await Task.sleep(for: .milliseconds(700)) }
+            catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false }
+    }
+
+    // A view's long-lived task may capture an old ScenePhase value. Consult
+    // the current application state; the sync coordinator still owns all
+    // protected-data, offline, identity and single-flight gates.
+    private func runPeriodicSync() async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(45)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            let applicationState: UIApplication.State = UIApplication.shared.applicationState
+            if applicationState == UIApplication.State.active {
+                state.requestAllSync()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
-            pendingMenuOpen = false; menu = false; sidebarSearch = false; vaultSearchPresented = false; vaultSearch = ""
-            state.suspendScheduledSync(clearBaseline: true)
-            state.lockVaultAccess(); PassSIWCAccount.shared.suspendNetwork(owner: state.session.account.id); KelvinQuickRuntime.shared.invalidate(); KelvinMarkdownCache.shared.clear()
-        }
-        .onChange(of: state.sessionExpired) { _, expired in if expired && identity.session == state.session && !identity.working { identity.expired() } }
-        .onDisappear { state.suspendScheduledSync(clearBaseline: true); KelvinMarkdownCache.shared.clear() }
-
-        .fullScreenCover(item: $incomingDocument) { incoming in
-            KelvinExternalDocumentSheet(state: state, incoming: incoming)
-        }
-        .alert("Kelvin", isPresented: Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })) { Button("OK") { state.status = "" } } message: { Text(state.status) }
     }
+
+    private func resumeHost() async {
+        guard !Task.isCancelled, UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        if state.workspace == nil && state.bootstrapPhase != .restoring {
+            await state.start()
+        }
+        guard !Task.isCancelled, UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        state.resumeScheduledSync()
+    }
+
+    private func hostSceneChanged(_ phase: ScenePhase) {
+        if phase == ScenePhase.background {
+            pendingMenuOpen = false
+            menu = false
+            sidebarSearch = false
+            state.suspendScheduledSync(clearBaseline: true)
+            state.lockVaultAccess()
+            KelvinMarkdownCache.shared.clear()
+        } else if phase == ScenePhase.active {
+            Task { await resumeHost() }
+        }
+    }
+
+    private var lifecycleSurface: some View {
+        quickAccessSurface
+            .task { await bootstrapHost() }
+            .task { await runPeriodicSync() }
+            .onChange(of: scenePhase) { _, phase in hostSceneChanged(phase) }
+    }
+
+    private func protectedDataAvailable() {
+        if scenePhase == ScenePhase.active {
+            Task { await resumeHost() }
+        }
+    }
+
+    private func protectedDataUnavailable() {
+        pendingMenuOpen = false
+        menu = false
+        sidebarSearch = false
+        resetVaultSearch()
+        state.suspendScheduledSync(clearBaseline: true)
+        state.lockVaultAccess()
+        PassSIWCAccount.shared.suspendNetwork(owner: state.session.account.id)
+        KelvinQuickRuntime.shared.invalidate()
+        KelvinMarkdownCache.shared.clear()
+    }
+
+    private var protectedSurface: some View {
+        lifecycleSurface
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in protectedDataAvailable() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in protectedDataUnavailable() }
+            .onChange(of: state.sessionExpired) { _, expired in
+                if expired && identity.session == state.session && !identity.working { identity.expired() }
+            }
+            .onDisappear {
+                state.suspendScheduledSync(clearBaseline: true)
+                KelvinMarkdownCache.shared.clear()
+            }
+    }
+
+    private var statusPresented: Binding<Bool> {
+        Binding(get: { !state.status.isEmpty }, set: { if !$0 { state.status = "" } })
+    }
+
+    var body: some View {
+        protectedSurface
+            .fullScreenCover(item: $incomingDocument) { incoming in
+                KelvinExternalDocumentSheet(state: state, incoming: incoming)
+            }
+            .alert("Kelvin", isPresented: statusPresented) {
+                Button("OK") { state.status = "" }
+            } message: {
+                Text(state.status)
+            }
+    }
+
     private var quickAccessButton: some View {
         Button { openQuickAccess(.chat) } label: {
             Image(systemName: "sparkles").font(.system(size: 19, weight: .medium))

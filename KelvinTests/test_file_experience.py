@@ -16,7 +16,14 @@ class FileExperience(unittest.TestCase):
         self.assertEqual(host.count('.tabItem {'),3)
         self.assertEqual(host.count('.searchToolbarBehavior(.minimize)'),1)
         self.assertIn('search: $vaultSearch, rootDashboard: true',host)
-        self.assertIn('vaultSearchPresented = false; vaultSearch = ""',host)
+        reset=host.split('private func resetVaultSearch()',1)[1].split('private var tabs:',1)[0]
+        self.assertIn('vaultSearchPresented = false', reset)
+        self.assertIn('vaultSearch = ""', reset)
+        tabs=host.split('private var tabs:',1)[1].split('private var drawerMenu:',1)[0]
+        for event in ('page', 'state.workspace', 'state.vaultAuthorized', 'scenePhase'):
+            callback=tabs.split('.onChange(of: '+event+')',1)[1].split('.onChange(',1)[0]
+            self.assertIn('resetVaultSearch()', callback)
+        self.assertIn('resetVaultSearch()', host.split('private func protectedDataUnavailable()',1)[1].split('private var protectedSurface:',1)[0])
     def test_preview_no_plaintext_disk_and_authorization(self):
         s=(APP/'KelvinFilePreview.swift').read_text()
         for value in ('KelvinThumbnailLane.acquire()', 'loadPassDocument(document.id, workspace: workspace)', 'thumbnailToken == token', 'state.kelvinDocumentAuthorizationToken(workspace: workspace) == authorization', 'CGImageSourceCreateThumbnailAtIndex', 'AVAssetResourceLoaderDelegate', 'didReceiveMemoryWarningNotification', 'protectedDataWillBecomeUnavailableNotification', '.onDisappear { clear() }'):

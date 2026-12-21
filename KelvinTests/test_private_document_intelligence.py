@@ -39,6 +39,7 @@ class PrivateDocumentIntelligence(unittest.TestCase):
     def test_no_new_tab(self):
         root = (APP/'KelvinRoot.swift').read_text().split('private func menuButton',1)[0]
         self.assertEqual(root.count('.tabItem {'),3)
-        self.assertIn('KelvinVaultChat(state:',root)
+        self.assertRegex(root, r'KelvinVaultChat\(\s*state: state,')
+        self.assertIn('.tag(Page.chat)', root)
 
 if __name__ == '__main__': unittest.main()

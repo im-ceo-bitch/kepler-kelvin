@@ -146,10 +146,50 @@ class CoreArchitecture(unittest.TestCase):
         self.assertIn('suspendScheduledSync()',security)
         self.assertIn('resumeScheduledSync()',security)
         root=(APP/'KelvinRoot.swift').read_text()
-        periodic=root.split('try await Task.sleep(for: .seconds(45))',1)[1].split('.onChange(of: scenePhase)',1)[0]
+        periodic=root.split('private func runPeriodicSync() async',1)[1].split('private func resumeHost()',1)[0]
         self.assertIn('state.requestAllSync()',periodic)
         self.assertNotIn('await state.syncCloud()',periodic)
         self.assertIn('UIApplication.protectedDataDidBecomeAvailableNotification',root)
+
+    def test_host_uses_bounded_swiftui_type_inference(self):
+        # Regression for Xcode 26.6 archive 137227990384: an async closure
+        # embedded in the monolithic root expression exceeded type-check limits.
+        host=(APP/'KelvinRoot.swift').read_text().split('/// The external file remains',1)[0]
+        body=host.split('    var body: some View {',1)[1].split('    private var quickAccessButton:',1)[0]
+        self.assertIn('protectedSurface',body)
+        for forbidden in ('TabView(', 'NavigationOverlay(', '.task {', '.onChange(', '.onReceive(', 'while !Task.isCancelled'):
+            self.assertNotIn(forbidden, body)
+        stages=(
+            ('keyboardSurface','drawerSurface','restoreProviderIfOnline'),
+            ('providerSurface','keyboardSurface','preferredScheme'),
+            ('presentationSurface','providerSurface','quickAccessSurface'),
+            ('quickAccessSurface','presentationSurface','bootstrapHost'),
+            ('lifecycleSurface','quickAccessSurface','protectedDataAvailable'),
+            ('protectedSurface','lifecycleSurface','statusPresented'),
+        )
+        for name, base, end in stages:
+            stage=host.split('private var '+name+': some View {',1)[1]
+            stage=re.split(r'private (?:var|func) '+end+r'\b',stage,maxsplit=1)[0]
+            self.assertRegex(stage, r'^\s*'+base+r'\b')
+            self.assertLessEqual(stage.count('.onChange(')+stage.count('.onReceive(')+stage.count('.task {'),7)
+        self.assertIn('.task { await bootstrapHost() }',host)
+        self.assertIn('.task { await runPeriodicSync() }',host)
+        periodic=host.split('private func runPeriodicSync() async',1)[1].split('private func resumeHost()',1)[0]
+        self.assertIn('try await Task.sleep(for: .seconds(45))',periodic)
+        self.assertIn('guard !Task.isCancelled else { return }',periodic)
+        self.assertLess(periodic.index('UIApplication.shared.applicationState'),periodic.index('state.requestAllSync()'))
+        self.assertIn('UIApplication.State.active',periodic)
+        self.assertNotIn('AnyView(',host)
+
+    def test_host_keeps_shutdown_and_resume_security_gates(self):
+        host=(APP/'KelvinRoot.swift').read_text().split('/// The external file remains',1)[0]
+        lock=host.split('private func protectedDataUnavailable()',1)[1].split('private var protectedSurface:',1)[0]
+        for check in ('resetVaultSearch()', 'state.suspendScheduledSync(clearBaseline: true)', 'state.lockVaultAccess()', 'PassSIWCAccount.shared.suspendNetwork(owner: state.session.account.id)', 'KelvinQuickRuntime.shared.invalidate()', 'KelvinMarkdownCache.shared.clear()'):
+            self.assertIn(check,lock)
+        resume=host.split('private func resumeHost()',1)[1].split('private func hostSceneChanged(',1)[0]
+        self.assertEqual(resume.count('UIApplication.shared.isProtectedDataAvailable'),2)
+        self.assertLess(resume.index('await state.start()'),resume.index('state.resumeScheduledSync()'))
+        self.assertIn('UIApplication.shared.applicationState == .active',resume)
 
     def test_acknowledged_base_is_encrypted_and_bound_to_revision(self):
         store=(ROOT/'Kelvin/Sources/KelvinEngine/Store.swift').read_text()
