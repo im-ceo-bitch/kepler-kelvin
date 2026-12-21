@@ -457,8 +457,15 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
             Button(t("Save")) { saveCandidate() }
             Button(t("Cancel"), role: .cancel) { candidate = nil }
         } message: {
-            Text(t("Save a secure note, not a verified login or password.") + "\n" + (candidate?.domain ?? "") + " · " + (state.workspaces.first { $0.id == candidateWorkspace }?.name ?? "") + "\n" + t("Existing Vault sync settings apply."))
+            Text(candidateConfirmationMessage)
         }
+    }
+    private var candidateConfirmationMessage: String {
+        let lead: String = t("Save a secure note, not a verified login or password.")
+        let domain: String = candidate?.domain ?? ""
+        let workspaceName: String = state.workspaces.first(where: { $0.id == candidateWorkspace })?.name ?? ""
+        let tail: String = t("Existing Vault sync settings apply.")
+        return [lead, "\(domain) · \(workspaceName)", tail].joined(separator: "\n")
     }
     private var hero: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -535,7 +542,12 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(account.email).font(.headline).lineLimit(2)
                         if let summary = model.summaries[account.id] { Text(t(summary.inboxOnly ? "Inbox messages" : "Mailbox messages") + ": " + KelvinLanguage.displayNumber(summary.total, locale: locale)).font(.subheadline).foregroundStyle(.secondary) }
-                        Text(t("Headers checked") + ": " + KelvinLanguage.displayNumber(result.inspected, locale: locale) + " · " + t("Analysis period") + ": " + KelvinLanguage.displayNumber(account.days, locale: locale)).font(.caption).foregroundStyle(.secondary)
+                        let headersLabel: String = t("Headers checked")
+                        let inspected: String = KelvinLanguage.displayNumber(result.inspected, locale: locale)
+                        let periodLabel: String = t("Analysis period")
+                        let period: String = KelvinLanguage.displayNumber(account.days, locale: locale)
+                        let analysisSummary: String = "\(headersLabel): \(inspected) · \(periodLabel): \(period)"
+                        Text(analysisSummary).font(.caption).foregroundStyle(.secondary)
                         if let date = account.analysisAt { Text(t("Last analysis") + ": " + KelvinLanguage.displayDate(date, locale: locale)).font(.caption).foregroundStyle(.secondary) }
                         if result.partial { Label(t("Partial scan — more mail may be available"), systemImage: "info.circle").font(.caption).foregroundStyle(.secondary) }
                         if let error = model.scanErrors[account.id] { Text(t(error)).font(.caption).foregroundStyle(.orange) }
