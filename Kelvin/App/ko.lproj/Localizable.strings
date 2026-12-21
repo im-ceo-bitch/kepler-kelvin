@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "연결할 수 없음";
 "Connection check failed" = "연결 확인 실패";
 "Operation in progress" = "작업 진행 중";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "이 보호 카드의 설명을 입력하세요";
+"Saving protected card…" = "보호 카드 저장 중…";
+"ChatGPT · protected cards stay private" = "ChatGPT · 보호 카드는 비공개로 유지됩니다";
+"Review each message" = "메시지마다 검토";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "일반 메시지를 ChatGPT로 바로 보낼까요? 지금부터의 메시지와 이 대화의 안전한 일반 문맥이 OpenAI에 전송될 수 있습니다. 비밀번호 카드, 보호 값, 파일, 이전 메시지는 제외됩니다. 비밀 정보에는 보호 카드를 사용하세요. 채팅 메뉴에서 메시지 검토를 다시 켤 수 있습니다.";
+"Send and enable direct chat" = "보내고 직접 채팅 켜기";
+"Send once" = "한 번만 보내기";
+"ChatGPT privacy" = "ChatGPT 개인정보 보호";
+"Only your description goes to ChatGPT" = "설명만 ChatGPT로 전송됩니다";
+"Values stay on device" = "값은 기기에 남습니다";
+"Save protected card" = "보호 카드 저장";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Kelvin Pass의 직접 채팅은 선택 사항입니다. 활성화 이후 문맥 사용에 동의한 일반 메시지만 사용됩니다. 보호 카드, 로컬 검색, 이전 메시지, 다른 대화는 제외됩니다. 카드 설명은 연결 모드에서 전송할 때만 보내고, 값과 필드 이름은 기기에 남습니다.";

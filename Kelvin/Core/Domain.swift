@@ -52,6 +52,8 @@ public struct Message: Codable, Identifiable, Sendable, Equatable {
     public var protectedAttachmentCount: Int? = nil
     public enum PassOperation: String, Codable, Sendable { case savedDocuments, savedCard, search, localReply, followUp }
     public var passOperation: PassOperation? = nil
+    // Local Pass ordinary turns explicitly opted into future active-chat context. Legacy and protected turns remain nil.
+    public var passContextApproved: Bool? = nil
     public init(id: UUID = UUID(), role: Role, text: String, date: Date = Date(), voiceTone: KelvinTone? = nil, attachments: [KelvinAttachment]? = nil, vaultCardIDs: [UUID]? = nil, protectedAttachmentCount: Int? = nil) { self.id = id; self.role = role; self.text = text; self.date = date; self.voiceTone = voiceTone; self.attachments = attachments; self.vaultCardIDs = vaultCardIDs; self.protectedAttachmentCount = protectedAttachmentCount }
 
 }

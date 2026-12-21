@@ -237,6 +237,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
 @MainActor struct KelvinVaultChat: View {
     @ObservedObject var state: AppState
     @Binding var focused: Bool
+    let rootActive: Bool
     let keyboardVisibilityChanged: (Bool) -> Void
     let openStorage: (KelvinVaultCategory) -> Void
     let navigationBlocked: (Bool) -> Void
@@ -250,6 +251,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var transcriptWorkspace: UUID?
     @State private var jumpRequest = UUID()
     @State private var savingTask: Task<Void, Never>?
+    @State private var savingGeneration = UUID()
     @State private var previewTask: Task<Void, Never>?
     @State private var unlockTask: Task<Void, Never>?
     @State private var draft = ""
@@ -267,6 +269,21 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var localCredentials: [VaultItemSummary] = []
     @State private var pendingLocalPreview: VaultDocumentSummary?
     @State private var pending: String?
+    @State private var directHistorySince: Date?
+    private var directConsentKey: String { "kelvin.pass.directConsent.v1." + state.session.account.id }
+    private func loadDirectConsent() {
+        let timestamp = UserDefaults.standard.double(forKey: directConsentKey)
+        directHistorySince = timestamp > 0 ? Date(timeIntervalSince1970: timestamp) : nil
+    }
+    private func enableDirectChat() {
+        let now = Date()
+        directHistorySince = now
+        UserDefaults.standard.set(now.timeIntervalSince1970, forKey: directConsentKey)
+    }
+    private func disableDirectChat() {
+        directHistorySince = nil
+        UserDefaults.standard.removeObject(forKey: directConsentKey)
+    }
     @State private var privateIntent: VaultIntent?
     @State private var documentRequest: KelvinPrivateDocumentRequest?
     @StateObject private var secure = SecureVaultFlow()
@@ -275,9 +292,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var live = KelvinLiveReply()
     // Reviewed text is ephemeral until the single encrypted write commits.
     @State private var stagedTurn: Message?
+    @State private var protectedCommit = false
     @State private var speech = KelvinAnswerSpeech()
     @State private var notice = ""
-    init(state: AppState, focused: Binding<Bool>, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void, navigationBlocked: @escaping (Bool) -> Void = { _ in }) { self.state = state; self._focused = focused; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage; self.navigationBlocked = navigationBlocked }
+    init(state: AppState, focused: Binding<Bool>, rootActive: Bool = true, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void, navigationBlocked: @escaping (Bool) -> Void = { _ in }) { self.state = state; self._focused = focused; self.rootActive = rootActive; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage; self.navigationBlocked = navigationBlocked }
     private var preventsNavigation: Bool { job != nil || savingFiles || pending != nil || secure.capture || !secure.fields.isEmpty || !attachments.isEmpty || preview != nil || privateIntent != nil || documentRequest != nil || showConnection || showLocalSearch }
     // Only a non-secret model identifier is cached. Authorization is still
     // validated by the provider at each request; never read Keychain from body.
@@ -290,11 +308,11 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         localCredentials.filter { item in localQuery.isEmpty || LocalVaultIntelligence.score(localQuery, [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", item.kind.rawValue] + item.fields.map(\.label)) > 0 }
     }
     private var dnsUnavailable: Bool { notice.contains("DNS_LOOKUP_FAILED") }
-    private var canCompose: Bool { state.workspace != nil && selected != nil && selected == verified && !showConnection && documentRequest == nil && job == nil && pending == nil && state.activeCount == 0 }
+    private var canCompose: Bool { rootActive && state.workspace != nil && selected != nil && selected == verified && !showConnection && documentRequest == nil && job == nil && pending == nil && state.activeCount == 0 }
     private var config: ComposerConfiguration {
         var c = ComposerConfiguration()
         c.localize = { KelvinLanguage.text($0, locale: locale) }
-        c.placeholder = KelvinLanguage.text("Message Kelvin", locale: locale)
+        c.placeholder = KelvinLanguage.text(secure.fields.isEmpty ? "Message Kelvin" : "Describe this protected card", locale: locale)
         c.accent = accentName == "Black" ? KelvinDesign.adaptive(0x7948C5, 0x7948C5) : KelvinDesign.accent(accentName)
         c.useLiquidGlass = true; c.useStableChatDock = true; c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.sendForeground = accentName == "Black" ? .white : KelvinDesign.accentLabel(accentName)
         c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
@@ -314,16 +332,15 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         c.dictationRevealTitle = KelvinLanguage.text("Show transcript", locale: locale); c.dictationHideTitle = KelvinLanguage.text("Hide transcript", locale: locale)
         c.dictationFinishTitle = KelvinLanguage.text("Finish dictation", locale: locale); c.dictationWaitingTitle = KelvinLanguage.text("Recognizing speech…", locale: locale)
         c.clearOnSend = false; c.dismissKeyboardOnSend = false
-        c.inputLocked = state.passChatAtLimit || !state.vaultAuthorized || savingFiles || job != nil || pending != nil || state.foregroundBusy || state.workspace == nil || !unobstructed || secure.capture
-        c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale)
+        c.inputLocked = !rootActive || state.passChatAtLimit || !state.vaultAuthorized || savingFiles || job != nil || pending != nil || state.foregroundBusy || state.workspace == nil || !unobstructed || secure.capture
+        c.sendTitle = KelvinLanguage.text(ordinaryChat ? "Send" : "Save protected card", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale)
         // The plus button is for chat input only. Document commands remain in Kelvin Documents.
         return c
     }
     private var welcome: some View {
         VStack(spacing: 12) {
-            Image(systemName: "lock.shield").font(.system(size: 36, weight: .medium)).foregroundStyle(KelvinDesign.foreground)
-            Text("How can I help?").font(.title.weight(.semibold)).multilineTextAlignment(.center)
-            Text("Private intelligence.").font(.subheadline).foregroundStyle(.secondary)
+            KelvinWordmark(width: 108)
+            Text("How can I help?").font(.system(.largeTitle, design: .default, weight: .semibold)).multilineTextAlignment(.center)
             if verified == nil {
                 Button { focused = false; showConnection = true } label: {
                     Label("Connect ChatGPT", systemImage: "sparkles").font(.caption.weight(.medium))
@@ -354,13 +371,15 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     private func messageRow(_ turn: Message, linkedByMessage: [UUID: [UUID]], documentsByID: [UUID: VaultDocumentSummary]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if turn.role == .user {
+                SecureVaultMessageCards(state: state, message: turn, compact: true)
                 HStack(alignment: .top) {
                     Spacer(minLength: 48)
                     VStack(alignment: .trailing, spacing: 5) {
                         if let ids = linkedByMessage[turn.id] {
                             documentRows(ids, documentsByID: documentsByID, outgoing: true)
                         }
-                        if turn.text != KelvinLanguage.text("Attachments") || linkedByMessage[turn.id] == nil {
+                        if (turn.text != KelvinLanguage.text("Attachments") || linkedByMessage[turn.id] == nil)
+                            && !(turn.protectedAttachmentCount != nil && turn.text == KelvinLanguage.text("Protected attachment")) {
                             Text(turn.text).font(.body).textSelection(.enabled).padding(.horizontal, 12).padding(.vertical, 8)
                                 .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         }
@@ -371,7 +390,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     Text(turn.text).font(.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 } else { KelvinCompletedAnswer(state: state, message: turn, speech: speech) }
             }
-            SecureVaultMessageCards(state: state, message: turn, compact: true)
+            if turn.role == .assistant { SecureVaultMessageCards(state: state, message: turn, compact: true) }
             if turn.passOperation != .savedDocuments, let ids = turn.vaultDocumentIDs { documentRows(ids, documentsByID: documentsByID) }
         }.privacySensitive()
     }
@@ -416,7 +435,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private func transcriptContent(_ proxy: ScrollViewProxy, entries: [TimelineEntry], linkedByMessage: [UUID: [UUID]], documentsByID: [UUID: VaultDocumentSummary]) -> some View {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 9) {
+                LazyVStack(alignment: .leading, spacing: 20) {
                     if entries.isEmpty { welcome.containerRelativeFrame(.vertical, alignment: .center) }
                     if entries.count > visibleCount {
                         Button("Load older items") {
@@ -438,10 +457,17 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                         Button("New chat") { state.newPassChat() }.buttonStyle(.borderedProminent).disabled(state.busy || preventsNavigation)
                     }
                     if savingFiles { HStack { ProgressView().controlSize(.small); Text("Saving privately…").font(.subheadline).foregroundStyle(.secondary) } }
-                    if job != nil, stagedTurn.map({ turn in !state.vaultMessages.contains(where: { $0.replyToID == turn.id }) }) ?? true { KelvinLiveReplyRow(live: live) }
+                    if job != nil, stagedTurn.map({ turn in !state.vaultMessages.contains(where: { $0.replyToID == turn.id }) }) ?? true {
+                        if (stagedTurn?.protectedAttachmentCount ?? 0) > 0 {
+                            HStack(spacing: 9) {
+                                ProgressView().controlSize(.small)
+                                Text("Saving protected card…").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        } else { KelvinLiveReplyRow(live: live) }
+                    }
                     if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
                     Color.clear.frame(height: 1).id("vault-chat-bottom")
-                }.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
+                }.padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 16)
                     .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .center)
             }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively).scrollEdgeEffectHidden(true, for: .all)
     }
@@ -493,80 +519,90 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private func canSubmit(_ submission: ComposerSubmission) -> Bool {
         let hasText = !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return !state.passChatAtLimit && scenePhase == .active && state.workspace != nil && state.vaultAuthorized && !state.busy && job == nil && !savingFiles && pending == nil && !showConnection && !showLocalSearch && preview == nil && privateIntent == nil && documentRequest == nil && (hasText || !submission.attachments.isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500
+        return rootActive && !state.passChatAtLimit && scenePhase == .active && state.workspace != nil && state.vaultAuthorized && !state.busy && job == nil && !savingFiles && pending == nil && !showConnection && !showLocalSearch && preview == nil && privateIntent == nil && documentRequest == nil && (hasText || !submission.attachments.isEmpty || !secure.fields.isEmpty) && submission.text.utf8.count <= 2500
     }
     private var composer: some View {
         VStack(spacing: 4) {
-            SecureVaultAttachmentChip(flow: secure)
-            if state.passOfflineMode { Text("Offline · stored on device").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
-            else if verified == nil { Text("Check the ChatGPT connection first.").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
+            SecureVaultAttachmentChip(flow: secure, descriptionGoesToModel: verified != nil)
+                .disabled(job != nil || savingFiles)
+            if secure.fields.isEmpty {
+                if state.passOfflineMode { Text("Offline · stored on device").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
+                else if verified == nil { Button("Connect ChatGPT") { focused = false; showConnection = true }.font(.caption.weight(.medium)) }
+                else if directHistorySince != nil {
+                    Label("ChatGPT · protected cards stay private", systemImage: "lock.shield").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
             NativeComposer(text: $draft, attachments: $attachments, model: $composerModel, focused: $focused,
-                           models: ["ChatGPT"], configuration: config, isGenerating: job != nil,
+                           models: ["ChatGPT"], configuration: config, isGenerating: job != nil && !protectedCommit,
                            onSend: { submission in
                                requestLatest()
                                if !submission.attachments.isEmpty { saveAttachments(submission) }
                                else { review(submission.text) }
                            },
                            onPassword: { focused = false; secure.capture = true },
-                           onStop: { stop() }, canSubmit: { submission in canSubmit(submission) })
+                           onStop: { if !protectedCommit { stop() } }, canSubmit: { submission in canSubmit(submission) })
                 .padding(.vertical, 6)
         }.background(KelvinDesign.dashboardBackground)
     }
+    private var chatBrowseKey: KelvinVaultBrowseKey? {
+        guard rootActive, let w = state.workspace, state.vaultAuthorized, !state.sessionExpired, scenePhase == .active else { return nil }
+        return state.vaultBrowseKey(workspace: w)
+    }
     private func reloadDocuments() async {
-        guard let w = state.workspace, state.vaultAuthorized, scenePhase == .active else { documents = []; return }
-        let key = state.vaultBrowseKey(workspace: w)
+        guard !Task.isCancelled, let w = state.workspace, let key = chatBrowseKey else { return }
         do {
             let result = try await state.loadVaultBrowseSnapshot(workspace: w)
-            guard !Task.isCancelled, state.workspace == w, state.vaultAuthorized, scenePhase == .active,
+            guard !Task.isCancelled, chatBrowseKey == key, state.workspace == w, state.vaultAuthorized, scenePhase == .active,
                   state.vaultBrowseKey(workspace: w) == key else { return }
             if documents != result.documents { documents = result.documents }
         } catch is CancellationError {} catch {
-            if !Task.isCancelled, state.workspace == w, state.vaultAuthorized, scenePhase == .active,
+            if !Task.isCancelled, chatBrowseKey == key, state.workspace == w, state.vaultAuthorized, scenePhase == .active,
                state.vaultBrowseKey(workspace: w) == key { notice = "Unable to load private files." }
         }
     }
     private func open(_ document: VaultDocumentSummary, workspace w: UUID) {
-        guard state.vaultAuthorized, scenePhase == .active, state.workspace == w else { return }
+        guard rootActive, state.vaultAuthorized, scenePhase == .active, state.workspace == w else { return }
         focused = false; previewTask?.cancel()
         previewTask = Task { @MainActor in
             do {
                 let value = try await state.loadPassDocument(document.id, workspace: w)
-                guard !Task.isCancelled, scenePhase == .active, state.workspace == w, state.vaultAuthorized else { return }
+                guard !Task.isCancelled, rootActive, scenePhase == .active, state.workspace == w, state.vaultAuthorized else { return }
                 preview = value
             } catch { if !Task.isCancelled && state.workspace == w && scenePhase == .active { notice = "Unable to open private file." } }
         }
     }
     private func saveAttachments(_ submission: ComposerSubmission) {
-        guard let w = state.workspace, !savingFiles, secure.fields.isEmpty else { return }
-        let heading = "", caption = submission.text
-        savingFiles = true; focused = false; notice = ""
+        guard rootActive, let w = state.workspace, !savingFiles, secure.fields.isEmpty else { return }
+        let heading = "", caption = submission.text, token = UUID()
+        savingGeneration = token; savingFiles = true; focused = false; notice = ""
         savingTask = Task { @MainActor in
-            defer { savingFiles = false; savingTask = nil }
+            defer { if savingGeneration == token { savingFiles = false; savingTask = nil } }
             do {
                 let organizationEnabled = state.documentIntelligenceEnabled
                 let payloads = submission.attachments.map { (name: $0.name, data: $0.data) }
-                let values = try await Task.detached(priority: .userInitiated) { try payloads.map { attachment -> VaultDocument in
+                let values = try await KelvinBackground.run { try payloads.map { attachment -> VaultDocument in
+                    try Task.checkCancellation()
                     // Treat the new protected container as opaque, never as image or generic preview data.
                     if KelvinVaultProjection.claims(attachment.data) || KelvinVaultProjection.claims(name: attachment.name, mediaType: "") {
                         _ = try KelvinPassEnvelope.decode(attachment.data)
                         let name = try KelvinVaultProjection.filename((attachment.name as NSString).deletingPathExtension)
                         return try VaultDocument(workspace: w, title: name, mediaType: KelvinVaultProjection.mimeType, bytes: attachment.data, caption: caption)
                     }
-                    let source = CGImageSourceCreateWithData(attachment.data as CFData, nil)
+                    let source = CGImageSourceCreateWithData(attachment.data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
                     let imageType = source.flatMap { CGImageSourceGetType($0) }.flatMap { UTType($0 as String) }
                     let ext = (attachment.name as NSString).pathExtension
-                    let type = imageType ?? UTType(filenameExtension: ext) ?? .data
+                    let type = imageType ?? (ext.isEmpty || ext.utf8.count > 64 ? nil : UTType(filenameExtension: ext)) ?? .data
                     var name = attachment.name
                     if ext.isEmpty, let suffix = type.preferredFilenameExtension { name += "." + suffix }
                     var document = try VaultDocument(workspace: w, title: name, mediaType: type.preferredMIMEType ?? "application/octet-stream", bytes: attachment.data, cardTitle: heading, caption: caption)
                     document.category = organizationEnabled ? .organized(document.mediaType, name: name, description: caption) : document.summary.resolvedCategory
                     return document
-                } }.value
+                } }
                 try Task.checkCancellation()
-                guard state.workspace == w, state.vaultAuthorized, scenePhase == .active else { return }
+                guard savingGeneration == token, rootActive, state.workspace == w, state.vaultAuthorized, scenePhase == .active else { return }
                 try await state.savePassDocumentExchange(values, description: caption, workspace: w)
-                if state.workspace == w { attachments = []; draft = ""; if scenePhase == .active { UINotificationFeedbackGenerator().notificationOccurred(.success); await reloadDocuments() } }
-            } catch { if !Task.isCancelled, state.workspace == w, scenePhase == .active { notice = KelvinLanguage.text("Could not save files. Check available storage and the 50 MB per-file limit.") } }
+                if savingGeneration == token, !Task.isCancelled, rootActive, state.workspace == w { attachments = []; draft = ""; if scenePhase == .active { UINotificationFeedbackGenerator().notificationOccurred(.success); await reloadDocuments() } }
+            } catch { if !Task.isCancelled, savingGeneration == token, rootActive, state.workspace == w, scenePhase == .active { notice = KelvinLanguage.text("Could not save files. Check available storage and the 50 MB per-file limit.") } }
         }
     }
     private var lockedContent: some View {
@@ -599,7 +635,11 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button { state.newPassChat() } label: { Label("New chat", systemImage: "square.and.pencil") }.disabled(preventsNavigation)
                     Button { focused = false; localQuery = ""; showLocalSearch = true } label: { Label("Search Vault", systemImage: "magnifyingglass") }
+                    if directHistorySince != nil {
+                        Button { disableDirectChat() } label: { Label("Review each message", systemImage: "checkmark.shield") }
+                    }
                     Button { presentDocumentAction(.help) } label: { Label("Kelvin Documents", systemImage: "lock.doc") }.disabled(!documentActionsReady)
                     if connectionModel != nil {
                         Button { state.setPassOfflineMode(!state.passOfflineMode) } label: { Label(LocalizedStringKey(state.passOfflineMode ? "Use ChatGPT" : "Use offline mode"), systemImage: state.passOfflineMode ? "sparkles" : "wifi.slash") }
@@ -610,7 +650,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 } label: { Image(systemName: "ellipsis.circle") }.disabled(!state.vaultAuthorized || state.workspace == nil || state.busy || job != nil || savingFiles)
             }
             ToolbarItem(placement: .principal) {
-                KelvinChatHeader(title: state.vaultAuthorized ? (state.passChatTitle == "Vault" ? "Previous discussions" : (state.passChatTitle ?? "Kelvin Pass")) : "Kelvin Pass", connected: verified != nil && account.inferenceTested) { focused = false; showConnection = true }
+                KelvinChatHeader(title: state.vaultAuthorized ? (state.passChatTitle == "Vault" ? "Previous discussions" : (state.passChatTitle ?? "Kelvin Pass")) : "Kelvin Pass", connected: verified != nil && account.inferenceTested, modelName: verified.map { String($0.dropFirst(7)) }) { focused = false; showConnection = true }
                     .disabled(!state.canManageProvider || job != nil || pending != nil)
             }
         }
@@ -657,51 +697,61 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private var passLifecycleSurface: some View {
         passConnectionSurface
-        .task { refreshProviderModel(); selected = verified; navigationBlocked(preventsNavigation); await reloadDocuments() }
+        .task { loadDirectConsent(); refreshProviderModel(); selected = verified; navigationBlocked(rootActive && preventsNavigation) }
+        .task(id: chatBrowseKey) { if chatBrowseKey != nil { await reloadDocuments() } }
+        .onChange(of: rootActive) { _, active in
+            if active { refreshProviderModel(); navigationBlocked(preventsNavigation) }
+            else { releaseHiddenChat() }
+        }
         .onChange(of: account.connectionRevision) { _, _ in refreshProviderModel() }
         .onChange(of: state.passOfflineMode) { _, _ in refreshProviderModel() }
-        .onChange(of: preventsNavigation) { _, blocked in navigationBlocked(blocked) }
+        .onChange(of: preventsNavigation) { _, blocked in navigationBlocked(rootActive && blocked) }
         .onChange(of: state.passNavigationRevision) { _, _ in
             focused = false; documentRequest = nil; speech.stop(); draft = ""; notice = ""; secure.reset(); attachments = []; visibleCount = 40; requestLatest()
         }
-        .onChange(of: state.vaultDocumentGeneration) { _, _ in Task { await reloadDocuments() } }
         .onChange(of: state.vaultAuthorized) { _, allowed in
-            if allowed { Task { await reloadDocuments() } }
-            else { focused = false; stop(); savingTask?.cancel(); documentRequest = nil; preview = nil; previewTask?.cancel(); documents = []; localCredentials = []; showLocalSearch = false; pending = nil; draft = ""; attachments = []; secure.reset() }
+            if !allowed { focused = false; stop(); cancelSavingFiles(); documentRequest = nil; preview = nil; previewTask?.cancel(); documents = []; localCredentials = []; showLocalSearch = false; pending = nil; draft = ""; attachments = []; secure.reset() }
         }
         .fullScreenCover(item: $preview) { document in
             if KelvinVaultProjection.claims(document.bytes) || KelvinVaultProjection.claims(name: document.title, mediaType: document.mediaType) { KelvinVaultProtectedPassViewer(state: state, document: document) }
             else { KelvinPassDocumentViewer(document: document) }
         }
-        .onChange(of: verified) { _, model in selected = model }
+        .onChange(of: verified) { _, model in selected = model; if model == nil && !account.connected { disableDirectChat() } }
+        .onChange(of: account.connected) { _, connected in if !connected { disableDirectChat() } }
         .onChange(of: locale.identifier) { _, _ in speech.stop() }
-        .onDisappear { navigationBlocked(false); focused = false; keyboardVisibilityChanged(false); stop(); documentRequest = nil; previewTask?.cancel(); preview = nil; unlockTask?.cancel() }
+        .onDisappear { if !rootActive || state.sessionExpired || state.retired { releaseHiddenChat() } }
     }
     private var passPrivacySurface: some View {
         passLifecycleSurface
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { documentRequest = nil; stop(); savingTask?.cancel(); previewTask?.cancel(); unlockTask?.cancel(); showConnection = false; privateIntent = nil; pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; draft = ""; preview = nil; documents = []; notice = ""; attachments = []; focused = false; secure.reset() } else if phase == .active { refreshProviderModel(); Task { await reloadDocuments() } }
+            if phase == .background { documentRequest = nil; stop(); cancelSavingFiles(); previewTask?.cancel(); unlockTask?.cancel(); showConnection = false; privateIntent = nil; pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; draft = ""; preview = nil; documents = []; notice = ""; attachments = []; focused = false; secure.reset() } else if phase == .active { refreshProviderModel() }
         }
-        .onChange(of: state.workspace) { _, _ in documentRequest = nil; stop(); savingTask?.cancel(); previewTask?.cancel(); unlockTask?.cancel(); pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; secure.reset(); draft = ""; attachments = []; preview = nil; documents = []; visibleCount = 40; Task { await reloadDocuments() } }
+        .onChange(of: state.workspace) { _, _ in documentRequest = nil; stop(); cancelSavingFiles(); previewTask?.cancel(); unlockTask?.cancel(); pending = nil; pendingLocalPreview = nil; localCredentials = []; showLocalSearch = false; secure.reset(); draft = ""; attachments = []; preview = nil; documents = []; visibleCount = 40 }
     }
     private var passReviewSurface: some View {
         passPrivacySurface
-        .onChange(of: state.sessionExpired) { _, expired in if expired { documentRequest = nil; stop(); savingTask?.cancel(); previewTask?.cancel(); unlockTask?.cancel(); draft = ""; attachments = []; documents = []; localCredentials = []; pending = nil; preview = nil; secure.reset() } }
+        .onChange(of: state.sessionExpired) { _, expired in if expired { documentRequest = nil; stop(); cancelSavingFiles(); previewTask?.cancel(); unlockTask?.cancel(); draft = ""; attachments = []; documents = []; localCredentials = []; pending = nil; preview = nil; secure.reset() } }
         .sheet(item: $documentRequest, onDismiss: { Task { await reloadDocuments() } }) { request in
             KelvinPrivateDocumentActionSheet(state: state, request: request)
         }
-        .sheet(isPresented: $secure.capture) { SecureVaultCapture(flow: secure) }
+        .sheet(isPresented: $secure.capture) {
+            SecureVaultCapture(flow: secure).presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }
         .sheet(item: $privateIntent) { intent in if let w = state.workspace { VaultIntentSheet(state: state, workspace: w, intent: intent) } }
         .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             NavigationStack {
                 Form {
-                    Section { Text("Only the reviewed text below will be sent to OpenAI. Do not include passwords, recovery phrases, personal information or access tokens. Vault items and previous messages are not shared automatically.").font(.subheadline) }
+                    Section { Text("Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu.").font(.subheadline) }
                     Section("Text to send") { Text(pending ?? "").textSelection(.enabled).privacySensitive() }
-                    Section { Button("Search Vault on device") { if let text = pending { pending = nil; searchLocally(text) } }; Button("Save as private note") { if let text = pending { pending = nil; saveOfflineNote(text) } } }
-                }.navigationTitle("Review message").navigationBarTitleDisplayMode(.inline)
+                    Section {
+                        Button("Send and enable direct chat") { if let text = pending { pending = nil; enableDirectChat(); send(text) } }
+                        Button("Send once") { if let text = pending { pending = nil; send(text) } }
+                        Button("Search Vault on device") { if let text = pending { pending = nil; searchLocally(text) } }
+                        Button("Save as private note") { if let text = pending { pending = nil; saveOfflineNote(text) } }
+                    }
+                }.navigationTitle("ChatGPT privacy").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pending = nil } }
-                    ToolbarItem(placement: .confirmationAction) { Button("Send") { if let text = pending { pending = nil; send(text) } } }
                 }
             }.privacySensitive()
         }
@@ -735,8 +785,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             saveInlineCredential(credential); return
         }
         switch LocalVaultIntelligence.route(text) {
-        case .search: searchLocally(text); return
-        case .correct: focused = false; privateIntent = .browse; return
+        case .search:
+            if LocalVaultIntelligence.hasExplicitVaultScope(text) { searchLocally(text); return }
+        case .correct:
+            if LocalVaultIntelligence.hasExplicitVaultScope(text) { focused = false; privateIntent = .browse; return }
         case .capture: secure.capture = true; return
         case .note:
             if let note = PassLocalDialogue.titledNote(text) { saveOfflineNote(note.body, title: note.title); return }
@@ -751,7 +803,8 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             performLocal { w in try await state.appendPassLocalReply(text, reply: KelvinLanguage.text("I can save or find private records on this device. For general questions, connect ChatGPT."), workspace: w) }; return
         }
         guard canCompose else { notice = KelvinLanguage.text("Check the ChatGPT connection first."); return }
-        focused = false; pending = text
+        if directHistorySince != nil { send(text) }
+        else { focused = false; pending = text }
     }
     private func performLocal(failure: String = "Local search failed.", _ operation: @escaping @MainActor (UUID) async throws -> Void) {
         guard job == nil, let w = state.workspace else { return }
@@ -774,7 +827,17 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         guard job == nil, state.workspace != nil else { return }
         performLocal { w in try await state.searchPassVault(text, workspace: w, model: nil) }
     }
-    private func stop() { generation = UUID(); stagedTurn = nil; live.reset(); speech.stop(); job?.cancel(); job = nil }
+    private func cancelSavingFiles() {
+        savingGeneration = UUID(); savingTask?.cancel(); savingTask = nil; savingFiles = false
+    }
+    private func releaseHiddenChat() {
+        navigationBlocked(false); focused = false; keyboardVisibilityChanged(false)
+        stop(); cancelSavingFiles(); documentRequest = nil
+        previewTask?.cancel(); previewTask = nil; preview = nil; unlockTask?.cancel()
+        secure.reset(); draft = ""; attachments = []; documents = []; localCredentials = []
+        pending = nil; pendingLocalPreview = nil; showLocalSearch = false; privateIntent = nil; showConnection = false
+    }
+    private func stop() { generation = UUID(); stagedTurn = nil; protectedCommit = false; live.reset(); speech.stop(); job?.cancel(); job = nil }
     private func saveOfflineNote(_ text: String, title: String? = nil) {
         guard !text.isEmpty else { return }
         performLocal(failure: "Unable to save note.") { w in
@@ -783,21 +846,27 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         }
     }
     private func saveProtected(_ text: String) {
-        guard job == nil, let w = state.workspace else { return }
-        let id = UUID(); generation = id; notice = ""; focused = false; live.begin(id)
+        guard job == nil, let w = state.workspace, !secure.fields.isEmpty else { return }
+        let id = UUID(); generation = id; notice = ""; focused = false
+        let model = verified
+        let description = text.isEmpty ? KelvinLanguage.text("Protected attachment") : text
+        // The transient user bubble holds description and count only, never field data.
+        stagedTurn = Message(id: id, role: .user, text: description, protectedAttachmentCount: secure.fields.count)
+        requestLatest()
         job = Task { @MainActor in
-            defer { if generation == id { job = nil; live.reset() } }
+            defer { if generation == id { job = nil; stagedTurn = nil; protectedCommit = false; live.reset() } }
             do {
-                var fields = secure.fields
-                let metadata = try await state.classifyVaultCard(description: text, hint: secure.hint, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: w, model: nil, privateChat: true)
-                try Task.checkCancellation(); guard generation == id else { return }
-                if let question = metadata.question, !question.isEmpty {
-                    try await state.appendVaultClarification(text, question: question, count: fields.count, stagedValues: fields.map(\.value), workspace: w, privateChat: true)
-                    draft = ""; focused = true; return
+                let fields = secure.fields
+                let metadata: VaultCardMetadata
+                if let model, !text.isEmpty {
+                    metadata = try await state.classifyProtectedDescriptionOnline(text, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: w, model: model)
+                } else {
+                    metadata = try await state.classifyVaultCard(description: text, hint: secure.hint, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: w, model: nil, privateChat: true)
                 }
-                guard let labels = metadata.fieldLabels, labels.count == fields.count else { throw KelvinError.invalidResponse }
-                for index in fields.indices { fields[index].label = labels[index] }
-                _ = try await state.saveVaultCard(workspace: w, metadata: metadata, fields: fields, description: text, privateChat: true)
+                try Task.checkCancellation()
+                guard generation == id, state.workspace == w, scenePhase == .active else { return }
+                protectedCommit = true
+                _ = try await state.saveVaultCard(workspace: w, metadata: metadata, fields: fields, description: text, privateChat: true, requestID: id)
                 if generation == id && state.workspace == w { secure.clearDraft(); draft = ""; if scenePhase == .active { UINotificationFeedbackGenerator().notificationOccurred(.success) } }
             } catch { if generation == id && !Task.isCancelled { notice = KelvinLanguage.text("Unable to save protected attachment. Retry.") } }
         }
@@ -809,7 +878,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         job = Task { @MainActor in
             defer { if generation == id { stagedTurn = nil; job = nil; live.reset() } }
             do {
-                _ = try await state.vaultChatReply(text, model: model, workspace: w, requestID: id, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } })
+                _ = try await state.vaultChatReply(text, model: model, workspace: w, requestID: id, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, approvedHistorySince: directHistorySince)
             } catch is CancellationError { }
             catch { if generation == id && !Task.isCancelled { notice = KelvinLanguage.text("Request blocked or failed. Check your text and connection."); if draft.isEmpty { draft = text } } }
         }
@@ -871,7 +940,10 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var zoom: CGFloat = 1
     @State private var previousZoom: CGFloat = 1
     @State private var preparing = true
-    private var image: UIImage? { document.mediaType.hasPrefix("image/") ? UIImage(data: document.bytes) : nil }
+    @State private var image: UIImage?
+    @State private var generation = UUID()
+    @State private var exportJob: Task<Void, Never>?
+    private var imageFile: Bool { KelvinFileIdentity(name: document.title, mediaType: document.mediaType).kind == .photos }
     var body: some View {
         NavigationStack {
             Group {
@@ -879,7 +951,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                     GeometryReader { geo in
                         ScrollView([.horizontal, .vertical], showsIndicators: false) {
                             Image(uiImage: image).resizable().scaledToFit().frame(width: geo.size.width * zoom, height: geo.size.height * zoom).frame(minWidth: geo.size.width, minHeight: geo.size.height)
-                                .gesture(MagnifyGesture().onChanged { value in zoom = min(4, max(1, previousZoom * value.magnification)) }.onEnded { _ in previousZoom = zoom })
+                                .gesture(MagnifyGesture().onChanged { value in if value.magnification.isFinite { zoom = min(4, max(1, previousZoom * value.magnification)) } }.onEnded { _ in previousZoom = zoom })
                                 .onTapGesture(count: 2) { withAnimation(.easeInOut(duration: 0.2)) { zoom = zoom == 1 ? 2 : 1; previousZoom = zoom } }
                         }.background(.black)
                     }
@@ -914,8 +986,22 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 .background(image != nil ? Color.black : KelvinDesign.background)
         }
         .task {
-            if image == nil && copyURL == nil { do { copyURL = try makeCopy() } catch { notice = "Unable to prepare file preview." } }
-            preparing = false
+            let token = generation, source = document
+            defer { if token == generation { preparing = false } }
+            do {
+                if imageFile {
+                    let thumbnail = try await KelvinBackground.run { KelvinImageBudget.thumbnail(source.bytes, pixels: 4096) }
+                    try Task.checkCancellation()
+                    guard generation == token, phase != .background else { return }
+                    image = thumbnail.map { UIImage(cgImage: $0) }
+                } else if copyURL == nil {
+                    let url = try await Self.makeCopy(source)
+                    guard !Task.isCancelled, generation == token, phase != .background, copyURL == nil else {
+                        Self.removeCopy(url); return
+                    }
+                    copyURL = url
+                }
+            } catch { if !Task.isCancelled, generation == token { notice = "Unable to prepare file preview." } }
         }
 
         .sheet(isPresented: $export) { if let url = copyURL { KelvinPassExportPicker(url: url) } }
@@ -925,30 +1011,52 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .onDisappear { cleanup() }
     }
     private func prepareExport(share: Bool) {
-        do {
-            if copyURL == nil { copyURL = try makeCopy() }
-            if share { sharing = true } else { export = true }
-        } catch { notice = "Unable to prepare file preview." }
+        guard exportJob == nil, phase != .background else { return }
+        let token = generation, source = document
+        exportJob = Task { @MainActor in
+            defer { if generation == token { exportJob = nil } }
+            do {
+                if copyURL == nil {
+                    let url = try await Self.makeCopy(source)
+                    guard !Task.isCancelled, generation == token, phase != .background else { Self.removeCopy(url); return }
+                    if copyURL == nil { copyURL = url } else { Self.removeCopy(url) }
+                }
+                guard !Task.isCancelled, generation == token else { return }
+                if share { sharing = true } else { export = true }
+            } catch { if !Task.isCancelled, generation == token { notice = "Unable to prepare file preview." } }
+        }
     }
-    private func makeCopy() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KelvinPassPreview", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let filename = (document.title as NSString).lastPathComponent
-        guard !filename.isEmpty, filename != ".", filename != "..", filename == document.title else { throw KelvinError.invalidInput }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent(filename, isDirectory: false)
-        do { try document.bytes.write(to: url, options: [.atomic, .completeFileProtection]); return url }
-        catch { try? FileManager.default.removeItem(at: folder); throw error }
+    nonisolated private static func makeCopy(_ source: VaultDocument) async throws -> URL {
+        try await KelvinBackground.run {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KelvinPassPreview", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let filename = (source.title as NSString).lastPathComponent
+            guard !filename.isEmpty, filename != ".", filename != "..", filename == source.title else { throw KelvinError.invalidInput }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(filename, isDirectory: false)
+            do {
+                try Task.checkCancellation()
+                try source.bytes.write(to: url, options: [.atomic, .completeFileProtection])
+                try Task.checkCancellation()
+                return url
+            } catch { try? FileManager.default.removeItem(at: folder); throw error }
+        }
     }
-    private func cleanup() { if let copyURL { try? FileManager.default.removeItem(at: copyURL.deletingLastPathComponent()) }; copyURL = nil }
+    nonisolated private static func removeCopy(_ url: URL) { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    private func cleanup() {
+        generation = UUID(); exportJob?.cancel(); exportJob = nil; image = nil
+        if let copyURL { Self.removeCopy(copyURL) }; copyURL = nil
+    }
     private func saveImage() {
+        let token = generation
         Task { @MainActor in
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard token == generation, phase != .background else { return }
             guard status == .authorized || status == .limited else { notice = "Allow Photos access to save a copy."; return }
             do {
                 let data = document.bytes
                 try await PHPhotoLibrary.shared().performChanges { PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil) }
-                notice = "Image saved."
-            } catch { notice = "Unable to save image." }
+                if token == generation { notice = "Image saved." }
+            } catch { if token == generation { notice = "Unable to save image." } }
         }
     }
 }

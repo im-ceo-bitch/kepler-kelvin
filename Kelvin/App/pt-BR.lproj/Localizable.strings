@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Conexão indisponível";
 "Connection check failed" = "Falha na verificação da conexão";
 "Operation in progress" = "Operação em andamento";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Descreva este cartão protegido";
+"Saving protected card…" = "Salvando cartão protegido…";
+"ChatGPT · protected cards stay private" = "ChatGPT · cartões protegidos permanecem privados";
+"Review each message" = "Revisar cada mensagem";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "Enviar mensagens comuns diretamente ao ChatGPT? Mensagens futuras e contexto comum seguro desta conversa a partir de agora podem ser enviados à OpenAI. Cartões de senha, valores protegidos, arquivos e mensagens anteriores ficam excluídos. Use o cartão protegido para segredos. Você pode restaurar a revisão no menu da conversa.";
+"Send and enable direct chat" = "Enviar e ativar chat direto";
+"Send once" = "Enviar uma vez";
+"ChatGPT privacy" = "Privacidade do ChatGPT";
+"Only your description goes to ChatGPT" = "Só sua descrição é enviada ao ChatGPT";
+"Values stay on device" = "Os valores ficam no dispositivo";
+"Save protected card" = "Salvar cartão protegido";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "No Kelvin Pass, o chat direto é opcional. Somente mensagens comuns autorizadas após a ativação entram no contexto. Cartões protegidos, buscas locais, mensagens antigas e outras conversas ficam excluídos. A descrição de um cartão só é enviada no modo conectado; valores e nomes dos campos ficam locais.";

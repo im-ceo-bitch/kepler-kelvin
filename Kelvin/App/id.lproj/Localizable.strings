@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Koneksi tidak tersedia";
 "Connection check failed" = "Pemeriksaan koneksi gagal";
 "Operation in progress" = "Operasi sedang berlangsung";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Jelaskan kartu terlindungi ini";
+"Saving protected card…" = "Menyimpan kartu terlindungi…";
+"ChatGPT · protected cards stay private" = "ChatGPT · kartu terlindungi tetap privat";
+"Review each message" = "Tinjau setiap pesan";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "Kirim pesan biasa langsung ke ChatGPT? Pesan berikutnya dan konteks biasa yang aman dalam percakapan ini mulai sekarang dapat dikirim ke OpenAI. Kartu kata sandi, nilai terlindungi, file, dan pesan sebelumnya tidak disertakan. Gunakan kartu terlindungi untuk rahasia. Anda dapat mengaktifkan kembali peninjauan pesan di menu chat.";
+"Send and enable direct chat" = "Kirim dan aktifkan chat langsung";
+"Send once" = "Kirim sekali";
+"ChatGPT privacy" = "Privasi ChatGPT";
+"Only your description goes to ChatGPT" = "Hanya deskripsi Anda dikirim ke ChatGPT";
+"Values stay on device" = "Nilai tetap di perangkat";
+"Save protected card" = "Simpan kartu terlindungi";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Chat langsung di Kelvin Pass bersifat opsional. Hanya pesan biasa yang disetujui untuk konteks setelah pengaktifan yang dapat digunakan. Kartu terlindungi, pencarian lokal, pesan lama dan percakapan lain dikecualikan. Deskripsi kartu hanya dikirim saat Anda mengirimnya dalam mode terhubung; nilai dan label bidang tetap lokal.";

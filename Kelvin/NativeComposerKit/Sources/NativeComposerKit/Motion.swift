@@ -7,10 +7,14 @@ public enum ComposerMotion {
     return t * t * (3 - 2 * t)
   }
   public static func snap(_ x: Double, count: Int) -> Int {
-    Int((clamp(x) * Double(max(0, count - 1))).rounded())
+    guard count > 1 else { return 0 }
+    let upper = count - 1
+    let result = (clamp(x) * Double(upper)).rounded()
+    if result >= Double(upper) { return upper }
+    return Int(result)
   }
   public static func height(expanded: Bool, text: Double, attachments: Bool) -> Double {
-    (expanded ? 44 + min(120, max(28, text)) : 44) + (attachments ? 132 : 0)
+    (expanded ? 44 + min(120, max(28, text.isFinite ? text : 28)) : 44) + (attachments ? 132 : 0)
   }
 }
 
@@ -27,11 +31,11 @@ public struct ComposerGeometry: Equatable, Sendable {
     width: Double, expansion: Double, textHeight: Double, attachmentHeight: Double,
     sendVisibility: Double, showMicrophone: Bool = true, recordingVisibility: Double = 0
   ) {
-    let w = max(0, width)
+    let w = max(0, width.isFinite ? min(width, 100_000) : 0)
     let p = ComposerMotion.clamp(expansion)
     let s = ComposerMotion.clamp(sendVisibility)
-    let a = max(0, attachmentHeight)
-    let t = min(240, max(32, textHeight))
+    let a = max(0, attachmentHeight.isFinite ? min(attachmentHeight, 100_000) : 0)
+    let t = min(240, max(32, textHeight.isFinite ? textHeight : 32))
     func mix(_ x: Double, _ y: Double) -> Double { x + (y - x) * p }
     height = mix(46, 60 + t * (1 - ComposerMotion.clamp(recordingVisibility)) + a)
     radius = mix(23, 22)

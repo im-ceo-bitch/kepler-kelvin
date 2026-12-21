@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Bağlantı kullanılamıyor";
 "Connection check failed" = "Bağlantı denetimi başarısız";
 "Operation in progress" = "İşlem sürüyor";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Bu korumalı kartı açıklayın";
+"Saving protected card…" = "Korumalı kart kaydediliyor…";
+"ChatGPT · protected cards stay private" = "ChatGPT · korumalı kartlar gizli kalır";
+"Review each message" = "Her mesajı gözden geçir";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "Normal mesajlar doğrudan ChatGPT’ye gönderilsin mi? Bundan sonraki mesajlar ve bu sohbetin güvenli normal bağlamı OpenAI’a gönderilebilir. Parola kartları, korumalı değerler, dosyalar ve eski mesajlar hariç tutulur. Gizli bilgiler için korumalı kartı kullanın. Sohbet menüsünden mesaj incelemesini yeniden açabilirsiniz.";
+"Send and enable direct chat" = "Gönder ve doğrudan sohbeti aç";
+"Send once" = "Bir kez gönder";
+"ChatGPT privacy" = "ChatGPT gizliliği";
+"Only your description goes to ChatGPT" = "ChatGPT’ye yalnızca açıklamanız gider";
+"Values stay on device" = "Değerler cihazda kalır";
+"Save protected card" = "Korumalı kartı kaydet";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Kelvin Pass’te doğrudan sohbet isteğe bağlıdır. Sadece etkinleştirmeden sonra bağlam için onaylanan normal mesajlar kullanılabilir. Korumalı kartlar, yerel aramalar, eski mesajlar ve diğer sohbetler hariçtir. Kart açıklaması yalnızca bağlı modda gönderdiğinizde aktarılır; değerler ve alan etiketleri yerel kalır.";

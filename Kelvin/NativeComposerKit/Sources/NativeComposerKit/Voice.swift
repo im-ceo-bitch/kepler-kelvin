@@ -132,8 +132,11 @@
       releaseSession()
     }
     func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
-      cancel()
-      onError(error?.localizedDescription ?? "Recording error")
+      let message = error?.localizedDescription ?? "Recording error"
+      DispatchQueue.main.async { [weak self, weak recorder] in
+        guard let self, let recorder, self.recorder === recorder else { return }
+        self.cancel(); self.onError(message)
+      }
     }
     deinit {
       timer?.invalidate()
@@ -192,60 +195,103 @@
     private let queue = DispatchQueue(label: "NativeComposerKit.camera", qos: .userInitiated)
     private let output = AVCapturePhotoOutput()
     private var input: AVCaptureDeviceInput?
-    private var completion: ((Data?) -> Void)?
+    // Only the serial capture queue reads/writes the capture request.
+    private var completion: (settingsID: Int64, token: UUID, callback: (Data?) -> Void)?
     @Published private(set) var ready = false
     @Published private(set) var failed = false
     @Published private(set) var capturing = false
+    // Presentation state is main-queue confined; callbacks carry their generation.
     private var visible = false
+    private var generation = UUID()
     func start() {
-      visible = true
+      let token = UUID(); generation = token
+      visible = true; failed = false; ready = false; capturing = false
+      guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { failed = true; return }
       queue.async { [self] in
         if input == nil {
           session.beginConfiguration(); session.sessionPreset = .photo
           guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
                 let camera = try? AVCaptureDeviceInput(device: device), session.canAddInput(camera), session.canAddOutput(output) else {
-            session.commitConfiguration(); DispatchQueue.main.async { self.failed = true }; return
+            session.commitConfiguration()
+            DispatchQueue.main.async { if self.generation == token && self.visible { self.failed = true } }
+            return
           }
           session.addInput(camera); input = camera; session.addOutput(output); session.commitConfiguration()
         }
         if !session.isRunning { session.startRunning() }
         let running = session.isRunning
-        DispatchQueue.main.async { self.ready = running; self.failed = !running }
+        DispatchQueue.main.async {
+          guard self.generation == token, self.visible else { return }
+          self.ready = running; self.failed = !running
+        }
       }
     }
     func stop() {
-      visible = false; ready = false
+      generation = UUID(); visible = false; ready = false; capturing = false
       queue.async { [self] in completion = nil; if session.isRunning { session.stopRunning() } }
     }
     func flip() {
-      guard ready, !capturing else { return }
-      ready = false
+      guard visible, ready, !capturing else { return }
+      let token = generation; ready = false
       queue.async { [self] in
-        guard let old = input else { DispatchQueue.main.async { self.failed = true }; return }
+        guard let old = input else {
+          DispatchQueue.main.async { if self.generation == token && self.visible { self.failed = true } }; return
+        }
         let position: AVCaptureDevice.Position = old.device.position == .back ? .front : .back
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position), let replacement = try? AVCaptureDeviceInput(device: device) else { DispatchQueue.main.async { self.ready = true }; return }
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position), let replacement = try? AVCaptureDeviceInput(device: device) else {
+          DispatchQueue.main.async { if self.generation == token && self.visible { self.ready = true } }; return
+        }
         session.beginConfiguration(); session.removeInput(old)
         if session.canAddInput(replacement) { session.addInput(replacement); input = replacement }
-        else if session.canAddInput(old) { session.addInput(old) }
-        session.commitConfiguration(); DispatchQueue.main.async { self.ready = true }
+        else if session.canAddInput(old) { session.addInput(old) } else { input = nil }
+        session.commitConfiguration()
+        let usable = input != nil && session.isRunning
+        DispatchQueue.main.async {
+          guard self.generation == token, self.visible else { return }
+          self.ready = usable; self.failed = !usable
+        }
       }
     }
     func take(_ result: @escaping (Data?) -> Void) {
-      guard ready, !capturing else { return }; capturing = true
+      guard visible, ready, !capturing else { return }
+      let token = generation; capturing = true
       queue.async { [self] in
-        guard session.isRunning else { DispatchQueue.main.async { self.capturing = false; self.failed = true }; return }
-        completion = result
+        guard session.isRunning, let connection = output.connection(with: .video), connection.isEnabled, connection.isActive,
+              completion == nil else {
+          DispatchQueue.main.async {
+            if self.generation == token && self.visible { self.capturing = false; self.failed = true }
+          }
+          return
+        }
         let settings = output.availablePhotoCodecTypes.contains(.jpeg) ? AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg]) : AVCapturePhotoSettings()
-        if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+        completion = (settings.uniqueID, token, result)
+        if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
         output.capturePhoto(with: settings, delegate: self)
       }
     }
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+      let id = photo.resolvedSettings.uniqueID
       let raw = error == nil ? photo.fileDataRepresentation() : nil
-      let jpeg = raw.flatMap { data in data.starts(with: [255,216,255]) ? data : UIImage(data: data)?.jpegData(compressionQuality: 0.9) }
+      let jpeg = raw.flatMap { data -> Data? in
+        guard data.count <= 50 * 1024 * 1024 else { return nil }
+        if data.starts(with: [255,216,255]) { return data }
+        return UIImage(data: data)?.jpegData(compressionQuality: 0.9)
+      }
+      finishCapture(id, bytes: jpeg)
+    }
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+      // Terminal failure can arrive without a processing callback.
+      if error != nil { finishCapture(resolvedSettings.uniqueID, bytes: nil) }
+    }
+    private func finishCapture(_ id: Int64, bytes: Data?) {
       queue.async { [self] in
-        let callback = completion; completion = nil
-        DispatchQueue.main.async { self.capturing = false; guard self.visible else { return }; if let jpeg { callback?(jpeg) } else { self.failed = true } }
+        guard let request = completion, request.settingsID == id else { return }
+        completion = nil
+        DispatchQueue.main.async {
+          guard self.visible, self.generation == request.token else { return }
+          self.capturing = false
+          if let bytes { request.callback(bytes) } else { self.failed = true }
+        }
       }
     }
   }

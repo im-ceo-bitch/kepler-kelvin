@@ -25,6 +25,9 @@ import AVFoundation
     @State private var quickMode: KelvinQuickMode?
     @State private var vaultSearch = ""
     @State private var vaultSearchPresented = false
+    // The heavyweight protected view is mounted only after the selected tab settles.
+    @State private var vaultMountReady = false
+    @State private var identityMountReady = false
     @State private var menu = false
     @State private var sidebarSearch = false
     @State private var passNavigationBlocked = false
@@ -58,6 +61,7 @@ import AVFoundation
                 KelvinVaultChat(
                     state: state,
                     focused: $focused,
+                    rootActive: page == .chat,
                     keyboardVisibilityChanged: { keyboard = $0 },
                     openStorage: { _ in page = .vault },
                     navigationBlocked: { passNavigationBlocked = $0 }
@@ -96,11 +100,18 @@ import AVFoundation
     }
 
     @ViewBuilder private var vaultContent: some View {
-        if let w = state.workspace {
-            VaultItemSections(state: state, workspace: w, search: $vaultSearch, rootDashboard: true, rootActive: page == .vault)
-                .id(w)
+        if vaultMountReady {
+            if let w = state.workspace {
+                // The Vault owns its list and presentation boundaries; keep the tab typed.
+                VaultItemSections(state: state, workspace: w, search: $vaultSearch, rootDashboard: true, rootActive: page == .vault)
+                    .id(w)
+                    .searchable(text: $vaultSearch, isPresented: $vaultSearchPresented, placement: .automatic, prompt: Text("Search Vault"))
+                    .searchToolbarBehavior(.minimize)
+            } else {
+                vaultPlaceholder
+            }
         } else {
-            vaultPlaceholder
+            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
         }
     }
 
@@ -121,21 +132,25 @@ import AVFoundation
                             .accessibilityLabel("Kelvin passwords")
                         }
                     }
-                    .searchable(text: $vaultSearch, isPresented: $vaultSearchPresented, placement: .automatic, prompt: Text("Search Vault"))
-                    .searchToolbarBehavior(.minimize)
                     .privacySensitive(),
                 page: .vault
             )
         }
-        .toolbar(vaultSearchPresented ? .hidden : .visible, for: .tabBar)
+        // Let the system coordinate search and keyboard chrome on this tab.
+        // Do not change UITabBar visibility during a native search transition.
         .tabItem { Label("Vault", systemImage: "lock.shield.fill") }
         .tag(Page.vault)
+    }
+
+    @ViewBuilder private var identityContent: some View {
+        if identityMountReady { KelvinSimpleSettings(state: state, identity: identity) }
+        else { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true) }
     }
 
     private var identityTab: some View {
         NavigationStack {
             rootChrome(
-                KelvinSimpleSettings(state: state, identity: identity)
+                identityContent
                     .navigationTitle("Kelvin ID")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } },
@@ -147,8 +162,8 @@ import AVFoundation
     }
 
     private func resetVaultSearch() {
-        vaultSearchPresented = false
-        vaultSearch = ""
+        if vaultSearchPresented { vaultSearchPresented = false }
+        if !vaultSearch.isEmpty { vaultSearch = "" }
     }
 
     private var tabs: some View {
@@ -162,6 +177,20 @@ import AVFoundation
             keyboard = false
             pendingMenuOpen = false
             resetVaultSearch()
+        }
+        .task(id: page) {
+            if page == .you, !identityMountReady {
+                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                guard !Task.isCancelled, page == .you else { return }
+                identityMountReady = true; return
+            }
+            guard page == .vault, !vaultMountReady else { return }
+            // First mount only. Returning tabs retain navigation identity;
+            // rootActive still hides protected content and tears down local tasks.
+            // A quick switch away never installs the protected tree.
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            guard !Task.isCancelled, page == .vault else { return }
+            vaultMountReady = true
         }
         .onChange(of: state.workspace) { _, _ in resetVaultSearch() }
         .onChange(of: state.vaultAuthorized) { _, allowed in
@@ -347,6 +376,7 @@ import AVFoundation
 
     private var protectedSurface: some View {
         lifecycleSurface
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in KelvinMarkdownCache.shared.clear() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in protectedDataAvailable() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in protectedDataUnavailable() }
             .onChange(of: state.sessionExpired) { _, expired in
@@ -1135,8 +1165,8 @@ struct KelvinAnswer: View {
         photoJob = Task { @MainActor in
             defer { if !Task.isCancelled { photoJob = nil; photo = nil; refocus() } }
             do {
-                guard let bytes = try await item.loadTransferable(type: Data.self), bytes.count <= 25_000_000 else { throw KelvinError.invalidInput }
-                let output = try await Task.detached(priority: .userInitiated) { try SecureScreenshot.read(bytes) }.value
+                guard let photo = try await item.loadTransferable(type: KelvinPrivatePhoto.self) else { throw KelvinError.invalidInput }
+                let output = try await KelvinBackground.run { try SecureScreenshot.read(photo.bytes) }
                 try Task.checkCancellation()
                 secureHint = output.hint
                 let existing = try sealedFields.map { try JSONDecoder().decode(VaultSecretField.self, from: AES.GCM.open(AES.GCM.SealedBox(combined: $0), using: stageKey)) }
@@ -1374,7 +1404,7 @@ private enum KelvinIDRoute: Hashable {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }.foregroundStyle(.primary).frame(minHeight: 52).padding(.vertical, 4).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityIdentifier("kelvin.id." + title)
     }
     private var walletActions: some View {
         let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
@@ -1508,7 +1538,7 @@ private enum KelvinIDRoute: Hashable {
                 HStack { Text("Current chat context"); Spacer(); Text("Always on").foregroundStyle(.secondary) }
                 KelvinSettingsToggle(title: "Use other chats in this workspace", isOn: $useRelatedHistory).disabled(state.busy)
                 KelvinSettingsToggle(title: "Suggest memories from chats", isOn: $suggestMemory).disabled(state.busy || !useMemory)
-            } header: { Text("Memory and context") } footer: { Text("Previous safe messages in this chat are sent to the connected model to understand follow-up questions. Other chats and approved memory are optional and limited to this workspace. Private Vault chats and protected attachments are excluded from ordinary chat context.") }
+            } header: { Text("Memory and context") } footer: { Text("In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local.") }
             Section {
                 if !state.session.isLocal { NavigationLink(value: KelvinIDRoute.encryptedVault) { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) } }
                 NavigationLink(value: KelvinIDRoute.profile) { KelvinSettingsRow(title: "Account details", symbol: "person.crop.circle.fill", color: .red) }

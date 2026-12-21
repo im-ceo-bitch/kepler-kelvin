@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "الاتصال غير متاح";
 "Connection check failed" = "تعذّر التحقق من الاتصال";
 "Operation in progress" = "العملية قيد التنفيذ";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "صف هذه البطاقة المحمية";
+"Saving protected card…" = "جارٍ حفظ البطاقة المحمية…";
+"ChatGPT · protected cards stay private" = "ChatGPT · تبقى البطاقات المحمية خاصة";
+"Review each message" = "مراجعة كل رسالة";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "هل تريد إرسال الرسائل العادية مباشرة إلى ChatGPT؟ يمكن إرسال الرسائل المستقبلية والسياق العادي الآمن لهذه المحادثة من الآن إلى OpenAI. تُستبعد بطاقات كلمات المرور والقيم المحمية والملفات والرسائل السابقة. استخدم البطاقة المحمية للأسرار. يمكنك إعادة تفعيل مراجعة الرسائل من قائمة المحادثة.";
+"Send and enable direct chat" = "إرسال وتفعيل المحادثة المباشرة";
+"Send once" = "إرسال مرة واحدة";
+"ChatGPT privacy" = "خصوصية ChatGPT";
+"Only your description goes to ChatGPT" = "يُرسل وصفك فقط إلى ChatGPT";
+"Values stay on device" = "تبقى القيم على جهازك";
+"Save protected card" = "حفظ البطاقة المحمية";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "المحادثة المباشرة في Kelvin Pass اختيارية. تُستخدم فقط الرسائل العادية المعتمدة للسياق بعد التفعيل. تُستبعد البطاقات المحمية وعمليات البحث المحلية والرسائل القديمة والمحادثات الأخرى. يُرسل وصف البطاقة فقط عند إرساله في الوضع المتصل؛ وتبقى القيم وتسميات الحقول محلية.";

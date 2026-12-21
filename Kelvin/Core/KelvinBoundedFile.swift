@@ -69,3 +69,28 @@ enum KelvinBackground {
         return try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
     }
 }
+
+
+#if os(iOS)
+/// Never materialize an arbitrarily large remote body before checking its size.
+enum KelvinBoundedHTTP {
+    static func read(_ session: URLSession, request: URLRequest, limit: Int) async throws -> (Data, URLResponse) {
+        guard limit > 0 else { throw KelvinError.budgetExceeded }
+        try Task.checkCancellation()
+        let (stream, response) = try await session.bytes(for: request)
+        defer { stream.task.cancel() }
+        guard response.expectedContentLength <= Int64(limit) else { throw KelvinError.budgetExceeded }
+        var result = Data()
+        if response.expectedContentLength > 0 {
+            result.reserveCapacity(min(Int(response.expectedContentLength), 256 * 1024))
+        }
+        for try await byte in stream {
+            guard result.count < limit else { throw KelvinError.budgetExceeded }
+            if result.count % 16_384 == 0 { try Task.checkCancellation() }
+            result.append(byte)
+        }
+        try Task.checkCancellation()
+        return (result, response)
+    }
+}
+#endif

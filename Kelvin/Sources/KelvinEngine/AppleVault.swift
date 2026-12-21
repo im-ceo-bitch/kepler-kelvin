@@ -225,11 +225,19 @@ public final class AppleVault: @unchecked Sendable {
         do { let bytes = try read(name); guard bytes.count == 32 else { throw KelvinError.denied }; return AppleCipher(key: SymmetricKey(data: bytes)) }
         catch KelvinError.noCredential { guard create else { throw KelvinError.noCredential }; let key = SymmetricKey(size: .bits256); try save(key.withUnsafeBytes { Data($0) }, account: name); return AppleCipher(key: key) }
     }
-    private func decodeDocument(_ url: URL, workspace: UUID, cipher: AppleCipher) throws -> VaultDocument {
+    private func decodeDocument(_ url: URL, workspace: UUID, cipher: AppleCipher, maximumBytes: Int = VaultDocument.maximumBytes) throws -> VaultDocument {
+        try Task.checkCancellation()
+        guard maximumBytes > 0, maximumBytes <= VaultDocument.maximumBytes else { throw KelvinError.invalidInput }
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size > 0, size <= VaultDocument.maximumBytes * 2 else { throw KelvinError.invalidInput }
-        let document = try JSONDecoder().decode(VaultDocument.self, from: cipher.open(Data(contentsOf: url)))
-        guard document.workspaceID == workspace, document.id.uuidString == url.deletingPathExtension().lastPathComponent, document.bytes.count <= VaultDocument.maximumBytes else { throw KelvinError.denied }
+        // Bound the encrypted JSON envelope before decrypting; previews use a
+        // smaller cap than an explicit file open, even if a summary is stale.
+        guard size > 0, size <= maximumBytes * 2 else { throw KelvinError.invalidInput }
+        let encrypted = try Data(contentsOf: url)
+        guard encrypted.count == size else { throw KelvinError.invalidInput }
+        try Task.checkCancellation()
+        let document = try JSONDecoder().decode(VaultDocument.self, from: cipher.open(encrypted))
+        try Task.checkCancellation()
+        guard document.workspaceID == workspace, document.id.uuidString == url.deletingPathExtension().lastPathComponent, !document.bytes.isEmpty, document.bytes.count <= maximumBytes else { throw KelvinError.denied }
         return document
     }
     private func summaryURL(_ url: URL) -> URL { url.deletingPathExtension().appendingPathExtension("kvmeta") }
@@ -242,10 +250,18 @@ public final class AppleVault: @unchecked Sendable {
         #endif
     }
     private func readSummary(_ url: URL, workspace: UUID, cipher: AppleCipher, decoded: VaultDocumentSummary? = nil) throws -> VaultDocumentSummary {
-        if let data = try? Data(contentsOf: summaryURL(url)),
+        try Task.checkCancellation()
+        let metadataURL = summaryURL(url)
+        if let size = try? metadataURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+           size > 0, size <= 128 * 1024,
+           let data = try? Data(contentsOf: metadataURL), data.count == size,
            let summary = try? JSONDecoder().decode(VaultDocumentSummary.self, from: cipher.open(data)),
-           summary.id.uuidString == url.deletingPathExtension().lastPathComponent { return summary }
+           summary.id.uuidString == url.deletingPathExtension().lastPathComponent,
+           (1...VaultDocument.maximumBytes).contains(summary.byteCount) { return summary }
+        // The encrypted original is authoritative; corrupt/missing sidecars are
+        // rebuilt only after a validated read, never deleted from storage.
         let summary = try decoded ?? decodeDocument(url, workspace: workspace, cipher: cipher).summary
+        try Task.checkCancellation()
         try? writeSummary(summary, url: url, cipher: cipher)
         return summary
     }
@@ -369,14 +385,22 @@ public final class AppleVault: @unchecked Sendable {
             try Task.checkCancellation()
             guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { throw KelvinError.denied }
             if try documentIsDeleted(id, workspace: workspace) { return nil }
+            #if canImport(ObjectiveC)
+            // A legacy document may need JSON/base64 reconstruction; release
+            // transient Foundation allocations after each individual file.
+            return try autoreleasepool { try readSummary(url, workspace: workspace, cipher: cipher) }
+            #else
             return try readSummary(url, workspace: workspace, cipher: cipher)
+            #endif
         }.sorted { $0.createdAt > $1.createdAt }
     }
-    public func revealDocument(_ id: UUID, workspace: UUID) throws -> VaultDocument {
+    public func revealDocument(_ id: UUID, workspace: UUID, maximumBytes: Int = VaultDocument.maximumBytes) throws -> VaultDocument {
+        try Task.checkCancellation()
         lock.lock(); defer { lock.unlock() }
+        try Task.checkCancellation()
         let url = try activeDocumentURL(id, workspace: workspace)
         let cipher = try documentCipher(workspace, create: false)
-        var document = try decodeDocument(url, workspace: workspace, cipher: cipher)
+        var document = try decodeDocument(url, workspace: workspace, cipher: cipher, maximumBytes: maximumBytes)
         document.category = try readSummary(url, workspace: workspace, cipher: cipher, decoded: document.summary).category
         return document
     }

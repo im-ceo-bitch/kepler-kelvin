@@ -198,7 +198,7 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
     private struct Tokens: Decodable { let access_token: String; let refresh_token: String?; let expires_in: Double; let scope: String?; let token_type: String }
     private struct Profile: Decodable { let emailAddress: String?; let id: String?; let mail: String?; let userPrincipalName: String?; let messagesTotal: Int? }
     private func data(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await network.data(for: request)
+        let (data, response) = try await KelvinBoundedHTTP.read(network, request: request, limit: 256_000)
         guard let http = response as? HTTPURLResponse else { throw KelvinMailError.response }
         guard data.count <= 256_000 else { throw KelvinMailError.response }
         if http.statusCode == 401 { throw KelvinMailError.expired }
@@ -248,7 +248,8 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
             let challenge = Self.base64(Data(SHA256.hash(data: Data(verifier.utf8))))
             progress = "Opening provider sign-in"
             awaitingProvider = true
-            let callback = try await browser.open(config.authorization(state: state, challenge: challenge, email: requested.value), scheme: config.redirect.scheme!)
+            guard let scheme = config.redirect.scheme else { throw KelvinMailError.configuration }
+            let callback = try await browser.open(config.authorization(state: state, challenge: challenge, email: requested.value), scheme: scheme)
             // Google/Microsoft can ask the user to approve a push in a different app.
             // Wait for the active scene; reauthorize the local vault before exchanging the code.
             let deadline = ContinuousClock().now.advanced(by: .seconds(20))

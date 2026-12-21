@@ -26,7 +26,7 @@ class FileExperience(unittest.TestCase):
         self.assertIn('resetVaultSearch()', host.split('private func protectedDataUnavailable()',1)[1].split('private var protectedSurface:',1)[0])
     def test_preview_no_plaintext_disk_and_authorization(self):
         s=(APP/'KelvinFilePreview.swift').read_text()
-        for value in ('KelvinThumbnailLane.acquire()', 'loadPassDocument(document.id, workspace: workspace)', 'thumbnailToken == token', 'state.kelvinDocumentAuthorizationToken(workspace: workspace) == authorization', 'CGImageSourceCreateThumbnailAtIndex', 'AVAssetResourceLoaderDelegate', 'didReceiveMemoryWarningNotification', 'protectedDataWillBecomeUnavailableNotification', '.onDisappear { clear() }'):
+        for value in ('KelvinThumbnailLane.acquire()', 'loadPassDocument(document.id, workspace: workspace, maximumBytes: Self.thumbnailMaximumBytes)', 'thumbnailToken == token', 'state.kelvinDocumentAuthorizationToken(workspace: workspace) == authorization', 'CGImageSourceCreateThumbnailAtIndex', 'AVAssetResourceLoaderDelegate', 'didReceiveMemoryWarningNotification', 'protectedDataWillBecomeUnavailableNotification', '.onDisappear { clear() }'):
             self.assertIn(value,s)
         for value in ('FileManager','temporaryDirectory','.write(to:','URLSession'):
             self.assertNotIn(value,s)

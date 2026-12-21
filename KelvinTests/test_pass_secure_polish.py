@@ -37,7 +37,8 @@ class SecurePolish(unittest.TestCase):
         self.assertIn('if isUserScrolling { followsLatest = value }',follow)
         self.assertIn('guard isUserScrolling else { return }',follow)
         self.assertIn('Chat follow policy:',(ROOT/'KelvinTests/CoreChecks.swift').read_text())
-        self.assertIn('savingTask?.cancel(); previewTask?.cancel()',chat)
+        self.assertIn('cancelSavingFiles(); previewTask?.cancel()',chat)
+        self.assertIn('savingGeneration = UUID(); savingTask?.cancel()',chat)
         self.assertIn('scenePhase == .active, state.workspace == w, state.vaultAuthorized',chat)
         self.assertIn('c.allowsNetworkDictation = false',chat)
     def test_retry_refresh_scope(self):

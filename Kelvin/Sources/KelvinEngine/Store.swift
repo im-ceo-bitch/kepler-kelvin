@@ -385,6 +385,9 @@ public actor MemoryStore {
               user.text.utf8.count <= 200_000, assistant.text.utf8.count <= 200_000,
               user.vaultCardIDs == nil, user.vaultDocumentIDs == nil, user.passOperation == nil, assistant.protectedAttachmentCount == nil,
               (assistant.passOperation == nil || privateChat),
+              (user.passContextApproved == nil && assistant.passContextApproved == nil) ||
+                (privateChat && user.passContextApproved == true && assistant.passContextApproved == true &&
+                 GlobalContextSelection.safeTurn(user) && GlobalContextSelection.safeTurn(assistant)),
               (assistant.vaultDocumentIDs == nil || privateChat),
               (assistant.vaultDocumentIDs?.count ?? 0) <= 20,
               Set(assistant.vaultDocumentIDs ?? []).count == (assistant.vaultDocumentIDs?.count ?? 0),

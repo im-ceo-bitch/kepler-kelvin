@@ -107,6 +107,14 @@ extension MotionTests {
     XCTAssertEqual(ComposerMotion.snap(.nan, count: 3), 0)
     XCTAssertEqual(ComposerMotion.snap(.infinity, count: 3), 0)
   }
+  func testExtremeMotionInputsAreFinite() {
+    XCTAssertEqual(ComposerMotion.snap(1, count: Int.max), Int.max - 1)
+    XCTAssertEqual(ComposerMotion.snap(1, count: Int.min), 0)
+    let g = ComposerGeometry(width: .infinity, expansion: .nan, textHeight: .infinity, attachmentHeight: .nan, sendVisibility: .nan)
+    XCTAssertTrue(g.height.isFinite)
+    XCTAssertTrue(g.text.width.isFinite)
+    XCTAssertTrue(g.attachments.height.isFinite)
+  }
   func testSnapBoundaries() {
     XCTAssertEqual(ComposerMotion.snap(0.249, count: 3), 0)
     XCTAssertEqual(ComposerMotion.snap(0.25, count: 3), 1)

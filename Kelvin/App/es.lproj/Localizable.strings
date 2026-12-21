@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Conexión no disponible";
 "Connection check failed" = "Falló la comprobación de conexión";
 "Operation in progress" = "Operación en curso";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Describe esta tarjeta protegida";
+"Saving protected card…" = "Guardando tarjeta protegida…";
+"ChatGPT · protected cards stay private" = "ChatGPT · las tarjetas protegidas siguen siendo privadas";
+"Review each message" = "Revisar cada mensaje";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "¿Enviar mensajes normales directamente a ChatGPT? Los mensajes futuros y el contexto normal seguro de este chat desde ahora podrán enviarse a OpenAI. Las tarjetas de contraseñas, los valores protegidos, los archivos y los mensajes anteriores quedan excluidos. Usa la tarjeta protegida para secretos. Puedes restaurar la revisión en el menú del chat.";
+"Send and enable direct chat" = "Enviar y activar chat directo";
+"Send once" = "Enviar una vez";
+"ChatGPT privacy" = "Privacidad de ChatGPT";
+"Only your description goes to ChatGPT" = "Solo tu descripción se envía a ChatGPT";
+"Values stay on device" = "Los valores permanecen en el dispositivo";
+"Save protected card" = "Guardar tarjeta protegida";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "En Kelvin Pass, el chat directo es opcional. Solo se usan los mensajes normales autorizados desde su activación. Se excluyen tarjetas protegidas, búsquedas locales, mensajes antiguos y otros chats. Solo se envía la descripción de una tarjeta al enviarla en modo conectado; sus valores y nombres de campos son locales.";

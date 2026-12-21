@@ -21,20 +21,23 @@ struct KelvinFormaAvatar: View {
         let dark = scheme == .dark
         let color = dark ? "#F1EFE9" : "#0A0A0C"
         let paper = dark ? "#000000" : "#FFFFFF"
-        return .init(state: state, size: max(1, Int(size.rounded())), foreground: color,
+        return .init(state: state, size: Int(min(1024, max(1, size.isFinite ? size.rounded() : 36))), foreground: color,
                      background: paper, paused: !active || scenePhase != .active, reduced: reduced || frozen, interactive: interactive,
                      shape: character.shape, expression: character.expression, skin: character.skin, preview: preview)
     }
+    private var rendersLive: Bool { active && !frozen && scenePhase == .active }
+    private var safeSize: CGFloat { min(1024, max(1, size.isFinite ? size : 36)) }
     var body: some View {
         ZStack {
-            if !ready { KelvinFormaThumbnail(character: character) }
-            if let html = KelvinFormaResource.html {
+            if !rendersLive || !ready { KelvinFormaThumbnail(character: character) }
+            if rendersLive, let html = KelvinFormaResource.html {
                 KelvinFormaWebView(html: html, payload: payload, ready: $ready)
                     .opacity(ready ? 1 : 0)
                     .allowsHitTesting(ready && interactive)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: safeSize, height: safeSize)
+        .onChange(of: rendersLive) { _, _ in ready = false }
         .accessibilityHidden(true)
     }
 
@@ -91,6 +94,7 @@ private enum KelvinFormaResource {
         private var loaded = false
         private var last: KelvinFormaPayload?
         private var sequence = 0
+        private var restartAttempted = false
         init(ready: Binding<Bool>, payload: KelvinFormaPayload) { self.ready = ready; self.payload = payload }
         func send(to view: WKWebView) {
             guard valid, loaded, last != payload, let script = payload.javascript else { return }
@@ -107,7 +111,11 @@ private enum KelvinFormaResource {
         private func failed() { loaded = false; last = nil; sequence += 1; if valid { ready.wrappedValue = false } }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed() }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed() }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { failed(); if valid, let html = KelvinFormaResource.html { webView.loadHTMLString(html, baseURL: nil) } }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            failed()
+            guard valid, !restartAttempted, let html = KelvinFormaResource.html else { return }
+            restartAttempted = true; webView.loadHTMLString(html, baseURL: nil)
+        }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             // loadHTMLString uses about:blank. No link, redirect or external navigation is permitted.
             let allowed = action.request.url?.absoluteString == "about:blank" && action.targetFrame?.isMainFrame == true && !loaded

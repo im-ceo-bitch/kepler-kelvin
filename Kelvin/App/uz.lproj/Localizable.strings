@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Ulanish mavjud emas";
 "Connection check failed" = "Ulanishni tekshirib bo‘lmadi";
 "Operation in progress" = "Amal bajarilmoqda";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Himoyalangan kartani tavsiflang";
+"Saving protected card…" = "Himoyalangan karta saqlanmoqda…";
+"ChatGPT · protected cards stay private" = "ChatGPT · himoyalangan kartalar maxfiy qoladi";
+"Review each message" = "Har bir xabarni tekshirish";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "Oddiy xabarlar bevosita ChatGPT’ga yuborilsinmi? Bundan keyingi xabarlar va shu suhbatdagi xavfsiz oddiy kontekst OpenAI’ga uzatilishi mumkin. Parol kartalari, himoyalangan qiymatlar, fayllar va avvalgi xabarlar bundan mustasno. Maxfiy ma’lumotlar uchun himoyalangan kartadan foydalaning. Suhbat menyusida har bir xabarni tekshirishni qayta yoqishingiz mumkin.";
+"Send and enable direct chat" = "Yuborish va bevosita chatni yoqish";
+"Send once" = "Bir marta yuborish";
+"ChatGPT privacy" = "ChatGPT maxfiyligi";
+"Only your description goes to ChatGPT" = "ChatGPT’ga faqat tavsifingiz yuboriladi";
+"Values stay on device" = "Qiymatlar qurilmada qoladi";
+"Save protected card" = "Himoyalangan kartani saqlash";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Kelvin Pass’da bevosita chat ixtiyoriy. Faqat yoqilgandan keyin kontekst uchun ruxsat etilgan oddiy xabarlar ishlatiladi. Himoyalangan kartalar, mahalliy qidiruvlar, eski xabarlar va boshqa suhbatlar bundan mustasno. Karta tavsifi faqat ulangan rejimda yuborganda uzatiladi; qiymatlar va maydon nomlari qurilmada qoladi.";

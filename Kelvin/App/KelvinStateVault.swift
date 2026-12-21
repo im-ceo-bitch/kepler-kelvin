@@ -49,7 +49,7 @@ extension AppState {
             }
         }
     }
-    func saveVaultCard(workspace w: UUID, metadata: VaultCardMetadata, fields: [VaultSecretField], description: String, privateChat: Bool = false, quickPermit: KelvinQuickPermit? = nil) async throws -> VaultItemSummary {
+    func saveVaultCard(workspace w: UUID, metadata: VaultCardMetadata, fields: [VaultSecretField], description: String, privateChat: Bool = false, quickPermit: KelvinQuickPermit? = nil, requestID: UUID = UUID()) async throws -> VaultItemSummary {
         guard privateChat || (!chatReadOnly && !reachedChatLimit) else { throw KelvinError.conversationLimit }
         guard !busy, workspace == w else { throw KelvinError.busy }
         guard let operation = beginOperation(.vault) else { throw KelvinError.busy }; defer { endOperation(operation) }
@@ -67,7 +67,7 @@ extension AppState {
         try vault.addItem(item)
         var receipt = Message(role: .assistant, text: reply, vaultCardIDs: [item.id])
         receipt.passOperation = .savedCard
-        do { try await persistVaultExchange(Message(role: .user, text: message, protectedAttachmentCount: fields.count), receipt, workspace: w, privateChat: true, preferredTitle: metadata.title) }
+        do { try await persistVaultExchange(Message(id: requestID, role: .user, text: message, protectedAttachmentCount: fields.count), receipt, workspace: w, privateChat: true, preferredTitle: metadata.title) }
         catch { try? vault.discardUncommittedItem(item.id, workspace: w); vaultCloudGeneration += 1; throw error }
         scheduleVaultSync(); return item.summary
     }
@@ -141,6 +141,34 @@ extension AppState {
         return result
     }
 
+    // Invoked only by the protected composer when ChatGPT is connected and the
+    // user deliberately sends a non-empty description. The secret data is used
+    // exclusively for local rejection checks and is never serialized.
+    func classifyProtectedDescriptionOnline(_ description: String, labels: [String], stagedValues: [String], workspace w: UUID, model: String) async throws -> VaultCardMetadata {
+        guard !busy, workspace == w, !passChatAtLimit, (1...12).contains(labels.count), labels.count == stagedValues.count else { throw KelvinError.denied }
+        guard let operation = beginOperation(.intelligence) else { throw KelvinError.busy }
+        defer { endOperation(operation) }
+        try authorizeProtectedDescriptionScope(w)
+        let epoch = vaultAuthorizationEpoch
+        let secrets = try await vault.protectedValues() + stagedValues
+        guard PassCloudPrivacy.permits(description, secrets: secrets) else { throw KelvinError.denied }
+        try TrustEngine.rejectSecrets([description], protectedValues: secrets)
+        let prompt = try ProtectedDescriptionInference.prompt(description, language: KelvinLanguage.code)
+        try TrustEngine.rejectSecrets([prompt], protectedValues: secrets)
+        try checkTransfer(epoch)
+        let answer = try await directReply(prompt, model: model, workspace: w, requestID: UUID())
+        try checkTransfer(epoch)
+        try authorizeProtectedDescriptionScope(w)
+        let result = try ProtectedDescriptionInference.metadata(answer, localLabels: labels)
+        try TrustEngine.rejectSecrets([answer, result.title, result.service, result.project, result.purpose ?? ""] + labels, protectedValues: secrets)
+        return result
+    }
+
+    private func authorizeProtectedDescriptionScope(_ w: UUID) throws {
+        try requireInteractiveSession()
+        guard workspace == w, vaultAuthorized, !passOfflineMode else { throw KelvinError.denied }
+    }
+
     func appendVaultClarification(_ description: String, question: String, count: Int, stagedValues: [String], workspace w: UUID, privateChat: Bool = false) async throws {
         guard privateChat || (!chatReadOnly && !reachedChatLimit) else { throw KelvinError.conversationLimit }
         guard !busy, workspace == w else { throw KelvinError.busy }; guard let operation = beginOperation(.vault) else { throw KelvinError.busy }; defer { endOperation(operation) }
@@ -150,9 +178,10 @@ extension AppState {
         try await persistVaultExchange(Message(role: .user, text: text, protectedAttachmentCount: count), Message(role: .assistant, text: question), workspace: w, privateChat: true)
     }
     // Called only by vaultChatReply while its inference/commit lease is held.
-    func appendPrivateChat(_ text: String, answer: String, workspace w: UUID, info: PassResponseInfo?, requestID: UUID, epoch: UUID, quickPermit: KelvinQuickPermit?) async throws {
+    func appendPrivateChat(_ text: String, answer: String, workspace w: UUID, info: PassResponseInfo?, requestID: UUID, epoch: UUID, quickPermit: KelvinQuickPermit?, contextApproved: Bool = false) async throws {
         guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
-        let user = Message(id: requestID, role: .user, text: text); var assistant = Message(role: .assistant, text: answer)
+        var user = Message(id: requestID, role: .user, text: text); var assistant = Message(role: .assistant, text: answer)
+        if contextApproved { user.passContextApproved = true; assistant.passContextApproved = true }
         assistant.replyToID = user.id
         let secrets = try await vault.protectedValues()
         if let model = info?.model, model.range(of: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$", options: .regularExpression) != nil, (try? TrustEngine.rejectSecrets([model], protectedValues: secrets)) != nil { assistant.responseModel = model }
@@ -203,6 +232,9 @@ extension AppState {
                     try Task.checkCancellation()
                     let documents = try localVault.listDocuments(workspace: w)
                     try Task.checkCancellation()
+                    guard Set(items.map(\.id)).count == items.count,
+                          items.allSatisfy({ $0.workspaceID == w && Set($0.fields.map(\.id)).count == $0.fields.count }),
+                          Set(documents.map(\.id)).count == documents.count else { throw KelvinError.invalidInput }
                     return KelvinVaultBrowseSnapshot(key: key, items: items, documents: documents)
                 }
                 guard let self else { throw CancellationError() }

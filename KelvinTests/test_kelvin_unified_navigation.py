@@ -15,7 +15,7 @@ class UnifiedNavigation(unittest.TestCase):
         self.assertIn('!state.passChatAtLimit && scenePhase',CHAT)
         self.assertIn('privateIntent == nil && documentRequest == nil',CHAT)
         self.assertIn('navigationBlocked(false); focused = false;',CHAT)
-        self.assertIn('stop(); documentRequest = nil;',CHAT)
+        self.assertIn('stop(); cancelSavingFiles(); documentRequest = nil',CHAT)
         self.assertIn('focused = false; documentRequest = nil; speech.stop()',CHAT)
     def test_three_tabs_and_external_viewer(self):
         host = SHELL.split('private func menuButton',1)[0]

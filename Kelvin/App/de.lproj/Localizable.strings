@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Verbindung nicht verfügbar";
 "Connection check failed" = "Verbindungsprüfung fehlgeschlagen";
 "Operation in progress" = "Vorgang läuft";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Geschützte Karte beschreiben";
+"Saving protected card…" = "Geschützte Karte wird gespeichert…";
+"ChatGPT · protected cards stay private" = "ChatGPT · geschützte Karten bleiben privat";
+"Review each message" = "Jede Nachricht prüfen";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "Normale Nachrichten direkt an ChatGPT senden? Künftige Nachrichten und sicherer normaler Kontext dieses Chats ab jetzt können an OpenAI gesendet werden. Passwortkarten, geschützte Werte, Dateien und ältere Nachrichten bleiben ausgeschlossen. Verwende geschützte Karten für Geheimnisse. Die Nachrichtenprüfung kann im Chatmenü wieder aktiviert werden.";
+"Send and enable direct chat" = "Senden und Direktchat aktivieren";
+"Send once" = "Einmal senden";
+"ChatGPT privacy" = "ChatGPT-Datenschutz";
+"Only your description goes to ChatGPT" = "Nur deine Beschreibung geht an ChatGPT";
+"Values stay on device" = "Werte bleiben auf dem Gerät";
+"Save protected card" = "Geschützte Karte speichern";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Der Direktchat in Kelvin Pass ist optional. Nur seit der Aktivierung freigegebene normale Nachrichten dürfen als Kontext dienen. Geschützte Karten, lokale Suchen, ältere Nachrichten und andere Chats sind ausgeschlossen. Eine Kartenbeschreibung wird nur beim Senden im verbundenen Modus übertragen; Werte und Feldnamen bleiben lokal.";

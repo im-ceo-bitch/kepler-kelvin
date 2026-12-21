@@ -29,8 +29,9 @@ struct PassChatGPTError: Error {
     init(code: String, diagnostic: String? = nil) { self.code = code; self.diagnostic = diagnostic }
 }
 
-/// Defense in depth for explicitly reviewed text. Not a general-purpose secret detector.
-/// Never use this check to authorize unreviewed arbitrary user input.
+/// Defense in depth for text deliberately shared in a reviewed or opted-in direct chat,
+/// or a protected-card description. Not a general-purpose secret detector.
+/// Never use this check as a substitute for explicit consent or protected input.
 enum PassCloudPrivacy {
     static func permits(_ text: String, secrets: [String], maxBytes: Int = 2500) -> Bool {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

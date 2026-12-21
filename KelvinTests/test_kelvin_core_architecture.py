@@ -247,7 +247,7 @@ class CoreArchitecture(unittest.TestCase):
         privacy=(APP/'KelvinIdentity.swift').read_text().split('enum KelvinCloudAPI {',1)[1].split('enum KelvinSessionStore',1)[0]
         self.assertIn('c.timeoutIntervalForResource = 90',privacy)
         self.assertIn('c.waitsForConnectivity = false',privacy)
-        self.assertLess(privacy.index('try Task.checkCancellation()'),privacy.index('client.data(for: req)'))
+        self.assertLess(privacy.index('try Task.checkCancellation()'),privacy.index('KelvinBoundedHTTP.read(client, request: req'))
 
     def test_workspace_snapshot_stages_reads_before_publish(self):
         select=feature('Conversations').split('func setChats(',1)[1].split('func findChats',1)[0]

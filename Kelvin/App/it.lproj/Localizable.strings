@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Connessione non disponibile";
 "Connection check failed" = "Verifica della connessione non riuscita";
 "Operation in progress" = "Operazione in corso";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Descrivi questa scheda protetta";
+"Saving protected card…" = "Salvataggio della scheda protetta…";
+"ChatGPT · protected cards stay private" = "ChatGPT · le schede protette restano private";
+"Review each message" = "Rivedi ogni messaggio";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "Inviare messaggi normali direttamente a ChatGPT? I messaggi futuri e il contesto ordinario sicuro di questa conversazione da ora possono essere inviati a OpenAI. Schede password, valori protetti, file e messaggi precedenti sono esclusi. Usa una scheda protetta per i segreti. Puoi ripristinare la revisione dal menu della chat.";
+"Send and enable direct chat" = "Invia e attiva chat diretta";
+"Send once" = "Invia una volta";
+"ChatGPT privacy" = "Privacy di ChatGPT";
+"Only your description goes to ChatGPT" = "Solo la tua descrizione va a ChatGPT";
+"Values stay on device" = "I valori restano sul dispositivo";
+"Save protected card" = "Salva scheda protetta";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "In Kelvin Pass la chat diretta è facoltativa. Solo i messaggi normali autorizzati dopo l’attivazione sono utilizzabili. Schede protette, ricerche locali, messaggi precedenti e altre conversazioni sono esclusi. La descrizione di una scheda viene inviata solo in modalità connessa; valori ed etichette dei campi restano locali.";

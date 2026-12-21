@@ -112,7 +112,7 @@ extension AppState {
     func loadPassDocuments(workspace w: UUID) async throws -> [VaultDocumentSummary] {
         try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
         let localVault = vault; let epoch = vaultAuthorizationEpoch
-        let result = try await Task.detached(priority: .userInitiated) { try localVault.listDocuments(workspace: w) }.value
+        let result = try await KelvinBackground.run { try localVault.listDocuments(workspace: w) }
         try Task.checkCancellation(); try checkTransfer(epoch)
         guard workspace == w else { throw KelvinError.denied }; return result
     }
@@ -122,10 +122,11 @@ extension AppState {
         let localVault = vault
         try await Task.detached(priority: .userInitiated) { try localVault.addDocuments(documents) }.value
     }
-    func loadPassDocument(_ id: UUID, workspace w: UUID) async throws -> VaultDocument {
-        try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
+    func loadPassDocument(_ id: UUID, workspace w: UUID, maximumBytes: Int = VaultDocument.maximumBytes) async throws -> VaultDocument {
+        try requireVaultSession(); guard workspace == w, vaultAuthorized,
+            maximumBytes > 0, maximumBytes <= VaultDocument.maximumBytes else { throw KelvinError.denied }
         let localVault = vault; let epoch = vaultAuthorizationEpoch
-        let document = try await Task.detached(priority: .userInitiated) { try localVault.revealDocument(id, workspace: w) }.value
+        let document = try await KelvinBackground.run { try localVault.revealDocument(id, workspace: w, maximumBytes: maximumBytes) }
         try Task.checkCancellation(); try checkTransfer(epoch)
         guard workspace == w else { throw KelvinError.denied }; return document
     }

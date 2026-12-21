@@ -376,6 +376,7 @@ struct KelvinAccentField: View {
 struct KelvinChatHeader: View {
     let title: String
     let connected: Bool
+    var modelName: String? = nil
     let action: () -> Void
     var body: some View {
         Button(action: action) {
@@ -383,7 +384,7 @@ struct KelvinChatHeader: View {
                 Text(LocalizedStringKey(title)).font(.headline).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                 HStack(spacing: 4) {
                     if !connected { Circle().fill(.orange).frame(width: 6, height: 6) }
-                    Text("ChatGPT").font(.caption).foregroundStyle(.secondary)
+                    Text(modelName ?? "ChatGPT").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                 }
             }.frame(minHeight: 44).contentShape(Rectangle())

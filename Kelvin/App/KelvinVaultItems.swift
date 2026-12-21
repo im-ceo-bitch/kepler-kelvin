@@ -277,7 +277,7 @@ import KelvinPassKit
                 VStack(alignment: .leading, spacing: 8) {
                     Button { fileTap(document) } label: {
                         VStack(alignment: .leading, spacing: 8) {
-                            KelvinFilePreview(state: state, workspace: workspace, document: document, size: 104, previewPixels: 320).frame(maxWidth: .infinity)
+                            KelvinFilePreview(state: state, workspace: workspace, document: document, size: 104, previewPixels: 320, thumbnailRequested: documentFilter && (fileType == .photos || fileType == .videos)).frame(maxWidth: .infinity)
                             Text(document.title).font(.subheadline.weight(.semibold)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                             fileMetadata(document)
                         }
@@ -295,7 +295,7 @@ import KelvinPassKit
                     Button { fileTap(document) } label: {
                         HStack(spacing: 12) {
                             if selectingFiles { fileSelectionIndicator(document.id) }
-                            KelvinFilePreview(state: state, workspace: workspace, document: document)
+                            KelvinFilePreview(state: state, workspace: workspace, document: document, thumbnailRequested: documentFilter && (fileType == .photos || fileType == .videos))
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(document.title).font(.headline).lineLimit(2)
                                 if let caption = document.cardTitle, caption != document.title { Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
@@ -380,7 +380,7 @@ import KelvinPassKit
         } label: {
             Image(systemName: "plus").font(.system(size: 22, weight: .medium))
                 .accessibilityLabel("Add protected item")
-        }.disabled(!unlocked || busy || state.busy)
+        }.disabled(!unlocked || busy || state.busy).accessibilityIdentifier("kelvin.vault.add")
     }
     private func startAdding(_ selected: VaultItem.Kind) {
         guard unlocked, !busy else { return }
@@ -401,7 +401,7 @@ import KelvinPassKit
                 .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 32, style: .continuous).strokeBorder(selected ? Color.primary.opacity(0.5) : Color.clear, lineWidth: 1) }
                 .contentShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("kelvin.vault." + category.title)
     }
     private func extraTile(_ title: String, symbol: String, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -415,10 +415,151 @@ import KelvinPassKit
             }.foregroundStyle(.primary).padding(16).frame(maxWidth: .infinity, minHeight: 106, alignment: .topLeading)
                 .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 32, style: .continuous).strokeBorder(selected ? Color.primary.opacity(0.5) : Color.clear, lineWidth: 1) }
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("kelvin.vault." + title)
     }
-    private var vaultList: some View {
-        List {
+    @ViewBuilder private var vaultDashboardRows: some View {
+        if loadFailed {
+            HStack {
+                Text("Vault unavailable").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Retry") { Task { await reload(force: true) } }.font(.subheadline).disabled(isRefreshing)
+            }
+        }
+        if !rootDashboard {
+            KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault", locale: locale), text: $search) { semanticSearch() }
+        }
+        if !searchQuery.isEmpty && !documentFilter && semanticJob == nil {
+            Text("Search runs on your device, without ChatGPT.").font(.caption).foregroundStyle(.secondary)
+            if rootDashboard && !items.isEmpty { Button("Search by meaning") { semanticSearch() }.font(.caption).disabled(state.busy) }
+        }
+        if semanticJob != nil || !semanticNotice.isEmpty {
+            HStack {
+                if semanticJob != nil { ProgressView().controlSize(.small) }
+                Text(semanticNotice).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if semanticJob != nil { Button("Cancel") { semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }.font(.caption) }
+            }
+        }
+        HStack {
+            Text("Vault").font(.title2.weight(.semibold))
+            Spacer()
+            if isRefreshing { ProgressView().controlSize(.small) }
+            if rootDashboard { workspaceMenu }
+            else { Label(LocalizedStringKey(state.vaultCloudEnabled ? "Encrypted Vault" : "On device"), systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary) }
+        }
+        if rootDashboard { Label(LocalizedStringKey(state.vaultCloudEnabled ? "Encrypted Vault" : "On device"), systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary) }
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            categoryTile(.passwords, count: items.filter { $0.kind == .password }.count, selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .password) { resetCategory(); filter = .password }
+            categoryTile(.accessKeys, count: items.filter { $0.kind == .apiKey }.count, selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .apiKey) { resetCategory(); filter = .apiKey }
+            categoryTile(.documents, count: documents.filter { physicalType($0) == .documents }.count, selected: documentFilter && fileType == .documents) { resetCategory(); documentFilter = true; fileType = .documents }
+            categoryTile(.notes, count: items.filter { $0.kind == .secureNote }.count, selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .secureNote) { resetCategory(); filter = .secureNote }
+            extraTile("Photos", symbol: "photo", count: documents.filter { physicalType($0) == .photos }.count, selected: documentFilter && fileType == .photos) { resetCategory(); documentFilter = true; fileType = .photos }
+            extraTile("All files", symbol: "folder", count: documents.count, selected: documentFilter && fileType == nil && documentCategory == nil) { resetCategory(); documentFilter = true }
+            extraTile("Favorites", symbol: "star", count: favoriteIDs.intersection(Set(items.map(\.id) + documents.map(\.id))).count, selected: favoritesOnly) { resetCategory(); favoritesOnly = true }
+            extraTile("Recent items", symbol: "clock", count: items.filter { $0.lastRevealedAt != nil }.count + documents.count, selected: recentOnly) { resetCategory(); recentOnly = true }
+        }
+        HStack {
+            Text(LocalizedStringKey(favoritesOnly ? "Favorites" : recentOnly ? "Recent items" : documentFilter ? (fileType?.label ?? "All files") : filter.map(label) ?? "All")).font(.title3.weight(.semibold))
+            Spacer()
+            if favoritesOnly || recentOnly || documentFilter || filter != nil { Button("All") { resetCategory() }.font(.subheadline) }
+            if !rootDashboard { addMenu }
+            if !selectingFiles && (selectingPassRecords || (!documentFilter && !items.isEmpty)) {
+                Button(LocalizedStringKey(selectingPassRecords ? "Cancel" : "Select")) {
+                    clearFileSelection(); selectingPassRecords.toggle(); selectedPassRecords = []; hide()
+                }.font(.subheadline).disabled(busy || state.busy)
+            }
+        }
+    }
+    @ViewBuilder private var vaultResultsRows: some View {
+        let matched = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (!favoritesOnly || favoriteIDs.contains($0.id)) && (!recentOnly || $0.lastRevealedAt != nil) && (semanticIDs?.contains($0.id) ?? localMatch($0)) }
+        let visible = recentOnly ? matched.sorted { ($0.lastRevealedAt ?? .distantPast) > ($1.lastRevealedAt ?? .distantPast) } : matched
+        if documentFilter { fileFilters }
+        let visibleDocuments = sortedFiles(documents.filter { document in
+            (documentFilter || filter == nil) && document.matches(searchQuery) &&
+            (!documentFilter || KelvinFileIdentity.matches(kind: physicalType(document), category: document.category?.rawValue, typeFilter: fileType, categoryFilter: documentCategory?.rawValue)) &&
+            (!favoritesOnly || favoriteIDs.contains(document.id))
+        })
+        if visible.isEmpty && visibleDocuments.isEmpty && semanticJob == nil && !isRefreshing && !loadFailed {
+            VStack(spacing: 8) {
+                Image(systemName: searchQuery.isEmpty ? "lock.shield" : "magnifyingglass").font(.title2).foregroundStyle(.tertiary)
+                Text(LocalizedStringKey(searchQuery.isEmpty ? "No protected items here yet." : "No matching protected items.")).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }.frame(maxWidth: .infinity).padding(.vertical, 16)
+        }
+        if !visibleDocuments.isEmpty && !selectingPassRecords {
+            HStack {
+                if selectingFiles {
+                    Button("Select all shown") { selectedFiles = Set(visibleDocuments.map(\.id)) }
+                    Spacer(); KelvinLocalizedNumber(number: selectedFiles.count)
+                    Button("Cancel") { clearFileSelection() }
+                } else {
+                    Spacer(); Button("Select files") { selectingFiles = true; selectedFiles = []; selectingPassRecords = false; selectedPassRecords = [] }
+                }
+            }.font(.subheadline).buttonStyle(.borderless).disabled(busy || state.busy)
+        }
+        if selectingPassRecords && !documentFilter {
+            HStack {
+                Button("Select all shown") { selectedPassRecords.formUnion(visible.map(\.id)) }
+                Spacer()
+                KelvinLocalizedNumber(number: selectedPassRecords.count).monospacedDigit()
+            }.font(.subheadline)
+            KelvinPrimaryButton(title: "Create Kelvin Pass") { beginPass(selectedPassRecords) }
+                .disabled(selectedPassRecords.isEmpty || busy || state.busy)
+        }
+        credentialRows(visible)
+        documentRows(visibleDocuments)
+    }
+    @ViewBuilder private func credentialRows(_ visible: [VaultItemSummary]) -> some View {
+        ForEach(visible) { item in
+            if selectingPassRecords {
+                Button { togglePassRecord(item.id) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: selectedPassRecords.contains(item.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading) { Text(item.title).font(.headline); Text(LocalizedStringKey(label(item.kind))).font(.caption).foregroundStyle(.secondary) }
+                        Spacer()
+                    }.kelvinCard()
+                }.buttonStyle(.plain).accessibilityAddTraits(selectedPassRecords.contains(item.id) ? .isSelected : [])
+            } else {
+                SecureVaultNativeCard(state: state, item: item)
+                    .contextMenu { Button(LocalizedStringKey(favoriteIDs.contains(item.id) ? "Remove from favorites" : "Add to favorites")) { toggleFavorite(item.id) }; Button("Edit") { editingMetadata = item }; Button("Export to Kelvin Pass") { beginPass([item.id]) }; Button("Delete", role: .destructive) { deleting = item } }
+            }
+        }
+    }
+    private struct FilePair: Identifiable {
+        let id: UUID
+        let documents: [VaultDocumentSummary]
+    }
+    private func documentPairs(_ documents: [VaultDocumentSummary]) -> [FilePair] {
+        stride(from: 0, to: documents.count, by: 2).map { offset in
+            FilePair(id: documents[offset].id, documents: Array(documents[offset..<min(offset + 2, documents.count)]))
+        }
+    }
+    @ViewBuilder private func documentRows(_ visibleDocuments: [VaultDocumentSummary]) -> some View {
+        if (documentFilter || filter == nil) && !selectingPassRecords {
+            if (!visibleDocuments.filter(isPass).isEmpty || (searchQuery.isEmpty && !favoritesOnly && !recentOnly && fileType == nil && documentCategory == nil)) {
+                HStack {
+                    Text("Kelvin Documents").font(.title3.weight(.semibold)); Spacer()
+                    Button { beginPass(Set(items.map(\.id))) } label: { Image(systemName: "plus.circle").font(.title2) }.accessibilityLabel("Create Kelvin Pass").disabled(items.isEmpty || busy || state.busy)
+                }
+                if visibleDocuments.filter(isPass).isEmpty { Text("Create a protected interactive document from your Vault records.").font(.subheadline).foregroundStyle(.secondary).kelvinCard() }
+            }
+            if gridLayout && documentFilter {
+                // Keep each pair an independent native list row instead of measuring an unbounded nested grid.
+                ForEach(documentPairs(visibleDocuments)) { pair in
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(pair.documents) { document in
+                            fileCard(document, grid: true).frame(maxWidth: .infinity)
+                        }
+                        if pair.documents.count == 1 { Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true) }
+                    }
+                }
+            } else {
+                ForEach(visibleDocuments) { document in nativeFileRow(document) }
+            }
+
+        }
+    }
+    private var vaultList: AnyView {
+        AnyView(List {
             Group {
             if !unlocked && !state.vaultFaceIDEnabled {
                 if unlocking { ProgressView().frame(maxWidth: .infinity).padding() } else { Button("Retry") { unlockEntry() }.kelvinGlass() }
@@ -444,137 +585,17 @@ import KelvinPassKit
                     }
                 }.frame(maxWidth: .infinity).padding(.vertical, 24)
             } else {
-                if loadFailed {
-                    HStack {
-                        Text("Vault unavailable").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Retry") { Task { await reload(force: true) } }.font(.subheadline).disabled(isRefreshing)
-                    }
-                }
-                if !rootDashboard {
-                    KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault", locale: locale), text: $search) { semanticSearch() }
-                }
-                if !searchQuery.isEmpty && !documentFilter && semanticJob == nil {
-                    Text("Search runs on your device, without ChatGPT.").font(.caption).foregroundStyle(.secondary)
-                    if rootDashboard && !items.isEmpty { Button("Search by meaning") { semanticSearch() }.font(.caption).disabled(state.busy) }
-                }
-                if semanticJob != nil || !semanticNotice.isEmpty {
-                    HStack {
-                        if semanticJob != nil { ProgressView().controlSize(.small) }
-                        Text(semanticNotice).font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        if semanticJob != nil { Button("Cancel") { semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }.font(.caption) }
-                    }
-                }
-                HStack {
-                    Text("Vault").font(.title2.weight(.semibold))
-                    Spacer()
-                    if isRefreshing { ProgressView().controlSize(.small) }
-                    if rootDashboard { workspaceMenu }
-                    else { Label(LocalizedStringKey(state.vaultCloudEnabled ? "Encrypted Vault" : "On device"), systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary) }
-                }
-                if rootDashboard { Label(LocalizedStringKey(state.vaultCloudEnabled ? "Encrypted Vault" : "On device"), systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary) }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    categoryTile(.passwords, count: items.filter { $0.kind == .password }.count, selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .password) { resetCategory(); filter = .password }
-                    categoryTile(.accessKeys, count: items.filter { $0.kind == .apiKey }.count, selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .apiKey) { resetCategory(); filter = .apiKey }
-                    categoryTile(.documents, count: documents.filter { physicalType($0) == .documents }.count, selected: documentFilter && fileType == .documents) { resetCategory(); documentFilter = true; fileType = .documents }
-                    categoryTile(.notes, count: items.filter { $0.kind == .secureNote }.count, selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .secureNote) { resetCategory(); filter = .secureNote }
-                    extraTile("Photos", symbol: "photo", count: documents.filter { physicalType($0) == .photos }.count, selected: documentFilter && fileType == .photos) { resetCategory(); documentFilter = true; fileType = .photos }
-                    extraTile("All files", symbol: "folder", count: documents.count, selected: documentFilter && fileType == nil && documentCategory == nil) { resetCategory(); documentFilter = true }
-                    extraTile("Favorites", symbol: "star", count: favoriteIDs.intersection(Set(items.map(\.id) + documents.map(\.id))).count, selected: favoritesOnly) { resetCategory(); favoritesOnly = true }
-                    extraTile("Recent items", symbol: "clock", count: items.filter { $0.lastRevealedAt != nil }.count + documents.count, selected: recentOnly) { resetCategory(); recentOnly = true }
-                }
-                HStack {
-                    Text(LocalizedStringKey(favoritesOnly ? "Favorites" : recentOnly ? "Recent items" : documentFilter ? (fileType?.label ?? "All files") : filter.map(label) ?? "All")).font(.title3.weight(.semibold))
-                    Spacer()
-                    if favoritesOnly || recentOnly || documentFilter || filter != nil { Button("All") { resetCategory() }.font(.subheadline) }
-                    if !rootDashboard { addMenu }
-                    if !selectingFiles && (selectingPassRecords || (!documentFilter && !items.isEmpty)) {
-                        Button(LocalizedStringKey(selectingPassRecords ? "Cancel" : "Select")) {
-                            clearFileSelection(); selectingPassRecords.toggle(); selectedPassRecords = []; hide()
-                        }.font(.subheadline).disabled(busy || state.busy)
-                    }
-                }
-                let matched = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (!favoritesOnly || favoriteIDs.contains($0.id)) && (!recentOnly || $0.lastRevealedAt != nil) && (semanticIDs?.contains($0.id) ?? localMatch($0)) }
-                let visible = recentOnly ? matched.sorted { ($0.lastRevealedAt ?? .distantPast) > ($1.lastRevealedAt ?? .distantPast) } : matched
-                if documentFilter { fileFilters }
-                let visibleDocuments = sortedFiles(documents.filter { document in
-                    (documentFilter || filter == nil) && document.matches(searchQuery) &&
-                    (!documentFilter || KelvinFileIdentity.matches(kind: physicalType(document), category: document.category?.rawValue, typeFilter: fileType, categoryFilter: documentCategory?.rawValue)) &&
-                    (!favoritesOnly || favoriteIDs.contains(document.id))
-                })
-                if visible.isEmpty && visibleDocuments.isEmpty && semanticJob == nil && !isRefreshing && !loadFailed {
-                    VStack(spacing: 8) {
-                        Image(systemName: searchQuery.isEmpty ? "lock.shield" : "magnifyingglass").font(.title2).foregroundStyle(.tertiary)
-                        Text(LocalizedStringKey(searchQuery.isEmpty ? "No protected items here yet." : "No matching protected items.")).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 16)
-                }
-                if !visibleDocuments.isEmpty && !selectingPassRecords {
-                    HStack {
-                        if selectingFiles {
-                            Button("Select all shown") { selectedFiles = Set(visibleDocuments.map(\.id)) }
-                            Spacer(); KelvinLocalizedNumber(number: selectedFiles.count)
-                            Button("Cancel") { clearFileSelection() }
-                        } else {
-                            Spacer(); Button("Select files") { selectingFiles = true; selectedFiles = []; selectingPassRecords = false; selectedPassRecords = [] }
-                        }
-                    }.font(.subheadline).buttonStyle(.borderless).disabled(busy || state.busy)
-                }
-                if selectingPassRecords && !documentFilter {
-                    HStack {
-                        Button("Select all shown") { selectedPassRecords.formUnion(visible.map(\.id)) }
-                        Spacer()
-                        KelvinLocalizedNumber(number: selectedPassRecords.count).monospacedDigit()
-                    }.font(.subheadline)
-                    KelvinPrimaryButton(title: "Create Kelvin Pass") { beginPass(selectedPassRecords) }
-                        .disabled(selectedPassRecords.isEmpty || busy || state.busy)
-                }
-                ForEach(visible) { item in
-                    if selectingPassRecords {
-                        Button { togglePassRecord(item.id) } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: selectedPassRecords.contains(item.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(Color.accentColor)
-                                VStack(alignment: .leading) { Text(item.title).font(.headline); Text(LocalizedStringKey(label(item.kind))).font(.caption).foregroundStyle(.secondary) }
-                                Spacer()
-                            }.kelvinCard()
-                        }.buttonStyle(.plain).accessibilityAddTraits(selectedPassRecords.contains(item.id) ? .isSelected : [])
-                    } else {
-                        SecureVaultNativeCard(state: state, item: item)
-                            .contextMenu { Button(LocalizedStringKey(favoriteIDs.contains(item.id) ? "Remove from favorites" : "Add to favorites")) { toggleFavorite(item.id) }; Button("Edit") { editingMetadata = item }; Button("Export to Kelvin Pass") { beginPass([item.id]) }; Button("Delete", role: .destructive) { deleting = item } }
-                    }
-                }
-                if (documentFilter || filter == nil) && !selectingPassRecords {
-                    if (!visibleDocuments.filter(isPass).isEmpty || (searchQuery.isEmpty && !favoritesOnly && !recentOnly && fileType == nil && documentCategory == nil)) {
-                        HStack {
-                            Text("Kelvin Documents").font(.title3.weight(.semibold)); Spacer()
-                            Button { beginPass(Set(items.map(\.id))) } label: { Image(systemName: "plus.circle").font(.title2) }.accessibilityLabel("Create Kelvin Pass").disabled(items.isEmpty || busy || state.busy)
-                        }
-                        if visibleDocuments.filter(isPass).isEmpty { Text("Create a protected interactive document from your Vault records.").font(.subheadline).foregroundStyle(.secondary).kelvinCard() }
-                    }
-                    if gridLayout && documentFilter {
-                        // Keep each pair an independent native list row instead of measuring an unbounded nested grid.
-                        ForEach(Array(stride(from: 0, to: visibleDocuments.count, by: 2)), id: \.self) { offset in
-                            HStack(alignment: .top, spacing: 12) {
-                                ForEach(Array(visibleDocuments[offset..<min(offset + 2, visibleDocuments.count)])) { document in
-                                    fileCard(document, grid: true).frame(maxWidth: .infinity)
-                                }
-                                if offset + 1 == visibleDocuments.count { Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true) }
-                            }
-                        }
-                    } else {
-                        ForEach(visibleDocuments) { document in nativeFileRow(document) }
-                    }
-
-                }
+                vaultDashboardRows
+                vaultResultsRows
             }
             if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
             }.listRowSeparator(.hidden).listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))
         }.listStyle(.plain).scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .bottom, spacing: 4) { if selectingFiles && unlocked { selectionBar.padding(.bottom, 6) } }
+        .safeAreaInset(edge: .bottom, spacing: 4) { if selectingFiles && unlocked { selectionBar.padding(.bottom, 6) } })
     }
-    private var vaultPresentation: some View {
-        vaultList
+    private var vaultPresentation: AnyView {
+        AnyView(vaultList
         .toolbar {
             if rootDashboard && unlocked {
                 ToolbarItem(placement: .topBarTrailing) { addMenu }
@@ -632,10 +653,10 @@ import KelvinPassKit
         .confirmationDialog("Delete this private document?", isPresented: Binding(get: { deletingDocument != nil }, set: { if !$0 { deletingDocument = nil } })) {
             Button("Delete", role: .destructive) { if let document = deletingDocument { mutateFiles([document.id], action: .delete) }; deletingDocument = nil }
             Button("Cancel", role: .cancel) { deletingDocument = nil }
-        }
+        })
     }
-    private var managementPresentation: some View {
-        vaultPresentation
+    private var managementPresentation: AnyView {
+        AnyView(vaultPresentation
         .confirmationDialog("File actions", isPresented: Binding(get: { moreFile != nil }, set: { if !$0 { moreFile = nil } })) {
             if let file = moreFile {
                 Button("Open") { moreFile = nil; openDocument(file) }
@@ -686,7 +707,7 @@ import KelvinPassKit
             if exportRequest?.encryptedOnly == true { Text("Kelvin Pass files stay encrypted.") }
             else { Text("Ordinary exported files are not encrypted outside Kelvin.") }
         }
-        .sheet(item: $exportSession, onDismiss: { clearFileExport() }) { share in KelvinVaultFileShare(urls: share.urls) }
+        .sheet(item: $exportSession, onDismiss: { clearFileExport() }) { share in KelvinVaultFileShare(urls: share.urls) })
     }
     var body: some View {
         managementPresentation
@@ -761,7 +782,8 @@ import KelvinPassKit
                     if preferred != nil || showDocuments { filter = preferred; documentFilter = showDocuments }
                     applyRequest()
                 }
-                await reload()
+                // The browseLoadKey task is the only automatic loader. Calling
+                // reload here as well used to race it during initial entry.
             } catch {
                 if !Task.isCancelled && entryGeneration == attempt {
                     if (try? state.requireVaultSession()) == nil { state.invalidateVaultBrowseSnapshot(); authorizedEpoch = nil }
@@ -823,7 +845,7 @@ import KelvinPassKit
         }
     }
     // Local view teardown only. Account-level cache is revoked by real security boundaries.
-    private func lockVault() { entryGeneration = UUID(); entryTask?.cancel(); entryTask = nil; reloadGeneration = UUID(); isRefreshing = false; loadFailed = false; notice = ""; clearFileSelection(); batchDelete = []; moveChoices = []; moreFile = nil; moveRequest = nil; fileInfo = nil; workspaceEditor = nil; exportRequest = nil; clearFileExport(); secret = ""; username = ""; title = ""; adding = false; importingDocument = false; deleting = nil; deletingDocument = nil; passCreation = nil; passPreview = nil; passRename = nil; renameText = ""; selectingPassRecords = false; selectedPassRecords = []; semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; editingMetadata = nil; authorizedEpoch = nil; unlocking = false; previewDocument = nil; search = ""; hide() }
+    private func lockVault() { entryGeneration = UUID(); entryTask?.cancel(); entryTask = nil; reloadGeneration = UUID(); isRefreshing = false; loadFailed = false; notice = ""; clearFileSelection(); batchDelete = []; moveChoices = []; moreFile = nil; moveRequest = nil; fileInfo = nil; workspaceEditor = nil; exportRequest = nil; clearFileExport(); secret = ""; username = ""; title = ""; adding = false; importingDocument = false; deleting = nil; deletingDocument = nil; passCreation = nil; passPreview = nil; passRename = nil; renameText = ""; selectingPassRecords = false; selectedPassRecords = []; semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; editingMetadata = nil; authorizedEpoch = nil; unlocking = false; previewDocument = nil; if !rootDashboard && !search.isEmpty { search = "" }; hide() }
     private func hide() { generation = UUID(); timer?.cancel(); timer = nil; revealed = nil; revealID = nil }
     private func perform(refresh: Bool = true, _ operation: @escaping @MainActor () async throws -> Void) {
         guard unlocked, !busy else { return }
@@ -901,6 +923,7 @@ private struct KelvinVaultPDF: UIViewRepresentable {
 
 // MARK: - Native secure chat attachments (never part of ComposerSubmission or cloud memory)
 import PhotosUI
+import CoreTransferable
 import Vision
 
 @MainActor final class SecureVaultFlow: ObservableObject {
@@ -919,8 +942,20 @@ import Vision
     var compact = false
     var body: some View {
         if let count = message.protectedAttachmentCount, count > 0 {
-            HStack { Spacer(); Label("Protected attachment", systemImage: "lock.shield.fill"); KelvinLocalizedNumber(number: count).font(.caption.monospacedDigit()) }
-                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer(minLength: 48)
+                HStack(spacing: 9) {
+                    Image(systemName: "lock.shield.fill").foregroundStyle(KelvinDesign.amethyst)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Protected attachment").font(.subheadline.weight(.medium))
+                        HStack(spacing: 4) { KelvinLocalizedNumber(number: count); Text("Hidden values") }
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 13).padding(.vertical, 10)
+                .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(KelvinDesign.line, lineWidth: 0.5) }
+            }.privacySensitive()
         }
         if let workspace = state.workspace {
             ForEach(message.vaultCardIDs ?? [], id: \.self) { id in
@@ -937,14 +972,36 @@ import Vision
 
 @MainActor struct SecureVaultAttachmentChip: View {
     @ObservedObject var flow: SecureVaultFlow
+    var descriptionGoesToModel = false
     var body: some View {
         if !flow.fields.isEmpty {
-            HStack(spacing: 12) {
-                Image(systemName: "lock.shield.fill")
-                Button { flow.capture = true } label: { VStack(alignment: .leading) { Text("Protected attachment").font(.subheadline.weight(.semibold)); HStack(spacing: 4) { KelvinLocalizedNumber(number: flow.fields.count); Text(verbatim: "·"); Text("Hidden values") }.font(.caption).foregroundStyle(.secondary) } }.buttonStyle(.plain)
-                Spacer()
-                Button { flow.clearDraft() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Remove protected attachment")
-            }.padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 20)
+            HStack(spacing: 10) {
+                Button { flow.capture = true } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "lock.shield.fill").font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(KelvinDesign.amethyst)
+                            .frame(width: 38, height: 38)
+                            .background(KelvinDesign.amethyst.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("Protected attachment").font(.subheadline.weight(.medium))
+                                KelvinLocalizedNumber(number: flow.fields.count).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Text(LocalizedStringKey(descriptionGoesToModel ? "Only your description goes to ChatGPT" : "Values stay on device"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }.frame(minHeight: 48).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Button { flow.clearDraft() } label: {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary).frame(width: 44, height: 44)
+                }.buttonStyle(.plain).accessibilityLabel("Remove protected attachment")
+            }
+            .padding(.leading, 10).padding(.vertical, 5)
+            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(KelvinDesign.line, lineWidth: 0.5) }
+            .padding(.horizontal, 18).privacySensitive()
         }
     }
 }
@@ -1098,29 +1155,57 @@ import Vision
     private let labels = ["Password", "Client ID", "Client Secret", "API Key", "Access token", "Private key", "Recovery phrase", "Other"]
     var body: some View {
         NavigationStack {
-            Form {
-                Section { Text("Values are never sent to ChatGPT. Add a screenshot here, not in the regular chat.").font(.footnote).foregroundStyle(.secondary) }
-                Section("Protected values") {
-                    ForEach($fields) { $field in
-                        VStack(alignment: .leading) {
-                            KelvinChoiceField(title: "Type", symbol: "tag", selection: $field.label, options: labels.map { ($0, $0) })
-                            SecureField("Secret", text: $field.value).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
-                            if fields.count > 1 { Button("Remove", role: .destructive) { let id = field.id; fields.removeAll { $0.id == id } } }
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: "lock.shield.fill").font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(KelvinDesign.amethyst)
+                            .frame(width: 48, height: 48)
+                            .background(KelvinDesign.amethyst.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+                        Text("Values are never sent to ChatGPT. Add a screenshot here, not in the regular chat.")
+                            .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    Button { fields.append(.init()) } label: { Label("Add field", systemImage: "plus") }.disabled(fields.count >= 12)
-                }
-                Section("Screenshot") {
-                    PhotosPicker(selection: $photo, matching: .images) { Label("Read screenshot privately", systemImage: "photo") }.disabled(reading)
-                    if reading { ProgressView() }
-                    if !hint.isEmpty { Text(hint).font(.caption) }
+                    VStack(spacing: 0) {
+                        ForEach($fields) { $field in
+                            VStack(alignment: .leading, spacing: 8) {
+                                KelvinChoiceField(title: "Type", symbol: "tag", selection: $field.label, options: labels.map { ($0, $0) })
+                                SecureField("Secret", text: $field.value)
+                                    .font(.body).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
+                                    .padding(12).frame(minHeight: 48)
+                                    .background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                if fields.count > 1 {
+                                    Button("Remove", role: .destructive) { let id = field.id; fields.removeAll { $0.id == id } }.font(.caption)
+                                }
+                            }.padding(14)
+                            if field.id != fields.last?.id { Divider().padding(.horizontal, 14) }
+                        }
+                        Button { fields.append(.init()) } label: {
+                            Label("Add field", systemImage: "plus").font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 48)
+                        }.buttonStyle(.plain).padding(.horizontal, 14).disabled(fields.count >= 12)
+                    }.background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        HStack {
+                            Label("Read screenshot privately", systemImage: "photo")
+                            Spacer()
+                            if reading { ProgressView().controlSize(.small) }
+                            else { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                        }.font(.subheadline.weight(.medium)).padding(14).frame(minHeight: 50)
+                            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 16))
+                    }.buttonStyle(.plain).disabled(reading)
+                    if !hint.isEmpty { Text(hint).font(.caption).foregroundStyle(.secondary) }
                     if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.caption).foregroundStyle(.secondary) }
+                }.padding(20)
+            }.scrollDismissesKeyboard(.interactively)
+                .navigationTitle("Add password").navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    Button("Attach") { flow.fields = fields.filter { !$0.value.isEmpty }; flow.hint = hint; dismiss() }
+                        .buttonStyle(KelvinCapsuleAction())
+                        .disabled(reading || !fields.contains { !$0.value.isEmpty } || fields.contains { $0.value.utf8.count > 8192 })
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .background(KelvinDesign.background)
                 }
-            }.navigationTitle("Add password").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) { Button("Attach") { flow.fields = fields.filter { !$0.value.isEmpty }; flow.hint = hint; dismiss() }.disabled(reading || !fields.contains { !$0.value.isEmpty } || fields.contains { $0.value.utf8.count > 8192 }) }
-                }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }.privacySensitive()
         .photosPicker(isPresented: $pickerPresented, selection: $photo, matching: .images)
         .onAppear { if !flow.fields.isEmpty { fields = flow.fields; hint = flow.hint }; if flow.openPhoto { flow.openPhoto = false; pickerPresented = true } }
@@ -1128,14 +1213,14 @@ import Vision
         .onChange(of: phase) { _, value in if value == .background { clear(); dismiss() } }
         .onDisappear { clear() }
     }
-    private func clear() { task?.cancel(); task = nil; fields = []; photo = nil; hint = "" }
+    private func clear() { task?.cancel(); task = nil; reading = false; fields = []; photo = nil; hint = "" }
     private func read(_ item: PhotosPickerItem) {
         task?.cancel(); reading = true; notice = ""
         task = Task { @MainActor in
             defer { if !Task.isCancelled { reading = false; photo = nil } }
             do {
-                guard let data = try await item.loadTransferable(type: Data.self), data.count <= 25_000_000 else { throw KelvinError.invalidInput }
-                let output = try await Task.detached(priority: .userInitiated) { try SecureScreenshot.read(data) }.value
+                guard let photo = try await item.loadTransferable(type: KelvinPrivatePhoto.self) else { throw KelvinError.invalidInput }
+                let output = try await KelvinBackground.run { try SecureScreenshot.read(photo.bytes) }
                 guard !Task.isCancelled else { return }
                 hint = output.hint
                 for value in output.fields where fields.count < 12 {
@@ -1151,12 +1236,27 @@ import Vision
     }
 }
 
+/// PhotosPicker supplies a temporary file; reject size before allocating its bytes.
+struct KelvinPrivatePhoto: Transferable, Sendable {
+    let bytes: Data
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image, shouldAttemptToOpenInPlace: false) { received in
+            let size = try received.file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size > 0, size <= 25_000_000 else { throw KelvinError.invalidInput }
+            return Self(bytes: try KelvinBoundedFile.read(received.file, expected: size, limit: 25_000_000))
+        }
+    }
+}
+
 enum SecureScreenshot {
     struct Output: Sendable { let hint: String; let labels: [String]; let fields: [VaultSecretField] }
     static func read(_ data: Data) throws -> Output {
+        try Task.checkCancellation()
+        guard data.count <= 25_000_000, let image = KelvinImageBudget.thumbnail(data, pixels: 4096) else { throw KelvinError.invalidInput }
         let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesLanguageCorrection = false
-        try VNImageRequestHandler(data: data, options: [:]).perform([request])
-        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        try Task.checkCancellation()
+        let lines = (request.results ?? []).prefix(4000).compactMap { $0.topCandidates(1).first?.string }.map { String($0.prefix(8192)) }
         let all = lines.joined(separator: "\n").lowercased()
         let services = [("app store connect", "App Store Connect"), ("google play", "Google Play"), ("google cloud", "Google Cloud"), ("cloudflare", "Cloudflare"), ("github", "GitHub"), ("google", "Google")]
         let service = services.first { all.contains($0.0) }?.1 ?? ""

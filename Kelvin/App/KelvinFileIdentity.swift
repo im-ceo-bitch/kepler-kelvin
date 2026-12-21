@@ -24,7 +24,12 @@ struct KelvinFileIdentity: Sendable, Equatable {
         let mime = mediaType.lowercased().split(separator: ";").first.map(String.init) ?? ""
         let ext = mime == "application/vnd.kelvin.pass" ? "kelvinpass" : actualExtension
         #if canImport(UniformTypeIdentifiers)
-        let uti = UTType(mimeType: mime) ?? UTType(filenameExtension: ext)
+        // Some legacy/private files have no extension or MIME. Do not ask
+        // UniformTypeIdentifiers to construct a dynamic type from an empty
+        // or unbounded user-generated tag.
+        let mimeType: UTType? = mime.isEmpty || mime.utf8.count > 255 ? nil : UTType(mimeType: mime)
+        let extensionType: UTType? = ext.isEmpty || ext.utf8.count > 64 ? nil : UTType(filenameExtension: ext)
+        let uti = mimeType ?? extensionType
         let type = uti?.identifier
         let image = uti?.conforms(to: .image) == true
         let movie = uti?.conforms(to: .movie) == true

@@ -2,10 +2,46 @@
   import SwiftUI
   import UIKit
   import PhotosUI
+  import CoreTransferable
   import UniformTypeIdentifiers
   import AVFoundation
   import Combine
   import Foundation
+
+  private enum ComposerFileRead {
+    static let absoluteItemLimit = 50 * 1024 * 1024
+    static func read(_ url: URL, limit: Int) throws -> Data {
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+      let cap = min(absoluteItemLimit, max(0, limit))
+      guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= cap else {
+        throw NSError(domain: "NativeComposerKit", code: 2, userInfo: [NSLocalizedDescriptionKey: "File exceeds limit or is not a regular file"])
+      }
+      let handle = try FileHandle(forReadingFrom: url)
+      defer { try? handle.close() }
+      var data = Data(); data.reserveCapacity(size)
+      while data.count < size {
+        try Task.checkCancellation()
+        guard let chunk = try handle.read(upToCount: min(256 * 1024, size - data.count)), !chunk.isEmpty else {
+          throw CocoaError(.fileReadCorruptFile)
+        }
+        data.append(chunk)
+      }
+      guard (try handle.read(upToCount: 1) ?? Data()).isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+      try Task.checkCancellation()
+      return data
+    }
+  }
+
+  private struct ComposerImportedPhoto: Transferable, Sendable {
+    let data: Data
+    static var transferRepresentation: some TransferRepresentation {
+      FileRepresentation(importedContentType: .image, shouldAttemptToOpenInPlace: false) { received in
+        Self(data: try ComposerFileRead.read(received.file, limit: ComposerFileRead.absoluteItemLimit))
+      }
+    }
+  }
 
   public struct NativeComposer: View {
     @Binding var text: String
@@ -100,6 +136,9 @@
     @State private var cameraPicker = false
     @State private var importing = false
     @State private var importTask: Task<Void, Never>?
+    @State private var importGeneration = UUID()
+    @State private var cameraPermissionGeneration = UUID()
+    @State private var attached = false
     @State private var textHeight: CGFloat = 32
     @State private var error: String?
     @State private var focusBeforeVoice = false
@@ -455,6 +494,7 @@
     private var dictationLifecycleSurface: some View {
       focusLifecycleSurface
       .onChange(of: configuration.dictationContextID) { _, _ in
+        cancelImports(); cameraPermissionGeneration = UUID(); cameraPicker = false
         dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false
         if configuration.compactAttachmentMenu && portal.panel == .menu { portal.dismiss() }
       }
@@ -468,6 +508,7 @@
       }
       .onChange(of: configuration.inputLocked) { _, locked in
         if locked {
+          cancelImports(); cameraPermissionGeneration = UUID(); cameraPicker = false
           dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false
           if configuration.compactAttachmentMenu && portal.panel == .menu { portal.dismiss() }
         }
@@ -524,14 +565,15 @@
     private var lifecycleSurface: some View {
       interruptionSurface
       .onAppear {
+        attached = true
         recorder.onError = { message in
           error = message
           focused = focusBeforeVoice
         }
       }
       .onDisappear {
-        importTask?.cancel()
-        importing = false
+        attached = false; cameraPermissionGeneration = UUID()
+        cancelImports()
         recorder.cancel()
         dictation.cancel(); pendingDictationSend = false; revealDictation = false
         recorder.onError = { _ in }
@@ -540,7 +582,8 @@
       .onChange(of: scenePhase) { _, phase in
         if phase != .active && configuration.compactAttachmentMenu && portal.panel == .menu { portal.dismiss() }
         if phase == .background {
-          if configuration.privateInput { importTask?.cancel(); photos = []; restorePickerFocus = false; cameraPicker = false; photoPicker = false; filePicker = false }
+          cancelImports(); cameraPermissionGeneration = UUID()
+          if configuration.privateInput { photos = []; restorePickerFocus = false; cameraPicker = false; photoPicker = false; filePicker = false }
           dictation.cancel(); pendingDictationSend = false; revealDictation = false
           recorder.cancel()
           pendingSheetAction = nil; attachmentSheet = false
@@ -605,10 +648,10 @@
     @ViewBuilder private var modelControl: some View {
       if configuration.useSystemModelMenu {
         Menu {
-          ForEach(Array(models.indices), id: \.self) { index in
-            Button { model = index } label: {
-              if index == currentModel { Label(models[index], systemImage: "checkmark") }
-              else { Text(models[index]) }
+          ForEach(Array(models.enumerated()), id: \.offset) { entry in
+            Button { if models.indices.contains(entry.offset), models[entry.offset] == entry.element { model = entry.offset } } label: {
+              if entry.offset == currentModel { Label(entry.element, systemImage: "checkmark") }
+              else { Text(entry.element) }
             }
           }
         } label: { modelLabel }.buttonStyle(.plain).disabled(configuration.inputLocked)
@@ -748,8 +791,11 @@
         error = "Camera permission is not configured."
         return
       }
+      let token = UUID(); cameraPermissionGeneration = token
       Task { @MainActor in
-        if await AVCaptureDevice.requestAccess(for: .video) {
+        let granted = await AVCaptureDevice.requestAccess(for: .video)
+        guard cameraPermissionGeneration == token, attached, scenePhase != .background, !configuration.inputLocked else { return }
+        if granted {
           restorePickerFocus = focused
           cameraPicker = true
         } else {
@@ -953,7 +999,8 @@
       }
     }
     private func append(_ data: Data, name: String) {
-      guard !configuration.inputLocked, !configuration.privateInput || scenePhase != .background else { return }
+      guard attached, !configuration.inputLocked, scenePhase != .background,
+            data.count > 0, data.count <= ComposerFileRead.absoluteItemLimit else { return }
       let limits = configuration.importLimits
       let bytes = attachments.reduce(0) { $0 + $1.data.count }
       guard
@@ -965,63 +1012,43 @@
       }
       withAnimation(motion) { attachments.append(.init(name: name, data: data)) }
     }
+    private func cancelImports() {
+      importGeneration = UUID(); importTask?.cancel(); importTask = nil; importing = false
+    }
     private func importPhotos(_ items: [PhotosPickerItem]) {
-      guard !importing, !configuration.inputLocked, !configuration.privateInput || scenePhase != .background else {
-        photos = []
-        return
-      }
+      guard attached, !importing, !configuration.inputLocked, scenePhase != .background else { photos = []; return }
       importing = true
-      let selected = Array(items.prefix(remaining))
-      photos = []
+      let selected = Array(items.prefix(remaining)), token = UUID()
+      importGeneration = token; photos = []
       importTask = Task { @MainActor in
-        defer { importing = false }
+        defer { if importGeneration == token { importing = false; importTask = nil } }
         for (i, item) in selected.enumerated() {
-          if Task.isCancelled { return }
+          guard !Task.isCancelled, importGeneration == token else { return }
           do {
-            if let data = try await item.loadTransferable(type: Data.self), !Task.isCancelled {
-              append(data, name: "Photo-\(i+1)")
-            } else if !Task.isCancelled {
-              error = "Unable to read photo"
-            }
-          } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            let photo = try await item.loadTransferable(type: ComposerImportedPhoto.self)
+            guard !Task.isCancelled, importGeneration == token, attached else { return }
+            if let photo { append(photo.data, name: "Photo-\(i+1)") }
+            else { error = "Unable to read photo" }
+          } catch { if !Task.isCancelled, importGeneration == token { self.error = error.localizedDescription } }
         }
       }
     }
     private func importFiles(_ result: Result<[URL], Error>) {
-      guard !importing, !configuration.inputLocked, !configuration.privateInput || scenePhase != .background else { return }
+      guard attached, !importing, !configuration.inputLocked, scenePhase != .background else { return }
       do {
-        let urls = Array(try result.get().prefix(remaining))
-        importing = true
+        let urls = Array(try result.get().prefix(remaining)), token = UUID()
+        importing = true; importGeneration = token
         let limit = configuration.importLimits.maxItemBytes
         importTask = Task { @MainActor in
-          defer { importing = false }
+          defer { if importGeneration == token { importing = false; importTask = nil } }
           for url in urls {
-            if Task.isCancelled { return }
+            guard !Task.isCancelled, importGeneration == token else { return }
             do {
-              let data = try await Task.detached(priority: .userInitiated) { () throws -> Data in
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-                guard values.isRegularFile == true, let size = values.fileSize, size <= limit else {
-                  throw NSError(
-                    domain: "NativeComposerKit", code: 2,
-                    userInfo: [
-                      NSLocalizedDescriptionKey: "File exceeds limit or is not a regular file"
-                    ])
-                }
-                let handle = try FileHandle(forReadingFrom: url)
-                defer { try? handle.close() }
-                let data =
-                  try handle.read(upToCount: limit == Int.max ? Int.max : limit + 1) ?? Data()
-                guard data.count <= limit else {
-                  throw NSError(
-                    domain: "NativeComposerKit", code: 3,
-                    userInfo: [NSLocalizedDescriptionKey: "File exceeds limit"])
-                }
-                return data
-              }.value
-              if !Task.isCancelled { append(data, name: url.lastPathComponent) }
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+              let job = Task.detached(priority: .userInitiated) { try ComposerFileRead.read(url, limit: limit) }
+              let data = try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
+              guard !Task.isCancelled, importGeneration == token, attached else { return }
+              append(data, name: url.lastPathComponent)
+            } catch { if !Task.isCancelled, importGeneration == token { self.error = error.localizedDescription } }
           }
         }
       } catch { self.error = error.localizedDescription }

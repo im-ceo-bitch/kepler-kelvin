@@ -64,6 +64,25 @@ import Foundation
         let referenceMessage = Message(role: .assistant, text: "Saved", vaultCardIDs: [iphone.id])
         let genericPrompt = try ChatContext.prompt(input: "Продолжим", history: [referenceMessage], memory: [], language: "ru")
         precondition(!genericPrompt.contains(iphone.id.uuidString) && !genericPrompt.contains("vaultCardIDs"))
+        // Only explicit description is serializable to the model; returned labels
+        // cannot overwrite the local slot map.
+        let description = "Код разблокировки iPhone 13 mini"
+        let protectedPrompt = try ProtectedDescriptionInference.prompt(description, language: "ru")
+        precondition(protectedPrompt.contains(description))
+        precondition(!protectedPrompt.contains(secretA) && !protectedPrompt.contains(secretB))
+        precondition(!protectedPrompt.contains(iphone.id.uuidString))
+        let metadata = try ProtectedDescriptionInference.metadata(#"{"title":"iPhone 13 mini","service":"Apple","project":"","purpose":"Код разблокировки","kind":"password","fieldLabels":["replaced"]}"#, localLabels: ["Device passcode"])
+        precondition(metadata.fieldLabels == ["Device passcode"])
+        do { _ = try ProtectedDescriptionInference.metadata(#"{"title":"bad","service":"","project":"","purpose":"bad","kind":"invalid"}"#, localLabels: ["Password"]); fatalError("invalid kind accepted") } catch KelvinError.invalidResponse {}
+        let since = Date(timeIntervalSince1970: 100)
+        var old = Message(role: .user, text: "old", date: Date(timeIntervalSince1970: 99)); old.passContextApproved = true
+        let legacyTurn = Message(role: .user, text: "reviewed before opt-in", date: Date(timeIntervalSince1970: 110))
+        var allowed = Message(role: .user, text: "ordinary", date: Date(timeIntervalSince1970: 111)); allowed.passContextApproved = true
+        var blocked = Message(role: .user, text: "protected description", date: Date(timeIntervalSince1970: 112), protectedAttachmentCount: 1); blocked.passContextApproved = true
+        var receipt = Message(role: .assistant, text: "saved", date: Date(timeIntervalSince1970: 113), vaultCardIDs: [iphone.id]); receipt.replyToID = blocked.id; receipt.passContextApproved = true
+        precondition(PassDirectContext.approvedHistory([old, legacyTurn, allowed, blocked, receipt], since: since) == [allowed])
+        precondition(LocalVaultIntelligence.hasExplicitVaultScope("найди пароль от айфона"))
+        precondition(!LocalVaultIntelligence.hasExplicitVaultScope("найди информацию о SwiftUI"))
         print("Local metadata contract, slot count, metadata revision and reference isolation: 9 checks passed")
         print("Vault model selection, storage and cloud merge/privacy checks passed")
     }

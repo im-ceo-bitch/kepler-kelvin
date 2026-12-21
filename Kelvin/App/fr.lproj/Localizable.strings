@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Connexion indisponible";
 "Connection check failed" = "Échec de la vérification de connexion";
 "Operation in progress" = "Opération en cours";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Décrivez cette carte protégée";
+"Saving protected card…" = "Enregistrement de la carte protégée…";
+"ChatGPT · protected cards stay private" = "ChatGPT · les cartes protégées restent privées";
+"Review each message" = "Vérifier chaque message";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "Envoyer les messages ordinaires directement à ChatGPT ? Les futurs messages et le contexte ordinaire sûr de cette conversation à partir de maintenant peuvent être transmis à OpenAI. Les cartes de mots de passe, valeurs protégées, fichiers et anciens messages sont exclus. Utilisez la carte protégée pour les secrets. Vous pouvez réactiver la vérification dans le menu du chat.";
+"Send and enable direct chat" = "Envoyer et activer le chat direct";
+"Send once" = "Envoyer une fois";
+"ChatGPT privacy" = "Confidentialité ChatGPT";
+"Only your description goes to ChatGPT" = "Seule votre description est envoyée à ChatGPT";
+"Values stay on device" = "Les valeurs restent sur l’appareil";
+"Save protected card" = "Enregistrer la carte protégée";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Dans Kelvin Pass, le chat direct est facultatif. Seuls les messages ordinaires autorisés depuis son activation sont utilisables. Cartes protégées, recherches locales, anciens messages et autres conversations sont exclus. La description d’une carte est envoyée uniquement lors de son envoi en mode connecté ; valeurs et noms de champs restent locaux.";

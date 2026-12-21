@@ -50,11 +50,24 @@ private final class KelvinVideoMemoryLoader: NSObject, AVAssetResourceLoaderDele
     }
 }
 
+/// Bound decoded image surfaces as well as compressed byte counts.
+enum KelvinImageBudget {
+    static func thumbnail(_ bytes: Data, pixels: Int) -> CGImage? {
+        guard (1...4096).contains(pixels), !bytes.isEmpty, bytes.count <= VaultDocument.maximumBytes,
+              let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0, width <= 32768, height <= 32768,
+              width <= 120_000_000 / height else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: pixels, kCGImageSourceShouldCacheImmediately: true]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
+
 private enum KelvinThumbnailDecoder {
     static func photo(_ bytes: Data, pixels: Int) -> CGImage? {
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: pixels, kCGImageSourceShouldCacheImmediately: true]
-        guard let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        KelvinImageBudget.thumbnail(bytes, pixels: pixels)
     }
     static func video(_ bytes: Data, name: String, pixels: Int) async throws -> CGImage {
         let ext = (name as NSString).pathExtension.lowercased()
@@ -83,13 +96,20 @@ private enum KelvinThumbnailDecoder {
     var size: CGFloat = 56
     var previewPixels: Int = 320
     var fitImage = false
+    var thumbnailRequested = true
+    // Preview decoding reads the encrypted container and its JSON envelope,
+    // so keep the automatic thumbnail budget well below the file-open limit.
+    private static let thumbnailMaximumBytes = 8 * 1024 * 1024
     @Environment(\.scenePhase) private var phase
     @State private var thumbnail: UIImage?
     @State private var thumbnailToken: UUID?
     @State private var generation = UUID()
     private var identity: KelvinFileIdentity { .init(name: document.title, mediaType: document.mediaType) }
     private var token: UUID? { state.workspace == workspace && state.vaultAuthorized && !state.sessionExpired ? state.vaultAuthorizationEpoch : nil }
-    private var permits: Bool { phase == .active && token != nil }
+    private var permits: Bool {
+        phase == .active && token != nil && thumbnailRequested &&
+        document.byteCount > 0 && document.byteCount <= Self.thumbnailMaximumBytes
+    }
     var body: some View {
         Group {
             if permits, thumbnailToken == token, let thumbnail {
@@ -99,14 +119,14 @@ private enum KelvinThumbnailDecoder {
                     }.clipShape(RoundedRectangle(cornerRadius: size * 0.25))
             } else { KelvinFileIcon(identity: identity, size: size) }
         }.frame(width: size, height: size).privacySensitive()
-            .task(id: "\(document.id)-\(document.title)-\(document.byteCount)-\(state.vaultDocumentGeneration)-\(String(describing: token))-\(phase)-\(previewPixels)") {
+            .task(id: "\(document.id)-\(document.title)-\(document.byteCount)-\(state.vaultDocumentGeneration)-\(String(describing: token))-\(phase)-\(previewPixels)-\(thumbnailRequested)") {
                 clear(); guard permits, identity.isVisual, let authorization = state.kelvinDocumentAuthorizationToken(workspace: workspace) else { return }
                 let attempt = generation
                 do {
                     try await KelvinThumbnailLane.acquire()
                     defer { KelvinThumbnailLane.occupied = false }
                     guard permits, token == authorization, generation == attempt else { return }
-                    let record = try await state.loadPassDocument(document.id, workspace: workspace)
+                    let record = try await state.loadPassDocument(document.id, workspace: workspace, maximumBytes: Self.thumbnailMaximumBytes)
                     try Task.checkCancellation()
                     guard permits, token == authorization, generation == attempt else { return }
                     let decoded: CGImage?

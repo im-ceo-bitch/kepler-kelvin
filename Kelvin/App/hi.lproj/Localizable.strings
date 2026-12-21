@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "कनेक्शन उपलब्ध नहीं है";
 "Connection check failed" = "कनेक्शन जाँच विफल रही";
 "Operation in progress" = "कार्रवाई जारी है";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "इस सुरक्षित कार्ड का विवरण दें";
+"Saving protected card…" = "सुरक्षित कार्ड सहेजा जा रहा है…";
+"ChatGPT · protected cards stay private" = "ChatGPT · सुरक्षित कार्ड निजी रहते हैं";
+"Review each message" = "हर संदेश की समीक्षा करें";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "सामान्य संदेश सीधे ChatGPT को भेजें? अब से भविष्य के संदेश और इस बातचीत का सुरक्षित सामान्य संदर्भ OpenAI को भेजा जा सकता है। पासवर्ड कार्ड, सुरक्षित मान, फ़ाइलें और पुराने संदेश शामिल नहीं होते। रहस्यों के लिए सुरक्षित कार्ड का उपयोग करें। चैट मेनू में हर संदेश की समीक्षा फिर चालू कर सकते हैं।";
+"Send and enable direct chat" = "भेजें और सीधी चैट चालू करें";
+"Send once" = "एक बार भेजें";
+"ChatGPT privacy" = "ChatGPT गोपनीयता";
+"Only your description goes to ChatGPT" = "केवल आपका विवरण ChatGPT को जाता है";
+"Values stay on device" = "मान डिवाइस पर रहते हैं";
+"Save protected card" = "सुरक्षित कार्ड सहेजें";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Kelvin Pass में सीधी चैट वैकल्पिक है। चालू करने के बाद संदर्भ के लिए स्वीकृत सामान्य संदेश ही उपयोग किए जाते हैं। सुरक्षित कार्ड, स्थानीय खोज, पुराने संदेश और दूसरी बातचीत शामिल नहीं हैं। कार्ड का विवरण केवल कनेक्टेड मोड में भेजने पर जाता है; मान और फ़ील्ड लेबल स्थानीय रहते हैं।";

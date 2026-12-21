@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Подключение недоступно";
 "Connection check failed" = "Не удалось проверить подключение";
 "Operation in progress" = "Операция выполняется";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Опишите защищённую карточку";
+"Saving protected card…" = "Сохраняем защищённую карточку…";
+"ChatGPT · protected cards stay private" = "ChatGPT · защищённые карточки остаются приватными";
+"Review each message" = "Подтверждать каждое сообщение";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "Отправлять обычные сообщения напрямую в ChatGPT? Будущие сообщения и безопасный контекст обычной переписки с этого момента могут передаваться OpenAI. Карточки паролей, защищённые значения, файлы и предыдущие сообщения исключены. Для секретов используйте защищённую карточку. Подтверждение каждого сообщения можно вернуть в меню чата.";
+"Send and enable direct chat" = "Отправить и включить прямой чат";
+"Send once" = "Отправить один раз";
+"ChatGPT privacy" = "Приватность ChatGPT";
+"Only your description goes to ChatGPT" = "В ChatGPT передаётся только Ваше описание";
+"Values stay on device" = "Значения остаются на устройстве";
+"Save protected card" = "Сохранить защищённую карточку";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "В Kelvin Pass прямой чат включается по желанию. Для контекста используются только обычные сообщения, разрешённые после включения прямого чата. Защищённые карточки, локальные поиски, старые сообщения и другие переписки исключены. Описание карточки отправляется только при Вашей отправке в подключённом режиме; значения и названия полей остаются локальными.";

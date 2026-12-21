@@ -145,8 +145,11 @@ class MobileSIWC(unittest.TestCase):
         self.assertNotIn('projectedVaultDialogue(vaultMessages', app)
         self.assertNotIn('Verified existing record in Vault', app)
         reply=app.split('    func vaultChatReply(',1)[1].split('    func directReply(',1)[0]
-        self.assertIn('directReply(text,', reply)
-        self.assertNotIn('vaultMessages', reply)
+        self.assertIn('var prompt = text', reply)
+        self.assertIn('directReply(prompt,', reply)
+        self.assertIn('if let since = approvedHistorySince, quickPermit == nil', reply)
+        self.assertIn('PassDirectContext.approvedHistory(vaultMessages, since: since)', reply)
+        self.assertIn('memory: [], related: []', reply)
         view=(B/'KelvinDirectSIWC.swift').read_text()
         send=view.split('    private func send(_ text: String)',1)[1].split('\n}',1)[0]
         self.assertNotIn('vaultRoute(',send)

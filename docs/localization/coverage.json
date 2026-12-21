@@ -1,12 +1,12 @@
 {
-  "source_interface_keys": 1029,
+  "source_interface_keys": 1041,
   "source_permission_keys": 5,
-  "scope": "dictionary coverage and resource registration only; not on-device or native-speaker QA; includes current Private Intelligence merge; includes legal consent labels (legal documents EN/RU); includes Kelvin ID wallet transfer, iCloud and session management; includes Kelvin Pass Vault Experience; includes Block 06 transfer/recovery; includes Block 07 local document actions; includes Block 08 Kelvin ID Pass Center; includes Kelvin Intelligent Navigation 1.0.1; includes Kelvin Intelligence Connected Mail; includes Unified Experience; includes Stability Block 02 sign-out warning; includes connected mail recovery; includes Mail Intelligence 2.0 (translations not native-speaker reviewed); Vault Experience 3.0 Block 01; Vault Experience 3.0 Block 02 (translation review pending); Kelvin Quick Access (translation review pending); Kelvin Quick Access 2.0 (translation review pending); ChatGPT connection recovery (translation review pending)",
+  "scope": "dictionary coverage and resource registration only; not on-device or native-speaker QA; includes current Private Intelligence merge; includes legal consent labels (legal documents EN/RU); includes Kelvin ID wallet transfer, iCloud and session management; includes Kelvin Pass Vault Experience; includes Block 06 transfer/recovery; includes Block 07 local document actions; includes Block 08 Kelvin ID Pass Center; includes Kelvin Intelligent Navigation 1.0.1; includes Kelvin Intelligence Connected Mail; includes Unified Experience; includes Stability Block 02 sign-out warning; includes connected mail recovery; includes Mail Intelligence 2.0 (translations not native-speaker reviewed); Vault Experience 3.0 Block 01; Vault Experience 3.0 Block 02 (translation review pending); Kelvin Quick Access (translation review pending); Kelvin Quick Access 2.0 (translation review pending); ChatGPT connection recovery (translation review pending); conversation-first protected cards (translations not native-speaker reviewed)",
   "locales": [
     {
       "locale": "en",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -14,7 +14,7 @@
     {
       "locale": "ru",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -22,7 +22,7 @@
     {
       "locale": "es",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -30,7 +30,7 @@
     {
       "locale": "de",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -38,7 +38,7 @@
     {
       "locale": "fr",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -46,7 +46,7 @@
     {
       "locale": "ja",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -54,7 +54,7 @@
     {
       "locale": "ko",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -62,7 +62,7 @@
     {
       "locale": "ar",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -70,7 +70,7 @@
     {
       "locale": "pt-BR",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -78,7 +78,7 @@
     {
       "locale": "tr",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -86,7 +86,7 @@
     {
       "locale": "it",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -94,7 +94,7 @@
     {
       "locale": "hi",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -102,7 +102,7 @@
     {
       "locale": "id",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -110,7 +110,7 @@
     {
       "locale": "uz",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0
@@ -118,7 +118,7 @@
     {
       "locale": "uk",
       "state": "integrated",
-      "interface_keys": 1029,
+      "interface_keys": 1041,
       "permission_keys": 5,
       "missing_interface_keys": 0,
       "missing_permission_keys": 0

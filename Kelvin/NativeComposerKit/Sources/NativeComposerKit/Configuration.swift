@@ -98,8 +98,13 @@
     }
     private static func thumbnail(_ data: Data) -> UIImage? {
       guard
+        !data.isEmpty, data.count <= 50 * 1024 * 1024,
         let source = CGImageSourceCreateWithData(
           data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+        let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+        width > 0, height > 0, width <= 32768, height <= 32768, width <= 120_000_000 / height,
         let cg = CGImageSourceCreateThumbnailAtIndex(
           source, 0,
           [

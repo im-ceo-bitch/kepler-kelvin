@@ -116,7 +116,7 @@ extension AppState {
     }
     // One lease owns inference AND the encrypted transcript commit. A sync
     // commit, navigation or account operation cannot enter between them.
-    func vaultChatReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil) async throws -> String {
+    func vaultChatReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil, approvedHistorySince: Date? = nil) async throws -> String {
         guard KelvinPrivateDocumentIntent.route(text) == nil, !busy, workspace == w else { throw KelvinError.denied }
         guard !passChatAtLimit else { throw KelvinError.conversationLimit }
         guard let operation = beginOperation(.intelligence) else { throw KelvinError.busy }; defer { endOperation(operation) }
@@ -124,8 +124,20 @@ extension AppState {
         if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
         let secrets = try await vault.protectedValues()
         guard PassCloudPrivacy.permits(text, secrets: secrets) else { throw KelvinError.denied }
+        // History is opt-in, confined to the current thread and to ordinary
+        // turns made since direct-chat consent. Quick access remains text-only.
+        var prompt = text
+        if let since = approvedHistorySince, quickPermit == nil {
+            let eligible = PassDirectContext.approvedHistory(vaultMessages, since: since)
+            let budget = InfiniteContextBudget.bytes(verifiedContextTokens: PassSIWCAccount.shared.contextTokens(for: model))
+            let plan = try InfiniteContext.plan(input: text, history: eligible, memory: [], related: [], language: KelvinLanguage.code, byteBudget: budget, permits: {
+                PassCloudPrivacy.permits($0, secrets: secrets, maxBytes: budget) && (try? TrustEngine.rejectSecrets([$0], protectedValues: secrets)) != nil
+            })
+            prompt = plan.prompt
+        }
+        try TrustEngine.rejectSecrets([prompt], protectedValues: secrets)
         let capture = PassResponseCapture()
-        let answer = try await directReply(text, model: model, workspace: w, requestID: requestID, onEvent: { event in
+        let answer = try await directReply(prompt, model: model, workspace: w, requestID: requestID, onEvent: { event in
             capture.receive(event)
             if case .text(let partial) = event, (try? TrustEngine.rejectSecrets([partial], protectedValues: secrets)) == nil { return }
             onEvent?(event)
@@ -133,7 +145,7 @@ extension AppState {
         try Task.checkCancellation()
         if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
         guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
-        try await appendPrivateChat(text, answer: answer, workspace: w, info: capture.snapshot(), requestID: requestID, epoch: epoch, quickPermit: quickPermit)
+        try await appendPrivateChat(text, answer: answer, workspace: w, info: capture.snapshot(), requestID: requestID, epoch: epoch, quickPermit: quickPermit, contextApproved: approvedHistorySince != nil && quickPermit == nil)
         return answer
     }
     func directReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil) async throws -> String {

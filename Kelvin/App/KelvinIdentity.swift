@@ -85,7 +85,7 @@ enum KelvinCloudAPI {
         }
         if let data { req.httpBody = data; req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         try Task.checkCancellation()
-        let (bytes, response) = try await client.data(for: req)
+        let (bytes, response) = try await KelvinBoundedHTTP.read(client, request: req, limit: 32 * 1024 * 1024)
         try Task.checkCancellation()
         guard bytes.count <= 32 * 1024 * 1024 else { throw KelvinError.budgetExceeded }
         guard let http = response as? HTTPURLResponse, http.url?.scheme == "https", http.url?.host == base.host else { throw KelvinError.invalidResponse }
@@ -374,14 +374,98 @@ enum KelvinSessionStore {
 @MainActor private final class KelvinIdentityBrowser: NSObject, ASWebAuthenticationPresentationContextProviding, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
     private var web: ASWebAuthenticationSession?
     private var controller: ASAuthorizationController?
+    private var anchor: UIWindow?
+    private var attempt: UUID?
+    private var timeout: Task<Void, Never>?
+    private var googleContinuation: CheckedContinuation<URL, Error>?
     private var appleContinuation: CheckedContinuation<(token: String, code: String?), Error>?
-    private func window() -> UIWindow? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow) }
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window() ?? ASPresentationAnchor() }
-    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { window() ?? ASPresentationAnchor() }
-    func google(_ url: URL) async throws -> URL { try await withCheckedThrowingContinuation { continuation in let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "kelvin-identity") { url, error in if let url, url.scheme == "kelvin-identity", url.host == "oauth" { continuation.resume(returning: url) } else { continuation.resume(throwing: error ?? KelvinError.denied) } }; web = session; session.presentationContextProvider = self; session.prefersEphemeralWebBrowserSession = true; if !session.start() { continuation.resume(throwing: KelvinError.denied) } } }
-    func apple(nonce: String) async throws -> (token: String, code: String?) { try await withCheckedThrowingContinuation { continuation in appleContinuation = continuation; let request = ASAuthorizationAppleIDProvider().createRequest(); request.requestedScopes = [.email]; request.nonce = nonce; let c = ASAuthorizationController(authorizationRequests: [request]); controller = c; c.delegate = self; c.presentationContextProvider = self; c.performRequests() } }
-    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) { let c = appleContinuation; appleContinuation = nil; self.controller = nil; guard let value = authorization.credential as? ASAuthorizationAppleIDCredential, let data = value.identityToken, let token = String(data: data, encoding: .utf8) else { c?.resume(throwing: KelvinError.invalidResponse); return }; c?.resume(returning: (token, value.authorizationCode.flatMap { String(data: $0, encoding: .utf8) })) }
-    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) { let c = appleContinuation; appleContinuation = nil; self.controller = nil; c?.resume(throwing: error) }
+
+    private func window() throws -> UIWindow {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .filter({ $0.activationState == .foregroundActive }).flatMap(\.windows)
+            .first(where: { $0.isKeyWindow && !$0.isHidden && $0.rootViewController != nil }) else { throw KelvinError.denied }
+        return window
+    }
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { anchor ?? ASPresentationAnchor() }
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { anchor ?? ASPresentationAnchor() }
+
+    func google(_ url: URL) async throws -> URL {
+        try Task.checkCancellation()
+        guard attempt == nil else { throw KelvinError.busy }
+        let window = try window(), id = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
+                anchor = window; attempt = id; googleContinuation = continuation
+                let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "kelvin-identity") { [weak self] url, error in
+                    let result: Result<URL, Error>
+                    if let url, url.scheme == "kelvin-identity", url.host == "oauth" { result = .success(url) }
+                    else { result = .failure(error ?? KelvinError.denied) }
+                    Task { @MainActor [weak self] in self?.finishGoogle(id, result) }
+                }
+                web = session
+                session.presentationContextProvider = self
+                session.prefersEphemeralWebBrowserSession = true
+                guard session.canStart, session.start() else {
+                    finishGoogle(id, .failure(KelvinError.denied), cancel: true); return
+                }
+                timeout = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                    self?.finishGoogle(id, .failure(KelvinError.denied), cancel: true)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.finishGoogle(id, .failure(CancellationError()), cancel: true) }
+        }
+    }
+    private func finishGoogle(_ id: UUID, _ result: Result<URL, Error>, cancel: Bool = false) {
+        guard attempt == id, let continuation = googleContinuation else { return }
+        let session = web
+        googleContinuation = nil; web = nil; attempt = nil; anchor = nil
+        timeout?.cancel(); timeout = nil
+        if cancel { session?.cancel() }
+        continuation.resume(with: result)
+    }
+    func apple(nonce: String) async throws -> (token: String, code: String?) {
+        try Task.checkCancellation()
+        guard attempt == nil else { throw KelvinError.busy }
+        let window = try window(), id = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(token: String, code: String?), Error>) in
+                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
+                anchor = window; attempt = id; appleContinuation = continuation
+                let request = ASAuthorizationAppleIDProvider().createRequest()
+                request.requestedScopes = [.email]; request.nonce = nonce
+                let c = ASAuthorizationController(authorizationRequests: [request])
+                controller = c; c.delegate = self; c.presentationContextProvider = self
+                timeout = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                    self?.finishApple(id, .failure(KelvinError.denied))
+                }
+                c.performRequests()
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.finishApple(id, .failure(CancellationError())) }
+        }
+    }
+    private func finishApple(_ id: UUID, _ result: Result<(token: String, code: String?), Error>) {
+        guard attempt == id, let continuation = appleContinuation else { return }
+        appleContinuation = nil; controller = nil; attempt = nil; anchor = nil
+        timeout?.cancel(); timeout = nil
+        continuation.resume(with: result)
+    }
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        guard self.controller === controller, let id = attempt else { return }
+        guard let value = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let data = value.identityToken, let token = String(data: data, encoding: .utf8) else {
+            finishApple(id, .failure(KelvinError.invalidResponse)); return
+        }
+        finishApple(id, .success((token, value.authorizationCode.flatMap { String(data: $0, encoding: .utf8) })))
+    }
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        guard self.controller === controller, let id = attempt else { return }
+        finishApple(id, .failure(error))
+    }
 }
 @MainActor struct KelvinIdentityGate: View {
     @StateObject private var identity = KelvinIdentity()

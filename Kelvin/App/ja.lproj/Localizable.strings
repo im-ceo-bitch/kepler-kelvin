@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "接続できません";
 "Connection check failed" = "接続の確認に失敗しました";
 "Operation in progress" = "処理中";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "保護されたカードの説明を入力";
+"Saving protected card…" = "保護されたカードを保存中…";
+"ChatGPT · protected cards stay private" = "ChatGPT · 保護されたカードは非公開";
+"Review each message" = "メッセージごとに確認";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "通常のメッセージをChatGPTに直接送信しますか？今後のメッセージと、このチャットの安全な通常の文脈がOpenAIに送信される場合があります。パスワードカード、保護された値、ファイル、過去のメッセージは除外されます。秘密情報には保護カードを使用してください。チャットメニューで確認を再開できます。";
+"Send and enable direct chat" = "送信して直接チャットを有効にする";
+"Send once" = "一度だけ送信";
+"ChatGPT privacy" = "ChatGPTのプライバシー";
+"Only your description goes to ChatGPT" = "説明のみChatGPTに送信されます";
+"Values stay on device" = "値は端末内に保持されます";
+"Save protected card" = "保護されたカードを保存";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Kelvin Passの直接チャットは任意です。有効化後に文脈への使用を承認した通常のメッセージのみが対象です。保護カード、ローカル検索、過去のメッセージ、他の会話は除外されます。カードの説明は接続中に送信した場合のみ転送され、値とフィールド名は端末内に残ります。";

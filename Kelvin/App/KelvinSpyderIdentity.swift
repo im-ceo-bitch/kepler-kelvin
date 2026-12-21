@@ -133,8 +133,11 @@ enum KelvinSpyderConfiguration {
                         Toggle("I have saved the recovery words offline", isOn: $savedPhrase)
                         if savedPhrase {
                             Text("Confirm three recovery words before registering.").font(.footnote)
-                            ForEach(verificationPositions.indices, id: \.self) { index in
-                                SecureField("Word \(verificationPositions[index] + 1)", text: $verificationAnswers[index])
+                            ForEach(Array(verificationPositions.enumerated()), id: \.offset) { entry in
+                                SecureField("Word \(entry.element + 1)", text: Binding(
+                                    get: { verificationAnswers.indices.contains(entry.offset) ? verificationAnswers[entry.offset] : "" },
+                                    set: { if verificationPositions.indices.contains(entry.offset), verificationPositions[entry.offset] == entry.element, verificationAnswers.indices.contains(entry.offset) { verificationAnswers[entry.offset] = $0 } }
+                                ))
                                     .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
                             }
                         }
@@ -180,7 +183,7 @@ enum KelvinSpyderConfiguration {
     }
     private var phraseConfirmed: Bool {
         let words = phrase.split(whereSeparator: \.isWhitespace).map(String.init)
-        return savedPhrase && words.count == 24 && verificationPositions.count == 3 && verificationPositions.enumerated().allSatisfy { index, position in
+        return savedPhrase && words.count == 24 && verificationPositions.count == 3 && verificationAnswers.count == 3 && verificationPositions.allSatisfy({ words.indices.contains($0) }) && verificationPositions.enumerated().allSatisfy { index, position in
             words[position] == verificationAnswers[index].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
     }

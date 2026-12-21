@@ -1044,3 +1044,17 @@
 "Connection unavailable" = "Connection unavailable";
 "Connection check failed" = "Connection check failed";
 "Operation in progress" = "Operation in progress";
+
+/* Conversation-first protected cards */
+"Describe this protected card" = "Describe this protected card";
+"Saving protected card…" = "Saving protected card…";
+"ChatGPT · protected cards stay private" = "ChatGPT · protected cards stay private";
+"Review each message" = "Review each message";
+"Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu." = "Send ordinary messages directly to ChatGPT? Future messages and safe ordinary turns in this conversation from now on may be sent to OpenAI. Password cards, protected values, files and earlier messages stay out of that context. Use the protected card for secrets. You can restore per-message review in the chat menu.";
+"Send and enable direct chat" = "Send and enable direct chat";
+"Send once" = "Send once";
+"ChatGPT privacy" = "ChatGPT privacy";
+"Only your description goes to ChatGPT" = "Only your description goes to ChatGPT";
+"Values stay on device" = "Values stay on device";
+"Save protected card" = "Save protected card";
+"In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local.";

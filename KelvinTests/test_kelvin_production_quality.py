@@ -12,8 +12,8 @@ class ProductionQuality(unittest.TestCase):
         app = state_source()
         for name in ('loadPassDocuments', 'loadPassDocument'):
             body = app.split('    func '+name+'(', 1)[1].split('\n    func ', 1)[0]
-            self.assertLess(body.index('let epoch = vaultAuthorizationEpoch'), body.index('Task.detached'))
-            self.assertLess(body.index('.value'), body.index('try Task.checkCancellation()'))
+            self.assertLess(body.index('let epoch = vaultAuthorizationEpoch'), body.index('KelvinBackground.run'))
+            self.assertLess(body.index('KelvinBackground.run'), body.index('try Task.checkCancellation()'))
             self.assertLess(body.index('try checkTransfer(epoch)'), body.index('return '))
             self.assertIn('guard workspace == w', body)
     def test_pass_exchange_single_owner_and_scoped_commit(self):
@@ -44,7 +44,7 @@ class ProductionQuality(unittest.TestCase):
         self.assertIn('if generation == id { stagedTurn = nil', send)
         reload = chat.split('private func reloadDocuments()', 1)[1].split('private func open(', 1)[0]
         self.assertIn('state.loadVaultBrowseSnapshot(workspace: w)', reload)
-        self.assertLess(reload.index('let key = state.vaultBrowseKey'), reload.index('await state.loadVaultBrowseSnapshot'))
+        self.assertLess(reload.index('let key = chatBrowseKey'), reload.index('await state.loadVaultBrowseSnapshot'))
         self.assertLess(reload.index('state.vaultBrowseKey(workspace: w) == key'), reload.index('documents = result.documents'))
         history = feature('PassHistory').split('func openPassChat(', 1)[1].split('func newPassChat', 1)[0]
         self.assertIn('refreshPassHistory(store, workspace: w, preferred: id)', history)

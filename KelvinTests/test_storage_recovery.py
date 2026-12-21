@@ -42,6 +42,17 @@ final class FixtureVault {
         func body(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString).appendingPathExtension("kvdoc") }
         func meta(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString).appendingPathExtension("kvmeta") }
         try vault.addDocument(doc)
+        let large = try VaultDocument(workspace: w, title: "large.bin", mediaType: "application/octet-stream", bytes: Data(repeating: 7, count: 128 * 1024))
+        try vault.addDocument(large)
+        fails { _ = try vault.revealDocument(large.id, workspace: w, maximumBytes: 16 * 1024) }
+        let fullRead = try vault.revealDocument(large.id, workspace: w)
+        precondition(fullRead.bytes == large.bytes)
+        try Data(repeating: 0, count: 129 * 1024).write(to: meta(large.id))
+        let repaired = try vault.listDocuments(workspace: w)
+        precondition(repaired.contains(where: { $0.id == large.id && $0.byteCount == large.bytes.count }))
+        let repairedRead = try vault.revealDocument(large.id, workspace: w)
+        precondition(repairedRead.bytes == large.bytes)
+        try vault.removeDocument(large.id, workspace: w)
         try vault.categorizeDocument(doc.id, workspace: w, category: .work)
         try fm.removeItem(at: meta(doc.id))
         let category = try vault.revealDocument(doc.id, workspace: w).category; precondition(category == .work)
