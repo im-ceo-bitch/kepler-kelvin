@@ -15,11 +15,16 @@ import KelvinPassKit
     private init() {}
 
     func state(for session: KelvinSession) -> AppState {
-        if let current, current.session == session, !current.sessionExpired { return current }
+        if let current, current.session == session, !current.sessionExpired, !current.retired { return current }
+        current?.retireOperations()
         if result?.session != session { invalidate() }
         let state = AppState(session: session)
         current = state
         return state
+    }
+    func retireSession(_ session: KelvinSession) {
+        if current?.session == session { current?.retireOperations(); current = nil }
+        if result?.session == session { invalidate() }
     }
     func invalidate() { expiration?.cancel(); expiration = nil; result = nil }
     private func retainResult(_ text: String, saved: Bool, state: AppState, workspace: UUID) -> String {
@@ -100,8 +105,6 @@ import KelvinPassKit
             try permit.check(state)
             guard let model = account.status().confirmedModel else { throw KelvinQuickError.connection }
             let response = try await state.vaultChatReply(text, model: model, workspace: w, requestID: UUID(), quickPermit: permit)
-            try permit.check(state)
-            try await state.appendPrivateChat(text, answer: response, workspace: w)
             try permit.check(state)
             return retainResult(response, saved: false, state: state, workspace: w)
         }

@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "Hizmet adı (gizli bilgi yok)";
 "Open Kelvin" = "Kelvin’ı aç";
 "Working…" = "İşleniyor…";
+
+"Account linked · plan not enabled" = "Hesap bağlandı · plan etkin değil";
+"Enable plan usage" = "Plan kullanımını etkinleştir";
+"Manage usage" = "Kullanımı yönet";
+"Plan usage unavailable" = "Plan kullanımı kullanılamıyor";
+"Usage limit reached" = "Kullanım sınırına ulaşıldı";
+"Provider setup required" = "Sağlayıcı kurulumu gerekli";
+"No available models" = "Kullanılabilir model yok";
+"Remote revocation unconfirmed" = "Uzaktan iptal doğrulanmadı";
+"Account mismatch" = "Hesap eşleşmiyor";
+"Connection unavailable" = "Bağlantı kullanılamıyor";
+"Connection check failed" = "Bağlantı denetimi başarısız";
+"Operation in progress" = "İşlem sürüyor";

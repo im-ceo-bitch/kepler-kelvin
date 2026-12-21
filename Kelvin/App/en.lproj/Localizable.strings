@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "Service name (no secrets)";
 "Open Kelvin" = "Open Kelvin";
 "Working…" = "Working…";
+
+"Account linked · plan not enabled" = "Account linked · plan not enabled";
+"Enable plan usage" = "Enable plan usage";
+"Manage usage" = "Manage usage";
+"Plan usage unavailable" = "Plan usage unavailable";
+"Usage limit reached" = "Usage limit reached";
+"Provider setup required" = "Provider setup required";
+"No available models" = "No available models";
+"Remote revocation unconfirmed" = "Remote revocation unconfirmed";
+"Account mismatch" = "Account mismatch";
+"Connection unavailable" = "Connection unavailable";
+"Connection check failed" = "Connection check failed";
+"Operation in progress" = "Operation in progress";

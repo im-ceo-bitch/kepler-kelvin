@@ -71,8 +71,11 @@ struct PassSIWCModelSnapshot: Codable {
     let selected: String
     let checkedAt: Date
     var requiresConsent: Bool? = nil
-    func matches(subject: String, clientID: String) -> Bool {
-        self.subject == subject && self.clientID == clientID && !models.isEmpty && models.count <= 80 &&
+    // Only a completed real Responses request sets this flag; a catalog is not a probe.
+    var testedModel: String? = nil
+    var connectionID: UUID? = nil
+    func matches(subject: String, clientID: String, connectionID: UUID? = nil) -> Bool {
+        self.subject == subject && self.clientID == clientID && self.connectionID == connectionID && !models.isEmpty && models.count <= 80 &&
         models.allSatisfy(PassChatGPTStatus.validModel) && models.contains(selected)
     }
 }

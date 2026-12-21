@@ -29,6 +29,54 @@ class PerformanceReliability(unittest.TestCase):
         vault=(app/'KelvinVaultItems.swift').read_text()
         self.assertIn('List {',vault)
         self.assertIn('ForEach(visibleDocuments) { document in nativeFileRow(document) }',vault)
-        self.assertIn('try await state.listVaultDocuments',vault)
+        self.assertIn('state.loadVaultBrowseSnapshot(workspace: workspace, force: force)',vault)
         self.assertIn('reloadGeneration == reloadID',vault)
+    def test_vault_browse_single_flight_and_atomic_commit(self):
+        app=ROOT/'Kelvin/App'
+        source=(app/'KelvinStateVault.swift').read_text()
+        browse=source.split('func loadVaultBrowseSnapshot(',1)[1].split('func listVaultItems(',1)[0]
+        for token in ('try requireInteractiveSession()', 'vaultAuthorized', 'flight.key == key', 'task = flight.task',
+                      'snapshot.key == key', 'KelvinBackground.run', 'localVault.listItems(workspace: w)',
+                      'localVault.listDocuments(workspace: w)', 'self.checkTransfer(key.epoch)',
+                      'self.vaultBrowseKey(workspace: w) == key', 'self.vaultBrowseFlight?.id == id',
+                      'self.vaultBrowseSnapshot = result', 'try checkTransfer(key.epoch)'):
+            self.assertIn(token,browse)
+        self.assertEqual(browse.count('localVault.listItems(workspace: w)'),1)
+        self.assertEqual(browse.count('localVault.listDocuments(workspace: w)'),1)
+        self.assertLess(browse.index('self.checkTransfer(key.epoch)'),browse.index('self.vaultBrowseSnapshot = result'))
+        self.assertLess(browse.index('localVault.listDocuments(workspace: w)'),browse.index('self.vaultBrowseSnapshot = result'))
+        self.assertIn('vaultBrowseFlight?.task.cancel()',source)
+    def test_vault_tab_and_refresh_states(self):
+        app=ROOT/'Kelvin/App'
+        vault=(app/'KelvinVaultItems.swift').read_text()
+        root=(app/'KelvinRoot.swift').read_text()
+        self.assertIn('rootActive: page == .vault',root)
+        self.assertIn('.task(id: browseLoadKey)',vault)
+        self.assertIn('if !force, snapshot?.key == key, !loadFailed',vault)
+        self.assertIn('if unlocking { ProgressView()',vault)
+        self.assertIn('else if snapshot == nil',vault)
+        self.assertIn('if isRefreshing || unlocking { ProgressView()',vault)
+        self.assertIn('!isRefreshing && !loadFailed',vault)
+        self.assertIn('await reload(force: true)',vault)
+        self.assertIn('defer { if reloadGeneration == reloadID { isRefreshing = false } }',vault)
+        teardown=vault.split('private func lockVault()',1)[1].split('private func hide()',1)[0]
+        self.assertNotIn('invalidateVaultBrowseSnapshot',teardown)
+        self.assertNotIn('lockVaultAccess()',teardown)
+        self.assertIn('perform(refresh: false)',vault)
+    def test_vault_revision_and_account_invalidation(self):
+        app=ROOT/'Kelvin/App'
+        state=(app/'KelvinState.swift').read_text()
+        for name in ('vaultCloudGeneration','vaultDocumentGeneration','vaultRecencyGeneration'):
+            prop=state.split('@Published var '+name,1)[1].split('@Published var',1)[0]
+            self.assertIn('cancelVaultBrowseFlight()',prop)
+        self.assertIn('if oldValue != workspace { invalidateVaultBrowseSnapshot() }',state)
+        self.assertIn('if sessionExpired && !oldValue { lockVaultAccess(); suspendScheduledSync(clearBaseline: true) }',state)
+        self.assertIn('retired = true; lockVaultAccess(); cancelScheduledSync()',state)
+        self.assertIn('suspendScheduledSync(clearBaseline: true)',state.split('func cancelScheduledSync()',1)[1])
+        self.assertIn('KelvinQuickRuntime.shared.retireSession(current)',(app/'KelvinIdentity.swift').read_text())
+        self.assertIn('current?.retireOperations(); current = nil',(app/'KelvinQuickRuntime.swift').read_text())
+        cloud=(app/'KelvinStateCloud.swift').read_text()
+        self.assertIn('defer { vaultCloudGeneration += 1 }',cloud)
+        self.assertIn('localVault.applyCloudSnapshot(prepared.merged)',cloud)
+        self.assertIn('vaultCloudGeneration += 1',cloud.split('func scheduleVaultSync()',1)[1].split('func configureVaultCloud',1)[0])
 if __name__=='__main__': unittest.main()

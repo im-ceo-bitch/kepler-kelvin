@@ -4,9 +4,48 @@ public actor MemoryStore {
     private typealias State = MemoryState
     private var state: State
     private let database: EncryptedMemoryDatabase
+    private let checkpointURL: URL
+    private let checkpointCipher: any DataCipher
+    private static let checkpointMagic = Data("kelvin-cloud-baseline-v1\0".utf8)
+    private static let checkpointLimit = 25 * 1024 * 1024
     public init(file: URL, cipher: any DataCipher) throws {
         let (database, state) = try EncryptedMemoryDatabase.open(file:file,cipher:cipher)
         self.database = database; self.state = state
+        checkpointURL = file.appendingPathExtension("cloud-baseline-v1")
+        checkpointCipher = cipher
+    }
+    // The optional sync base is not a recovery database. Use the existing local
+    // memory key and a distinct authenticated envelope; no plaintext on disk.
+    func loadCloudCheckpoint() throws -> Data? {
+        try Task.checkCancellation()
+        guard FileManager.default.fileExists(atPath: checkpointURL.path) else { return nil }
+        let size = try checkpointURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= Self.checkpointLimit + 1024 else { throw KelvinError.invalidInput }
+        let sealed = try Data(contentsOf: checkpointURL)
+        guard sealed.count == size else { throw KelvinError.invalidResponse }
+        let plain = try checkpointCipher.open(sealed)
+        guard plain.starts(with: Self.checkpointMagic), plain.count <= Self.checkpointLimit + Self.checkpointMagic.count else { throw KelvinError.invalidResponse }
+        try Task.checkCancellation()
+        return Data(plain.dropFirst(Self.checkpointMagic.count))
+    }
+    func saveCloudCheckpoint(_ payload: Data) throws {
+        try Task.checkCancellation()
+        guard !payload.isEmpty, payload.count <= Self.checkpointLimit else { throw KelvinError.budgetExceeded }
+        let sealed = try checkpointCipher.seal(Self.checkpointMagic + payload)
+        guard sealed.count <= Self.checkpointLimit + 1024 else { throw KelvinError.budgetExceeded }
+        try Task.checkCancellation()
+        #if os(iOS)
+        try sealed.write(to: checkpointURL, options: [.atomic, .completeFileProtection])
+        var url = checkpointURL; var values = URLResourceValues(); values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        #else
+        try sealed.write(to: checkpointURL, options: [.atomic])
+        #endif
+    }
+    func restoreCloud(_ incoming: MemoryState, ifCurrent expected: MemoryState) throws {
+        try Task.checkCancellation()
+        guard cloudState() == expected else { throw KelvinError.denied }
+        try restoreCloud(incoming)
     }
     /// Explicit same-device recovery copy. Does not contain Keychain Vault or document bytes.
     public func exportLocalRecovery(to destination: URL) throws {

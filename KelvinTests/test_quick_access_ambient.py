@@ -29,7 +29,7 @@ class QuickAccessAmbient(unittest.TestCase):
 
     def test_runtime_authorization_and_save(self):
         runtime = (APP / 'KelvinQuickRuntime.swift').read_text()
-        for token in ('SecRandomCopyBytes', 'state.saveVaultCard(', 'quickPermit: permit', 'state.appendPrivateChat(', 'state.vaultAuthorizationEpoch == epoch', 'AppleVault.authorizeManagement', 'permit.invalidate()', 'owner === state', 'UIApplication.shared.isProtectedDataAvailable', 'result.token == token', 'result.saved == saved', 'checkConfirmationIdentity', 'prepareSystemQuickState'):
+        for token in ('SecRandomCopyBytes', 'state.saveVaultCard(', 'quickPermit: permit', 'state.vaultChatReply(', 'state.vaultAuthorizationEpoch == epoch', 'AppleVault.authorizeManagement', 'permit.invalidate()', 'owner === state', 'UIApplication.shared.isProtectedDataAvailable', 'result.token == token', 'result.saved == saved', 'checkConfirmationIdentity', 'prepareSystemQuickState'):
             self.assertIn(token, runtime)
         self.assertLess(runtime.index('state.saveVaultCard('), runtime.index('retainResult("saved"'))
         self.assertIn('PassLocalDialogue.credential(text) == nil', runtime)
@@ -60,7 +60,11 @@ class QuickAccessAmbient(unittest.TestCase):
         self.assertIn('state.requireInteractiveSession()', AMBIENT)
         self.assertIn('review == text', AMBIENT)
         self.assertIn('state.vaultChatReply(text, model: model', AMBIENT)
-        self.assertIn('state.appendPrivateChat(text, answer: result', AMBIENT)
+        self.assertNotIn('state.appendPrivateChat(', AMBIENT)
+        self.assertNotIn('state.appendPrivateChat(', (APP/'KelvinQuickRuntime.swift').read_text())
+        shared = (APP/'KelvinStateIntelligence.swift').read_text().split('func vaultChatReply(',1)[1].split('func directReply(',1)[0]
+        self.assertIn('defer { endOperation(operation) }', shared)
+        self.assertLess(shared.index('try await directReply('), shared.index('try await appendPrivateChat('))
         save = AMBIENT.split('private func save()', 1)[1].split('private func cancelWork()', 1)[0]
         self.assertIn('state.saveVaultCard(', save)
         self.assertNotIn('vaultChatReply', save)

@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "सेवा का नाम (बिना गोपनीय जानकारी)";
 "Open Kelvin" = "Kelvin खोलें";
 "Working…" = "प्रक्रिया जारी…";
+
+"Account linked · plan not enabled" = "खाता लिंक हुआ · प्लान सक्षम नहीं है";
+"Enable plan usage" = "प्लान का उपयोग सक्षम करें";
+"Manage usage" = "उपयोग प्रबंधित करें";
+"Plan usage unavailable" = "प्लान का उपयोग उपलब्ध नहीं है";
+"Usage limit reached" = "उपयोग सीमा पूरी हो गई";
+"Provider setup required" = "प्रदाता सेटअप आवश्यक है";
+"No available models" = "कोई मॉडल उपलब्ध नहीं है";
+"Remote revocation unconfirmed" = "दूरस्थ अनुमति रद्द होने की पुष्टि नहीं हुई";
+"Account mismatch" = "खाता मेल नहीं खाता";
+"Connection unavailable" = "कनेक्शन उपलब्ध नहीं है";
+"Connection check failed" = "कनेक्शन जाँच विफल रही";
+"Operation in progress" = "कार्रवाई जारी है";

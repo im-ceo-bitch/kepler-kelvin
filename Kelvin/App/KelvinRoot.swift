@@ -58,8 +58,21 @@ import AVFoundation
                 NavigationStack {
                     rootChrome(Group {
                         if let w = state.workspace {
-                            VaultItemSections(state: state, workspace: w, search: $vaultSearch, rootDashboard: true).id(w)
-                        } else { ProgressView().padding(20) }
+                            VaultItemSections(state: state, workspace: w, search: $vaultSearch, rootDashboard: true, rootActive: page == .vault).id(w)
+                        } else {
+                            VStack(spacing: 14) {
+                                if state.bootstrapPhase == .idle || state.bootstrapPhase == .opening || state.bootstrapPhase == .restoring {
+                                    ProgressView()
+                                    if !state.session.isLocal { Text("Restoring Kelvin Cloud…").foregroundStyle(.secondary) }
+                                } else {
+                                    Text(LocalizedStringKey(state.store == nil ? "Unable to open local memory" : "Not synced"))
+                                        .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                    Button("Retry") { Task { await state.start() } }
+                                        .buttonStyle(.borderedProminent)
+                                        .disabled(state.foregroundBusy)
+                                }
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(20)
+                        }
                     }.navigationTitle("Kelvin.passwords").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) { menuButton }
@@ -96,7 +109,13 @@ import AVFoundation
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in systemKeyboard = false }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in if pendingMenuOpen { pendingMenuOpen = false; menu = true } }
         .task { if !state.passOfflineMode { await PassSIWCAccount.shared.restoreConnection() } }
-        .onChange(of: scenePhase) { _, phase in if phase == .active && !state.passOfflineMode { Task { await PassSIWCAccount.shared.restoreConnection() } } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { PassSIWCAccount.shared.suspendNetwork(owner: state.session.account.id) }
+            else if phase == .active && !state.passOfflineMode { Task { await PassSIWCAccount.shared.restoreConnection() } }
+        }
+        .onChange(of: state.passOfflineMode) { _, offline in
+            if !offline && scenePhase == .active { Task { await PassSIWCAccount.shared.restoreConnection() } }
+        }
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
         .tint(KelvinDesign.accent(accent)).preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
         .accessibilityHidden(quickMode != nil)
@@ -116,14 +135,36 @@ import AVFoundation
         .onChange(of: incomingDocument != nil) { _, present in if present { dismissQuickAccess() } else { receiveQuickAccess() } }
         .onAppear { receiveQuickAccess() }
         .task { await state.start(); if !reducedMotion { try? await Task.sleep(for: .milliseconds(700)) }; withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false } }
-        .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(45)); if Task.isCancelled { break }; if scenePhase == .active { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { pendingMenuOpen = false; menu = false; sidebarSearch = false; state.lockVaultAccess(); KelvinMarkdownCache.shared.clear() }; if phase == .active { Task { await state.syncCloud(); await state.refreshVaultCloud(); await state.syncPrivateFiles() } } }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(45)) } catch { break }
+                if scenePhase == .active { state.requestAllSync() }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                pendingMenuOpen = false; menu = false; sidebarSearch = false
+                state.suspendScheduledSync(clearBaseline: true)
+                state.lockVaultAccess(); KelvinMarkdownCache.shared.clear()
+            } else if phase == .active {
+                Task {
+                    if state.workspace == nil && state.bootstrapPhase != .restoring { await state.start() }
+                    state.resumeScheduledSync()
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            if scenePhase == .active {
+                Task { if state.workspace == nil && state.bootstrapPhase != .restoring { await state.start() }; state.resumeScheduledSync() }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
             pendingMenuOpen = false; menu = false; sidebarSearch = false; vaultSearchPresented = false; vaultSearch = ""
-            state.lockVaultAccess(); KelvinQuickRuntime.shared.invalidate(); KelvinMarkdownCache.shared.clear()
+            state.suspendScheduledSync(clearBaseline: true)
+            state.lockVaultAccess(); PassSIWCAccount.shared.suspendNetwork(owner: state.session.account.id); KelvinQuickRuntime.shared.invalidate(); KelvinMarkdownCache.shared.clear()
         }
         .onChange(of: state.sessionExpired) { _, expired in if expired && identity.session == state.session && !identity.working { identity.expired() } }
-        .onDisappear { KelvinMarkdownCache.shared.clear() }
+        .onDisappear { state.suspendScheduledSync(clearBaseline: true); KelvinMarkdownCache.shared.clear() }
 
         .fullScreenCover(item: $incomingDocument) { incoming in
             KelvinExternalDocumentSheet(state: state, incoming: incoming)
@@ -487,7 +528,7 @@ struct KelvinAnswer: View {
     func receive(_ event: PassResponseEvent, id: UUID) {
         guard token == id else { return }
         switch event {
-        case .text(let snapshot): if !snapshot.isEmpty { text = snapshot }
+        case .text(let snapshot): if !snapshot.isEmpty && snapshot != text { text = snapshot }
         case .thinking: phase = "Thinking…"
         case .webSearch: phase = "Searching the web…"
         case .completed: break
@@ -667,7 +708,7 @@ struct KelvinAnswer: View {
     @State private var handledSecureRequest: UUID?
     private var hasStaged: Bool { !sealedFields.isEmpty }
     @State private var filePicker = false
-    private var model: String? { account.status().confirmedModel }
+    private var model: String? { state.passOfflineMode || state.sessionExpired ? nil : account.status().confirmedModel }
     private var config: ComposerConfiguration {
         var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text(secretMode ? "Enter protected value" : hasStaged ? "Describe this password" : "Message Kelvin", locale: locale); c.secureEntry = secretMode; c.privateInput = secretMode; c.inlineAttachmentMenu = true; c.dismissKeyboardOnSend = false; c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = hasStaged; c.useStableChatDock = true; c.showFiles = !hasStaged && !secretMode; c.fileTitle = KelvinLanguage.text("Attach file", locale: locale); c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale); c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = !secretMode && !hasStaged && formaActive && !formaSettings && !connection; c.showModel = false; c.builtInDictation = true; c.builtInRecording = false; c.dictationLocale = Locale(identifier: KelvinLanguage.supportedSpeechLocale(locale.identifier, supported: SFSpeechRecognizer.supportedLocales().map(\.identifier)) ?? KelvinLanguage.descriptor(locale.identifier).speechLocale); c.localize = { KelvinLanguage.text($0, locale: locale) }; c.voiceTitle = KelvinLanguage.text("Dictation", locale: locale); c.dictationTitle = c.voiceTitle; c.dictationRevealTitle = KelvinLanguage.text("Show transcript", locale: locale); c.dictationHideTitle = KelvinLanguage.text("Hide transcript", locale: locale); c.dictationFinishTitle = KelvinLanguage.text("Finish dictation", locale: locale); c.dictationWaitingTitle = KelvinLanguage.text("Recognizing speech…", locale: locale); c.allowsNetworkDictation = false; c.haptics = true; c.dictationContextID = [String(describing: state.session.account.id), state.workspace?.uuidString ?? "", state.conversation?.uuidString ?? "", state.chatResetGeneration.uuidString, c.dictationLocale.identifier, formaActive && !formaSettings && !connection ? "visible" : "hidden", secretMode ? "secret" : hasStaged ? "protected" : "chat"].joined(separator: "|"); c.clearOnSend = false; c.inputLocked = state.busy || photoJob != nil || state.workspace == nil || state.chatReadOnly || state.reachedChatLimit; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
     }
@@ -705,19 +746,19 @@ struct KelvinAnswer: View {
                                 Button { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45); account.selectModel(item) } label: {
                                     if item == model { Label(String(item.dropFirst(7)), systemImage: "checkmark") }
                                     else { Text(String(item.dropFirst(7))) }
-                                }.disabled(account.isRestoring)
+                                }.disabled(account.isManaging || account.isInferring)
                             }
                             Divider()
-                            Button { Task { await account.restoreConnection(force: true) } } label: { Label("Refresh models", systemImage: "arrow.clockwise") }.disabled(account.isRestoring)
+                            Button { Task { await account.restoreConnection(force: true) } } label: { Label("Refresh models", systemImage: "arrow.clockwise") }.disabled(account.isManaging || account.isInferring)
                         }
                         Button { focused = false; connection = true } label: { Label(LocalizedStringKey(account.connected ? "Connection settings" : "Connect ChatGPT"), systemImage: "gearshape") }
                     } label: {
                         HStack(spacing: 4) {
-                            Circle().fill(model == nil ? Color.orange : Color.green).frame(width: 5, height: 5)
+                            Circle().fill(model != nil && account.inferenceTested ? Color.green : Color.orange).frame(width: 5, height: 5)
                             Text(model.map { String($0.dropFirst(7)) } ?? "ChatGPT").font(.caption2).lineLimit(1)
                             Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
                         }.foregroundStyle(.secondary).padding(.top, 3)
-                    }.disabled(state.busy || job != nil)
+                    }.disabled(!state.canManageProvider || job != nil || pending != nil)
                 }.frame(maxWidth: 200)
                 Spacer(minLength: 8)
                 KelvinIconButton(symbol: "square.and.pencil", label: "New chat") { focused = false; state.newChat() }.disabled(state.busy)
@@ -732,7 +773,7 @@ struct KelvinAnswer: View {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                 ScrollView { LazyVStack(alignment: .leading, spacing: 18) {
-                    if state.workspace == nil { Text(LocalizedStringKey(state.cloudStatus)).foregroundStyle(.secondary); Button("Retry sync") { Task { await state.syncCloud() } }.disabled(state.busy) }
+                    if state.workspace == nil { Text(LocalizedStringKey(state.cloudStatus)).foregroundStyle(.secondary); Button("Retry sync") { Task { await state.syncCloud() } }.disabled(state.busy || state.memorySyncBusy || state.passOfflineMode) }
                     if state.messages.isEmpty && pending == nil && notice.isEmpty {
                         VStack(spacing: 12) {
                             Text("How can I help?").font(.title.weight(.semibold)).multilineTextAlignment(.center)
@@ -828,7 +869,7 @@ struct KelvinAnswer: View {
         .sheet(isPresented: $connection) {
             NavigationStack {
                 ScrollView {
-                    KelvinDirectSIWCCard(workspace: state.workspace, selectedModel: model.map { "direct/" + $0 }, enabled: !state.busy, select: { _ in connection = false }, autoSelect: true).padding(KelvinDesign.pageInset)
+                    KelvinDirectSIWCCard(enabled: state.canManageProvider, offline: state.passOfflineMode, enableOnline: { state.setPassOfflineMode(false) }, select: { _ in connection = false }, autoSelect: true).padding(KelvinDesign.pageInset)
                 }.navigationTitle("ChatGPT").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { connection = false } } }
             }.presentationDetents([.large]).presentationDragIndicator(.visible)
@@ -1205,8 +1246,8 @@ private enum KelvinIDRoute: Hashable {
             }
             KelvinLegalLinks()
             Section {
-                Button("Sign out", role: .destructive) { logoutDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
-                Button(LocalizedStringKey(state.session.isLocal ? "Delete local profile" : "Delete Kelvin Cloud account"), role: .destructive) { deleteAccountDialog = true }.disabled(state.busy || state.vaultCloudBusy || identity.working)
+                Button("Sign out", role: .destructive) { logoutDialog = true }.disabled(state.busy || identity.working)
+                Button(LocalizedStringKey(state.session.isLocal ? "Delete local profile" : "Delete Kelvin Cloud account"), role: .destructive) { deleteAccountDialog = true }.disabled(state.busy || identity.working)
             }
         }.kelvinSettingsList().kelvinSettingsPage("My profile")
         .sheet(isPresented: $spyderAccountSheet) { KelvinSpyderSheet(identity: identity, linking: true) }
@@ -1215,7 +1256,7 @@ private enum KelvinIDRoute: Hashable {
             Button("Cancel", role: .cancel) {}
         } message: { Text(LocalizedStringKey(state.session.isLocal ? "Permanently deletes this device-only profile and its Vault. Exported copies are unchanged." : "Deletes your Kelvin account, cloud data, Vault and all Kelvin sessions. Confirm your identity to continue. Independent Spyder ID and exported files are unchanged.")) }
         .confirmationDialog("Sign out?", isPresented: $logoutDialog, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) { Task { await state.manageAccount(identity: identity, delete: false) } }.disabled(state.busy || state.vaultCloudBusy || identity.working)
+            Button("Sign out", role: .destructive) { Task { await state.manageAccount(identity: identity, delete: false) } }.disabled(state.busy || identity.working)
             Button("Cancel", role: .cancel) {}
         }
     }
@@ -1227,8 +1268,9 @@ private enum KelvinIDRoute: Hashable {
                 KelvinSettingsRow(title: "Memory", symbol: "brain", color: .green)
                 KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple)
                 KelvinSettingsRow(title: "Personalization", symbol: "paintpalette.fill", color: .cyan)
-                Button("Sync now") { Task { await state.syncCloud() } }.disabled(state.busy)
-                if state.cloudConflict { Button("Resolve sync conflict") { conflictDialog = true } }
+                Button("Sync now") { Task { await state.syncCloud() } }.disabled(state.busy || state.memorySyncBusy || state.passOfflineMode || state.cloudConflict)
+                if state.memorySyncBusy { ProgressView().controlSize(.small) }
+                if state.cloudConflict { Button("Resolve sync conflict") { conflictDialog = true }.disabled(state.passOfflineMode || state.memorySyncBusy || state.busy) }
             } footer: { Text("Chats, memory and preferences sync with Kelvin Cloud. Save attachments to your private iCloud from their chat cards. Files are never stored by Kelvin Cloud.") }
             Section {
                 NavigationLink(value: KelvinIDRoute.encryptedVault) { KelvinSettingsRow(title: "Encrypted Vault", symbol: "lock.icloud", color: .gray) }
@@ -1270,16 +1312,16 @@ private enum KelvinIDRoute: Hashable {
             }
             KelvinLegalLinks()
         }.kelvinSettingsList().kelvinSettingsPage("Privacy")
-        .onChange(of: useMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
-        .onChange(of: useRelatedHistory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
-        .onChange(of: suggestMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+        .onChange(of: useMemory) { _, _ in state.scheduleCloudSync() }
+        .onChange(of: useRelatedHistory) { _, _ in state.scheduleCloudSync() }
+        .onChange(of: suggestMemory) { _, _ in state.scheduleCloudSync() }
     }
     private var connectionPage: some View {
         List {
             Section("Artificial intelligence") {
                 NavigationLink {
-                    ScrollView { KelvinDirectSIWCCard(workspace: state.workspace, selectedModel: nil, enabled: !state.busy, select: { _ in }, autoSelect: false).padding(16) }.kelvinSettingsPage("ChatGPT")
-                } label: { KelvinSettingsRow(title: "ChatGPT", symbol: "sparkles", value: KelvinLanguage.text(account.connected ? "Account saved · test required" : "Not connected", locale: locale), color: .gray) }
+                    ScrollView { KelvinDirectSIWCCard(enabled: state.canManageProvider, offline: state.passOfflineMode, enableOnline: { state.setPassOfflineMode(false) }, select: { _ in }, autoSelect: false).padding(16) }.kelvinSettingsPage("ChatGPT")
+                } label: { KelvinSettingsRow(title: "ChatGPT", symbol: "sparkles", value: KelvinLanguage.text(account.connected ? (account.inferenceTested ? "Connected" : "Account saved") : "Not connected", locale: locale), color: .gray) }
             }
         }.kelvinSettingsList().kelvinSettingsPage("Connections")
     }
@@ -1296,7 +1338,7 @@ private enum KelvinIDRoute: Hashable {
     private func languageOption(_ code: String, title: String) -> some View {
         let activeSelection = KelvinLanguage.available().contains { $0.id == language } ? language : KelvinLanguage.system
         let selected = activeSelection == code
-        return Button { language = code } label: {
+        return Button { language = code; state.scheduleCloudSync() } label: {
             HStack {
                 Text(verbatim: title).foregroundStyle(.primary)
                 Spacer()
@@ -1649,7 +1691,7 @@ private extension MemoryCategory {
         }.kelvinSettingsList().navigationTitle(personal ? Text("Memory") : Text(context?.name ?? KelvinLanguage.text("Context")))
         .navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
         .task(id: state.memoryRevision.uuidString + (context?.id.uuidString ?? "")) { await reload() }
-        .onChange(of: useMemory) { _, _ in if !state.busy { state.scheduleCloudSync() } }
+        .onChange(of: useMemory) { _, _ in state.scheduleCloudSync() }
     }
     private func reload() async {
         guard let id = context?.id else { loading = false; records = []; loadedContext = nil; return }

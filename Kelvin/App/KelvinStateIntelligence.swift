@@ -114,15 +114,27 @@ extension AppState {
             }
         }
     }
+    // One lease owns inference AND the encrypted transcript commit. A sync
+    // commit, navigation or account operation cannot enter between them.
     func vaultChatReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil) async throws -> String {
         guard KelvinPrivateDocumentIntent.route(text) == nil, !busy, workspace == w else { throw KelvinError.denied }
+        guard !passChatAtLimit else { throw KelvinError.conversationLimit }
         guard let operation = beginOperation(.intelligence) else { throw KelvinError.busy }; defer { endOperation(operation) }
-        guard PassCloudPrivacy.permits(text, secrets: try await vault.protectedValues()) else { throw KelvinError.denied }
+        let epoch = vaultAuthorizationEpoch
+        if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
         let secrets = try await vault.protectedValues()
-        return try await directReply(text, model: model, workspace: w, requestID: requestID, onEvent: { event in
+        guard PassCloudPrivacy.permits(text, secrets: secrets) else { throw KelvinError.denied }
+        let capture = PassResponseCapture()
+        let answer = try await directReply(text, model: model, workspace: w, requestID: requestID, onEvent: { event in
+            capture.receive(event)
             if case .text(let partial) = event, (try? TrustEngine.rejectSecrets([partial], protectedValues: secrets)) == nil { return }
             onEvent?(event)
         }, quickPermit: quickPermit)
+        try Task.checkCancellation()
+        if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
+        guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
+        try await appendPrivateChat(text, answer: answer, workspace: w, info: capture.snapshot(), requestID: requestID, epoch: epoch, quickPermit: quickPermit)
+        return answer
     }
     func directReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil) async throws -> String {
         guard workspace == w, PassChatGPTStatus.validModel(model), text.utf8.count <= InfiniteContextBudget.transportBytes else { throw KelvinError.denied }
@@ -132,7 +144,10 @@ extension AppState {
         if let quickPermit { try quickPermit.check(self) } else { try requireInteractiveSession() }; guard workspace == w, !passOfflineMode else { throw KelvinError.denied }
         let account = PassSIWCAccount.shared
         do {
-            if account.status().confirmedModel != model { let verified = try await account.verify(preferred: model); guard verified == model else { throw PassChatGPTError(code: "MODEL_UNAVAILABLE") } }
+            // Do not perform a hidden, billable probe or repeat OAuth from a chat send.
+            guard account.status().confirmedModel == model else {
+                throw account.recoveryFailure ?? PassChatGPTError(code: "MODEL_UNAVAILABLE")
+            }
             let latestSecrets = try await vault.protectedValues()
             try TrustEngine.rejectSecrets([text], protectedValues: latestSecrets)
             if let quickPermit { try quickPermit.check(self) } else { try requireInteractiveSession() }; guard workspace == w, !passOfflineMode else { throw KelvinError.denied }

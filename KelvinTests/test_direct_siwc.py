@@ -15,7 +15,8 @@ class MobileSIWC(unittest.TestCase):
             self.assertEqual(vault.count(declaration), 1)
             self.assertLess(vault.index(declaration), vault.index('var body: some View'))
         self.assertIn('KelvinCompletedAnswer(state: state, message: turn, speech: speech)', vault)
-        self.assertIn('KelvinLiveReplyRow(live: live, onUpdate:', vault)
+        self.assertIn('KelvinLiveReplyRow(live: live)', vault)
+        self.assertNotIn('KelvinLiveReplyRow(live: live, onUpdate:', vault)
         self.assertNotIn('KelvinLiveReplyRow(live: live, active:', vault)
         root=(B/'KelvinRoot.swift').read_text()
         live_row=root.split('struct KelvinLiveReplyRow: View {',1)[1].split('var body: some View',1)[0]
@@ -29,6 +30,100 @@ class MobileSIWC(unittest.TestCase):
         reply=app.split('    func reply(',1)[1].split('    func vaultChatReply(',1)[0]
         self.assertIn('let history = projectedVaultDialogue(inheritedHistory', reply)
         self.assertIn('history: history, useMemory: useMemory && !webSearch, useRelated: useRelatedHistory && !webSearch', reply)
+    def test_main_chat_single_scroll_authority(self):
+        vault=(B/'KelvinDirectSIWC.swift').read_text()
+        tracking=vault.split('private func transcriptTracking(',1)[1].split('private func transcriptPresentation(',1)[0]
+        self.assertIn('if scrollPolicy.shouldFollowLayout',tracking)
+        self.assertIn('scrollPolicy.observeNearBottom(atBottom)',tracking)
+        self.assertIn('phase == .tracking || phase == .interacting || phase == .decelerating',tracking)
+        self.assertIn('phase == .idle && scrollPolicy.isUserScrolling',tracking)
+        presentation=vault.split('private func transcriptPresentation(',1)[1].split('.overlay(alignment:',1)[0]
+        self.assertNotIn('.onChange(of: entries.last?.id)',presentation)
+        self.assertNotIn('.onChange(of: job != nil)',presentation)
+        self.assertIn('.onChange(of: jumpRequest)',presentation)
+        self.assertIn('guard !transcriptInitialized || transcriptWorkspace != workspace',presentation)
+        send=vault.split('private func send(_ text: String)',1)[1].split('\n}',1)[0]
+        self.assertIn('requestLatest(); live.begin(id)',send)
+        root=(B/'KelvinRoot.swift').read_text()
+        self.assertIn('!snapshot.isEmpty && snapshot != text',root)
+    def test_main_chat_provider_status_does_not_read_keychain_during_render(self):
+        chat=(B/'KelvinDirectSIWC.swift').read_text().split('struct KelvinVaultChat: View {',1)[1].split('// Local-only attachment cards.',1)[0]
+        self.assertEqual(chat.count('account.status()'),1)
+        self.assertIn('private func refreshProviderModel()',chat)
+        self.assertIn('if connectionModel != model { connectionModel = model }',chat)
+        self.assertIn('.onChange(of: account.connectionRevision)',chat)
+        self.assertIn('state.passOfflineMode || state.sessionExpired ? nil : connectionModel',chat)
+        self.assertIn('!state.canManageProvider || job != nil || pending != nil',chat)
+    def test_provider_account_scope_and_registration_reuse(self):
+        source=(B/'PassSIWC.swift').read_text()
+        keychain=source.split('private enum PassSIWCKeychain {',1)[1].split('@MainActor final class PassSIWCAccount',1)[0]
+        self.assertIn('"com.kelvin.ac.siwc.v1." + owner',keychain)
+        self.assertNotIn('UserDefaults',keychain)
+        self.assertIn('if status == errSecItemNotFound { return nil }',keychain)
+        self.assertIn('throw PassChatGPTError(code: "KEYCHAIN_FAILURE")',keychain)
+        context=source.split('private func requireContext(',1)[1].split('private func requireOnline',1)[0]
+        self.assertIn('isCurrent(context)',context)
+        self.assertIn('KelvinSessionStore.read()?.account.id == context.owner',context)
+        signin=source.split('func signIn(preferredWindow:',1)[1].split('private func markRenewalRequired',1)[0]
+        self.assertIn('old?.clientID ?? self.registrationID ?? PassSIWCConfiguration.dynamicClient',signin)
+        self.assertLess(signin.index('saveRegistration(config.clientID, owner: context.owner)'),signin.index('self.exchange('))
+        self.assertLess(signin.index('verifyIdentity('),signin.index('PassSIWCKeychain.save(value, owner: context.owner)'))
+        self.assertLess(signin.index('PassSIWCKeychain.save(value, owner: context.owner)'),signin.index('guard hasPlan else'))
+        self.assertLess(signin.index('guard hasPlan else'),signin.index('verifySaved('))
+        logout=keychain.split('static func removeSession(',1)[1].split('private static func remove(',1)[0]
+        self.assertNotIn('entry: "registration"',logout)
+        reset=source.split('func resetForKelvinIdentity()',1)[1].split('func cancelLogin()',1)[0]
+        self.assertIn('generation = UUID()',reset)
+        for flight in ('managementFlight','refreshFlight','inferenceJob'):
+            self.assertIn(flight+'?.',reset)
+
+    def test_provider_refresh_single_flight_and_fail_closed(self):
+        source=(B/'PassSIWC.swift').read_text()
+        fresh=source.split('private func fresh(',1)[1].split('private func catalog(',1)[0]
+        self.assertLess(fresh.index('if let flight = refreshFlight'),fresh.index('old.expiry.timeIntervalSinceNow > 90'))
+        self.assertIn('try await flight.task.value',fresh)
+        self.assertIn('self.markRenewalRequired(old, context: context)',fresh)
+        self.assertIn('refreshWriteFailed = true; self.storageReady = false',fresh)
+        self.assertLess(fresh.index('self.requireContext(context)'),fresh.index('PassSIWCKeychain.save(value, owner: context.owner)'))
+        self.assertIn('guard let replacement = token.refresh_token',fresh)
+        terminal=source.split('private func markRenewalRequired(',1)[1].split('private func fresh(',1)[0]
+        self.assertIn('idToken: nil, access: "", refresh: ""',terminal)
+        self.assertIn('renewalRequired: true',terminal)
+        self.assertIn('refreshWriteFailed = true; storageReady = false',terminal)
+
+    def test_provider_catalog_and_inference_are_separate(self):
+        source=(B/'PassSIWC.swift').read_text()
+        status=source.split('func status() -> PassChatGPTStatus',1)[1].split('func restoreConnection(',1)[0]
+        self.assertNotIn('PassSIWCKeychain',status)
+        self.assertNotIn('await ',status)
+        self.assertIn('guard storageReady',status)
+        restore=source.split('func restoreConnection(',1)[1].split('private func random()',1)[0]
+        self.assertIn('probe: false',restore)
+        self.assertIn('guard !requestBlocked',restore)
+        verify=source.split('private func verifySaved(',1)[1].split('func ask(model:',1)[0]
+        self.assertLess(verify.index('if probe {'),verify.index('response("Reply with exactly OK."'))
+        self.assertLess(verify.index('response("Reply with exactly OK."'),verify.index('testedModel = model'))
+        self.assertIn('if probe { blockingFailure = nil }',verify)
+        direct=feature('Intelligence').split('func directReply(',1)[1].split('private func projectedVaultDialogue',1)[0]
+        self.assertNotIn('account.verify(',direct)
+        self.assertNotIn('account.signIn(',direct)
+
+    def test_provider_recovery_ui_and_browser_bounds(self):
+        ui=(B/'KelvinDirectSIWC.swift').read_text().split('struct KelvinVaultChat:',1)[0]
+        self.assertIn('enabled && !busy',ui)
+        self.assertIn('account.inferenceTested && status.verified',ui)
+        self.assertIn('requestConsent: operation == .consent',ui)
+        self.assertIn('account.needsStorageRetry',ui)
+        self.assertIn('account.planPermissionRequired',ui)
+        self.assertIn('enableOnline()',ui)
+        self.assertIn('if autoSelect, let result, account.inferenceTested',ui)
+        self.assertIn('if !account.isBrowserPresenting { stop() }',ui)
+        browser=(B/'PassSIWC.swift').read_text().split('private struct PassSIWCCredential',1)[0]
+        self.assertIn('for _ in 0..<80',browser)
+        self.assertIn('dismissalWatchdog',browser)
+        self.assertIn('guard dismissalID == id',browser)
+        self.assertIn('self.config=nil',browser)
+
     def test_semantic_vault_wiring(self):
         app=state_source()
         for name in ('KelvinRoot.swift','KelvinDirectSIWC.swift','KelvinVaultItems.swift'):

@@ -19,7 +19,8 @@ class VaultManagement(unittest.TestCase):
         for key in ('selectedFiles = Set(visibleDocuments.map(\\.id))','selectedFiles.subtract(completed)', 'batchDelete = ids', 'clearFileSelection(); batchDelete = []', 'exportFolder = nil; exportSession = nil','Set(ids).isSubset(of: Set(documents.map(\\.id)))'):
             self.assertIn(key,UI)
         self.assertIn('.confirmationDialog("Delete selected files?"',UI)
-        self.assertIn('selectedFiles.formIntersection(documents.map(\\.id))',UI)
+        self.assertIn('selectedFiles.intersection(documents.map(\\.id))',UI)
+        self.assertIn('if files != selectedFiles { selectedFiles = files }',UI)
     def test_move_requires_verified_destination_and_auth(self):
         code=DOC.split('func mutateVaultFiles(',1)[1].split('func removeVaultDocument(',1)[0]
         self.assertLess(code.index('try await authorizeTransfer()'),code.index('beginOperation(.documents)'))

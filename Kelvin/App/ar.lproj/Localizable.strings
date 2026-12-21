@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "اسم الخدمة (دون أسرار)";
 "Open Kelvin" = "فتح Kelvin";
 "Working…" = "جارٍ المعالجة…";
+
+"Account linked · plan not enabled" = "تم ربط الحساب · استخدام الخطة غير مفعّل";
+"Enable plan usage" = "تفعيل استخدام الخطة";
+"Manage usage" = "إدارة الاستخدام";
+"Plan usage unavailable" = "استخدام الخطة غير متاح";
+"Usage limit reached" = "تم بلوغ حد الاستخدام";
+"Provider setup required" = "يلزم إعداد المزوّد";
+"No available models" = "لا توجد نماذج متاحة";
+"Remote revocation unconfirmed" = "لم يتم تأكيد إلغاء الوصول عن بُعد";
+"Account mismatch" = "الحساب غير مطابق";
+"Connection unavailable" = "الاتصال غير متاح";
+"Connection check failed" = "تعذّر التحقق من الاتصال";
+"Operation in progress" = "العملية قيد التنفيذ";

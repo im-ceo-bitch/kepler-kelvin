@@ -26,11 +26,16 @@ struct PassSIWCConfiguration: Equatable, Sendable {
     static func loopback(port: UInt16, clientID: String = dynamicClient) throws -> Self {
         try Self(clientID:clientID, redirect:"http://127.0.0.1:\(port)/auth/callback")
     }
-    func authorizationURL(state: String, nonce: String, challenge: String, hostID: String, idTokenHint: String? = nil) throws -> URL {
+    func authorizationURL(state: String, nonce: String, challenge: String, hostID: String, idTokenHint: String? = nil, requestConsent: Bool = false) throws -> URL {
         var c = URLComponents(); c.scheme = "https"; c.host = "auth.openai.com"; c.path = "/api/accounts/authorize"
         var query = ["client_id":clientID,"redirect_uri":redirect.absoluteString,"response_type":"code","scope":Self.scope,"resource":Self.resource,"state":state,"nonce":nonce,"code_challenge":challenge,"code_challenge_method":"S256","ext_agent_host_id":hostID]
         if clientID == Self.dynamicClient { query["agent_name_hint"] = "Kelvin" }
-        else if let idTokenHint { query["id_token_hint"] = idTokenHint }
+        else {
+            if let idTokenHint { query["id_token_hint"] = idTokenHint }
+            // Explicitly enabling previously declined plan usage needs consent again.
+            // Regular reconnect never forces a consent screen.
+            if requestConsent { query["prompt"] = "consent" }
+        }
         c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name:$0.key,value:$0.value) }
         guard let url = c.url else { throw PassChatGPTError(code:"INVALID_ACTION") }; return url
     }
@@ -41,7 +46,12 @@ struct PassSIWCConfiguration: Equatable, Sendable {
         func one(_ key:String) -> String? { let matches = items.filter { $0.name == key }; return matches.count == 1 ? matches[0].value : nil }
         guard !state.isEmpty, one("state") == state, Set(items.map(\.name)).count == items.count else { throw PassChatGPTError(code:"INVALID_CALLBACK") }
         if let issuer = one("iss"), issuer != Self.issuer { throw PassChatGPTError(code:"INVALID_CALLBACK") }
-        if items.contains(where: {$0.name == "error"}) { throw PassChatGPTError(code:"AUTH_CANCELLED") }
+        if items.contains(where: {$0.name == "error"}) {
+            let code = one("error")
+            if code == "access_denied" { throw PassChatGPTError(code:"AUTH_CANCELLED") }
+            if code == "invalid_client" || code == "unauthorized_client" { throw PassChatGPTError(code:"CLIENT_CONFIGURATION_REQUIRED") }
+            throw PassChatGPTError(code:"OAUTH_REQUEST_FAILED", diagnostic:["OAUTH_CALLBACK", PassSIWCDiagnostics.safeCode(code)].compactMap { $0 }.joined(separator:" · "))
+        }
         let issued = one("client_id") ?? clientID
         guard Self.issuedID(issued), clientID == Self.dynamicClient || issued == clientID,
               let code = one("code"), !code.isEmpty, code.utf8.count <= 8192, !code.unicodeScalars.contains(where: {CharacterSet.controlCharacters.contains($0)}) else { throw PassChatGPTError(code:"INVALID_CALLBACK") }
@@ -267,6 +277,8 @@ struct PassSIWCResponseParser {
             case "subscription_sharing_usage_limit_exceeded", "rate_limit_exceeded", "usage_limit_reached": local="USAGE_LIMIT"
             case "subscription_sharing_user_not_eligible", "subscription_sharing_route_not_supported", "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context": local="PLAN_ACCESS_DENIED"
             case "subscription_sharing_invalid_user", "token_expired": local="AUTH_EXPIRED"
+            case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable": local="TEMPORARY_UNAVAILABLE"
+            case "subscription_sharing_unsupported_capability": local="UNSUPPORTED_CAPABILITY"
             default: local="INVALID_MODEL_RESPONSE"
             }
             throw PassChatGPTError(code:local, diagnostic:["MODEL_RESPONSE", "HTTP 200", type=="response.failed" ? "STREAM_FAILED" : type=="response.incomplete" ? "STREAM_INCOMPLETE" : "STREAM_ERROR", PassSIWCDiagnostics.safeCode(code)].compactMap{$0}.joined(separator:" · "))
@@ -300,19 +312,29 @@ enum PassSIWCDiagnostics {
         let nested = object["error"] as? [String: Any]
         return safeCode(nested?["code"] as? String) ?? safeCode(object["error"] as? String) ?? safeCode(nested?["type"] as? String) ?? safeCode(object["code"] as? String)
     }
+    static func terminalRefreshCode(_ code: String?) -> Bool {
+        guard let code else { return false }
+        return ["invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"].contains(code)
+    }
     static func http(_ stage: Stage, status: Int, body: Data) -> PassChatGPTError {
         let remote = serverCode(body)
         let code: String
-        if stage == .refresh && remote == "invalid_grant" { code = "AUTH_EXPIRED" }
+        if stage == .refresh && terminalRefreshCode(remote) { code = "AUTH_EXPIRED" }
+        else if remote == "invalid_client" || remote == "unauthorized_client" { code = "CLIENT_CONFIGURATION_REQUIRED" }
         else if stage == .tokenExchange && remote == "invalid_grant" { code = "AUTH_CODE_EXPIRED" }
         else if remote == "subscription_sharing_usage_limit_exceeded" { code = "USAGE_LIMIT" }
         else if remote == "subscription_sharing_invalid_user" || remote == "token_expired" { code = "AUTH_EXPIRED" }
         else if ["subscription_sharing_user_not_eligible", "subscription_sharing_route_not_supported", "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context"].contains(remote ?? "") { code = "PLAN_ACCESS_DENIED" }
         else if status == 401 { code = stage == .catalog || stage == .inference || stage == .refresh ? "AUTH_EXPIRED" : "OAUTH_REQUEST_FAILED" }
+        else if remote == "subscription_sharing_unsupported_capability" { code = "UNSUPPORTED_CAPABILITY" }
+        else if status == 503 || status == 502 || status == 504 || remote == "subscription_sharing_usage_unavailable" || remote == "subscription_sharing_user_unavailable" { code = "TEMPORARY_UNAVAILABLE" }
         else if status == 429 { code = "USAGE_LIMIT" }
         else if status == 403 { code = "PLAN_ACCESS_DENIED" }
         else { code = stage == .inference ? "INVALID_MODEL_RESPONSE" : "OAUTH_REQUEST_FAILED" }
-        return PassChatGPTError(code: code, diagnostic: [stage.rawValue, "HTTP \(status)", remote].compactMap { $0 }.joined(separator: " · "))
+        let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let parameter = safeCode((object?["error"] as? [String: Any])?["param"] as? String).map { "PARAM_" + $0 }
+        let shape = remote == nil && object?["detail"] != nil ? "DETAIL_BODY" : nil
+        return PassChatGPTError(code: code, diagnostic: [stage.rawValue, "HTTP \(status)", remote, parameter, shape].compactMap { $0 }.joined(separator: " · "))
     }
     static func local(_ stage: Stage, _ error: Error) -> PassChatGPTError {
         if let known = error as? PassChatGPTError { return PassChatGPTError(code: known.code, diagnostic: known.diagnostic ?? stage.rawValue + " · " + known.code) }

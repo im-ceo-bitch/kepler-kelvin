@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "Nama layanan (tanpa rahasia)";
 "Open Kelvin" = "Buka Kelvin";
 "Working…" = "Memproses…";
+
+"Account linked · plan not enabled" = "Akun tertaut · paket belum diaktifkan";
+"Enable plan usage" = "Aktifkan penggunaan paket";
+"Manage usage" = "Kelola penggunaan";
+"Plan usage unavailable" = "Penggunaan paket tidak tersedia";
+"Usage limit reached" = "Batas penggunaan tercapai";
+"Provider setup required" = "Penyiapan penyedia diperlukan";
+"No available models" = "Tidak ada model yang tersedia";
+"Remote revocation unconfirmed" = "Pencabutan jarak jauh belum dikonfirmasi";
+"Account mismatch" = "Akun tidak cocok";
+"Connection unavailable" = "Koneksi tidak tersedia";
+"Connection check failed" = "Pemeriksaan koneksi gagal";
+"Operation in progress" = "Operasi sedang berlangsung";

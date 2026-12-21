@@ -13,8 +13,27 @@ import KelvinPassKit
     var entryCategory: KelvinVaultCategory? = nil
     var onAddCredential: (() -> Void)? = nil
     var rootDashboard = false
+    var rootActive = true
     @Environment(\.scenePhase) private var scenePhase
-    @State private var items: [VaultItemSummary] = []
+    @State private var authorizedEpoch: UUID?
+    @State private var entryGeneration = UUID()
+    @State private var entryTask: Task<Void, Never>?
+    @State private var didApplyRequest = false
+    @State private var isRefreshing = false
+    @State private var loadFailed = false
+    @State private var attached = true
+    private var snapshot: KelvinVaultBrowseSnapshot? {
+        guard attached, rootActive, scenePhase == .active else { return nil }
+        return state.visibleVaultBrowseSnapshot(workspace: workspace)
+    }
+    private var items: [VaultItemSummary] { snapshot?.items ?? [] }
+    private var documents: [VaultDocumentSummary] { snapshot?.documents ?? [] }
+    private var unlocked: Bool {
+        attached && rootActive && scenePhase == .active && state.workspace == workspace &&
+        state.vaultAuthorized && !state.sessionExpired && UIApplication.shared.isProtectedDataAvailable &&
+        (authorizedEpoch == state.vaultAuthorizationEpoch || snapshot != nil)
+    }
+    private var browseLoadKey: KelvinVaultBrowseKey? { unlocked ? state.vaultBrowseKey(workspace: workspace) : nil }
     @State private var title = ""
     @State private var username = ""
     @State private var secret = ""
@@ -95,14 +114,11 @@ import KelvinPassKit
         }
     }
     @State private var filter: VaultItem.Kind?
-    @State private var unlocked = false
     @State private var unlocking = false
-    @State private var didRequestEntry = false
     @State private var editingMetadata: VaultItemSummary?
     @State private var semanticIDs: Set<UUID>?
     @State private var semanticNotice = ""
     @State private var semanticJob: Task<Void, Never>?
-    @State private var documents: [VaultDocumentSummary] = []
     @State private var documentFilter = false
     @State private var documentCategory: VaultDocumentCategory?
     @State private var fileType: KelvinFileIdentity.Kind?
@@ -405,7 +421,7 @@ import KelvinPassKit
         List {
             Group {
             if !unlocked && !state.vaultFaceIDEnabled {
-                if notice.isEmpty { ProgressView().frame(maxWidth: .infinity).padding() } else { Button("Retry sync") { unlockEntry() }.kelvinGlass().disabled(unlocking) }
+                if unlocking { ProgressView().frame(maxWidth: .infinity).padding() } else { Button("Retry") { unlockEntry() }.kelvinGlass() }
             } else if !unlocked {
                 VStack(alignment: .leading, spacing: 12) {
                     Image(systemName: "lock.shield").font(.system(size: 34, weight: .medium)).foregroundStyle(Color.accentColor)
@@ -419,7 +435,22 @@ import KelvinPassKit
                         KelvinVaultCategoryTile(category: category) { unlockCategory(category) }.disabled(unlocking)
                     }
                 }
+            } else if snapshot == nil {
+                VStack(spacing: 12) {
+                    if isRefreshing || unlocking { ProgressView() }
+                    else {
+                        if loadFailed { Text("Vault unavailable").font(.subheadline).foregroundStyle(.secondary) }
+                        Button("Retry") { Task { await reload(force: true) } }.buttonStyle(.bordered)
+                    }
+                }.frame(maxWidth: .infinity).padding(.vertical, 24)
             } else {
+                if loadFailed {
+                    HStack {
+                        Text("Vault unavailable").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Retry") { Task { await reload(force: true) } }.font(.subheadline).disabled(isRefreshing)
+                    }
+                }
                 if !rootDashboard {
                     KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault", locale: locale), text: $search) { semanticSearch() }
                 }
@@ -438,6 +469,7 @@ import KelvinPassKit
                 HStack {
                     Text("Vault").font(.title2.weight(.semibold))
                     Spacer()
+                    if isRefreshing { ProgressView().controlSize(.small) }
                     if rootDashboard { workspaceMenu }
                     else { Label(LocalizedStringKey(state.vaultCloudEnabled ? "Encrypted Vault" : "On device"), systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary) }
                 }
@@ -471,7 +503,7 @@ import KelvinPassKit
                     (!documentFilter || KelvinFileIdentity.matches(kind: physicalType(document), category: document.category?.rawValue, typeFilter: fileType, categoryFilter: documentCategory?.rawValue)) &&
                     (!favoritesOnly || favoriteIDs.contains(document.id))
                 })
-                if visible.isEmpty && visibleDocuments.isEmpty && semanticJob == nil {
+                if visible.isEmpty && visibleDocuments.isEmpty && semanticJob == nil && !isRefreshing && !loadFailed {
                     VStack(spacing: 8) {
                         Image(systemName: searchQuery.isEmpty ? "lock.shield" : "magnifyingglass").font(.title2).foregroundStyle(.tertiary)
                         Text(LocalizedStringKey(searchQuery.isEmpty ? "No protected items here yet." : "No matching protected items.")).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -548,9 +580,14 @@ import KelvinPassKit
                 ToolbarItem(placement: .topBarTrailing) { addMenu }
             }
         }
-        .task {
-            refreshFileFlags()
-            if !didRequestEntry { didRequestEntry = true; if !state.vaultFaceIDEnabled || state.vaultAuthorized || entryCategory != nil { unlockEntry() } }
+        .onAppear { attached = true; activateVaultView() }
+        .task(id: browseLoadKey) {
+            guard browseLoadKey != nil else { return }
+            await reload()
+        }
+        .refreshable {
+            if unlocked { await reload(force: true) }
+            else { unlockEntry() }
         }
         .sheet(isPresented: $adding, onDismiss: { secret = ""; username = ""; title = "" }) {
             NavigationStack { Form {
@@ -653,21 +690,42 @@ import KelvinPassKit
     }
     var body: some View {
         managementPresentation
-        .onChange(of:scenePhase) { _, phase in if phase == .background { lockVault(); secret = "" } else if phase == .active { if !state.vaultFaceIDEnabled || state.vaultAuthorized { unlockEntry() } } else if phase != .active { if revealed != nil { hide() }; previewDocument = nil; fileInfo = nil } }
+        .onChange(of: rootActive) { _, active in
+            if active { attached = true; activateVaultView() }
+            else { attached = false; lockVault() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { lockVault() }
+            else if phase == .active { activateVaultView() }
+            else { hide(); previewDocument = nil; fileInfo = nil }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in lockVault() }
         .onChange(of: state.sessionExpired) { _, expired in if expired { lockVault() } }
-        .onChange(of: state.vaultFaceIDEnabled) { _, enabled in lockVault(); if !enabled { unlockEntry() } }
-        .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed && state.vaultFaceIDEnabled { lockVault() } }
+        .onChange(of: state.workspace) { _, selected in if selected != workspace { lockVault() } }
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in lockVault(); activateVaultView() }
+        .onChange(of: state.vaultAuthorized) { _, allowed in
+            if !allowed && state.vaultFaceIDEnabled { lockVault() }
+            else if allowed { activateVaultView() }
+        }
         .onChange(of: search) { _, _ in clearFileSelection(); semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
         .onChange(of: documentFilter) { _, _ in semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
         .onChange(of: filter) { _, _ in semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
-        .onChange(of: state.vaultDocumentGeneration) { _, _ in if unlocked { Task { await reload() } } }
-        .onChange(of: state.vaultCloudGeneration) { _, _ in if unlocked { hide(); Task { await reload() } } }
-        .onDisappear { lockVault(); secret = ""; didRequestEntry = false }
+        .onChange(of: state.vaultCloudGeneration) { _, _ in if unlocked { hide() } }
+        .onDisappear {
+            // A legitimate full-screen document presentation must not dismiss itself.
+            if rootActive && (previewDocument != nil || passPreview != nil || passCreation != nil || adding || importingDocument || editingMetadata != nil || fileInfo != nil || workspaceEditor != nil || exportSession != nil) { hide() }
+            else { attached = false; lockVault() }
+        }
         .confirmationDialog("Delete protected item?",isPresented:Binding(get:{deleting != nil},set:{if !$0 { deleting = nil }})) {
             Button("Delete",role:.destructive) { if let item = deleting { hide(); perform { try await state.removeVaultItem(item.id,workspace:workspace) } }; deleting = nil }
             Button("Cancel",role:.cancel) { deleting = nil }
         }
+    }
+    private func activateVaultView() {
+        guard attached, rootActive, scenePhase == .active, state.workspace == workspace,
+              !state.sessionExpired, UIApplication.shared.isProtectedDataAvailable else { return }
+        refreshFileFlags()
+        if !state.vaultFaceIDEnabled || state.vaultAuthorized || (entryCategory != nil && !didApplyRequest) { unlockEntry() }
     }
     private func unlockEntry() {
         if let entryCategory { unlockCategory(entryCategory) } else { unlock() }
@@ -681,17 +739,35 @@ import KelvinPassKit
         }
     }
     private func unlock(preferred: VaultItem.Kind? = nil, documents showDocuments: Bool = false) {
-        guard !unlocking, !unlocked else { return }
-        unlocking = true; notice = ""; let attempt = UUID(); generation = attempt
-        Task {
-            defer { if generation == attempt { unlocking = false } }
+        guard attached, rootActive, !unlocking, scenePhase == .active, state.workspace == workspace,
+              !state.sessionExpired, UIApplication.shared.isProtectedDataAvailable else { return }
+        if authorizedEpoch == state.vaultAuthorizationEpoch && unlocked {
+            if snapshot == nil || loadFailed { Task { await reload() } }
+            return
+        }
+        unlocking = true; notice = ""
+        let attempt = UUID()
+        entryGeneration = attempt
+        entryTask = Task { @MainActor in
+            defer { if entryGeneration == attempt { unlocking = false; entryTask = nil } }
             do {
                 try await state.authorizeVaultAccess()
-                guard generation == attempt, scenePhase == .active, state.workspace == workspace else { return }
-                unlocked = true; filter = preferred; documentFilter = showDocuments
+                try Task.checkCancellation()
+                guard entryGeneration == attempt, attached, rootActive, scenePhase == .active,
+                      state.workspace == workspace, state.vaultAuthorized, !state.sessionExpired else { return }
+                authorizedEpoch = state.vaultAuthorizationEpoch
+                if !didApplyRequest {
+                    didApplyRequest = true
+                    if preferred != nil || showDocuments { filter = preferred; documentFilter = showDocuments }
+                    applyRequest()
+                }
                 await reload()
-                if unlocked, generation == attempt { applyRequest() }
-            } catch { if generation == attempt { notice = "Authentication was not completed." } }
+            } catch {
+                if !Task.isCancelled && entryGeneration == attempt {
+                    if (try? state.requireVaultSession()) == nil { state.invalidateVaultBrowseSnapshot(); authorizedEpoch = nil }
+                    notice = "Authentication was not completed."
+                }
+            }
         }
     }
     private func applyRequest() {
@@ -703,18 +779,31 @@ import KelvinPassKit
         case .browse, nil: break
         }
     }
-    private func reload() async {
-        let request = generation, reloadID = UUID()
+    private func reload(force: Bool = false) async {
+        guard unlocked, let key = browseLoadKey else { return }
+        if !force, snapshot?.key == key, !loadFailed {
+            reconcileSelection()
+            return
+        }
+        let reloadID = UUID()
         reloadGeneration = reloadID
+        isRefreshing = true; loadFailed = false
+        defer { if reloadGeneration == reloadID { isRefreshing = false } }
         do {
-            let loadedItems = try await state.listVaultItems(workspace: workspace)
-            guard unlocked, generation == request, reloadGeneration == reloadID, scenePhase == .active, state.workspace == workspace,
-                  state.vaultAuthorized, !state.sessionExpired else { return }
-            let loadedDocuments = try await state.listVaultDocuments(workspace: workspace)
-            guard !Task.isCancelled, unlocked, generation == request, reloadGeneration == reloadID, scenePhase == .active, state.workspace == workspace, state.vaultAuthorized, !state.sessionExpired else { return }
-            items = loadedItems; documents = loadedDocuments
-            selectedPassRecords.formIntersection(items.map(\.id)); selectedFiles.formIntersection(documents.map(\.id))
-        } catch { if !Task.isCancelled, unlocked, generation == request, reloadGeneration == reloadID { notice = "Vault unavailable" } }
+            _ = try await state.loadVaultBrowseSnapshot(workspace: workspace, force: force)
+            guard !Task.isCancelled, unlocked, reloadGeneration == reloadID, browseLoadKey == key else { return }
+            reconcileSelection()
+        } catch {
+            guard !Task.isCancelled, unlocked, reloadGeneration == reloadID, browseLoadKey == key else { return }
+            // Even cancellation at the same revision must return to a retryable state.
+            loadFailed = true
+        }
+    }
+    private func reconcileSelection() {
+        let records = selectedPassRecords.intersection(items.map(\.id))
+        let files = selectedFiles.intersection(documents.map(\.id))
+        if records != selectedPassRecords { selectedPassRecords = records }
+        if files != selectedFiles { selectedFiles = files }
     }
     private func semanticSearch() {
         guard semanticJob == nil, unlocked, !documentFilter, !state.busy, !items.isEmpty else { return }
@@ -733,9 +822,25 @@ import KelvinPassKit
             }
         }
     }
-    private func lockVault() { clearFileSelection(); batchDelete = []; moveChoices = []; moreFile = nil; moveRequest = nil; fileInfo = nil; workspaceEditor = nil; exportRequest = nil; clearFileExport(); secret = ""; username = ""; title = ""; adding = false; importingDocument = false; deleting = nil; deletingDocument = nil; passCreation = nil; passPreview = nil; passRename = nil; renameText = ""; selectingPassRecords = false; selectedPassRecords = []; semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; editingMetadata = nil; unlocked = false; unlocking = false; items = []; documents = []; previewDocument = nil; search = ""; hide() }
+    // Local view teardown only. Account-level cache is revoked by real security boundaries.
+    private func lockVault() { entryGeneration = UUID(); entryTask?.cancel(); entryTask = nil; reloadGeneration = UUID(); isRefreshing = false; loadFailed = false; notice = ""; clearFileSelection(); batchDelete = []; moveChoices = []; moreFile = nil; moveRequest = nil; fileInfo = nil; workspaceEditor = nil; exportRequest = nil; clearFileExport(); secret = ""; username = ""; title = ""; adding = false; importingDocument = false; deleting = nil; deletingDocument = nil; passCreation = nil; passPreview = nil; passRename = nil; renameText = ""; selectingPassRecords = false; selectedPassRecords = []; semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; editingMetadata = nil; authorizedEpoch = nil; unlocking = false; previewDocument = nil; search = ""; hide() }
     private func hide() { generation = UUID(); timer?.cancel(); timer = nil; revealed = nil; revealID = nil }
-    private func perform(_ operation:@escaping @MainActor () async throws -> Void) { busy = true; Task { defer {busy = false}; do {try await operation(); notice = ""; await reload()} catch {notice = "Operation not authorized or unavailable"} } }
+    private func perform(refresh: Bool = true, _ operation: @escaping @MainActor () async throws -> Void) {
+        guard unlocked, !busy else { return }
+        let epoch = state.vaultAuthorizationEpoch, entry = entryGeneration
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                try await operation()
+                guard unlocked, state.vaultAuthorizationEpoch == epoch, entryGeneration == entry else { return }
+                notice = ""
+                if refresh { await reload() }
+            } catch {
+                if unlocked, state.vaultAuthorizationEpoch == epoch, entryGeneration == entry { notice = "Operation not authorized or unavailable" }
+            }
+        }
+    }
     private func clearFileExport() {
         if let folder = exportFolder { try? FileManager.default.removeItem(at: folder) }
         exportFolder = nil; exportSession = nil
@@ -755,7 +860,7 @@ import KelvinPassKit
     }
     private func openDocument(_ document: VaultDocumentSummary, share: Bool = false) {
         hide(); let request = generation
-        perform {
+        perform(refresh: false) {
             let result = try await state.loadPassDocument(document.id, workspace: workspace)
             guard unlocked, generation == request, scenePhase == .active, state.workspace == workspace else { return }
             if KelvinVaultProjection.claims(result.bytes) || KelvinVaultProjection.claims(name: result.title, mediaType: result.mediaType) {
@@ -765,7 +870,7 @@ import KelvinPassKit
     }
     private func reveal(_ item:VaultItemSummary) {
         hide(); let request = generation
-        perform {
+        perform(refresh: false) {
             let value = try await state.revealVaultItem(item.id,workspace:workspace)
             guard unlocked, generation == request, scenePhase == .active, state.workspace == workspace else { return }
             revealed = value; revealID = item.id
@@ -931,6 +1036,7 @@ import Vision
             .onChange(of: phase) { _, phase in if phase != .active { hide() } }
             .onChange(of: state.workspace) { _, _ in hide() }
             .onChange(of: state.vaultAuthorized) { _, authorized in if !authorized { hide() } }
+            .onChange(of: state.vaultAuthorizationEpoch) { _, _ in hide() }
             .onChange(of: state.sessionExpired) { _, expired in if expired { hide() } }
             .onChange(of: state.vaultCloudGeneration) { _, _ in hide() }
             .onChange(of: item) { _, _ in hide() }
@@ -1085,7 +1191,7 @@ enum SecureScreenshot {
                 Label(LocalizedStringKey(state.vaultCloudStatus), systemImage: "lock.icloud").foregroundStyle(.secondary)
                 Text("Only encrypted credentials leave this device. Your recovery code is required on a new device. Kelvin ID alone cannot decrypt the Vault.").font(.footnote)
                 if state.vaultCloudEnabled {
-                    Button("Sync encrypted Vault now") { Task { await state.syncVaultCloud() } }.disabled(state.vaultCloudBusy)
+                    Button("Sync encrypted Vault now") { Task { await state.syncVaultCloud() } }.disabled(state.vaultCloudBusy || state.passOfflineMode)
                 } else {
                     Button("Enable encrypted Vault") { generated = KelvinVaultCrypto.recoveryCode(); entered = ""; restoring = false; notice = "" }.disabled(state.vaultCloudBusy || task != nil)
                 }

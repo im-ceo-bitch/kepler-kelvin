@@ -275,11 +275,9 @@ import NativeComposerKit
         job = Task { @MainActor in
             defer { if generation == token { job = nil } }
             do {
-                let capture = PassResponseCapture()
-                let result = try await state.vaultChatReply(text, model: model, workspace: workspace, requestID: token, onEvent: { capture.receive($0) })
+                let result = try await state.vaultChatReply(text, model: model, workspace: workspace, requestID: token)
                 try Task.checkCancellation(); try state.requireInteractiveSession()
                 guard generation == token, state.workspace == workspace else { return }
-                try await state.appendPrivateChat(text, answer: result, workspace: workspace, info: capture.snapshot())
                 guard generation == token, scenePhase == .active else { return }
                 draft = ""; answer = result
                 UINotificationFeedbackGenerator().notificationOccurred(.success)

@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "Nome del servizio (senza segreti)";
 "Open Kelvin" = "Apri Kelvin";
 "Working…" = "Elaborazione…";
+
+"Account linked · plan not enabled" = "Account collegato · piano non abilitato";
+"Enable plan usage" = "Abilita l’uso del piano";
+"Manage usage" = "Gestisci utilizzo";
+"Plan usage unavailable" = "Uso del piano non disponibile";
+"Usage limit reached" = "Limite di utilizzo raggiunto";
+"Provider setup required" = "Configurazione del provider necessaria";
+"No available models" = "Nessun modello disponibile";
+"Remote revocation unconfirmed" = "Revoca remota non confermata";
+"Account mismatch" = "Account non corrispondente";
+"Connection unavailable" = "Connessione non disponibile";
+"Connection check failed" = "Verifica della connessione non riuscita";
+"Operation in progress" = "Operazione in corso";

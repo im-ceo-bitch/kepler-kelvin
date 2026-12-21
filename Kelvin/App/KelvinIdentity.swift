@@ -17,7 +17,7 @@ private final class KelvinNoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 struct KelvinCloudError: LocalizedError { let code: String; let status: Int; var errorDescription: String? { KelvinLanguage.text(code) } }
-struct KelvinPreferences: Codable, Equatable {
+struct KelvinPreferences: Codable, Equatable, Sendable {
     // useHistory is a legacy snapshot field; normal chat always has working context.
     // Preserve old stored values for digest/revision compatibility.
     var language: String; var accent: String; var appearance: String; var useMemory: Bool; var useHistory: Bool; var useRelatedHistory: Bool? = nil; var suggestMemory: Bool? = nil
@@ -25,14 +25,14 @@ struct KelvinPreferences: Codable, Equatable {
     static func read() -> Self { let d = UserDefaults.standard; return .init(language: KelvinLanguage.cloudCode(), accent: d.string(forKey: "kelvin.ui.accent") ?? "Black", appearance: d.string(forKey: "kelvin.ui.appearance") ?? "System", useMemory: d.bool(forKey: "kelvin.context.memory"), useHistory: (d.object(forKey: "kelvin.context.history") as? Bool) ?? true, useRelatedHistory: d.bool(forKey: "kelvin.context.relatedHistory"), suggestMemory: d.bool(forKey: "kelvin.context.suggestions")) }
     func apply() { let d = UserDefaults.standard; KelvinLanguage.applyCloudCode(language, defaults: d); d.set(accent, forKey: "kelvin.ui.accent"); d.set(appearance, forKey: "kelvin.ui.appearance"); d.set(useMemory, forKey: "kelvin.context.memory"); d.set(useHistory, forKey: "kelvin.context.history"); d.set(useRelatedHistory ?? false, forKey: "kelvin.context.relatedHistory"); d.set(suggestMemory ?? false, forKey: "kelvin.context.suggestions") }
 }
-struct KelvinCloudSnapshot: Codable, Equatable {
+struct KelvinCloudSnapshot: Codable, Equatable, Sendable {
     let version: Int; let workspaces: [Workspace]; let records: [MemoryRecord]; let conversations: [Conversation]; let links: [MemoryLink]?; let deletedMemory: [MemoryDeletion]?; let preferences: KelvinPreferences
     init(state: MemoryState, preferences: KelvinPreferences) { version = state.version; workspaces = state.workspaces; records = state.records; conversations = state.conversations; links = state.links; deletedMemory = state.deletedMemory; self.preferences = preferences }
     var state: MemoryState { MemoryState(version: version, workspaces: workspaces, records: records, conversations: conversations, links: links, deletedMemory: deletedMemory) }
 }
-struct KelvinRemoteSnapshot: Decodable { let revision: String; let snapshot: KelvinCloudSnapshot?; let unchanged: Bool? }
+struct KelvinRemoteSnapshot: Decodable, Sendable { let revision: String; let snapshot: KelvinCloudSnapshot?; let unchanged: Bool? }
 struct KelvinRevision: Decodable { let revision: String }
-struct KelvinSyncMarker: Codable { let revision: String; let digest: String }
+struct KelvinSyncMarker: Codable, Equatable, Sendable { let revision: String; let digest: String }
 func kelvinBase64(_ data: Data) -> String { data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") }
 func kelvinDigest(_ data: Data) -> String { kelvinBase64(Data(SHA256.hash(data: data))) }
 func kelvinCanonical<T: Encodable>(_ value: T) throws -> Data { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; return try e.encode(value) }
@@ -57,7 +57,13 @@ enum KelvinDeviceMetadata {
 }
 
 enum KelvinCloudAPI {
-    private static let client: URLSession = { let c = URLSessionConfiguration.ephemeral; c.urlCache = nil; c.httpCookieStorage = nil; c.urlCredentialStorage = nil; return URLSession(configuration: c, delegate: KelvinNoRedirect(), delegateQueue: nil) }()
+    private static let client: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.urlCache = nil; c.httpCookieStorage = nil; c.urlCredentialStorage = nil
+        c.timeoutIntervalForRequest = 40; c.timeoutIntervalForResource = 90
+        c.waitsForConnectivity = false
+        return URLSession(configuration: c, delegate: KelvinNoRedirect(), delegateQueue: nil)
+    }()
     static let base = URL(string: "https://api.kelvin.ac/v1/identity/")!
     struct Empty: Codable {}
     struct ResultOK: Decodable { let ok: Bool; let appleRevoked: Bool? }
@@ -78,8 +84,11 @@ enum KelvinCloudAPI {
             req.setValue(KelvinDeviceMetadata.version, forHTTPHeaderField: "X-Kelvin-Version")
         }
         if let data { req.httpBody = data; req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        try Task.checkCancellation()
         let (bytes, response) = try await client.data(for: req)
-        guard let http = response as? HTTPURLResponse, http.url?.host == base.host else { throw KelvinError.invalidResponse }
+        try Task.checkCancellation()
+        guard bytes.count <= 32 * 1024 * 1024 else { throw KelvinError.budgetExceeded }
+        guard let http = response as? HTTPURLResponse, http.url?.scheme == "https", http.url?.host == base.host else { throw KelvinError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else { throw KelvinCloudError(code: (try? JSONDecoder().decode(KelvinAPIErrorBody.self, from: bytes).error) ?? "Kelvin HTTP \(http.statusCode)", status: http.statusCode) }
         return try JSONDecoder().decode(R.self, from: bytes)
     }
@@ -287,6 +296,7 @@ enum KelvinSessionStore {
         UserDefaults.standard.set(current.account.id, forKey: KelvinSessionStore.pendingSignoutKey)
         UserDefaults.standard.removeObject(forKey: "kelvin.identity.scope")
         PassSIWCAccount.shared.resetForKelvinIdentity()
+        KelvinQuickRuntime.shared.retireSession(current)
         KelvinMarkdownCache.shared.clear()
         importLocal = false; legalConsent = false; session = nil
         do { try KelvinSessionStore.completePendingSignout() }
@@ -654,10 +664,10 @@ enum KelvinAttachments {
 }
 
 // Vault transport is isolated from ordinary Kelvin Cloud snapshots and every model client.
-struct KelvinVaultRemote: Decodable { let revision: Int; let ciphertext: String? }
+struct KelvinVaultRemote: Decodable, Sendable { let revision: Int; let ciphertext: String? }
 struct KelvinVaultUpload: Encodable { let revision: Int; let ciphertext: String }
 struct KelvinVaultRevision: Decodable { let revision: Int }
-struct KelvinVaultDeviceKey: Codable {
+struct KelvinVaultDeviceKey: Codable, Sendable {
     let enclave: Data
     let ephemeral: Data
     let wrappedRoot: Data
@@ -979,6 +989,7 @@ struct KelvinPrivateFileSync: Sendable {
             try await check()
             do { try await write(seal(clear, name: name), db: db, name: name, existing: nil) }
             catch let error as CKError where error.code == .serverRecordChanged {
+                try await check()
                 guard let existing = try await fetch(db, name: name), try open(asset(existing, limit: Self.chunkSize + 28), name: name) == clear else { throw KelvinError.denied }
             }
         }
@@ -1000,34 +1011,49 @@ struct KelvinPrivateFileSync: Sendable {
         _ = try VaultDocument(workspace: workspace, title: document.title, mediaType: document.mediaType, bytes: document.bytes, cardTitle: document.cardTitle, caption: document.caption)
         return document
     }
-    func verifyRoot(create: Bool) async throws {
+    func verifyRoot(create: Bool, check: @Sendable () async throws -> Void = { try Task.checkCancellation() }) async throws {
+        try await check()
         let container = KelvinAttachments.container
         guard try await container.accountStatus() == .available else { throw KelvinError.noCredential }
+        try await check()
         let db = container.privateCloudDatabase
         let name = "private-key-v1-" + kelvinDigest(Data(account.utf8))
         let marker = Data("Kelvin private file key v1".utf8)
         if let record = try await fetch(db, name: name) {
+            try await check()
             guard try open(asset(record, limit: 1024), name: name) == marker else { throw KelvinError.denied }
         } else {
+            try await check()
             guard create else { throw KelvinError.missingRecord }
             try await write(seal(marker, name: name), db: db, name: name, existing: nil)
         }
+        try await check()
     }
-    func run(workspaces: [UUID], check: @escaping @Sendable () async throws -> Void) async throws -> Int {
+    func run(workspaces: [UUID], check: @escaping @Sendable () async throws -> Void, changed: @escaping @Sendable () async -> Void = {}) async throws -> Int {
         guard root.count == 32, !workspaces.isEmpty else { throw KelvinError.denied }
+        try await check()
         let container = KelvinAttachments.container
         guard try await container.accountStatus() == .available else { throw KelvinError.noCredential }
         let db = container.privateCloudDatabase
         var total = 0
         for workspace in workspaces {
             try await check()
-            total += try await sync(workspace: workspace, db: db, check: check)
+            do {
+                let result = try await sync(workspace: workspace, db: db, check: check)
+                total += result.count
+                if result.changed { await changed() }
+            } catch {
+                // A failed restore may already have applied authenticated local records.
+                await changed()
+                throw error
+            }
         }
         return total
     }
-    private func sync(workspace: UUID, db: CKDatabase, check: @escaping @Sendable () async throws -> Void) async throws -> Int {
+    private func sync(workspace: UUID, db: CKDatabase, check: @escaping @Sendable () async throws -> Void) async throws -> (count: Int, changed: Bool) {
         let name = indexName(workspace), baseline = try vault.fileSyncBaseline(workspace: workspace)
         let record = try await fetch(db, name: name)
+        try await check()
         let remote: KelvinFileIndex
         if let record { remote = try JSONDecoder().decode(KelvinFileIndex.self, from: open(asset(record, limit: Self.indexLimit + 28), name: name)).checked() }
         else { guard baseline == nil else { throw KelvinError.denied }; remote = KelvinFileIndex() }
@@ -1056,6 +1082,7 @@ struct KelvinPrivateFileSync: Sendable {
             try await write(seal(encoded, name: name), db: db, name: name, existing: record)
         }
         // Restore only authenticated records. An existing document can change category, not bytes.
+        var localChanged = false
         for (id, ref) in merged.files where local.files[id] != ref {
             let document = try await download(ref: ref, workspace: workspace, id: id, db: db, check: check)
             try await check()
@@ -1077,6 +1104,7 @@ struct KelvinPrivateFileSync: Sendable {
                     else { throw KelvinError.denied }
                 }
             } else { try vault.addDocument(document) }
+            localChanged = true
         }
         // Logical tombstones prevent resurrection. Old encrypted immutable assets remain in iCloud.
         let present = Set(summaries.map { $0.id.uuidString })
@@ -1085,9 +1113,10 @@ struct KelvinPrivateFileSync: Sendable {
             try await check()
             guard let uuid = UUID(uuidString: id) else { throw KelvinError.denied }
             try vault.removeDocument(uuid, workspace: workspace)
+            localChanged = true
         }
         try await check()
         try vault.saveFileSyncBaseline(merged, workspace: workspace)
-        return merged.files.count
+        return (merged.files.count, localChanged)
     }
 }

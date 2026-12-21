@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "Xizmat nomi (maxfiy ma’lumotsiz)";
 "Open Kelvin" = "Kelvin’ni ochish";
 "Working…" = "Bajarilmoqda…";
+
+"Account linked · plan not enabled" = "Hisob ulandi · tarifga ruxsat berilmagan";
+"Enable plan usage" = "Tarifdan foydalanishga ruxsat berish";
+"Manage usage" = "Limitlarni boshqarish";
+"Plan usage unavailable" = "Tarifdan foydalanib bo‘lmaydi";
+"Usage limit reached" = "Foydalanish limiti tugadi";
+"Provider setup required" = "Ulanishni sozlash kerak";
+"No available models" = "Mavjud modellar yo‘q";
+"Remote revocation unconfirmed" = "Masofadan bekor qilish tasdiqlanmadi";
+"Account mismatch" = "Hisoblar mos kelmadi";
+"Connection unavailable" = "Ulanish mavjud emas";
+"Connection check failed" = "Ulanishni tekshirib bo‘lmadi";
+"Operation in progress" = "Amal bajarilmoqda";

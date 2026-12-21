@@ -3,6 +3,20 @@ import UIKit
 import Combine
 import KelvinPassKit
 
+// The browse cache is scoped to one AppState/account and one authorization epoch.
+// Revision changes invalidate in-flight reads; ordinary tab changes do not.
+struct KelvinVaultBrowseSnapshot: Sendable {
+    let key: KelvinVaultBrowseKey
+    let items: [VaultItemSummary]
+    let documents: [VaultDocumentSummary]
+}
+
+struct KelvinVaultBrowseFlight {
+    let key: KelvinVaultBrowseKey
+    let id: UUID
+    let task: Task<KelvinVaultBrowseSnapshot, Error>
+}
+
 // Main-actor isolation is inherited from AppState.
 extension AppState {
     func vaultRoute(_ query: String, model: String, privateChat: Bool = false) async throws -> VaultChatRoute {
@@ -11,17 +25,28 @@ extension AppState {
     }
 
     func persistVaultExchange(_ user: Message, _ assistant: Message, workspace w: UUID, privateChat: Bool, preferredTitle: String? = nil) async throws {
+        try requireVaultSession()
         guard workspace == w, let store else { throw KelvinError.wrongWorkspace }
+        let epoch = vaultAuthorizationEpoch
+        let hadPendingRepair = cloudSelectionNeedsReload
         var linked = assistant; linked.replyToID = user.id
         let id = try await store.appendVaultExchange(user: user, assistant: linked, conversation: privateChat ? passConversation : conversation, workspace: w, privateChat: privateChat, separatePrivateThread: privateChat, preferredTitle: preferredTitle)
-        if privateChat, workspace == w { passConversation = id }
-        // A committed exchange must never be retried just because a view refresh fails.
-        if !privateChat, workspace == w { conversation = id }
+        // The write has committed. Never report an operation failure/retry a write
+        // because a later presentation read was cancelled or failed.
+        cloudSelectionNeedsReload = true
+        if !privateChat { scheduleCloudSync() }
+        guard !retired, !sessionExpired, UIApplication.shared.isProtectedDataAvailable,
+              KelvinSessionStore.read() == session, workspace == w, epoch == vaultAuthorizationEpoch else { return }
+        if privateChat { passConversation = id } else { conversation = id }
         do {
             if privateChat { try await refreshPassHistory(store, workspace: w) } else { try await refresh(w) }
+            cloudSelectionNeedsReload = hadPendingRepair
         } catch {
-            if privateChat, workspace == w { vaultMessages = (try? await store.passTranscript(id, workspace: w).messages) ?? (vaultMessages + [user, linked]) }
-            status = "Conversation saved; refresh unavailable"; if !privateChat { scheduleCloudSync() }
+            // No unguarded transcript read or synthetic append after lock/cancellation.
+            // The owned local-only selection repair reads authoritative persisted state.
+            if !Task.isCancelled, !retired, !sessionExpired, epoch == vaultAuthorizationEpoch {
+                status = "Conversation saved; refresh unavailable"
+            }
         }
     }
     func saveVaultCard(workspace w: UUID, metadata: VaultCardMetadata, fields: [VaultSecretField], description: String, privateChat: Bool = false, quickPermit: KelvinQuickPermit? = nil) async throws -> VaultItemSummary {
@@ -38,12 +63,12 @@ extension AppState {
         try TrustEngine.rejectSecrets([metadata.title, metadata.service, metadata.project, metadata.purpose ?? "", message, reply] + fields.map(\.label), protectedValues: known)
         _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
         if let quickPermit { try quickPermit.check(self) } else { try await authorizeVaultAccess() }; try Task.checkCancellation()
-        guard workspace == w, !vaultCloudBusy else { throw KelvinError.denied }
+        guard workspace == w else { throw KelvinError.denied }
         try vault.addItem(item)
         var receipt = Message(role: .assistant, text: reply, vaultCardIDs: [item.id])
         receipt.passOperation = .savedCard
         do { try await persistVaultExchange(Message(role: .user, text: message, protectedAttachmentCount: fields.count), receipt, workspace: w, privateChat: true, preferredTitle: metadata.title) }
-        catch { try? vault.discardUncommittedItem(item.id, workspace: w); throw error }
+        catch { try? vault.discardUncommittedItem(item.id, workspace: w); vaultCloudGeneration += 1; throw error }
         scheduleVaultSync(); return item.summary
     }
     func vaultCardSummary(_ id: UUID, workspace w: UUID) -> VaultItemSummary? {
@@ -54,14 +79,18 @@ extension AppState {
         // The app entry gate authenticates the active session; no repeat prompt for a card.
         try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
         guard workspace == w, vaultAuthorized, UIApplication.shared.applicationState == .active else { throw KelvinError.denied }
-        return try vault.revealField(item, field: field, workspace: w)
+        let epoch = vaultAuthorizationEpoch, revision = vaultCloudGeneration, localVault = vault
+        let value = try await KelvinBackground.run { try localVault.revealField(item, field: field, workspace: w) }
+        try checkTransfer(epoch)
+        guard workspace == w, vaultCloudGeneration == revision else { throw KelvinError.denied }
+        return value
     }
     func searchVaultCards(_ query: String, workspace w: UUID, model: String?, privateChat: Bool = false, persist: Bool = true) async throws -> [VaultItemSummary] {
         guard !busy, workspace == w else { throw KelvinError.denied }
         guard let operation = beginOperation(.vault) else { throw KelvinError.busy }; defer { endOperation(operation) }
         try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
         guard workspace == w else { throw KelvinError.wrongWorkspace }
-        let items = try vault.listItems(workspace: w)
+        let items = try await listVaultItems(workspace: w)
         let result: [VaultItemSummary] = LocalVaultSearch.cards(items, query: query)
         if persist {
             let reply = result.isEmpty ? KelvinLanguage.text("No matching records.") : KelvinLanguage.format("Matching records: %lld. Choose the relevant card.", Int64(result.count))
@@ -81,7 +110,7 @@ extension AppState {
         try await persistVaultExchange(Message(role: .user, text: query), Message(role: .assistant, text: KelvinLanguage.text("Open the relevant Vault card and choose Edit.")), workspace: w, privateChat: true)
     }
     func editVaultMetadata(_ item: UUID, workspace w: UUID, title: String, service: String, project: String, purpose: String) async throws {
-        guard !busy, !vaultCloudBusy, workspace == w else { throw KelvinError.denied }
+        guard !busy, workspace == w else { throw KelvinError.denied }
         guard let operation = beginOperation(.vault) else { throw KelvinError.busy }; defer { endOperation(operation) }
         try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
         guard workspace == w else { throw KelvinError.wrongWorkspace }
@@ -120,9 +149,10 @@ extension AppState {
         try TrustEngine.rejectSecrets([text, question], protectedValues: secrets)
         try await persistVaultExchange(Message(role: .user, text: text, protectedAttachmentCount: count), Message(role: .assistant, text: question), workspace: w, privateChat: true)
     }
-    func appendPrivateChat(_ text: String, answer: String, workspace w: UUID, info: PassResponseInfo? = nil) async throws {
-        guard !busy, workspace == w else { throw KelvinError.busy }; guard let operation = beginOperation(.vault) else { throw KelvinError.busy }; defer { endOperation(operation) }
-        let user = Message(role: .user, text: text); var assistant = Message(role: .assistant, text: answer)
+    // Called only by vaultChatReply while its inference/commit lease is held.
+    func appendPrivateChat(_ text: String, answer: String, workspace w: UUID, info: PassResponseInfo?, requestID: UUID, epoch: UUID, quickPermit: KelvinQuickPermit?) async throws {
+        guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
+        let user = Message(id: requestID, role: .user, text: text); var assistant = Message(role: .assistant, text: answer)
         assistant.replyToID = user.id
         let secrets = try await vault.protectedValues()
         if let model = info?.model, model.range(of: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$", options: .regularExpression) != nil, (try? TrustEngine.rejectSecrets([model], protectedValues: secrets)) != nil { assistant.responseModel = model }
@@ -130,22 +160,92 @@ extension AppState {
             guard source.title.utf8.count <= 1000, (try? TrustEngine.rejectSecrets([source.title, source.url], protectedValues: secrets)) != nil else { return nil }
             return AnswerSource(kind: "web", title: source.title, url: source.url)
         }
-        assistant.answerSources = sources.isEmpty ? nil : sources
+        assistant.answerSources = sources.isEmpty ? nil : Array(sources.prefix(64))
+        try TrustEngine.rejectSecrets([text, answer], protectedValues: secrets)
+        if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
+        guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         try await persistVaultExchange(user, assistant, workspace: w, privateChat: true)
     }
+    func vaultBrowseKey(workspace w: UUID) -> KelvinVaultBrowseKey {
+        .init(workspace: w, epoch: vaultAuthorizationEpoch, itemsRevision: vaultCloudGeneration,
+              documentsRevision: vaultDocumentGeneration, recencyRevision: vaultRecencyGeneration)
+    }
+    func cancelVaultBrowseFlight() {
+        vaultBrowseFlight?.task.cancel()
+        vaultBrowseFlight = nil
+    }
+    func invalidateVaultBrowseSnapshot() {
+        cancelVaultBrowseFlight()
+        if vaultBrowseSnapshot != nil { vaultBrowseSnapshot = nil }
+    }
+    // This is only a presentation lookup, never an authorization for reading a secret.
+    func visibleVaultBrowseSnapshot(workspace w: UUID) -> KelvinVaultBrowseSnapshot? {
+        guard workspace == w, vaultAuthorized, !sessionExpired, !retired, UIApplication.shared.isProtectedDataAvailable,
+              let snapshot = vaultBrowseSnapshot, snapshot.key.matchesScope(vaultBrowseKey(workspace: w)) else { return nil }
+        return snapshot
+    }
+    func loadVaultBrowseSnapshot(workspace w: UUID, force: Bool = false) async throws -> KelvinVaultBrowseSnapshot {
+        try requireInteractiveSession()
+        guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
+        let key = vaultBrowseKey(workspace: w)
+        let task: Task<KelvinVaultBrowseSnapshot, Error>
+        if let flight = vaultBrowseFlight, flight.key == key {
+            task = flight.task
+        } else if !force, let snapshot = vaultBrowseSnapshot, snapshot.key == key {
+            return snapshot
+        } else {
+            cancelVaultBrowseFlight()
+            let id = UUID(), localVault = vault
+            task = Task { @MainActor [weak self] in
+                defer { if self?.vaultBrowseFlight?.id == id { self?.vaultBrowseFlight = nil } }
+                let result = try await KelvinBackground.run {
+                    let items = try localVault.listItems(workspace: w)
+                    try Task.checkCancellation()
+                    let documents = try localVault.listDocuments(workspace: w)
+                    try Task.checkCancellation()
+                    return KelvinVaultBrowseSnapshot(key: key, items: items, documents: documents)
+                }
+                guard let self else { throw CancellationError() }
+                try self.checkTransfer(key.epoch)
+                guard self.workspace == w, self.vaultBrowseKey(workspace: w) == key,
+                      self.vaultBrowseFlight?.id == id else { throw CancellationError() }
+                // Both lists commit together, never an older or partial snapshot.
+                self.vaultBrowseSnapshot = result
+                return result
+            }
+            vaultBrowseFlight = .init(key: key, id: id, task: task)
+        }
+        let result = try await task.value
+        try checkTransfer(key.epoch)
+        guard workspace == w, vaultBrowseKey(workspace: w) == key else { throw CancellationError() }
+        return result
+    }
     func listVaultItems(workspace w:UUID) async throws -> [VaultItemSummary] {
-        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }
-        let epoch = vaultAuthorizationEpoch, localVault = vault
-        let items = try await KelvinBackground.run { try localVault.listItems(workspace: w) }
-        try checkTransfer(epoch); guard workspace == w else { throw KelvinError.wrongWorkspace }; return items
+        try await authorizeVaultAccess()
+        return try await readAuthorizedVaultItems(workspace: w)
+    }
+    func readAuthorizedVaultItems(workspace w: UUID) async throws -> [VaultItemSummary] {
+        try requireInteractiveSession()
+        guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
+        let key = vaultBrowseKey(workspace: w), localVault = vault
+        if let snapshot = vaultBrowseSnapshot, snapshot.key == key { return snapshot.items }
+        let items: [VaultItemSummary]
+        if let flight = vaultBrowseFlight, flight.key == key { items = (try await flight.task.value).items }
+        else { items = try await KelvinBackground.run { try localVault.listItems(workspace: w) } }
+        try checkTransfer(key.epoch); guard workspace == w, vaultBrowseKey(workspace: w) == key else { throw CancellationError() }; return items
     }
     func addVaultItem(workspace w:UUID, kind:VaultItem.Kind,title:String,username:String,secret:String) async throws {
         try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; guard !busy else { throw KelvinError.denied }; try vault.addItem(VaultItem(workspace:w,kind:kind,title:title,username:username,secret:secret)); scheduleVaultSync()
     }
     func revealVaultItem(_ id:UUID,workspace w:UUID) async throws -> String {
-        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; return try vault.revealItem(id,workspace:w)
+        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; let epoch = vaultAuthorizationEpoch, revision = vaultCloudGeneration, localVault = vault
+        defer { vaultRecencyGeneration += 1 }
+        let value = try await KelvinBackground.run { try localVault.revealItem(id, workspace: w) }
+        try checkTransfer(epoch)
+        guard workspace == w, vaultCloudGeneration == revision else { throw KelvinError.denied }
+        return value
     }
     func removeVaultItem(_ id:UUID,workspace w:UUID) async throws {
-        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; guard !busy else { throw KelvinError.denied }; try vault.removeItem(id,workspace:w); scheduleVaultSync()
+        try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }; guard !busy else { throw KelvinError.denied }; do { try vault.removeItem(id,workspace:w) } catch { vaultCloudGeneration += 1; throw error }; scheduleVaultSync()
     }
 }

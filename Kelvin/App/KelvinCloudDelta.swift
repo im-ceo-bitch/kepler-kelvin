@@ -116,3 +116,43 @@ struct KelvinDeltaUpload: Encodable { let revision: String; let delta: KelvinClo
 struct KelvinDeltaResponse: Decodable {
     let revision: String; let baseRevision: String?; let delta: KelvinCloudDelta?; let snapshot: KelvinCloudSnapshot?; let unchanged: Bool?
 }
+
+
+// A persisted base is usable only for the exact acknowledged revision and digest.
+// Mismatches (including an interrupted checkpoint write) fall back to full fetch.
+struct KelvinCloudCheckpoint: Codable, Sendable {
+    let marker: KelvinSyncMarker
+    let snapshot: KelvinCloudSnapshot
+    func matches(_ expected: KelvinSyncMarker) throws -> Bool {
+        guard marker == expected, snapshot.version == 1, !snapshot.conversations.contains(where: { $0.localOnly == true }) else { return false }
+        return try kelvinDigest(kelvinCanonical(snapshot)) == expected.digest
+    }
+}
+private struct KelvinFullSnapshotUpload: Encodable { let revision: String; let snapshot: KelvinCloudSnapshot }
+enum KelvinCloudCodec {
+    // These non-isolated async helpers keep large JSON work off the UI actor.
+    static func digest(_ snapshot: KelvinCloudSnapshot) async throws -> String {
+        try Task.checkCancellation()
+        return try kelvinDigest(kelvinCanonical(snapshot))
+    }
+    static func encodeCheckpoint(_ value: KelvinCloudCheckpoint) async throws -> Data {
+        try Task.checkCancellation()
+        return try kelvinCanonical(value)
+    }
+    static func decodeCheckpoint(_ data: Data, marker: KelvinSyncMarker) async throws -> KelvinCloudSnapshot? {
+        try Task.checkCancellation()
+        let envelope = try JSONDecoder().decode(KelvinCloudCheckpoint.self, from: data)
+        return try envelope.matches(marker) ? envelope.snapshot : nil
+    }
+    static func encodeUpload(_ snapshot: KelvinCloudSnapshot, remote: KelvinRemoteSnapshot) async throws -> (full: Data, patch: Data?) {
+        try Task.checkCancellation()
+        let full = try kelvinCanonical(KelvinFullSnapshotUpload(revision: remote.revision, snapshot: snapshot))
+        guard let previous = remote.snapshot, remote.revision != "0" else { return (full, nil) }
+        let patch = try kelvinCanonical(KelvinDeltaUpload(revision: remote.revision, delta: KelvinCloudDelta(from: previous, to: snapshot)))
+        return (full, patch.count < full.count ? patch : nil)
+    }
+    static func merge(base: KelvinCloudSnapshot, local: KelvinCloudSnapshot, remote: KelvinCloudSnapshot) async throws -> KelvinCloudSnapshot {
+        try Task.checkCancellation()
+        return try KelvinCloudDelta.merge(base: base, local: local, remote: remote)
+    }
+}

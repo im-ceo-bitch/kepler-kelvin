@@ -21,7 +21,7 @@ extension AppState {
         }
     }
     func setPassDocumentCategory(_ id: UUID, workspace w: UUID, category: VaultDocumentCategory) async throws {
-        try await authorizeVaultAccess(); guard workspace == w, !busy else { throw KelvinError.denied }
+        try await authorizeVaultAccess(); guard workspace == w, !busy, !privateFileSyncBusy else { throw KelvinError.denied }
         try vault.categorizeDocument(id, workspace: w, category: category); vaultDocumentGeneration += 1
     }
     func searchPassDocuments(_ query: String, workspace w: UUID, model: String?) async throws -> [VaultDocumentSummary] {
@@ -36,7 +36,7 @@ extension AppState {
         let credentialOnly = !words.isDisjoint(with: ["password", "key"]) && words.isDisjoint(with: ["document", "photo", "archive"])
         let documents = credentialOnly ? [] : try await searchPassDocuments(query, workspace: w, model: nil)
         try requireVaultSession(); guard workspace == w, epoch == vaultAuthorizationEpoch, vaultAuthorized else { throw KelvinError.denied }
-        let credentials = LocalVaultSearch.cards(try vault.listItems(workspace: w), query: query)
+        let credentials = LocalVaultSearch.cards(try await listVaultItems(workspace: w), query: query)
         let count = documents.count + credentials.count
         let reply = count == 0 ? KelvinLanguage.text("No matching records.") : KelvinLanguage.format("Matching records: %lld.", Int64(count))
         var assistant = Message(role: .assistant, text: reply, vaultCardIDs: credentials.isEmpty ? nil : credentials.map(\.id))
@@ -63,7 +63,9 @@ extension AppState {
         let documents = try await loadPassDocuments(workspace: w)
         try Task.checkCancellation(); try requireVaultSession()
         guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
-        let cards = try vault.listItems(workspace: w)
+        let localVault = vault
+        let cards = try await KelvinBackground.run { try localVault.listItems(workspace: w) }
+        try checkTransfer(epoch); guard workspace == w else { throw KelvinError.denied }
         let docIDs = (source?.vaultDocumentIDs ?? []).filter { id in documents.contains { $0.id == id } }
         let cardIDs = (source?.vaultCardIDs ?? []).filter { id in cards.contains { $0.id == id } }
         let expected = (source?.vaultDocumentIDs?.count ?? 0) + (source?.vaultCardIDs?.count ?? 0)
@@ -83,7 +85,7 @@ extension AppState {
         try await persistVaultExchange(Message(role: .user, text: text), assistant, workspace: w, privateChat: true)
     }
     func savePassDocumentExchange(_ values: [VaultDocument], description: String, workspace w: UUID) async throws {
-        guard !busy, workspace == w, let store, !values.isEmpty, values.allSatisfy({ $0.workspaceID == w }) else { throw KelvinError.denied }
+        guard !busy, workspace == w, store != nil, !values.isEmpty, values.allSatisfy({ $0.workspaceID == w }) else { throw KelvinError.denied }
         guard let operation = beginOperation(.documents) else { throw KelvinError.busy }; defer { endOperation(operation); vaultDocumentGeneration += 1 }
         try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
         let epoch = vaultAuthorizationEpoch
@@ -97,18 +99,13 @@ extension AppState {
             var assistant = Message(role: .assistant, text: KelvinLanguage.format("Saved on this device in %@.", categories))
             assistant.passOperation = .savedDocuments; assistant.vaultDocumentIDs = values.map(\.id); assistant.replyToID = user.id
             // Commit before publishing success. Refresh failure must never cause a duplicate retry.
-            let id = try await store.appendVaultExchange(user: user, assistant: assistant, conversation: passConversation, workspace: w, privateChat: true, separatePrivateThread: true, preferredTitle: values.count == 1 ? values.first?.summary.title : nil)
-            passConversation = id
+            try await persistVaultExchange(user, assistant, workspace: w, privateChat: true, preferredTitle: values.count == 1 ? values.first?.summary.title : nil)
         } catch {
             // Separate encrypted file and transcript stores cannot share a single transaction.
             // Compensate on a known failure; a process crash can still leave a recoverable orphan.
             let ids = values.map(\.id)
             await Task.detached(priority: .utility) { for id in ids { try? localVault.removeDocument(id, workspace: w, markForSync: false) } }.value
             throw error
-        }
-        do { try await refreshPassHistory(store, workspace: w) } catch {
-            if workspace == w, let id = passConversation, let local = try? await store.passTranscript(id, workspace: w) { vaultMessages = local.messages }
-            status = "Conversation saved; refresh unavailable"
         }
     }
 
@@ -120,11 +117,10 @@ extension AppState {
         guard workspace == w else { throw KelvinError.denied }; return result
     }
     func savePassDocuments(_ documents: [VaultDocument], workspace w: UUID) async throws {
-        guard let operation = beginOperation(.documents) else { throw KelvinError.busy }; defer { endOperation(operation) }
+        guard let operation = beginOperation(.documents) else { throw KelvinError.busy }; defer { endOperation(operation); vaultDocumentGeneration += 1 }
         try requireInteractiveSession(); guard !privateFileSyncBusy, workspace == w, vaultAuthorized, documents.allSatisfy({ $0.workspaceID == w }) else { throw KelvinError.denied }
         let localVault = vault
         try await Task.detached(priority: .userInitiated) { try localVault.addDocuments(documents) }.value
-        vaultDocumentGeneration += 1
     }
     func loadPassDocument(_ id: UUID, workspace w: UUID) async throws -> VaultDocument {
         try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
@@ -141,10 +137,9 @@ extension AppState {
     }
     func addVaultDocument(_ document: VaultDocument) async throws {
         try await authorizeVaultAccess(); guard !busy, !privateFileSyncBusy, workspace == document.workspaceID else { throw KelvinError.wrongWorkspace }
-        guard let operation = beginOperation(.documents) else { throw KelvinError.busy }; defer { endOperation(operation) }
+        guard let operation = beginOperation(.documents) else { throw KelvinError.busy }; defer { endOperation(operation); vaultDocumentGeneration += 1 }
         let localVault = vault
         try await KelvinBackground.run { try localVault.addDocument(document) }
-        vaultDocumentGeneration += 1
     }
     func revealVaultDocument(_ id: UUID, workspace w: UUID) async throws -> VaultDocument {
         try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }
@@ -226,7 +221,7 @@ extension AppState {
         return completed
     }
     func removeVaultDocument(_ id: UUID, workspace w: UUID) async throws {
-        try await authorizeVaultAccess(); guard !busy, !privateFileSyncBusy, workspace == w else { throw KelvinError.wrongWorkspace }; try vault.removeDocument(id, workspace: w); vaultDocumentGeneration += 1
+        try await authorizeVaultAccess(); guard !busy, !privateFileSyncBusy, workspace == w else { throw KelvinError.wrongWorkspace }; defer { vaultDocumentGeneration += 1 }; try vault.removeDocument(id, workspace: w)
     }
 }
 

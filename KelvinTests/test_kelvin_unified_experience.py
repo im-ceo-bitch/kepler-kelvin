@@ -41,6 +41,6 @@ class UnifiedExperience(unittest.TestCase):
         self.assertIn('KelvinConnectedMail.swift',(ROOT/'Kelvin.xcodeproj/project.pbxproj').read_text())
     def test_vault_categories_are_real(self):
         s=(APP/'KelvinVaultItems.swift').read_text()
-        for value in ('state.select(space.id)','favoriteIDs.contains','lastRevealedAt','fileType = .photos','fileType = .documents','try await state.listVaultItems'):
+        for value in ('state.select(space.id)','favoriteIDs.contains','lastRevealedAt','fileType = .photos','fileType = .documents','state.loadVaultBrowseSnapshot(workspace: workspace'):
             self.assertIn(value,s)
 if __name__=='__main__': unittest.main()

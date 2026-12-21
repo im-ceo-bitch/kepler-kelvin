@@ -2,6 +2,46 @@ import Foundation
 #if canImport(NaturalLanguage)
 import NaturalLanguage
 #endif
+/// Pure transcript following policy, independent of SwiftUI and network delivery.
+struct KelvinChatFollowPolicy: Equatable {
+    private(set) var followsLatest = true
+    private(set) var nearBottom = true
+    private(set) var isUserScrolling = false
+    var shouldFollowLayout: Bool { followsLatest && !isUserScrolling }
+
+    mutating func observeNearBottom(_ value: Bool) {
+        nearBottom = value
+        if isUserScrolling { followsLatest = value }
+    }
+    mutating func beginUserScroll() {
+        isUserScrolling = true
+    }
+    mutating func endUserScroll() {
+        guard isUserScrolling else { return }
+        isUserScrolling = false
+        followsLatest = nearBottom
+    }
+    mutating func pauseFollowing() {
+        followsLatest = false
+        isUserScrolling = false
+    }
+    mutating func requestLatest() {
+        followsLatest = true
+        isUserScrolling = false
+    }
+}
+
+/// A Vault browse snapshot may survive navigation, never a different authorization scope.
+struct KelvinVaultBrowseKey: Sendable, Hashable {
+    let workspace: UUID
+    let epoch: UUID
+    let itemsRevision: Int
+    let documentsRevision: Int
+    let recencyRevision: Int
+
+    func matchesScope(_ other: Self) -> Bool { workspace == other.workspace && epoch == other.epoch }
+}
+
 /// Only approved, bounded context and prior turns are sent. Never executes model output.
 public enum ChatContext {
     public static func includedHistory(_ history: [Message]) -> [Message] {

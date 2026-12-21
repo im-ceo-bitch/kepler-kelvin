@@ -109,7 +109,7 @@ private final class EventTrace: @unchecked Sendable {
         check((try? httpWire(validWire, media:"text/html")) == nil, "explicit HTML rejected even with SSE body")
         check((try? httpWire(validWire, media:"application/json")) == nil, "explicit JSON rejected even with SSE body")
         check((try? httpWire("<html>\n" + validWire, media:nil)) == nil, "reject disguised HTML")
-        let terminalErrors=[("subscription_sharing_usage_limit_exceeded","USAGE_LIMIT"),("subscription_sharing_user_not_eligible","PLAN_ACCESS_DENIED"),("token_expired","AUTH_EXPIRED"),("subscription_sharing_usage_unavailable","INVALID_MODEL_RESPONSE")]
+        let terminalErrors=[("subscription_sharing_usage_limit_exceeded","USAGE_LIMIT"),("subscription_sharing_user_not_eligible","PLAN_ACCESS_DENIED"),("token_expired","AUTH_EXPIRED"),("subscription_sharing_usage_unavailable","TEMPORARY_UNAVAILABLE"),("subscription_sharing_user_unavailable","TEMPORARY_UNAVAILABLE"),("subscription_sharing_unsupported_capability","UNSUPPORTED_CAPABILITY")]
         for (code,expected) in terminalErrors {let body=try JSONSerialization.data(withJSONObject:["type":"response.failed","response":["error":["code":code,"message":"secret must not be shown"]]]);do {_=try stream([delta,String(decoding:body,as:UTF8.self)]);preconditionFailure("failed stream accepted")} catch let error as PassChatGPTError {check(error.code==expected && error.diagnostic=="MODEL_RESPONSE · HTTP 200 · STREAM_FAILED · "+code,"server error code retained")}}
         let incomplete=#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#
         do {_=try stream([delta,incomplete]);preconditionFailure("incomplete accepted")} catch let error as PassChatGPTError {check(error.diagnostic=="MODEL_RESPONSE · HTTP 200 · STREAM_INCOMPLETE · max_output_tokens","incomplete reason")}
@@ -130,6 +130,25 @@ private final class EventTrace: @unchecked Sendable {
         let returningQ=Dictionary(uniqueKeysWithValues:URLComponents(url:returningURL,resolvingAgainstBaseURL:false)!.queryItems!.map{($0.name,$0.value!)})
         check(returningQ["client_id"]=="oaiapp_fixture" && returningQ["agent_name_hint"]==nil && returningQ["id_token_hint"]=="hint","returning client")
         check((try? returning.registration(from:URL(string:returning.redirect.absoluteString+"?code=abc&state=new&client_id=oaiapp_wrong")!,state:"new"))==nil,"reject substituted issued ID")
+        check(returningQ["prompt"] == nil, "no forced consent on normal reconnect")
+        let consent = try returning.authorizationURL(state:"new",nonce:"n",challenge:"c",hostID:"urn:uuid:123",requestConsent:true)
+        check(URLComponents(url:consent,resolvingAgainstBaseURL:false)?.queryItems?.contains(URLQueryItem(name:"prompt",value:"consent")) == true,"explicit consent")
+        let firstConsent = try dynamic.authorizationURL(state:"state",nonce:"n",challenge:"c",hostID:"urn:uuid:123",requestConsent:true)
+        check(URLComponents(url:firstConsent,resolvingAgainstBaseURL:false)?.queryItems?.contains(where:{$0.name=="prompt"}) == false,"first registration uses normal consent")
+        for (query, expected) in [("state=new&error=access_denied","AUTH_CANCELLED"),("state=new&error=invalid_client","CLIENT_CONFIGURATION_REQUIRED"),("state=wrong&error=access_denied","INVALID_CALLBACK")] {
+            do { _ = try returning.registration(from: URL(string:returning.redirect.absoluteString+"?"+query)!,state:"new");preconditionFailure("error callback accepted") }
+            catch let error as PassChatGPTError { check(error.code == expected,"correlated OAuth error") }
+        }
+        let connection = UUID()
+        let snapshot = PassSIWCModelSnapshot(subject:"fixture",clientID:"oaiapp_fixture",models:["openai/gpt-fixture"],limits:[:],selected:"openai/gpt-fixture",checkedAt:Date(),testedModel:"openai/gpt-fixture",connectionID:connection)
+        check(snapshot.matches(subject:"fixture",clientID:"oaiapp_fixture",connectionID:connection),"same connection snapshot")
+        check(!snapshot.matches(subject:"fixture",clientID:"oaiapp_fixture",connectionID:UUID()),"reject old connection snapshot")
+        check(!snapshot.matches(subject:"other",clientID:"oaiapp_fixture",connectionID:connection),"reject other identity snapshot")
+        for code in ["invalid_grant","invalid_refresh_token","token_expired","refresh_token_expired","refresh_token_invalidated","refresh_token_reused"] {
+            let body = try JSONSerialization.data(withJSONObject:["error":code])
+            check(PassSIWCDiagnostics.http(.refresh,status:400,body:body).code == "AUTH_EXPIRED","terminal rotation error")
+        }
+        check(PassSIWCDiagnostics.http(.refresh,status:503,body:Data()).code == "TEMPORARY_UNAVAILABLE","retry transient outage without clearing credentials")
         let request="GET /auth/callback?code=abc%2B123&state=state&client_id=oaiapp_fixture HTTP/1.1\r\nHost: 127.0.0.1:43210\r\n\r\n"
         let parsed=try dynamic.httpCallback(Data(request.utf8))
         check(parsed.absoluteString==good,"HTTP callback")

@@ -28,6 +28,12 @@ import Foundation
         expectFailure { _ = try KelvinCloudDelta.merge(base: base, local: l, remote: KelvinCloudSnapshot(state: removed, preferences: prefs)) }
         var appended = base.state; let c = Conversation(workspaceID:w.id,title:"C"); appended.conversations.append(c)
         let added = try KelvinCloudDelta.merge(base:base,local:l,remote:KelvinCloudSnapshot(state:appended,preferences:prefs)); precondition(added.conversations.map(\.title) == ["A edited","B","C"])
+        let marker = KelvinSyncMarker(revision: UUID().uuidString, digest: try kelvinDigest(kelvinCanonical(base)))
+        let checkpoint = KelvinCloudCheckpoint(marker: marker, snapshot: base)
+        let accepted = try checkpoint.matches(marker)
+        let rejectedRevision = try checkpoint.matches(.init(revision: UUID().uuidString, digest: marker.digest))
+        let rejectedDigest = try KelvinCloudCheckpoint(marker: marker, snapshot: l).matches(marker)
+        precondition(accepted && !rejectedRevision && !rejectedDigest)
         print("Cloud delta: roundtrip, independent merge, conflicts, ordering, optional fields, malformed patches and tombstone conflict passed")
     }
 }

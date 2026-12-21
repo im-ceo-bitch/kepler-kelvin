@@ -1,6 +1,44 @@
 import Foundation
 @main struct CoreChecks {
     static func main() throws {
+        var follow = KelvinChatFollowPolicy()
+        precondition(follow.shouldFollowLayout)
+        follow.beginUserScroll()
+        precondition(!follow.shouldFollowLayout)
+        follow.observeNearBottom(false)
+        precondition(!follow.shouldFollowLayout)
+        follow.endUserScroll()
+        precondition(!follow.shouldFollowLayout)
+        for _ in 0..<100 { follow.observeNearBottom(true); precondition(!follow.shouldFollowLayout) }
+        follow.beginUserScroll()
+        follow.observeNearBottom(true)
+        precondition(!follow.shouldFollowLayout)
+        follow.endUserScroll()
+        precondition(follow.shouldFollowLayout)
+        follow.pauseFollowing()
+        follow.observeNearBottom(true)
+        precondition(!follow.shouldFollowLayout)
+        follow.beginUserScroll()
+        follow.observeNearBottom(false)
+        follow.requestLatest()
+        follow.endUserScroll() // stale idle notification must not cancel an explicit jump
+        precondition(follow.shouldFollowLayout)
+        print("Chat follow policy: manual scroll, streaming layout, explicit jump and stale idle passed")
+        let browseWorkspace = UUID(), browseEpoch = UUID()
+        let browse = KelvinVaultBrowseKey(workspace: browseWorkspace, epoch: browseEpoch, itemsRevision: 1, documentsRevision: 2, recencyRevision: 3)
+        let itemMutation = KelvinVaultBrowseKey(workspace: browseWorkspace, epoch: browseEpoch, itemsRevision: 2, documentsRevision: 2, recencyRevision: 3)
+        let documentMutation = KelvinVaultBrowseKey(workspace: browseWorkspace, epoch: browseEpoch, itemsRevision: 1, documentsRevision: 3, recencyRevision: 3)
+        let revealMutation = KelvinVaultBrowseKey(workspace: browseWorkspace, epoch: browseEpoch, itemsRevision: 1, documentsRevision: 2, recencyRevision: 4)
+        let switched = KelvinVaultBrowseKey(workspace: UUID(), epoch: browseEpoch, itemsRevision: 1, documentsRevision: 2, recencyRevision: 3)
+        let relocked = KelvinVaultBrowseKey(workspace: browseWorkspace, epoch: UUID(), itemsRevision: 1, documentsRevision: 2, recencyRevision: 3)
+        precondition(browse == browse)
+        for changed in [itemMutation, documentMutation, revealMutation] {
+            precondition(browse != changed && browse.matchesScope(changed))
+        }
+        for forbidden in [switched, relocked] {
+            precondition(browse != forbidden && !browse.matchesScope(forbidden))
+        }
+        print("Vault browse cache policy: navigation, mutations, workspace and lock scope passed")
         let install = UUID(), otherInstall = UUID(), account = UUID().uuidString
         precondition(KelvinInstallationPolicy.mayRestore(marker: install, binding: install, migrated: true, previousScope: account, account: account))
         precondition(!KelvinInstallationPolicy.mayRestore(marker: nil, binding: install, migrated: false, previousScope: nil, account: account))

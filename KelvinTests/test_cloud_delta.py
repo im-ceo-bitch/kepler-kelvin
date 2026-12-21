@@ -9,18 +9,21 @@ class CloudDeltaChecks(unittest.TestCase):
         prefs = source[source.index('struct KelvinPreferences:'):source.index('    static var defaults: Self')]
         prefs += '    static var defaults: Self { .init(language: "en", accent: "Black", appearance: "System", useMemory: false, useHistory: true) }\n    static func read() -> Self { defaults }\n    func apply() {}\n}\n'
         with tempfile.TemporaryDirectory() as tmp:
-            temp = Path(tmp); adapter = temp/'Snapshot.swift'; adapter.write_text('import Foundation\n'+prefs+snapshot)
+            temp = Path(tmp); adapter = temp/'Snapshot.swift'; adapter.write_text('import Foundation\n'+prefs+snapshot+source[source.index('struct KelvinRemoteSnapshot:'):source.index('func kelvinBase64(')])
+            adapter.write_text(adapter.read_text()+"""
+func kelvinCanonical<T: Encodable>(_ value:T) throws -> Data { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]; return try e.encode(value) }
+func kelvinDigest(_ data:Data) -> String { data.base64EncodedString() } // deterministic fixture only
+""")
             sources = [ROOT/'Kelvin/Core'/f'{name}.swift' for name in ('Domain','Provider','MemoryPackage','ExecutionDomain')]
             sources += [ROOT/'Kelvin/Sources/KelvinEngine'/f'{name}.swift' for name in ('Store','EncryptedMemoryDatabase')]
             sources += [adapter, ROOT/'Kelvin/App/KelvinCloudDelta.swift']
             if flow:
-                adapter.write_text(adapter.read_text()+source[source.index('struct KelvinRemoteSnapshot:'):source.index('func kelvinBase64(')])
                 cloud = (ROOT/'Kelvin/App/KelvinStateCloud.swift').read_text()
                 cloud = cloud[cloud.index('extension AppState {'):cloud.index('    // File selection')]
-                a,b=cloud.index('    func reloadSelection('),cloud.index('    func syncCloud()')
+                a,b=cloud.index('    @discardableResult func reloadSelection('),cloud.index('    func syncCloud()')
                 cloud=cloud[:a]+cloud[b:]
                 part=temp/'CloudFlow.swift';part.write_text('import Foundation\n'+cloud+'}\n')
-                sources += [part, ROOT/'KelvinTests/CloudSyncFlowFixture.swift']
+                sources += [part, ROOT/'Kelvin/App/KelvinOperationLedger.swift', ROOT/'KelvinTests/CloudSyncFlowFixture.swift']
             else:
                 sources += [ROOT/'KelvinTests/CloudDeltaChecks.swift']
             exe = temp/'test'

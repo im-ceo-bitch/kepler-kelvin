@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "서비스 이름 (비밀 정보 제외)";
 "Open Kelvin" = "Kelvin 열기";
 "Working…" = "처리 중…";
+
+"Account linked · plan not enabled" = "계정 연결됨 · 플랜 사용 미설정";
+"Enable plan usage" = "플랜 사용 활성화";
+"Manage usage" = "사용량 관리";
+"Plan usage unavailable" = "플랜 사용 불가";
+"Usage limit reached" = "사용량 한도에 도달함";
+"Provider setup required" = "제공업체 설정 필요";
+"No available models" = "사용 가능한 모델 없음";
+"Remote revocation unconfirmed" = "원격 액세스 취소 미확인";
+"Account mismatch" = "계정 불일치";
+"Connection unavailable" = "연결할 수 없음";
+"Connection check failed" = "연결 확인 실패";
+"Operation in progress" = "작업 진행 중";

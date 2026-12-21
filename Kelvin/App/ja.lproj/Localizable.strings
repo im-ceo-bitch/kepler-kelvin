@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "サービス名（機密情報なし）";
 "Open Kelvin" = "Kelvin を開く";
 "Working…" = "処理中…";
+
+"Account linked · plan not enabled" = "アカウント連携済み · プラン未有効";
+"Enable plan usage" = "プランの利用を許可";
+"Manage usage" = "使用状況を管理";
+"Plan usage unavailable" = "プランの利用はできません";
+"Usage limit reached" = "利用上限に達しました";
+"Provider setup required" = "プロバイダーの設定が必要です";
+"No available models" = "利用可能なモデルがありません";
+"Remote revocation unconfirmed" = "リモートでのアクセス取り消しは未確認";
+"Account mismatch" = "アカウントが一致しません";
+"Connection unavailable" = "接続できません";
+"Connection check failed" = "接続の確認に失敗しました";
+"Operation in progress" = "処理中";

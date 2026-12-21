@@ -1031,3 +1031,16 @@
 "Service name (no secrets)" = "Назва сервісу (без секретів)";
 "Open Kelvin" = "Відкрити Kelvin";
 "Working…" = "Обробка…";
+
+"Account linked · plan not enabled" = "Обліковий запис пов’язано · тариф не дозволено";
+"Enable plan usage" = "Дозволити використання тарифу";
+"Manage usage" = "Керування лімітами";
+"Plan usage unavailable" = "Використання тарифу недоступне";
+"Usage limit reached" = "Досягнуто ліміту використання";
+"Provider setup required" = "Потрібне налаштування підключення";
+"No available models" = "Немає доступних моделей";
+"Remote revocation unconfirmed" = "Віддалене відкликання не підтверджено";
+"Account mismatch" = "Облікові записи не збігаються";
+"Connection unavailable" = "Підключення недоступне";
+"Connection check failed" = "Не вдалося перевірити підключення";
+"Operation in progress" = "Операція виконується";

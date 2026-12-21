@@ -16,6 +16,51 @@ class ProductionQuality(unittest.TestCase):
             self.assertLess(body.index('.value'), body.index('try Task.checkCancellation()'))
             self.assertLess(body.index('try checkTransfer(epoch)'), body.index('return '))
             self.assertIn('guard workspace == w', body)
+    def test_pass_exchange_single_owner_and_scoped_commit(self):
+        app = state_source()
+        inference = app.split('func vaultChatReply(', 1)[1].split('func directReply(', 1)[0]
+        self.assertEqual(inference.count('beginOperation('), 1)
+        self.assertLess(inference.index('beginOperation(.intelligence)'), inference.index('await directReply('))
+        self.assertLess(inference.index('await directReply('), inference.index('await appendPrivateChat('))
+        self.assertIn('guard !passChatAtLimit', inference)
+        self.assertIn('quickPermit.check(self)', inference)
+        self.assertIn('try checkTransfer(epoch)', inference)
+        persist = app.split('func appendPrivateChat(', 1)[1].split('func vaultBrowseKey(', 1)[0]
+        self.assertNotIn('beginOperation(', persist)
+        self.assertIn('Message(id: requestID', persist)
+        self.assertLess(persist.index('try TrustEngine.rejectSecrets([text, answer]'), persist.index('try await persistVaultExchange('))
+        self.assertIn('epoch == vaultAuthorizationEpoch', persist)
+        for filename in ('KelvinDirectSIWC.swift', 'KelvinQuickRuntime.swift', 'KelvinAmbientExperience.swift'):
+            body = (ROOT/'Kelvin/App'/filename).read_text()
+            self.assertIn('state.vaultChatReply(', body)
+            self.assertNotIn('state.appendPrivateChat(', body)
+
+    def test_pass_transcript_and_document_refresh_ownership(self):
+        chat = (ROOT/'Kelvin/App/KelvinDirectSIWC.swift').read_text()
+        timeline = chat.split('private var timeline:', 1)[1].split('private func scrollLatest', 1)[0]
+        self.assertIn('!state.vaultMessages.contains(where: { $0.id == stagedTurn.id })', timeline)
+        send = chat.split('private func send(_ text: String)', 1)[1].split('\n}', 1)[0]
+        self.assertIn('stagedTurn = Message(id: id', send)
+        self.assertIn('if generation == id { stagedTurn = nil', send)
+        reload = chat.split('private func reloadDocuments()', 1)[1].split('private func open(', 1)[0]
+        self.assertIn('state.loadVaultBrowseSnapshot(workspace: w)', reload)
+        self.assertLess(reload.index('let key = state.vaultBrowseKey'), reload.index('await state.loadVaultBrowseSnapshot'))
+        self.assertLess(reload.index('state.vaultBrowseKey(workspace: w) == key'), reload.index('documents = result.documents'))
+        history = feature('PassHistory').split('func openPassChat(', 1)[1].split('func newPassChat', 1)[0]
+        self.assertIn('refreshPassHistory(store, workspace: w, preferred: id)', history)
+        self.assertNotIn('passConversation = id', history)
+        docs = feature('Documents').split('func savePassDocumentExchange(', 1)[1].split('func loadPassDocuments(', 1)[0]
+        self.assertIn('try await persistVaultExchange(', docs)
+        self.assertNotIn('store.passTranscript', docs)
+        self.assertIn('markForSync: false', docs)
+
+    def test_quick_start_reuses_private_file_preferences(self):
+        startup = feature('Lifecycle').split('func start() async {', 1)[1]
+        self.assertLess(startup.index('loaded = existing'), startup.index('privateFileSyncHasKey ='))
+        self.assertIn('}\n            // Quick Access can have opened the same store', startup)
+        state = (ROOT/'Kelvin/App/KelvinState.swift').read_text().split('func endOperation(', 1)[1].split('func syncEligible(', 1)[0]
+        self.assertIn('if lease.kind != .startup { repairCloudSelectionWhenPossible() }', state)
+
     def test_identity_and_signing_remain_consistent(self):
         project = (ROOT/'Kelvin.xcodeproj/project.pbxproj').read_text()
         self.assertEqual(project.count('productType = "com.apple.product-type.application"'), 1)

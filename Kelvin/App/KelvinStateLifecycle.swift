@@ -26,14 +26,19 @@ extension AppState {
         try requireVaultSession()
         memories = records
         store = loaded
-        initialRestoreComplete = session.isLocal || marker != nil
+        initialRestoreComplete = session.isLocal || marker != nil || workspace != nil
     }
     func requestSecureComposer() { secureComposerRequested = true; secureComposerRequest = UUID() }
     func consumeSecureComposerRequest() -> Bool { let requested = secureComposerRequested; secureComposerRequested = false; return requested }
     // Block background sync and mutations for the duration of account management.
     // Keep unsynced encrypted data on ordinary logout; never silently discard it.
     func manageAccount(identity: KelvinIdentity, delete: Bool) async {
-        guard !busy, !vaultCloudBusy, !loading, !identity.working else { return }
+        guard !busy, !loading, !identity.working else { return }
+        // Cancel/wait for the owned cloud worker before taking the destructive
+        // account lease. Never clear keys/files while a sync may still write.
+        guard await pauseSyncForExclusiveOperation() else { return }
+        defer { resumeAfterExclusiveOperation() }
+        guard !busy, !identity.working, !retired, !Task.isCancelled else { return }
         guard let operation = beginOperation(.account) else { return }
         defer { endOperation(operation) }
         let completed: Bool
@@ -48,35 +53,59 @@ extension AppState {
         }
     }
     func start() async {
-        guard store == nil, let operation = beginOperation(.startup) else { return }
+        // A quick action may already have opened the store. A failed selection must
+        // be retried using that same handle, rather than silently returning.
+        guard bootstrapPhase != .opening, bootstrapPhase != .restoring,
+              !(bootstrapPhase == .ready && store != nil && workspace != nil) else { return }
+        guard let operation = beginOperation(.startup) else {
+            if workspace == nil { bootstrapPhase = .retryRequired }
+            return
+        }
+        bootstrapPhase = .opening
         defer { endOperation(operation) }
         do {
-            // Clear abandoned user-confirmed exports from a previous process, not the Vault.
-            let exportRoot = FileManager.default.temporaryDirectory.appendingPathComponent("KelvinUserFileExports", isDirectory: true)
-            try? FileManager.default.removeItem(at: exportRoot)
-            let vault = self.vault; let account = session.account.id
-            let openStore = dependencies.openStore
-            let loaded = try await openStore(account, vault)
-            try Task.checkCancellation()
-            guard KelvinSessionStore.read() == session else { throw KelvinError.denied }
-            store = loaded
+            try requireInteractiveSession()
+            let loaded: MemoryStore
+            if let existing = store {
+                loaded = existing
+            } else {
+                // Clear abandoned user-confirmed exports, not the Vault.
+                let exportRoot = FileManager.default.temporaryDirectory.appendingPathComponent("KelvinUserFileExports", isDirectory: true)
+                try? FileManager.default.removeItem(at: exportRoot)
+                let vault = self.vault; let account = session.account.id
+                loaded = try await dependencies.openStore(account, vault)
+                try requireInteractiveSession()
+                store = loaded
+            }
+            // Quick Access can have opened the same store before the root appears.
+            // Initialize these preferences for either path.
             privateFileSyncHasKey = (try? vault.privateFileSyncKey()) != nil
             privateFileSyncEnabled = UserDefaults.standard.bool(forKey: privateFilePreference) && privateFileSyncHasKey
             if privateFileSyncEnabled { privateFileSyncStatus = "Ready to sync" }
             privateFileSyncLast = UserDefaults.standard.object(forKey: "kelvin.icloud.privateFiles.last." + session.account.id) as? Date
-
             if session.isLocal {
                 if await loaded.workspaces().isEmpty { _ = try await loaded.createWorkspace("Personal") }
                 initialRestoreComplete = true; cloudStatus = "Stored on this device"
-                await reloadSelection(loaded)
+                if await reloadSelection(loaded) { cloudSelectionNeedsReload = false }
+                try requireInteractiveSession()
+                bootstrapPhase = workspace == nil ? .retryRequired : .ready
             } else {
-                await reloadSelection(loaded)
-                if workspace == nil { endOperation(operation); await syncCloud(); await refreshVaultCloud() }
-                else { initialRestoreComplete = marker != nil; endOperation(operation); Task { @MainActor [weak self] in await self?.syncCloud(); await self?.refreshVaultCloud() } }
+                if await reloadSelection(loaded) { cloudSelectionNeedsReload = false }
+                try requireInteractiveSession()
+                initialRestoreComplete = marker != nil || workspace != nil
+                bootstrapPhase = workspace != nil ? .ready : passOfflineMode ? .retryRequired : .restoring
+                endOperation(operation)
+                // All automatic sync triggers enter one coalescing coordinator.
+                // Existing encrypted local state remains usable offline.
+                if passOfflineMode { cloudStatus = "Offline · stored on device" }
+                requestAllSync()
             }
         } catch {
-            if !Task.isCancelled, !(error is CancellationError) { KelvinDiagnostics.storageOpenFailed() }
-            status = KelvinLanguage.text("Unable to open local memory") + ": " + error.localizedDescription
+            bootstrapPhase = .retryRequired
+            if !Task.isCancelled, !(error is CancellationError) {
+                KelvinDiagnostics.storageOpenFailed()
+                status = KelvinLanguage.text("Unable to open local memory")
+            }
         }
     }
 }

@@ -7,14 +7,20 @@ import KelvinPassKit
 extension AppState {
     var inheritedHistory: [Message] { inheritedSegments.flatMap(\.messages) }
     func setChats(_ store: MemoryStore, workspace w: UUID, preferred: UUID?) async throws {
+        let epoch = vaultAuthorizationEpoch
         let catalog = try await store.catalog(w)
         let selected = preferred.flatMap { id in catalog.contains(where: { $0.id == id }) ? id : nil }
         let transcript: Conversation?
         let inherited: [RelatedContext]
         if let selected { transcript = try await store.transcript(selected, workspace: w); inherited = try await store.continuationSegments(selected, workspace: w, limit: ConversationPolicy.limit) }
         else { transcript = nil; inherited = [] }
+        // Stage every database read before exposing a new workspace to the UI.
+        // Failed reads, cancelled tasks and account/lock changes publish no partial graph.
+        let pass = try await loadPassHistorySnapshot(store, workspace: w)
+        try requireVaultSession()
+        guard epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         workspace = w; conversations = catalog; current = transcript; inheritedSegments = inherited; conversation = selected; historyRevision = UUID()
-        try await refreshPassHistory(store, workspace: w)
+        applyPassHistorySnapshot(pass, workspace: w)
     }
     func findChats(_ query: String) async -> [ConversationSummary] {
         guard !sessionExpired, let store, let w = workspace else { return [] }

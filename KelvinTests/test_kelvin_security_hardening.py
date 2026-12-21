@@ -24,13 +24,32 @@ class SecurityHardening(unittest.TestCase):
         self.assertEqual(transfer.count('try requireInteractiveSession()'),2);self.assertIn('epoch == vaultAuthorizationEpoch',transfer)
     def test_sensitive_drafts_and_stale_reads(self):
         s=source('KelvinVaultItems.swift');lock=s.split('private func lockVault()',1)[1].split('private func hide()',1)[0]
-        for term in ('secret = ""','username = ""','title = ""','adding = false','previewDocument = nil','items = []','documents = []','hide()'):self.assertIn(term,lock)
-        reload=s.split('private func reload() async',1)[1].split('private func semanticSearch()',1)[0]
-        self.assertLess(reload.index('generation == request'),reload.index('items = loadedItems'));self.assertIn('protectedDataWillBecomeUnavailableNotification)) { _ in lockVault() }',s)
+        for term in ('secret = ""','username = ""','title = ""','adding = false','previewDocument = nil','authorizedEpoch = nil','entryTask?.cancel()','reloadGeneration = UUID()','hide()'):self.assertIn(term,lock)
+        self.assertIn('protectedDataWillBecomeUnavailableNotification)) { _ in lockVault() }',s)
+        self.assertIn('attached && rootActive && scenePhase == .active',s)
+        self.assertIn('state.vaultAuthorized && !state.sessionExpired',s)
+        snapshot=source('KelvinStateVault.swift').split('struct KelvinVaultBrowseSnapshot:',1)[1].split('struct KelvinVaultBrowseFlight',1)[0]
+        for term in ('[VaultItemSummary]','[VaultDocumentSummary]'): self.assertIn(term,snapshot)
+        for forbidden in ('Data','[VaultItem]','[VaultDocument]','secret','Codable'): self.assertNotIn(forbidden,snapshot)
+        cache=source('KelvinStateVault.swift').split('func visibleVaultBrowseSnapshot(',1)[1].split('func loadVaultBrowseSnapshot',1)[0]
+        for term in ('workspace == w','vaultAuthorized','!sessionExpired','!retired','UIApplication.shared.isProtectedDataAvailable','snapshot.key.matchesScope'):self.assertIn(term,cache)
+        security=source('KelvinStateSecurity.swift')
+        self.assertIn('func lockVaultAccess() { invalidateVaultBrowseSnapshot(); vaultAuthorizationEpoch = UUID()',security)
+        self.assertIn('invalidateVaultBrowseSnapshot(); vaultFaceIDEnabled = enabled',security)
+        reload=s.split('private func reload(force:',1)[1].split('private func semanticSearch()',1)[0]
+        self.assertIn('reloadGeneration == reloadID, browseLoadKey == key',reload)
+        self.assertIn('guard !Task.isCancelled, unlocked',reload)
     def test_ai_boundary(self):
         s=source('KelvinStateIntelligence.swift').split('func directReply(',1)[1].split('private func projectedVaultDialogue',1)[0]
         self.assertLess(s.index('let latestSecrets = try await vault.protectedValues()'),s.index('account.ask('));self.assertIn('try TrustEngine.rejectSecrets([text], protectedValues: latestSecrets)',s);self.assertIn('guard workspace == w, !passOfflineMode',s)
-        ask=source('PassSIWC.swift').split('func ask(model:',1)[1].split('func signOut()',1)[0];self.assertLess(ask.index('try await fresh()'),ask.index('!UserDefaults.standard.bool'));self.assertLess(ask.index('!UserDefaults.standard.bool'),ask.index('atStage(.inference)'))
+        provider=source('PassSIWC.swift')
+        ask=provider.split('func ask(model:',1)[1].split('func signOut()',1)[0]
+        self.assertLess(ask.index('!UserDefaults.standard.bool'),ask.index('try await fresh(context)'))
+        self.assertLess(ask.index('try await fresh(context)'),ask.index('try requireOnline(context)'))
+        self.assertLess(ask.index('try requireOnline(context)'),ask.index('self.response(prompt'))
+        response=provider.split('private func response(',1)[1].split('func verify(',1)[0]
+        self.assertLess(response.index('try requireOnline(context)'),response.index('PassSIWCInferenceTransport.execute'))
+        self.assertGreater(response.rindex('try requireOnline(context)'),response.index('PassSIWCInferenceTransport.execute'))
     def test_keychain_and_auth_context(self):
         s=(ROOT/'Kelvin/Sources/KelvinEngine/AppleVault.swift').read_text();self.assertIn('kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly',s)
         auth=s.split('public static func authorizeManagement(',1)[1].split('private func itemAccount',1)[0];self.assertIn('defer { context.invalidate() }',auth);self.assertEqual(auth.count('Task.checkCancellation()'),2);self.assertIn('touchIDAuthenticationAllowableReuseDuration = 0',auth)
