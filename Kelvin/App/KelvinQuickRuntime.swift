@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import Security
 import ActivityKit
+import KelvinPassKit
 
 // Single app-process composition root. Widget extension never links Vault or provider code.
 @MainActor final class KelvinQuickRuntime {
