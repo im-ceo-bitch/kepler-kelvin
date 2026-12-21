@@ -1,0 +1,200 @@
+name: kelvin unified website release
+on:
+  workflow_dispatch:
+    inputs:
+      activate:
+        description: 'Activate verified candidate and run live health checks (otherwise upload non-active version only)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: kelvin-unified-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build actual site
+        shell: bash
+        run: |
+          set -euo pipefail
+          node build.mjs
+          test -s public/index.html
+      - name: Install reviewed deployment adapter in runner only
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p scripts/unified-release scripts/unified-hosting
+          cat > 'scripts/publish-unified.mjs' <<'UNIFIED_EOF_75'
+          import fs from 'node:fs/promises';
+          import path from 'node:path';
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import { execFileSync } from 'node:child_process';
+          import {pathToFileURL} from 'node:url';
+          const ACCOUNT='c773a3908d44d06095342849b9ef61f8';
+          const TARGETS={
+            kelvin:{worker:'kelvin-backend',hosts:['kelvin.ac','api.kelvin.ac'],assets:'ASSETS'},
+            spyder:{worker:'kepler-spider',hosts:['spyder.ac','ceo.spyder.ac','api.spyder.ac'],assets:'ASSETS'},
+            iumrah:{worker:'iumrah-backend',hosts:['iumrah.app','iumrah.uz','iumrahproject.com'],assets:'TELEGRAM_ASSETS'}
+          };
+          const same=(a,b)=>JSON.stringify(sort(a))===JSON.stringify(sort(b));
+          function sort(x){return Array.isArray(x)?x.map(sort):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,sort(x[k])])):x}
+          const fail=(m)=>{throw Error(m)};
+          const sha=b=>createHash('sha256').update(b).digest('hex');
+          function active(d){assert.equal(d?.deployments?.[0]?.versions?.length,1,'Expected one production deployment');const x=d.deployments[0];assert.equal(x.versions[0].percentage,100);return {id:x.id,version:x.versions[0].version_id}}
+          const apiBase='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT;
+          async function request(p,{method='GET',body,auth=process.env.CLOUDFLARE_API_TOKEN,raw=false}={}){
+           assert(typeof auth==='string'&&auth.length>0,'API credential missing');
+           const json=body&&!(body instanceof FormData);
+           const res=await fetch(apiBase+p,{method,headers:{Authorization:'Bearer '+auth,...(json?{'Content-Type':'application/json'}:{})},body:json?JSON.stringify(body):body,redirect:'error',signal:AbortSignal.timeout(180000)});
+           if(!res.ok)fail(method+' '+p.split('?')[0]+' returned HTTP '+res.status);
+           if(raw)return res;
+           const out=await res.json();assert(out.success===true,method+' '+p.split('?')[0]+' failed');return out.result;
+          }
+          export function verifyBindings(old,next,allowedRelease=false){
+           const a=old.resources.bindings,b=next.resources.bindings;
+           assert.equal(b.length,a.length);
+           for(const x of a){const y=b.find(z=>z.name===x.name);assert(y,'Missing '+x.name);if(allowedRelease&&x.name==='IUMRAH_WEB_RELEASE'){assert.equal(y.type,'plain_text');continue}assert(same(x,y),'Binding changed: '+x.name)}
+           assert(same(old.resources.script_runtime,next.resources.script_runtime),'Runtime configuration drift');
+           assert(same(old.resources.script.handlers,next.resources.script.handlers),'Handlers changed');
+           // The current bundle's exports (including Durable Objects/Workflow) must survive.
+           for(const x of old.resources.script.named_handlers||[])assert((next.resources.script.named_handlers||[]).some(y=>same(x,y)),'Export lost: '+x.name);
+          }
+          async function readModules(p){
+           const response=await request(p+'/content/v2',{raw:true});const form=await response.formData(), result=new Map();
+           for(const [key,value] of form){assert(value instanceof Blob&&value.type==='application/javascript+module','Unrecognized module type');const name=value.name||key;assert(!result.has(name),'Duplicate module');result.set(name,await value.text())}
+           assert(result.size>0,'Empty bundle');return result
+          }
+          function expectModules(map,expected){assert(same([...map.keys()].sort(),expected.sort()),'Unexpected deployed module layout; no deploy')}
+          export function replaceSpyderManifest(code,manifest){
+           const start='var site_manifest_default = ',end=';\n\n// server/unified-review/entry.mjs';
+           assert.equal(code.split(start).length,2,'Unrecognized Spyder manifest');
+           const p=code.indexOf(start)+start.length,q=code.indexOf(end,p);assert(q>p,'Unrecognized manifest boundary');
+           const prior=JSON.parse(code.slice(p,q));assert(Object.hasOwn(prior.hosts,'spyder.ac')&&Object.hasOwn(prior.hosts,'ceo.spyder.ac'));
+           assert(code.includes('api.spyder.ac'),'Stable API routing missing');
+           return code.slice(0,p)+JSON.stringify({hosts:manifest.hosts})+code.slice(q);
+          }
+          async function entries(root,dir=root,out=new Map()){
+           for(const item of await fs.readdir(dir,{withFileTypes:true})){
+            const f=path.join(dir,item.name),p='/'+path.relative(root,f).split(path.sep).join('/');
+            assert(!item.isSymbolicLink()&&!/[\\\x00-\x1f?#%]/.test(p),'Unsafe asset path');
+            if(item.isDirectory())await entries(root,f,out);
+            else{assert(item.isFile()&&!item.name.startsWith('.')&&!['__worker.js','_worker.js','_headers','_redirects','.assetsignore'].includes(item.name),'Unexpected asset '+p);const b=await fs.readFile(f);assert(b.length<=25*1024*1024,'Asset too large');out.set(p,b)}
+           }return out
+          }
+          const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.png':'image/png'};
+          async function assetSession(target,files){
+           const {blake3}=await import('@noble/hashes/blake3');const manifest={},byHash=new Map();
+           for(const [p,b] of files){let h=Buffer.from(blake3(Buffer.from(b.toString('base64')+path.extname(p).slice(1)))).toString('hex').slice(0,32);manifest[p]={hash:h,size:b.length};if(!byHash.has(h))byHash.set(h,{p,b});else assert(byHash.get(h).b.equals(b),'Hash collision')}
+           let s=await request('/workers/scripts/'+target.worker+'/assets-upload-session',{method:'POST',body:{manifest}});
+           assert(typeof s.jwt==='string'&&Array.isArray(s.buckets),'Invalid upload session');
+           let complete=s.buckets.length===0?s.jwt:null;
+           for(const bucket of s.buckets){assert(Array.isArray(bucket)&&bucket.length>0);const f=new FormData();for(const h of bucket){const a=byHash.get(h);assert(a,'Unknown asset hash');f.append(h,new Blob([a.b.toString('base64')],{type:mime[path.extname(a.p)]||'application/octet-stream'}),h)}const r=await request('/workers/assets/upload?base64=true',{method:'POST',auth:s.jwt,body:f});if(r?.jwt)complete=r.jwt;}
+           assert(typeof complete==='string');return complete;
+          }
+          async function getPublic(url){const res=await fetch(url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});assert(res.ok,'Public check failed '+url+' HTTP '+res.status);return res}
+          async function check(target,mode,release){
+           for(const host of target.hosts){const p=mode==='spyder'&&host==='api.spyder.ac'?'/chat/health':mode==='kelvin'&&host==='api.kelvin.ac'?'/v1/identity/health':'/';let res=await getPublic('https://'+host+p+'?verify='+Date.now());if(p!=='/'){const v=await res.json();assert(v.ok===true||v.status==='ok','API health failed')}else{assert((res.headers.get('content-type')||'').includes('text/html'),'Expected HTML');const html=await res.text();assert(html.includes('<html')||html.includes('<!DOCTYPE'),'HTML invalid');if(mode==='iumrah'&&release)assert.equal(res.headers.get('x-iumrah-release'),release)}}
+           if(mode==='iumrah'){const r=await getPublic('https://iumrah-backend.helloiumrah.workers.dev/health');assert((await r.json()).database_connected===true);const q=await getPublic('https://iumrah.app/api/package/health');assert((await q.json()).ok===true)}
+           if(mode==='spyder')assert((await (await getPublic('https://kepler-spider.helloiumrah.workers.dev/chat/health')).json()).status==='ok');
+          }
+          async function run(){
+           const [mode,action]=process.argv.slice(2);assert(TARGETS[mode]&&['prepare','activate'].includes(action),'Usage: publish-unified.mjs <mode> <prepare|activate>');
+           assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID,ACCOUNT,'Wrong account');const t=TARGETS[mode],p='/workers/scripts/'+t.worker;
+           const d=active(await request(p+'/deployments')),base=await request(p+'/versions/'+d.version);
+           const domains=await request('/workers/domains');for(const h of t.hosts)assert(domains.some(x=>x.hostname===h&&x.service===t.worker),'Unexpected domain '+h);
+           const old=await readModules(p),r=base.resources;let modules,main,assets,release;
+           // Exact deployed configuration, no token values copied from Cloudflare.
+           const bindings=r.bindings.filter(x=>x.type!=='secret_text').map(x=>{let y={...x};if(y.type==='d1')delete y.id;return y});
+           const cfg={run_worker_first:true};for(const k of ['html_handling','not_found_handling'])if(r.script_runtime.assets?.[k])cfg[k]=r.script_runtime.assets[k];
+           if(mode==='kelvin'){
+            expectModules(old,['entry.mjs','kelvin-deploy-entry.mjs','kelvin-identity.mjs','public-assets.mjs','public-router.mjs']);
+            // Regenerate the existing embedded web module only, leave native code byte-for-byte.
+            execFileSync(process.execPath,['scripts/unified-release/build-public.mjs','public',path.resolve('.kelvin-public-assets.mjs')],{stdio:'inherit'});
+            old.set('public-assets.mjs',await fs.readFile('.kelvin-public-assets.mjs','utf8'));modules=old;main='entry.mjs';assets={config:cfg}; 
+           } else if(mode==='spyder'){
+            expectModules(old,['index.mjs']);const dir=path.resolve('.unified-spyder-release');const {stageSpyder}=await import('./unified-hosting/stage.mjs');
+            const m=stageSpyder(path.resolve('site'),dir);old.set('index.mjs',replaceSpyderManifest(old.get('index.mjs'),m));modules=old;main='index.mjs';assets={jwt:await assetSession(t,await entries(path.join(dir,'assets'))),config:cfg};
+           } else {
+            expectModules(old,['entry.mjs','index.js','iumrah-uz-worker.js']);
+            // Preserve all deployed Telegram resources: exact 21-path contract, reviewed against this backend.
+            const telegram=JSON.parse(await fs.readFile('scripts/unified-release/telegram-paths.json','utf8'));
+            const backendHash=process.env.IUMRAH_LEGACY_BACKEND_SHA256||'2df3611f3c79ce6186c82232446ff32b02eb104d2ffdb564901e2cd790e5a994';
+            assert(/^[0-9a-f]{64}$/.test(backendHash||'')&&sha(old.get('index.js'))===backendHash,'Backend changed: review Telegram manifest and update approved SHA');
+            const files=await entries(path.resolve('.open-next/assets'));release=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();assert(/^[0-9a-f]{40}$/.test(release));files.set('/iumrah-release-'+release+'.json',Buffer.from(JSON.stringify({commit:release,target:'iumrah.uz'})));
+            const paths=[...files.keys()];assert.equal(telegram.length,21);
+            for(const p of telegram){assert(p.startsWith('/telegram/')&&!files.has(p),'Telegram path conflict');let r=await getPublic('https://iumrah-backend.helloiumrah.workers.dev'+p);files.set(p,Buffer.from(await r.arrayBuffer()))}
+            const entry=await fs.readFile('scripts/unified-release/production-legacy-router.mjs','utf8');
+            old.set('entry.mjs',entry+'\nimport backend from "./index.js"; import frontend from "./iumrah-uz-worker.js"; export {HotelImportWorkflow} from "./index.js"; export default compose(backend,frontend,'+JSON.stringify(paths)+');');
+            old.set('iumrah-uz-worker.js',await fs.readFile('.unified-frontend/iumrah-uz-worker.js','utf8'));
+            bindings.find(x=>x.name==='IUMRAH_WEB_RELEASE').text=release;modules=old;main='entry.mjs';assets={jwt:await assetSession(t,files),config:cfg};
+           }
+           const meta={main_module:main,compatibility_date:r.script_runtime.compatibility_date,compatibility_flags:r.script_runtime.compatibility_flags||[],keep_bindings:['secret_text'],bindings,assets,...(mode==='kelvin'?{keep_assets:true}:{})};
+           const f=new FormData();f.append('metadata',new Blob([JSON.stringify(meta)],{type:'application/json'}));for(const [name,code] of modules)f.append(name,new Blob([code],{type:'application/javascript+module'}),name);
+           assert.equal(active(await request(p+'/deployments')).id,d.id,'Concurrent deployment before upload');const v=await request(p+'/versions',{method:'POST',body:f});
+           verifyBindings(base,await request(p+'/versions/'+v.id),mode==='iumrah');
+           console.log('Verified non-active version '+v.id);
+           if(action==='prepare')return;
+           assert.equal(active(await request(p+'/deployments')).id,d.id,'Concurrent deployment before activation');
+           await check(t,mode);
+           const deployed=await request(p+'/deployments',{method:'POST',body:{strategy:'percentage',versions:[{version_id:v.id,percentage:100}]}});
+           try{await check(t,mode,release)}catch(e){
+            if(active(await request(p+'/deployments')).id===deployed.id){await request(p+'/deployments',{method:'POST',body:{strategy:'percentage',versions:[{version_id:d.version,percentage:100}]}});await check(t,mode);throw Error('Smoke check failed; restored original unified release')}
+            throw Error('Smoke failure and concurrent deployment; manual intervention required');
+           }
+           console.log('Smoke checks passed: '+v.id);
+          }
+          if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)run().catch(e=>{console.error(e.message);process.exitCode=1});
+          UNIFIED_EOF_75
+          cat > 'scripts/publish-unified.test.mjs' <<'UNIFIED_EOF_12533'
+          import {test} from 'node:test';
+          import assert from 'node:assert/strict';
+          import {verifyBindings,replaceSpyderManifest} from './publish-unified.mjs';
+          const sample=()=>({resources:{bindings:[{name:'DB',type:'d1',database_id:'original'},{name:'SECRET',type:'secret_text'}],script_runtime:{compatibility_date:'2026-11-10'},script:{handlers:['fetch'],named_handlers:[{name:'ChatHub',handlers:['fetch']}]}}});
+          test('equal bindings accepted',()=>verifyBindings(sample(),sample()));
+          test('changed DB, missing secret, changed runtime and lost DO rejected',()=>{for(const mutation of [x=>x.resources.bindings[0].database_id='other',x=>x.resources.bindings.pop(),x=>x.resources.script_runtime.compatibility_date='other',x=>x.resources.script.named_handlers=[]]){let n=sample();mutation(n);assert.throws(()=>verifyBindings(sample(),n))}});
+          test('manifest replacement does not modify API code',()=>{let c='original api\nvar site_manifest_default = '+JSON.stringify({hosts:{'spyder.ac':{},'ceo.spyder.ac':{}}})+';\n\n// server/unified-review/entry.mjs\napi.spyder.ac';const m={hosts:{'spyder.ac':{'/':'/x'},'ceo.spyder.ac':{'/':'/y'}}};assert.equal(replaceSpyderManifest(c,m),'original api\nvar site_manifest_default = '+JSON.stringify(m)+';\n\n// server/unified-review/entry.mjs\napi.spyder.ac');assert.throws(()=>replaceSpyderManifest(c+c,m))})
+          UNIFIED_EOF_12533
+          cat > 'scripts/unified-release/build-public.mjs' <<'UNIFIED_EOF_13947'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { gzipSync } from 'node:zlib';
+          import { createHash } from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const root=path.resolve(process.argv[2]||'site-release/public'), dest=path.resolve(process.argv[3]||'unified-live/public-assets.mjs');
+          const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.png':'image/png'};
+          const table={};
+          for(const f of fs.readdirSync(root,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){
+           assert(f.isFile()&&!f.isSymbolicLink()&&/^[a-z0-9][a-z0-9.-]+$/i.test(f.name),'Unexpected public entry: '+f.name);
+           const type=mime[path.extname(f.name)];assert(type,'Unsupported type '+f.name);
+           const bytes=fs.readFileSync(path.join(root,f.name));assert(bytes.length<=2*1024*1024);
+           const zip=gzipSync(bytes,{level:9});
+           const digest=createHash('sha256').update(bytes).digest('hex');
+           table['/'+f.name]={type,size:bytes.length,etag:'"'+digest+'"',gzip:zip.toString('base64')};
+          }
+          assert(table['/index.html'],'Index missing');
+          fs.writeFileSync(dest,'export default '+JSON.stringify(table)+';\n');console.log('Built',Object.keys(table).length,'public files',fs.statSync(dest).size,'bytes');
+          UNIFIED_EOF_13947
+          node --test scripts/publish-unified.test.mjs
+      - name: Upload unified version and optionally activate
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACTIVATE: ${{ inputs.activate }}
+        run: |
+          set -euo pipefail
+          action=prepare
+          if [ "$ACTIVATE" = true ]; then action=activate; fi
+          node scripts/publish-unified.mjs kelvin "$action"
