@@ -9,7 +9,7 @@ class MobileSIWC(unittest.TestCase):
         # the consumer view, not the account connection card. Parse-only missed it.
         source=(B/'KelvinDirectSIWC.swift').read_text()
         connection, vault=source.split('@MainActor struct KelvinVaultChat: View {',1)
-        for declaration in ('@State private var live = KelvinLiveReply()',
+        for declaration in ('@StateObject private var live = KelvinLiveReply()',
                             '@State private var speech = KelvinAnswerSpeech()'):
             self.assertNotIn(declaration, connection)
             self.assertEqual(vault.count(declaration), 1)
@@ -21,7 +21,7 @@ class MobileSIWC(unittest.TestCase):
         root=(B/'KelvinRoot.swift').read_text()
         live_row=root.split('struct KelvinLiveReplyRow: View {',1)[1].split('var body: some View',1)[0]
         self.assertIn('@ObservedObject var live: KelvinLiveReply', live_row)
-        self.assertIn('var onUpdate: (() -> Void)? = nil', live_row)
+        self.assertNotIn('onUpdate:', live_row); self.assertIn('KelvinAnswerRender(document: document, interactive: false)',root)
         self.assertIn('private var transcript: some View', vault)
         self.assertIn('private var composer: some View', vault)
         self.assertIn('private func messageRow(_ turn: Message, linkedByMessage:', vault)
@@ -45,14 +45,14 @@ class MobileSIWC(unittest.TestCase):
         send=vault.split('private func send(_ text: String)',1)[1].split('\n}',1)[0]
         self.assertIn('requestLatest(); live.begin(id)',send)
         root=(B/'KelvinRoot.swift').read_text()
-        self.assertIn('!snapshot.isEmpty && snapshot != text',root)
+        self.assertIn('!snapshot.isEmpty, snapshot != latest',root); self.assertIn('guard worker == nil else { return }',root)
     def test_main_chat_provider_status_does_not_read_keychain_during_render(self):
         chat=(B/'KelvinDirectSIWC.swift').read_text().split('struct KelvinVaultChat: View {',1)[1].split('// Local-only attachment cards.',1)[0]
         self.assertEqual(chat.count('account.status()'),1)
         self.assertIn('private func refreshProviderModel()',chat)
         self.assertIn('if connectionModel != model { connectionModel = model }',chat)
         self.assertIn('.onChange(of: account.connectionRevision)',chat)
-        self.assertIn('state.passOfflineMode || state.sessionExpired ? nil : connectionModel',chat)
+        self.assertIn('state.sessionExpired ? nil : connectionModel',chat)
         self.assertIn('!state.canManageProvider || job != nil || pending != nil',chat)
     def test_provider_account_scope_and_registration_reuse(self):
         source=(B/'PassSIWC.swift').read_text()
@@ -115,7 +115,7 @@ class MobileSIWC(unittest.TestCase):
         self.assertIn('requestConsent: operation == .consent',ui)
         self.assertIn('account.needsStorageRetry',ui)
         self.assertIn('account.planPermissionRequired',ui)
-        self.assertIn('enableOnline()',ui)
+        self.assertNotIn('enableOnline()',ui); self.assertIn('Continue with ChatGPT',ui)
         self.assertIn('if autoSelect, let result, account.inferenceTested',ui)
         self.assertIn('if !account.isBrowserPresenting { stop() }',ui)
         browser=(B/'PassSIWC.swift').read_text().split('private struct PassSIWCCredential',1)[0]
@@ -130,7 +130,7 @@ class MobileSIWC(unittest.TestCase):
             view=(B/name).read_text()
             self.assertNotIn('VaultIntent.detect(', view)
             self.assertNotIn('VaultSearch.rank(', view)
-        operations = ('vaultRoute', 'searchVaultCards', 'correctVaultCard', 'editVaultMetadata', 'classifyVaultCard', 'organizePassDocuments', 'searchPassDocuments', 'searchPassVault')
+        operations = ('vaultRoute', 'searchVaultCards', 'correctVaultCard', 'editVaultMetadata', 'classifyVaultCard', 'organizePassDocuments', 'searchPassDocuments')
         for name in operations:
             block = app.split('    func '+name+'(', 1)[1].split('\n    func ', 1)[0].split('\n    private func ', 1)[0]
             self.assertNotIn('directReply(', block, name)
@@ -147,15 +147,15 @@ class MobileSIWC(unittest.TestCase):
         reply=app.split('    func vaultChatReply(',1)[1].split('    func directReply(',1)[0]
         self.assertIn('var prompt = text', reply)
         self.assertIn('directReply(prompt,', reply)
-        self.assertIn('if let since = approvedHistorySince, quickPermit == nil', reply)
-        self.assertIn('PassDirectContext.approvedHistory(vaultMessages, since: since)', reply)
-        self.assertIn('memory: [], related: []', reply)
+        self.assertIn('approvedHistorySince != nil && quickPermit == nil', reply)
+        self.assertIn('onlinePlan(text:', reply)
+        self.assertIn('selected = selected.filter', reply)
         view=(B/'KelvinDirectSIWC.swift').read_text()
         send=view.split('    private func send(_ text: String)',1)[1].split('\n}',1)[0]
         self.assertNotIn('vaultRoute(',send)
         self.assertIn('state.vaultChatReply(text',send)
-        self.assertIn('Button("Search Vault on device")',view)
-        self.assertIn('Button("Save as private note")',view)
+        self.assertIn('Button("Allow and continue")',view)
+        self.assertNotIn('saveOfflineNote(',view)
         core=(ROOT/'Kelvin/Core/ExecutionDomain.swift').read_text()
         self.assertNotIn('func classificationPrompt(',core)
         self.assertIn('NLEmbedding.sentenceEmbedding',core)

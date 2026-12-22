@@ -214,6 +214,29 @@ public actor MemoryStore {
             return $0.id.uuidString > $1.id.uuidString
         }
     }
+    func unifiedPass(_ workspace: UUID) throws -> PassUnifiedSnapshot {
+        try check(workspace)
+        return PassUnifiedIndex.build(state.conversations.filter {
+            $0.workspaceID == workspace && $0.localOnly == true && $0.vaultOnly == true && $0.deletedAt == nil
+        })
+    }
+    // Forget the explicitly remembered fact and remove its original exchange from
+    // future AI context; keep the visible chronology and Vault records intact.
+    func forgetPassFact(_ message: UUID, workspace: UUID) throws {
+        try check(workspace)
+        guard let i = state.conversations.firstIndex(where: {
+            $0.workspaceID == workspace && $0.localOnly == true && $0.vaultOnly == true && $0.deletedAt == nil &&
+            $0.messages.contains(where: { $0.id == message && $0.passRememberedFact != nil })
+        }), let j = state.conversations[i].messages.firstIndex(where: { $0.id == message && $0.role == .assistant }) else { throw KelvinError.missingRecord }
+        var next = state
+        next.conversations[i].messages[j].passRememberedFact = nil
+        next.conversations[i].messages[j].passContextApproved = nil
+        if let parent = next.conversations[i].messages[j].replyToID,
+           let user = next.conversations[i].messages.firstIndex(where: { $0.id == parent && $0.role == .user }) {
+            next.conversations[i].messages[user].passContextApproved = nil
+        }
+        try commit(next)
+    }
     func passTranscript(_ id: UUID, workspace: UUID) throws -> Conversation {
         try check(workspace)
         guard let c = state.conversations.first(where: { $0.id == id && $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil }) else { throw KelvinError.missingRecord }
@@ -389,6 +412,10 @@ public actor MemoryStore {
                 (privateChat && user.passContextApproved == true && assistant.passContextApproved == true &&
                  GlobalContextSelection.safeTurn(user) && GlobalContextSelection.safeTurn(assistant)),
               (assistant.vaultDocumentIDs == nil || privateChat),
+              (assistant.passTopicID == nil && assistant.passTopicTitle == nil && assistant.passRememberedFact == nil) || privateChat,
+              (assistant.passTopicID == nil) == (assistant.passTopicTitle == nil),
+              assistant.passTopicTitle.map({ !$0.isEmpty && $0.utf8.count <= 320 }) ?? true,
+              assistant.passRememberedFact.map({ !$0.isEmpty && $0.utf8.count <= 2000 }) ?? true,
               (assistant.vaultDocumentIDs?.count ?? 0) <= 20,
               Set(assistant.vaultDocumentIDs ?? []).count == (assistant.vaultDocumentIDs?.count ?? 0),
               (user.protectedAttachmentCount.map { (1...12).contains($0) } ?? true),
@@ -399,7 +426,7 @@ public actor MemoryStore {
         if privateChat, separatePrivateThread, let conversation {
             guard let existing = next.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil && $0.archived != true }) else { throw KelvinError.wrongWorkspace }
             index = existing
-        } else if privateChat, !separatePrivateThread, let existing = next.conversations.lastIndex(where: { $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil && ConversationPolicy.permits($0.messages.count) }) { index = existing }
+        } else if privateChat, !separatePrivateThread, let existing = next.conversations.lastIndex(where: { $0.workspaceID == workspace && $0.vaultOnly == true && $0.localOnly == true && $0.deletedAt == nil && $0.archived != true && ConversationPolicy.permits($0.messages.count) }) { index = existing }
         else if !privateChat, let conversation {
             guard let existing = next.conversations.firstIndex(where: { $0.id == conversation && $0.workspaceID == workspace && $0.localOnly != true && $0.vaultOnly != true && $0.deletedAt == nil && $0.archived != true }) else { throw KelvinError.wrongWorkspace }
             index = existing

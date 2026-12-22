@@ -116,26 +116,158 @@ extension AppState {
     }
     // One lease owns inference AND the encrypted transcript commit. A sync
     // commit, navigation or account operation cannot enter between them.
+    // Provider-only planning. Storage IDs never leave the device. The model receives
+    // user-approved descriptions, never secret field values, bytes, usernames or OCR.
+    private struct OnlineCandidates {
+        var topics: [PassTopic]
+        var records: [PassOnlineReference]
+        var recent: [PassOnlineContract.Turn]
+        var relevant: [PassOnlineContract.Turn]
+        var facts: [String]
+    }
+    private func onlineCandidates(text: String, workspace w: UUID, secrets: [String], allowContext: Bool) async throws -> OnlineCandidates {
+        guard allowContext, let store else { return .init(topics: [], records: [], recent: [], relevant: [], facts: []) }
+        let snapshot = try await store.unifiedPass(w)
+        let browse = try await loadVaultBrowseSnapshot(workspace: w)
+        func safe(_ text: String, limit: Int = 700) -> Bool {
+            PassCloudPrivacy.permits(text, secrets: secrets, maxBytes: limit) &&
+            (try? TrustEngine.rejectSecrets([text], protectedValues: secrets)) != nil
+        }
+        let terms = GlobalContextSelection.terms(text)
+        func score(_ value: String) -> Int { GlobalContextSelection.score(value, terms: terms) }
+        let topics = Array(snapshot.topics.filter { safe($0.title, limit: 320) }.sorted {
+            let a = score($0.title), b = score($1.title)
+            return a == b ? $0.lastActivity > $1.lastActivity : a > b
+        }.prefix(22))
+        var recentIDs: [UUID: Date] = [:]
+        for message in snapshot.messages {
+            for id in (message.vaultDocumentIDs ?? []) + (message.vaultCardIDs ?? []) { recentIDs[id] = message.date }
+        }
+        var refs: [PassOnlineReference] = []
+        for item in browse.items {
+            // Field values, labels, usernames, storage keys and IDs are not encoded.
+            let description = ([item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? ""].filter { safe($0, limit: 400) }).joined(separator: " · ")
+            if safe(description) { refs.append(.init(id: item.id, kind: .card, description: item.kind.rawValue + ": " + description, date: recentIDs[item.id] ?? item.lastRevealedAt ?? .distantPast)) }
+        }
+        for item in browse.documents {
+            let description = ([item.cardTitle ?? "", item.caption ?? ""].filter { safe($0, limit: 400) }).joined(separator: " · ")
+            // User-supplied description preferred; only a safe filename is a fallback.
+            let label = description.isEmpty ? item.title : description
+            if safe(label) { refs.append(.init(id: item.id, kind: .document, description: item.resolvedCategory.rawValue + ": " + label, date: recentIDs[item.id] ?? item.createdAt)) }
+        }
+        let latest = Array(refs.filter { recentIDs[$0.id] != nil }.sorted { $0.date > $1.date }.prefix(4))
+        let latestIDs = Set(latest.map(\.id))
+        refs = latest + Array(refs.filter { !latestIDs.contains($0.id) }.sorted {
+            let a = score($0.description), b = score($1.description)
+            return a == b ? $0.date > $1.date : a > b
+        }.prefix(20 - latest.count))
+        // The latest linked item is prioritized for pronouns such as “show it”.
+        let turns = GlobalContextSelection.safeHistory(snapshot.messages).filter { $0.passContextApproved == true && safe($0.text, limit: 3000) }
+        func turn(_ m: Message) -> PassOnlineContract.Turn { .init(role: m.role.rawValue, text: m.text) }
+        let recent = Array(turns.suffix(12))
+        let recentSet = Set(recent.map(\.id))
+        let related = Array(turns.filter { !recentSet.contains($0.id) && score($0.text) > 0 }.sorted {
+            let a = score($0.text), b = score($1.text)
+            return a == b ? $0.date > $1.date : a > b
+        }.prefix(10)).sorted { $0.date < $1.date }
+        // Explicit memories are committed on the same encrypted assistant row.
+        // Also honor manually approved existing memory entries; never share private notes.
+        let historical = snapshot.messages.compactMap { m -> (String, Date)? in
+            guard let fact = m.passRememberedFact, safe(fact, limit: 2000) else { return nil }
+            return (fact, m.date)
+        }
+        let existing = try await store.records(w).filter { $0.isCurrent && $0.confirmed && $0.shareWithModels && safe($0.text, limit: 2000) }.map { ($0.text, $0.updatedAt) }
+        var seen = Set<String>()
+        let facts = (historical + existing).sorted {
+            let a = score($0.0), b = score($1.0)
+            return a == b ? $0.1 > $1.1 : a > b
+        }.filter { seen.insert($0.0).inserted }.prefix(16).map { $0.0 }
+        try Task.checkCancellation()
+        return .init(topics: topics, records: refs, recent: recent.map(turn), relevant: related.map(turn), facts: facts)
+    }
+    private func localConversationDate() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+    private func onlinePlan(text: String, model: String, workspace w: UUID, secrets: [String], mode: String, allowContext: Bool) async throws -> (PassOnlinePlan, PassOnlineTopic, [PassOnlineReference], OnlineCandidates) {
+        let budget = InfiniteContextBudget.bytes(verifiedContextTokens: PassSIWCAccount.shared.contextTokens(for: model))
+        var c = try await onlineCandidates(text: text, workspace: w, secrets: secrets, allowContext: allowContext)
+        // Model sees arrays in precisely the same order as the local resolver.
+        // Shrink whole entries, never cut a secret-bearing byte string mid-value.
+        let date = localConversationDate()
+        var prompt = ""
+        while true {
+            let input = PassOnlineContract.Input(request: text, localDate: date, topics: c.topics.map(\.title), availableRecords: c.records.map(\.description), recent: c.recent, relevant: c.relevant, rememberedFacts: c.facts, mode: mode)
+            if let value = try? PassOnlineContract.prompt(input, planning: true, budget: budget) { prompt = value; break }
+            if !c.relevant.isEmpty { c.relevant.removeLast() }
+            else if c.recent.count > 2 { c.recent.removeFirst() }
+            else if c.records.count > 1 { c.records.removeLast() }
+            else if !c.facts.isEmpty { c.facts.removeLast() }
+            else if !c.topics.isEmpty { c.topics.removeLast() }
+            else { throw KelvinError.budgetExceeded }
+        }
+        try TrustEngine.rejectSecrets([prompt], protectedValues: secrets)
+        let raw = try await directReply(prompt, model: model, workspace: w, requestID: UUID())
+        try TrustEngine.rejectSecrets([raw], protectedValues: secrets)
+        let plan = try PassOnlineContract.selected(raw, topicCount: c.topics.count, recordCount: c.records.count)
+        let topic = try PassOnlineContract.topic(plan, topics: c.topics, newID: UUID())
+        guard PassCloudPrivacy.permits(topic.title, secrets: secrets, maxBytes: 320),
+              topic.recordTitle.map({ PassCloudPrivacy.permits($0, secrets: secrets, maxBytes: 320) }) ?? true else { throw KelvinError.denied }
+        if let fact = plan.rememberedFact {
+            guard mode == "chat", PassCloudPrivacy.permits(fact, secrets: secrets, maxBytes: 2000) else { throw KelvinError.denied }
+        }
+        return (plan, topic, plan.recordIndices.map { c.records[$0] }, c)
+    }
+    func inferPassAttachmentTopic(_ description: String, model: String, workspace w: UUID, stagedValues: [String] = [], allowContext: Bool) async throws -> PassOnlineTopic {
+        guard !busy, workspace == w, let lease = beginOperation(.intelligence) else { throw KelvinError.busy }
+        defer { endOperation(lease) }
+        let epoch = vaultAuthorizationEpoch
+        try checkTransfer(epoch)
+        let secrets = try await vault.protectedValues() + stagedValues
+        guard PassCloudPrivacy.permits(description, secrets: secrets) else { throw KelvinError.denied }
+        let (_, topic, _, _) = try await onlinePlan(text: description, model: model, workspace: w, secrets: secrets, mode: "attachment", allowContext: allowContext)
+        try checkTransfer(epoch); guard workspace == w else { throw KelvinError.denied }
+        return topic
+    }
     func vaultChatReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil, approvedHistorySince: Date? = nil) async throws -> String {
-        guard KelvinPrivateDocumentIntent.route(text) == nil, !busy, workspace == w else { throw KelvinError.denied }
-        guard !passChatAtLimit else { throw KelvinError.conversationLimit }
+        guard !busy, workspace == w else { throw KelvinError.denied }
         guard let operation = beginOperation(.intelligence) else { throw KelvinError.busy }; defer { endOperation(operation) }
         let epoch = vaultAuthorizationEpoch
         if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
         let secrets = try await vault.protectedValues()
         guard PassCloudPrivacy.permits(text, secrets: secrets) else { throw KelvinError.denied }
-        // History is opt-in, confined to the current thread and to ordinary
-        // turns made since direct-chat consent. Quick access remains text-only.
         var prompt = text
-        if let since = approvedHistorySince, quickPermit == nil {
-            let eligible = PassDirectContext.approvedHistory(vaultMessages, since: since)
+        var topic: PassOnlineTopic?
+        var fact: String?
+        var selected: [PassOnlineReference] = []
+        if approvedHistorySince != nil && quickPermit == nil {
+            onEvent?(.thinking)
+            let (plan, assignment, references, candidates) = try await onlinePlan(text: text, model: model, workspace: w, secrets: secrets, mode: "chat", allowContext: true)
+            topic = assignment; fact = PassOnlineContract.allowsExplicitMemory(text) ? plan.rememberedFact : nil; selected = references
+            // Check the selected IDs against current authorized summaries before
+            // grounding the answer. Provider output grants no access itself.
+            let live = try await loadVaultBrowseSnapshot(workspace: w, force: true)
+            let cards = Set(live.items.map(\.id)), docs = Set(live.documents.map(\.id))
+            selected = selected.filter { $0.kind == .card ? cards.contains($0.id) : docs.contains($0.id) }
             let budget = InfiniteContextBudget.bytes(verifiedContextTokens: PassSIWCAccount.shared.contextTokens(for: model))
-            let plan = try InfiniteContext.plan(input: text, history: eligible, memory: [], related: [], language: KelvinLanguage.code, byteBudget: budget, permits: {
-                PassCloudPrivacy.permits($0, secrets: secrets, maxBytes: budget) && (try? TrustEngine.rejectSecrets([$0], protectedValues: secrets)) != nil
-            })
-            prompt = plan.prompt
+            var recent = candidates.recent, related = candidates.relevant, facts = candidates.facts
+            if let fact { facts.insert(fact, at: 0) }
+            let date = localConversationDate()
+            while true {
+                let input = PassOnlineContract.Input(request: text, localDate: date, topics: [], availableRecords: selected.map(\.description), recent: recent, relevant: related, rememberedFacts: facts, mode: fact == nil ? "chat" : "remember")
+                if let value = try? PassOnlineContract.prompt(input, planning: false, budget: budget) { prompt = value; break }
+                if !related.isEmpty { related.removeLast() }
+                else if !recent.isEmpty { recent.removeFirst() }
+                else if facts.count > (fact == nil ? 0 : 1) { facts.removeLast() }
+                else { throw KelvinError.budgetExceeded }
+            }
         }
         try TrustEngine.rejectSecrets([prompt], protectedValues: secrets)
+        if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
+        guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         let capture = PassResponseCapture()
         let answer = try await directReply(prompt, model: model, workspace: w, requestID: requestID, onEvent: { event in
             capture.receive(event)
@@ -145,7 +277,15 @@ extension AppState {
         try Task.checkCancellation()
         if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
         guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
-        try await appendPrivateChat(text, answer: answer, workspace: w, info: capture.snapshot(), requestID: requestID, epoch: epoch, quickPermit: quickPermit, contextApproved: approvedHistorySince != nil && quickPermit == nil)
+        // The final committed view consumes this exact cached AST rather than
+        // flashing raw Markdown when the streaming row disappears.
+        try TrustEngine.rejectSecrets([answer], protectedValues: secrets)
+        if onEvent != nil && quickPermit == nil {
+            await KelvinMarkdownCache.shared.warm([answer])
+            try Task.checkCancellation(); try checkTransfer(epoch)
+            guard workspace == w else { throw KelvinError.denied }
+        }
+        try await appendPrivateChat(text, answer: answer, workspace: w, info: capture.snapshot(), requestID: requestID, epoch: epoch, quickPermit: quickPermit, contextApproved: approvedHistorySince != nil && quickPermit == nil, topic: topic, rememberedFact: fact, references: selected)
         return answer
     }
     func directReply(_ text: String, model: String, workspace w: UUID, requestID: UUID, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil) async throws -> String {

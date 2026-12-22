@@ -448,13 +448,13 @@
       .sheet(isPresented: Binding(get: { cameraPicker && configuration.compactCamera }, set: { if !$0 { cameraPicker = false } })) {
         ComposerCompactCamera { data in
           cameraPicker = false
-          if let data { append(data, name: "Camera.jpg") }
+          if let data { importCamera(data) }
         }.presentationDetents([.fraction(0.60)]).presentationDragIndicator(.hidden).presentationCornerRadius(30)
       }
       .fullScreenCover(isPresented: Binding(get: { cameraPicker && !configuration.compactCamera }, set: { if !$0 { cameraPicker = false } })) {
         ComposerCamera { data in
           cameraPicker = false
-          if let data { append(data, name: "Camera.jpg") }
+          if let data { importCamera(data) }
         }.ignoresSafeArea()
       }
     }
@@ -998,19 +998,34 @@
           haptics: configuration.haptics, motion: motion, onDone: { portal.dismiss() })
       }
     }
-    private func append(_ data: Data, name: String) {
-      guard attached, !configuration.inputLocked, scenePhase != .background,
+    private func append(_ data: Data, name: String, token: UUID) async {
+      guard attached, !configuration.inputLocked, scenePhase != .background, importGeneration == token,
             data.count > 0, data.count <= ComposerFileRead.absoluteItemLimit else { return }
       let limits = configuration.importLimits
       let bytes = attachments.reduce(0) { $0 + $1.data.count }
-      guard
-        limits.permits(
-          itemBytes: data.count, existingCount: attachments.count, existingBytes: bytes)
-      else {
-        error = "Attachment limit reached"
-        return
+      guard limits.permits(itemBytes: data.count, existingCount: attachments.count, existingBytes: bytes) else {
+        error = "Attachment limit reached"; return
       }
-      withAnimation(motion) { attachments.append(.init(name: name, data: data)) }
+      // ImageIO decode must not block keyboard layout, camera dismissal or scrolling.
+      let worker = Task.detached(priority: .utility) { ComposerAttachment.thumbnailCG(data) }
+      let preview = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+      guard !Task.isCancelled, attached, !configuration.inputLocked, scenePhase != .background,
+            importGeneration == token else { return }
+      let currentBytes = attachments.reduce(0) { $0 + $1.data.count }
+      guard limits.permits(itemBytes: data.count, existingCount: attachments.count, existingBytes: currentBytes) else {
+        error = "Attachment limit reached"; return
+      }
+      let item = ComposerAttachment(name: name, data: data, preparedPreview: preview.map { UIImage(cgImage: $0) })
+      withAnimation(motion) { attachments.append(item) }
+    }
+    private func importCamera(_ data: Data) {
+      guard attached, !importing, !configuration.inputLocked, scenePhase != .background else { return }
+      importing = true
+      let token = UUID(); importGeneration = token
+      importTask = Task { @MainActor in
+        defer { if importGeneration == token { importing = false; importTask = nil } }
+        await append(data, name: "Camera.jpg", token: token)
+      }
     }
     private func cancelImports() {
       importGeneration = UUID(); importTask?.cancel(); importTask = nil; importing = false
@@ -1027,7 +1042,7 @@
           do {
             let photo = try await item.loadTransferable(type: ComposerImportedPhoto.self)
             guard !Task.isCancelled, importGeneration == token, attached else { return }
-            if let photo { append(photo.data, name: "Photo-\(i+1)") }
+            if let photo { await append(photo.data, name: "Photo-\(i+1)", token: token) }
             else { error = "Unable to read photo" }
           } catch { if !Task.isCancelled, importGeneration == token { self.error = error.localizedDescription } }
         }
@@ -1047,7 +1062,7 @@
               let job = Task.detached(priority: .userInitiated) { try ComposerFileRead.read(url, limit: limit) }
               let data = try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
               guard !Task.isCancelled, importGeneration == token, attached else { return }
-              append(data, name: url.lastPathComponent)
+              await append(data, name: url.lastPathComponent, token: token)
             } catch { if !Task.isCancelled, importGeneration == token { self.error = error.localizedDescription } }
           }
         }

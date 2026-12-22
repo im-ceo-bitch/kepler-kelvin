@@ -11,13 +11,12 @@ KIT = (ROOT/'Kelvin/KelvinPassKit/Sources/KelvinPassKit/PrivateDocumentIntent.sw
 class PrivateDocumentIntelligence(unittest.TestCase):
     def test_route_before_network_review(self):
         review = CHAT.split('private func review(_ input: String)', 1)[1].split('private func performLocal',1)[0]
-        self.assertLess(review.index('KelvinPrivateDocumentIntent.route(text)'), review.index('PassLocalDialogue.followUp(text)'))
-        self.assertLess(review.index('KelvinPrivateDocumentIntent.route(text)'), review.index('pending = text'))
-        self.assertIn('presentDocumentAction(intent, consumeDraft: true); return', review)
-        send = CHAT.split('private func send(_ text: String)', 1)[1].split('// Local-only attachment cards.',1)[0]
-        self.assertLess(send.index('KelvinPrivateDocumentIntent.route(text)'), send.index('state.vaultChatReply'))
-        reply = STATE.split('func vaultChatReply(',1)[1].split('func directReply(',1)[0]
-        self.assertLess(reply.index('KelvinPrivateDocumentIntent.route(text) == nil'), reply.index('directReply('))
+        self.assertIn('PassLocalDialogue.credential(text)',review)
+        self.assertNotIn('LocalVaultIntelligence.route',review)
+        self.assertNotIn('KelvinPrivateDocumentIntent.route',review)
+        self.assertIn('send(text)',review)
+        self.assertIn('presentDocumentAction(.help)',CHAT)
+        self.assertIn('state.vaultChatReply(text',CHAT)
     def test_reuses_transfer_and_viewer(self):
         sheet = CHAT.split('struct KelvinPrivateDocumentActionSheet: View',1)[1]
         for text in ('KelvinVaultPassCreateSheet(', 'KelvinWalletTransferPage(state: state, mode: .export', 'KelvinWalletTransferPage(state: state, mode: .importFile', 'KelvinVaultProtectedPassViewer(', 'KelvinVaultFileReader.read(', 'KelvinPassEnvelope.decode(document.bytes)'):
@@ -28,7 +27,7 @@ class PrivateDocumentIntelligence(unittest.TestCase):
         sheet = CHAT.split('struct KelvinPrivateDocumentActionSheet: View',1)[1]
         for text in ('state.workspace == request.workspace', 'state.kelvinDocumentAuthorizationToken(workspace: request.workspace) == request.authorization', 'try Task.checkCancellation()', 'state.sessionExpired', 'protectedDataWillBecomeUnavailableNotification', 'openJob?.cancel()', 'document.workspaceID == request.workspace'):
             self.assertIn(text,sheet)
-        self.assertIn('if phase == .background { documentRequest = nil;', CHAT)
+        self.assertIn('if phase == .background { cancelFollow();', CHAT); self.assertIn('didLoadDocuments = false; documentRequest = nil;',CHAT)
         self.assertIn('&& documentRequest == nil',CHAT)
     def test_pure_metadata_router(self):
         self.assertIn('public let metadata: [String]', KIT)

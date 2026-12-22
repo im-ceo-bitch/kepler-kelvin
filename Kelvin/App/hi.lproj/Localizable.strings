@@ -1058,3 +1058,21 @@
 "Values stay on device" = "मान डिवाइस पर रहते हैं";
 "Save protected card" = "सुरक्षित कार्ड सहेजें";
 "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Kelvin Pass में सीधी चैट वैकल्पिक है। चालू करने के बाद संदर्भ के लिए स्वीकृत सामान्य संदेश ही उपयोग किए जाते हैं। सुरक्षित कार्ड, स्थानीय खोज, पुराने संदेश और दूसरी बातचीत शामिल नहीं हैं। कार्ड का विवरण केवल कनेक्टेड मोड में भेजने पर जाता है; मान और फ़ील्ड लेबल स्थानीय रहते हैं।";
+
+// Unified discussion and AI context
+"AI context" = "AI संदर्भ";
+"Allow ChatGPT to use ordinary chat, remembered facts and safe Vault descriptions to connect discussions and find records? Passwords, secret fields and file contents stay on your device. Use protected cards for secrets. You can reset this permission in the chat menu." = "क्या ChatGPT को विषय जोड़ने और रिकॉर्ड खोजने के लिए सामान्य बातचीत, याद रखे गए तथ्य और वॉल्ट के सुरक्षित विवरण इस्तेमाल करने दें? पासवर्ड, गोपनीय फ़ील्ड और फ़ाइल सामग्री आपके डिवाइस पर रहती हैं। रहस्यों के लिए सुरक्षित कार्ड इस्तेमाल करें। चैट मेनू में अनुमति रीसेट कर सकते हैं।";
+"Allow and continue" = "अनुमति दें और जारी रखें";
+"Could not save files. Check your AI connection, description and available storage." = "फ़ाइलें सहेजी नहीं जा सकीं। AI कनेक्शन, विवरण और उपलब्ध स्थान जांचें।";
+"Describe the attachment before sending" = "भेजने से पहले अटैचमेंट का विवरण दें";
+"Discussions" = "चर्चाएँ";
+"Load older discussions" = "पुरानी चर्चाएँ लोड करें";
+"Protected contents are never sent" = "सुरक्षित सामग्री कभी नहीं भेजी जाती";
+"Reset AI context permission" = "AI संदर्भ की अनुमति रीसेट करें";
+"Search discussions" = "चर्चाएँ खोजें";
+"Use only a description, not protected values" = "केवल विवरण दें, गोपनीय मान नहीं";
+"No discussions yet" = "अभी कोई चर्चा नहीं";
+"Remembered" = "याद रखा गया";
+"Remove from AI memory" = "AI मेमोरी से हटाएँ";
+"The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "बातचीत दिखाई देगी, लेकिन यह तथ्य और इसकी मूल बातचीत अब AI संदर्भ के रूप में नहीं भेजी जाएगी।";
+"Private entries" = "निजी रिकॉर्ड";

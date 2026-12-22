@@ -1,4 +1,31 @@
 import Foundation
+#if canImport(ImageIO)
+import ImageIO
+#endif
+
+public struct VaultImageGeometry: Codable, Sendable, Equatable {
+    public let width: Int
+    public let height: Int
+    public var aspectRatio: Double? {
+        guard width > 0, height > 0, width <= 32768, height <= 32768,
+              width <= 120_000_000 / height else { return nil }
+        return Double(width) / Double(height)
+    }
+    static func read(_ bytes: Data) -> Self? {
+        #if canImport(ImageIO)
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = (p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let h = (p[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else { return nil }
+        let orientation = (p[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let rotated = (5...8).contains(orientation)
+        let result = Self(width: rotated ? h : w, height: rotated ? w : h)
+        return result.aspectRatio == nil ? nil : result
+        #else
+        return nil
+        #endif
+    }
+}
 
 public struct VaultItem: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable { case password, secureNote, apiKey }
@@ -88,6 +115,7 @@ public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
     public let createdAt: Date
     public var cardTitle: String? = nil
     public var caption: String? = nil
+    public var imageGeometry: VaultImageGeometry? = nil
     public init(workspace: UUID, title: String, mediaType: String, bytes: Data, cardTitle: String? = nil, caption: String? = nil) throws {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let heading = cardTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -104,6 +132,7 @@ public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
         self.id = UUID(); self.workspaceID = workspace; self.title = name; self.mediaType = mediaType; self.bytes = bytes; self.createdAt = Date()
         self.cardTitle = heading.flatMap { $0.isEmpty ? nil : $0 }
         self.caption = description.flatMap { $0.isEmpty ? nil : $0 }
+        if mediaType.hasPrefix("image/") { imageGeometry = VaultImageGeometry.read(bytes) }
     }
     func renamed(to title: String) throws -> Self {
         // Reuse the canonical filename validation; do not replace the record's identity.
@@ -113,10 +142,10 @@ public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
     /// A copy has a new identity; its bytes and user metadata remain unchanged.
     func copied(to workspace: UUID) throws -> Self {
         var result = try Self(workspace: workspace, title: title, mediaType: mediaType, bytes: bytes, cardTitle: cardTitle, caption: caption)
-        result.category = category
+        result.category = category; result.imageGeometry = imageGeometry ?? result.imageGeometry
         return result
     }
-    public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt, cardTitle: cardTitle, caption: caption, category: category) }
+    public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt, cardTitle: cardTitle, caption: caption, category: category, imageGeometry: imageGeometry) }
     public var category: VaultDocumentCategory? = nil
 }
 public enum VaultDocumentCategory: String, Codable, Sendable, CaseIterable {
@@ -146,6 +175,7 @@ public struct VaultDocumentSummary: Codable, Sendable, Equatable, Identifiable {
     public var cardTitle: String? = nil
     public var caption: String? = nil
     public var category: VaultDocumentCategory? = nil
+    public var imageGeometry: VaultImageGeometry? = nil
     public var resolvedCategory: VaultDocumentCategory { category ?? .inferred(mediaType, name: title) }
     public func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)

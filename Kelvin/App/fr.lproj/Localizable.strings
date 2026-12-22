@@ -1058,3 +1058,21 @@
 "Values stay on device" = "Les valeurs restent sur l’appareil";
 "Save protected card" = "Enregistrer la carte protégée";
 "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Dans Kelvin Pass, le chat direct est facultatif. Seuls les messages ordinaires autorisés depuis son activation sont utilisables. Cartes protégées, recherches locales, anciens messages et autres conversations sont exclus. La description d’une carte est envoyée uniquement lors de son envoi en mode connecté ; valeurs et noms de champs restent locaux.";
+
+// Unified discussion and AI context
+"AI context" = "Contexte IA";
+"Allow ChatGPT to use ordinary chat, remembered facts and safe Vault descriptions to connect discussions and find records? Passwords, secret fields and file contents stay on your device. Use protected cards for secrets. You can reset this permission in the chat menu." = "Autoriser ChatGPT à utiliser les conversations ordinaires, les faits mémorisés et les descriptions sûres du coffre pour relier les sujets et retrouver les éléments ? Les mots de passe, champs secrets et contenus des fichiers restent sur votre appareil. Utilisez les cartes protégées pour les secrets. Vous pouvez réinitialiser cette autorisation dans le menu du chat.";
+"Allow and continue" = "Autoriser et continuer";
+"Could not save files. Check your AI connection, description and available storage." = "Impossible d’enregistrer les fichiers. Vérifiez la connexion IA, la description et l’espace disponible.";
+"Describe the attachment before sending" = "Décrivez la pièce jointe avant l’envoi";
+"Discussions" = "Discussions";
+"Load older discussions" = "Charger les discussions précédentes";
+"Protected contents are never sent" = "Les contenus protégés ne sont jamais envoyés";
+"Reset AI context permission" = "Réinitialiser l’autorisation du contexte IA";
+"Search discussions" = "Rechercher des discussions";
+"Use only a description, not protected values" = "Saisissez une description, pas de valeurs protégées";
+"No discussions yet" = "Aucune discussion pour le moment";
+"Remembered" = "Mémorisé";
+"Remove from AI memory" = "Retirer de la mémoire IA";
+"The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "La conversation reste visible, mais ce fait et son échange d’origine ne seront plus envoyés comme contexte IA.";
+"Private entries" = "Éléments privés";

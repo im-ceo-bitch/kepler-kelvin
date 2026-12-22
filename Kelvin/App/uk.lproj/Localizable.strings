@@ -1058,3 +1058,21 @@
 "Values stay on device" = "Значення залишаються на пристрої";
 "Save protected card" = "Зберегти захищену картку";
 "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "У Kelvin Pass прямий чат необов’язковий. Використовуються лише звичайні повідомлення, дозволені для контексту після ввімкнення. Захищені картки, локальні пошуки, старі повідомлення та інші чати виключено. Опис картки надсилається лише в підключеному режимі; значення й назви полів залишаються локальними.";
+
+// Unified discussion and AI context
+"AI context" = "Контекст ШІ";
+"Allow ChatGPT to use ordinary chat, remembered facts and safe Vault descriptions to connect discussions and find records? Passwords, secret fields and file contents stay on your device. Use protected cards for secrets. You can reset this permission in the chat menu." = "Дозволити ChatGPT використовувати звичайні розмови, запам’ятовані факти та безпечні описи сейфа для зв’язку тем і пошуку записів? Паролі, секретні поля й вміст файлів залишаються на пристрої. Використовуйте захищені картки для секретів. Дозвіл можна скинути в меню чату.";
+"Allow and continue" = "Дозволити й продовжити";
+"Could not save files. Check your AI connection, description and available storage." = "Не вдалося зберегти файли. Перевірте підключення ШІ, опис і вільне місце.";
+"Describe the attachment before sending" = "Опишіть вкладення перед надсиланням";
+"Discussions" = "Обговорення";
+"Load older discussions" = "Завантажити попередні обговорення";
+"Protected contents are never sent" = "Захищений вміст не надсилається";
+"Reset AI context permission" = "Скинути дозвіл на контекст ШІ";
+"Search discussions" = "Пошук обговорень";
+"Use only a description, not protected values" = "Введіть лише опис, а не секретні значення";
+"No discussions yet" = "Обговорень поки немає";
+"Remembered" = "Запам’ятовано";
+"Remove from AI memory" = "Видалити з пам’яті ШІ";
+"The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "Розмова залишиться видимою, але цей факт і початковий обмін більше не надсилатимуться як контекст ШІ.";
+"Private entries" = "Особисті записи";

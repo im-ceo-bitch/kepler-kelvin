@@ -49,7 +49,7 @@ extension AppState {
             if delete { UserDefaults.standard.removeObject(forKey: transferHistoryKey) }
             vaultAuthorizationEpoch = UUID(); vaultRevealOwner = nil; vaultAuthorized = false
             store = nil; initialRestoreComplete = false
-            KelvinMarkdownCache.shared.clear()
+            KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
         }
     }
     func start() async {

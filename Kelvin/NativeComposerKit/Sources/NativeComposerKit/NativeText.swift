@@ -60,6 +60,7 @@ struct NativeText: UIViewRepresentable {
         v.addSubview(v.hint)
         v.isScrollEnabled = false
         v.accessibilityLabel = placeholder
+        v.accessibilityIdentifier = "kelvin.composer.editor"
         v.keyboardType = keyboardType
         v.returnKeyType = singleLine ? .done : .default
         v.isSecureTextEntry = secureEntry

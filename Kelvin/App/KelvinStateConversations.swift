@@ -102,15 +102,29 @@ extension AppState {
     // Settings can read a context without selecting it or changing the current chat.
     var messages: [Message] { current?.messages ?? [] }
     func answerTextForExport(_ message: Message, plainText: String) async throws -> String {
-        guard message.role == .assistant, !plainText.isEmpty else { throw KelvinError.denied }
+        guard message.role == .assistant, !plainText.isEmpty, let w = workspace else { throw KelvinError.denied }
+        let epoch = vaultAuthorizationEpoch
+        let privateAnswer = vaultMessages.contains { $0.id == message.id && $0.role == .assistant }
+        guard privateAnswer || messages.contains(where: { $0.id == message.id && $0.role == .assistant }) else { throw KelvinError.denied }
+        if privateAnswer { try checkTransfer(epoch) } else { try requireInteractiveSession() }
         try TrustEngine.rejectSecrets([plainText], protectedValues: try await vault.protectedValues())
+        guard workspace == w else { throw KelvinError.denied }
+        if privateAnswer { try checkTransfer(epoch) } else { try requireInteractiveSession() }
         return plainText
     }
     func setAnswerState(_ id: UUID, feedback: Int? = nil, checklistKey: String? = nil, checked: Bool = false) async {
-        guard !busy, !sessionExpired, !cloudConflict, let w = workspace, let store else { return }
+        guard !busy, !sessionExpired, let w = workspace, let store else { return }
+        let privateAnswer = vaultMessages.contains { $0.id == id && $0.role == .assistant }
+        guard privateAnswer || !cloudConflict else { return }
         guard let operation = beginOperation(.conversation) else { return }; defer { endOperation(operation) }
-        do { try await store.updateAnswer(id, workspace: w, feedback: feedback, checklistKey: checklistKey, checked: checked); try await refresh(w) }
-        catch { reportOperationError(error) }
+        let epoch = vaultAuthorizationEpoch
+        do {
+            if privateAnswer { try checkTransfer(epoch) }
+            try await store.updateAnswer(id, workspace: w, feedback: feedback, checklistKey: checklistKey, checked: checked)
+            guard workspace == w else { throw KelvinError.denied }
+            if privateAnswer { try checkTransfer(epoch); try await refreshPassHistory(store, workspace: w) }
+            else { try await refresh(w) }
+        } catch { reportOperationError(error) }
     }
     func retryInput(for answer: Message) -> String? {
         guard !chatReadOnly, answer.role == .assistant, GlobalContextSelection.safeHistory(messages).contains(answer), let index = messages.firstIndex(where: { $0.id == answer.id }) else { return nil }

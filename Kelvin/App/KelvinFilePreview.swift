@@ -28,6 +28,23 @@ struct KelvinFileIcon: View {
     }
 }
 
+// Short-lived decoded thumbnails, never files or ciphertext. A key cannot be
+// reused across a workspace/authorization epoch. Explicit security events clear
+// the cache, so fast scroll/revisit does not repeatedly decrypt the same photo.
+@MainActor final class KelvinThumbnailCache {
+    static let shared = KelvinThumbnailCache()
+    private let images = NSCache<NSString, UIImage>()
+    private init() { images.countLimit = 24; images.totalCostLimit = 20 * 1024 * 1024 }
+    func image(_ key: String) -> UIImage? { images.object(forKey: key as NSString) }
+    func insert(_ image: UIImage, key: String) {
+        guard let cg = image.cgImage else { return }
+        let cost = cg.bytesPerRow.multipliedReportingOverflow(by: cg.height)
+        guard !cost.overflow, cost.partialValue > 0, cost.partialValue <= 6 * 1024 * 1024 else { return }
+        images.setObject(image, forKey: key as NSString, cost: cost.partialValue)
+    }
+    func clear() { images.removeAllObjects() }
+}
+
 /// Supplies the video decoder with byte ranges from memory, never a plaintext temp file.
 private final class KelvinVideoMemoryLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     let data: Data
@@ -97,6 +114,11 @@ private enum KelvinThumbnailDecoder {
     var previewPixels: Int = 320
     var fitImage = false
     var thumbnailRequested = true
+    var presentationWidth: CGFloat? = nil
+    var presentationHeight: CGFloat? = nil
+    private var width: CGFloat { presentationWidth ?? size }
+    private var height: CGFloat { presentationHeight ?? size }
+    private var corner: CGFloat { fitImage ? 13 : size * 0.25 }
     // Preview decoding reads the encrypted container and its JSON envelope,
     // so keep the automatic thumbnail budget well below the file-open limit.
     private static let thumbnailMaximumBytes = 8 * 1024 * 1024
@@ -110,22 +132,35 @@ private enum KelvinThumbnailDecoder {
         phase == .active && token != nil && thumbnailRequested &&
         document.byteCount > 0 && document.byteCount <= Self.thumbnailMaximumBytes
     }
+    private var previewKey: String {
+        [workspace.uuidString, token?.uuidString ?? "-", document.id.uuidString,
+         String(document.byteCount), document.mediaType, String(previewPixels)].joined(separator: "|")
+    }
     var body: some View {
         Group {
-            if permits, thumbnailToken == token, let thumbnail {
-                Image(uiImage: thumbnail).resizable().aspectRatio(contentMode: fitImage ? .fit : .fill).frame(width: size, height: size).clipped()
+            if permits, let thumbnail = (thumbnailToken == token ? thumbnail : nil) ?? KelvinThumbnailCache.shared.image(previewKey) {
+                Image(uiImage: thumbnail).resizable().aspectRatio(contentMode: fitImage ? .fit : .fill).frame(width: width, height: height).clipped()
                     .overlay(alignment: .bottomTrailing) {
                         if identity.kind == .videos { Image(systemName: "play.circle.fill").font(.title3).foregroundStyle(.white).shadow(radius: 3).padding(4) }
-                    }.clipShape(RoundedRectangle(cornerRadius: size * 0.25))
-            } else { KelvinFileIcon(identity: identity, size: size) }
-        }.frame(width: size, height: size).privacySensitive()
-            .task(id: "\(document.id)-\(document.title)-\(document.byteCount)-\(state.vaultDocumentGeneration)-\(String(describing: token))-\(phase)-\(previewPixels)-\(thumbnailRequested)") {
+                    }.clipShape(RoundedRectangle(cornerRadius: corner))
+            } else {
+                KelvinFileIcon(identity: identity, size: min(64, min(width, height)))
+                    .frame(width: width, height: height)
+            }
+        }.frame(width: width, height: height).privacySensitive()
+            .task(id: previewKey + "|" + String(describing: phase) + "|" + String(thumbnailRequested)) {
                 clear(); guard permits, identity.isVisual, let authorization = state.kelvinDocumentAuthorizationToken(workspace: workspace) else { return }
-                let attempt = generation
+                let attempt = generation, key = previewKey
+                if let cached = KelvinThumbnailCache.shared.image(key) {
+                    thumbnail = cached; thumbnailToken = authorization; return
+                }
                 do {
                     try await KelvinThumbnailLane.acquire()
                     defer { KelvinThumbnailLane.occupied = false }
                     guard permits, token == authorization, generation == attempt else { return }
+                    if let cached = KelvinThumbnailCache.shared.image(key) {
+                        thumbnail = cached; thumbnailToken = authorization; return
+                    }
                     let record = try await state.loadPassDocument(document.id, workspace: workspace, maximumBytes: Self.thumbnailMaximumBytes)
                     try Task.checkCancellation()
                     guard permits, token == authorization, generation == attempt else { return }
@@ -135,13 +170,16 @@ private enum KelvinThumbnailDecoder {
                     } else { decoded = try await KelvinThumbnailDecoder.video(record.bytes, name: record.title, pixels: previewPixels) }
                     try Task.checkCancellation()
                     guard permits, state.kelvinDocumentAuthorizationToken(workspace: workspace) == authorization, generation == attempt, let decoded else { return }
-                    thumbnail = UIImage(cgImage: decoded); thumbnailToken = authorization
+                    let image = UIImage(cgImage: decoded)
+                    KelvinThumbnailCache.shared.insert(image, key: key)
+                    var t = Transaction(); t.disablesAnimations = true
+                    withTransaction(t) { thumbnail = image; thumbnailToken = authorization }
                 } catch { /* Icon remains visible on cancellation, lock, unsupported codec or damaged file. */ }
             }
-            .onChange(of: phase) { _, value in if value != .active { clear() } }
-            .onChange(of: token) { _, value in if value == nil { clear() } }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in clear() }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in clear() }
+            .onChange(of: phase) { _, value in if value != .active { clear(); KelvinThumbnailCache.shared.clear() } }
+            .onChange(of: token) { _, value in if value != thumbnailToken { clear(); KelvinThumbnailCache.shared.clear() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in clear(); KelvinThumbnailCache.shared.clear() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in clear(); KelvinThumbnailCache.shared.clear() }
             .onDisappear { clear() }
     }
     private func clear() { generation = UUID(); thumbnail = nil; thumbnailToken = nil }

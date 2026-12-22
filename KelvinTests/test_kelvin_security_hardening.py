@@ -19,9 +19,9 @@ class SecurityHardening(unittest.TestCase):
     def test_authorization(self):
         s=source('KelvinStateSecurity.swift');self.assertIn('guard !sessionExpired, UIApplication.shared.isProtectedDataAvailable',s);self.assertIn('KelvinSessionStore.read() == session',s);self.assertIn('UIApplication.shared.applicationState == .active',s)
         auth=s.split('func authorizeVaultAccess()',1)[1].split('func setVaultFaceID',1)[0]
-        self.assertEqual(auth.count('try requireInteractiveSession()'),2);self.assertIn('epoch == vaultAuthorizationEpoch',auth)
+        self.assertGreaterEqual(auth.count('try requireInteractiveSession()'),2);self.assertIn('self.vaultAuthorizationEpoch == epoch',auth);self.assertIn('try await self.awaitActiveAfterAuthentication(epoch)',auth);self.assertIn('if let current = vaultUnlockFlight',auth)
         transfer=source('KelvinStateTransfer.swift').split('func authorizeTransfer()',1)[1].split('struct KelvinTransferEvent',1)[0]
-        self.assertEqual(transfer.count('try requireInteractiveSession()'),2);self.assertIn('epoch == vaultAuthorizationEpoch',transfer)
+        self.assertIn('try requireInteractiveSession()',transfer);self.assertIn('try await awaitActiveAfterAuthentication(epoch)',transfer);self.assertIn('epoch == vaultAuthorizationEpoch',transfer)
     def test_sensitive_drafts_and_stale_reads(self):
         s=source('KelvinVaultItems.swift');lock=s.split('private func lockVault()',1)[1].split('private func hide()',1)[0]
         for term in ('secret = ""','username = ""','title = ""','adding = false','previewDocument = nil','authorizedEpoch = nil','entryTask?.cancel()','reloadGeneration = UUID()','hide()'):self.assertIn(term,lock)
@@ -34,7 +34,7 @@ class SecurityHardening(unittest.TestCase):
         cache=source('KelvinStateVault.swift').split('func visibleVaultBrowseSnapshot(',1)[1].split('func loadVaultBrowseSnapshot',1)[0]
         for term in ('workspace == w','vaultAuthorized','!sessionExpired','!retired','UIApplication.shared.isProtectedDataAvailable','snapshot.key.matchesScope'):self.assertIn(term,cache)
         security=source('KelvinStateSecurity.swift')
-        self.assertIn('func lockVaultAccess() { invalidateVaultBrowseSnapshot(); vaultAuthorizationEpoch = UUID()',security)
+        self.assertIn('vaultUnlockFlight?.cancel()',security);self.assertIn('invalidateVaultBrowseSnapshot(); vaultAuthorizationEpoch = UUID()',security)
         self.assertIn('invalidateVaultBrowseSnapshot(); vaultFaceIDEnabled = enabled',security)
         reload=s.split('private func reload(force:',1)[1].split('private func semanticSearch()',1)[0]
         self.assertIn('reloadGeneration == reloadID, browseLoadKey == key',reload)
@@ -44,7 +44,7 @@ class SecurityHardening(unittest.TestCase):
         self.assertLess(s.index('let latestSecrets = try await vault.protectedValues()'),s.index('account.ask('));self.assertIn('try TrustEngine.rejectSecrets([text], protectedValues: latestSecrets)',s);self.assertIn('guard workspace == w, !passOfflineMode',s)
         provider=source('PassSIWC.swift')
         ask=provider.split('func ask(model:',1)[1].split('func signOut()',1)[0]
-        self.assertLess(ask.index('!UserDefaults.standard.bool'),ask.index('try await fresh(context)'))
+        self.assertNotIn('kelvin.vault.offline.',ask);self.assertLess(ask.index('let context = try context()'),ask.index('try await fresh(context)'))
         self.assertLess(ask.index('try await fresh(context)'),ask.index('try requireOnline(context)'))
         self.assertLess(ask.index('try requireOnline(context)'),ask.index('self.response(prompt'))
         response=provider.split('private func response(',1)[1].split('func verify(',1)[0]

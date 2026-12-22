@@ -23,21 +23,25 @@ class ConversationFirstCards(unittest.TestCase):
         self.assertEqual(classify.count('directReply('),1)
     def test_save_is_local_and_commit_precedes_success(self):
         save=CHAT.split('private func saveProtected(_ text: String)',1)[1].split('private func send(',1)[0]
-        self.assertIn('if let model, !text.isEmpty',save)
+        self.assertIn('let model = verified',save)
+        self.assertNotIn('classifyVaultCard(',save)
+        self.assertIn('inferPassAttachmentTopic(text',save)
         self.assertIn('classifyProtectedDescriptionOnline(text',save)
         self.assertIn('protectedAttachmentCount: secure.fields.count',save)
         self.assertIn('requestID: id',save)
         self.assertLess(save.index('state.saveVaultCard('),save.index('secure.clearDraft()'))
         self.assertLess(save.index('state.saveVaultCard('),save.index('notificationOccurred(.success)'))
-        self.assertIn('if generation == id && !Task.isCancelled',save)
+        self.assertIn('generation == id, state.workspace == w',save)
     def test_consent_and_context_isolation(self):
-        self.assertIn('if directHistorySince != nil { send(text) }',CHAT)
-        self.assertIn('enableDirectChat(); send(text)',CHAT)
+        self.assertIn('if directHistorySince == nil',CHAT)
+        self.assertIn('if let submission { submitOnline(submission) }',CHAT)
+        self.assertIn('kelvin.pass.directConsent.v2.',CHAT)
         self.assertIn('disableDirectChat()',CHAT)
         context=CORE.split('enum PassDirectContext {',1)[1].split('enum ProtectedDescriptionInference',1)[0]
         self.assertIn('GlobalContextSelection.safeHistory(history)',context)
         self.assertIn('passContextApproved == true && $0.date >= since',context)
         reply=INTELLIGENCE.split('func vaultChatReply(',1)[1].split('func directReply(',1)[0]
-        self.assertIn('approvedHistorySince, quickPermit == nil',reply)
-        self.assertIn('memory: [], related: []',reply)
+        self.assertIn('approvedHistorySince != nil && quickPermit == nil',reply)
+        self.assertIn('onlinePlan(text:',reply)
+        self.assertIn('selected.map(\\.description)',reply)
         self.assertIn('contextApproved: approvedHistorySince != nil && quickPermit == nil',reply)

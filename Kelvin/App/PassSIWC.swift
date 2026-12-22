@@ -391,7 +391,6 @@ private enum PassSIWCKeychain {
     }
     private func requireOnline(_ context: Context) throws {
         try requireContext(context)
-        guard !UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + context.owner) else { throw PassChatGPTError(code: "OFFLINE_MODE") }
     }
     private func credential(_ context: Context) throws -> PassSIWCCredential? {
         try requireContext(context)
@@ -537,7 +536,7 @@ private enum PassSIWCKeychain {
         if owner != currentOwner { resetForKelvinIdentity() }
         if !storageReady { retryStorage() }
         guard connected, !requiresConsent, !planPermissionRequired, !isManaging, !isInferring, storageReady,
-              let owner, !UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + owner) else { return }
+              owner != nil else { return }
         if !force {
             // Do not loop through OAuth or probes for permission/limit errors.
             guard !requestBlocked else { return }
@@ -804,7 +803,6 @@ private enum PassSIWCKeychain {
     func ask(model: String, prompt: String, operation: UUID, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil) async throws -> PassChatGPTStatus {
         guard inferenceID == nil, managementFlight == nil || isRestoring else { throw PassChatGPTError(code: "STATE_BUSY") }
         let context = try context()
-        guard !UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + context.owner) else { throw PassChatGPTError(code: "OFFLINE_MODE") }
         if let quickPermit { try quickPermit.checkProvider(owner: context.owner) }
         else { guard UIApplication.shared.applicationState == .active else { throw PassChatGPTError(code: "AUTH_EXPIRED") } }
         if let blockingFailure { throw blockingFailure }
@@ -866,9 +864,6 @@ private enum PassSIWCKeychain {
             guard let old, !old.refresh.isEmpty || !old.access.isEmpty else { return nil }
             let tokenToRevoke = old.refresh.isEmpty ? old.access : old.refresh
             let tokenHint = old.refresh.isEmpty ? "access_token" : "refresh_token"
-            guard !UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + context.owner) else {
-                throw PassChatGPTError(code: "REVOCATION_UNCONFIRMED")
-            }
             do {
                 try self.requireOnline(context)
                 let discovery = URLRequest(url: URL(string: "https://auth.openai.com/.well-known/openid-configuration")!)

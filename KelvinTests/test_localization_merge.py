@@ -19,9 +19,9 @@ class LocalizationMerge(unittest.TestCase):
 
     def test_local_vault_path_not_replaced_by_legacy_path(self):
         text = source('KelvinDirectSIWC.swift').split('private func saveProtected(',1)[1].split('private func send(',1)[0]
-        self.assertIn('model: nil',text)
-        self.assertNotIn('guard let model = verified',text)
-        self.assertNotIn('if verified == nil',text)
+        self.assertIn('let model = verified',text)
+        self.assertIn('classifyProtectedDescriptionOnline',text)
+        self.assertNotIn('model: nil',text)
         edit = state_source().split('func editVaultMetadata(',1)[1].split('func classifyVaultCard(',1)[0]
         self.assertIn('vault.updateMetadata',edit)
         self.assertIn('scheduleVaultSync()',edit)

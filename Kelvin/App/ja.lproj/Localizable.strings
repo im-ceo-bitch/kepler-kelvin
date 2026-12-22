@@ -1058,3 +1058,21 @@
 "Values stay on device" = "値は端末内に保持されます";
 "Save protected card" = "保護されたカードを保存";
 "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Kelvin Passの直接チャットは任意です。有効化後に文脈への使用を承認した通常のメッセージのみが対象です。保護カード、ローカル検索、過去のメッセージ、他の会話は除外されます。カードの説明は接続中に送信した場合のみ転送され、値とフィールド名は端末内に残ります。";
+
+// Unified discussion and AI context
+"AI context" = "AIコンテキスト";
+"Allow ChatGPT to use ordinary chat, remembered facts and safe Vault descriptions to connect discussions and find records? Passwords, secret fields and file contents stay on your device. Use protected cards for secrets. You can reset this permission in the chat menu." = "通常の会話、記憶した事実、保管庫の安全な説明をChatGPTが使用して話題を関連付け、記録を検索することを許可しますか？ パスワード、秘密の項目、ファイル内容は端末に残ります。秘密には保護カードを使用してください。チャットメニューで許可をリセットできます。";
+"Allow and continue" = "許可して続ける";
+"Could not save files. Check your AI connection, description and available storage." = "ファイルを保存できませんでした。AI接続、説明、空き容量を確認してください。";
+"Describe the attachment before sending" = "送信する前に添付ファイルを説明してください";
+"Discussions" = "話題";
+"Load older discussions" = "以前の話題を読み込む";
+"Protected contents are never sent" = "保護された内容は送信されません";
+"Reset AI context permission" = "AIコンテキストの許可をリセット";
+"Search discussions" = "話題を検索";
+"Use only a description, not protected values" = "保護された値ではなく説明のみを入力してください";
+"No discussions yet" = "まだ話題がありません";
+"Remembered" = "記憶しました";
+"Remove from AI memory" = "AIの記憶から削除";
+"The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "会話は表示されたままですが、この事実と元のやり取りはAIコンテキストとして送信されなくなります。";
+"Private entries" = "個人記録";

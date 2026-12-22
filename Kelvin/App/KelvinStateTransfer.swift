@@ -14,7 +14,7 @@ extension AppState {
         try requireInteractiveSession()
         let epoch = vaultAuthorizationEpoch
         try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel"))
-        try requireInteractiveSession()
+        try await awaitActiveAfterAuthentication(epoch)
         guard epoch == vaultAuthorizationEpoch, UIApplication.shared.applicationState == .active, !sessionExpired else { throw KelvinError.denied }
         vaultAuthorized = true
         return epoch

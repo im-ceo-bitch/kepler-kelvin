@@ -96,7 +96,12 @@
       self.data = data
       self.preview = Self.thumbnail(data)
     }
-    private static func thumbnail(_ data: Data) -> UIImage? {
+    // The import flow uses this initializer after decoding on a worker.
+    init(id: UUID = UUID(), name: String, data: Data, preparedPreview: UIImage?) {
+      self.id = id; self.name = name; self.data = data; self.preview = preparedPreview
+    }
+    private static func thumbnail(_ data: Data) -> UIImage? { thumbnailCG(data).map { UIImage(cgImage: $0) } }
+    static func thumbnailCG(_ data: Data) -> CGImage? {
       guard
         !data.isEmpty, data.count <= 50 * 1024 * 1024,
         let source = CGImageSourceCreateWithData(
@@ -113,7 +118,7 @@
             kCGImageSourceThumbnailMaxPixelSize: 480, kCGImageSourceShouldCacheImmediately: true,
           ] as CFDictionary)
       else { return nil }
-      return UIImage(cgImage: cg)
+      return cg
     }
   }
   public struct ComposerSubmission {

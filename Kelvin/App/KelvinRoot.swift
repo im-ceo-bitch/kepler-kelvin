@@ -69,7 +69,6 @@ import AVFoundation
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
                         menuButton
-                        quickAccessButton
                     }
                 },
                 page: .chat
@@ -274,7 +273,7 @@ import AVFoundation
     private var presentationSurface: some View {
         providerSurface
             .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
-            .tint(KelvinDesign.accent(accent))
+            .tint(accent == "Black" || accent == "Magenta" ? KelvinDesign.amethyst : KelvinDesign.accent(accent))
             .preferredColorScheme(preferredScheme)
             .accessibilityHidden(quickMode != nil)
             .allowsHitTesting(quickMode == nil)
@@ -343,7 +342,7 @@ import AVFoundation
             sidebarSearch = false
             state.suspendScheduledSync(clearBaseline: true)
             state.lockVaultAccess()
-            KelvinMarkdownCache.shared.clear()
+            KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
         } else if phase == ScenePhase.active {
             Task { await resumeHost() }
         }
@@ -371,12 +370,12 @@ import AVFoundation
         state.lockVaultAccess()
         PassSIWCAccount.shared.suspendNetwork(owner: state.session.account.id)
         KelvinQuickRuntime.shared.invalidate()
-        KelvinMarkdownCache.shared.clear()
+        KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
     }
 
     private var protectedSurface: some View {
         lifecycleSurface
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in KelvinMarkdownCache.shared.clear() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in protectedDataAvailable() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in protectedDataUnavailable() }
             .onChange(of: state.sessionExpired) { _, expired in
@@ -384,7 +383,7 @@ import AVFoundation
             }
             .onDisappear {
                 state.suspendScheduledSync(clearBaseline: true)
-                KelvinMarkdownCache.shared.clear()
+                KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
             }
     }
 
@@ -422,6 +421,7 @@ import AVFoundation
         guard !launch, !passNavigationBlocked, state.workspace != nil, incomingDocument == nil, quickMode == nil, !state.sessionExpired else { return }
         focused = false; menu = false; pendingMenuOpen = false; sidebarSearch = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        if mode == .chat { page = .chat; state.jumpToPassLatest(); return }
         withAnimation(reducedMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) { quickMode = mode }
     }
     private func dismissQuickAccess() {
@@ -518,180 +518,70 @@ import AVFoundation
     let onVault: () -> Void
     let onAccount: () -> Void
     @State private var query = ""
-    @State private var results: [ConversationSummary] = []
-    @State private var cards: [VaultItemSummary] = []
+    @State private var results: [PassTopic] = []
     @State private var limit = ConversationPolicy.pageSize
-    @State private var pinnedExpanded = false
-    @State private var archivedExpanded = false
-    @State private var renameTarget: ConversationSummary?
-    @State private var renameText = ""
-    @State private var deleteTarget: ConversationSummary?
-    @State private var selectedCard: VaultItemSummary?
     @State private var searching = false
     private var unlocked: Bool { state.vaultAuthorized && !state.sessionExpired && phase == .active && UIApplication.shared.isProtectedDataAvailable }
     private var blocked: Bool { state.busy || navigationBlocked }
     private var filtering: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var matches: [ConversationSummary] { filtering ? results : state.passConversations }
-    private struct SearchKey: Equatable { let query: String; let revision: UUID; let vaultRevision: Int; let enabled: Bool }
+    private var matches: [PassTopic] { filtering ? results : state.passConversations }
+    private struct SearchKey: Equatable { let query: String; let revision: UUID; let enabled: Bool }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GeometryReader { viewport in
-            ScrollViewReader { proxy in
+            KelvinWordmark(width: 112).padding(.horizontal, 22).padding(.vertical, 20)
+            HStack(spacing: 8) {
+                KelvinGlassSearch(prompt: KelvinLanguage.text("Search discussions", locale: locale), text: $query, autoFocus: searchPresented)
+                if searchPresented {
+                    Button { searchPresented = false; query = "" } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.buttonStyle(.plain)
+                }
+            }.padding(.horizontal, 18).disabled(!unlocked)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    header
-                    OverlaySidebarRow("Kelvin Pass", systemImage: "house", style: .primary, action: onHome).disabled(navigationBlocked)
+                    OverlaySidebarRow("Kelvin Pass", systemImage: "message", style: .primary) { state.jumpToPassLatest(); onHome() }.disabled(blocked)
                     OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary, action: onVault).disabled(navigationBlocked)
                     OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary, action: onAccount).disabled(navigationBlocked)
                     if unlocked {
-                        if !filtering {
-                            let pinned = matches.filter { $0.pinned && !$0.archived }
-                            if pinned.count > 2 { section("Pinned", expanded: $pinnedExpanded) } else { sectionTitle("Pinned") }
-                            if pinned.isEmpty { empty("No pinned chats") }
-                            ForEach(pinnedExpanded ? pinned : Array(pinned.prefix(2))) { chatRow($0) }
+                        Text("Discussions").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 18).padding(.bottom, 4)
+                        ForEach(Array(matches.prefix(limit))) { topic in
+                            Button {
+                                Task { if await state.openPassChat(topic.id) { onOpen() } }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text(topic.title == "Previous discussions" ? KelvinLanguage.text("Previous discussions", locale: locale) : topic.title).font(.body).lineLimit(2).foregroundStyle(.primary)
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "arrow.turn.down.right").font(.caption).foregroundStyle(.tertiary)
+                                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 8).contentShape(Rectangle())
+                            }.buttonStyle(.plain).disabled(blocked)
+                            .accessibilityIdentifier("kelvin.topic." + topic.id.uuidString)
                         }
-                        sectionTitle("Chats").id("sidebar-results")
-                        let recent = matches.filter { filtering || (!$0.pinned && !$0.archived) }
-                        if recent.isEmpty && !searching { empty(filtering ? "No matching records." : "No chats yet") }
-                        ForEach(Array(recent.prefix(limit))) { chatRow($0) }
-                        if recent.count > limit {
-                            Button("Load older chats") { limit += ConversationPolicy.pageSize }
-                                .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain).frame(minHeight: 44)
-                        }
-                        if !filtering && matches.contains(where: { $0.archived }) {
-                            section("Archived chats", expanded: $archivedExpanded)
-                            if archivedExpanded { ForEach(matches.filter(\.archived)) { chatRow($0) } }
-                        }
-                        if filtering && !cards.isEmpty {
-                            sectionTitle("Vault")
-                            ForEach(cards) { item in
-                                Button { selectedCard = item } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: item.kind == .password ? "lock.fill" : "key.fill").foregroundStyle(.secondary)
-                                        Text(item.title).lineLimit(2)
-                                    }.frame(minHeight: 46, alignment: .leading).contentShape(Rectangle())
-                                }.buttonStyle(.plain).disabled(blocked)
-                            }
-                        }
-                        if searching { ProgressView().frame(maxWidth: .infinity).padding(8) }
+                        if matches.isEmpty && !searching { Text(filtering ? "No matching records." : "No discussions yet").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12) }
+                        if matches.count > limit { Button("Load older discussions") { limit += ConversationPolicy.pageSize }.font(.footnote).frame(minHeight: 44) }
+                        if searching { ProgressView().frame(maxWidth: .infinity).padding(10) }
                     } else {
-                        Button { Task { try? await state.authorizeVaultAccess() } } label: {
-                            Label("Unlock Vault", systemImage: "lock.shield").frame(minHeight: 48)
-                        }.buttonStyle(.bordered).padding(.top, 18).disabled(state.busy)
+                        Button("Unlock Vault") { Task { try? await state.authorizeVaultAccess() } }.buttonStyle(.bordered).disabled(blocked)
                     }
-                }.padding(.horizontal, 22).padding(.bottom, 16)
-                    .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
-                    // Behind the actual compact buttons: unused row tails and the
-                    // remaining viewport dismiss, without selecting a conversation.
-                    .background { dismissSurface }
+                }.padding(.horizontal, 20).padding(.vertical, 12)
             }.scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
-            .onChange(of: searchPresented) { _, shown in if shown { proxy.scrollTo("sidebar-results", anchor: .top) } }
-            }
-            }
-            footer
+            Divider()
+            Button(action: onAccount) {
+                Label("Kelvin ID", systemImage: "person.crop.circle").frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            }.buttonStyle(.plain).padding(.horizontal, 24).disabled(navigationBlocked)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .privacySensitive()
-        .onChange(of: searchPresented) { _, visible in if !visible { clearSearch() } }
-        .onChange(of: unlocked) { _, allowed in if !allowed { clearSearch(); searchPresented = false; selectedCard = nil; renameTarget = nil; renameText = ""; deleteTarget = nil } }
-        .onChange(of: state.workspace) { _, _ in clearSearch(); selectedCard = nil; renameTarget = nil; renameText = ""; deleteTarget = nil }
-        .task(id: SearchKey(query: query, revision: state.passHistoryRevision, vaultRevision: state.vaultCloudGeneration, enabled: unlocked && searchPresented)) {
+        .task(id: SearchKey(query: query, revision: state.passHistoryRevision, enabled: unlocked)) {
             let requested = query
-            guard unlocked, searchPresented, filtering else { results = []; cards = []; searching = false; return }
+            guard unlocked, filtering else { results = []; searching = false; return }
             searching = true
-            try? await Task.sleep(for: .milliseconds(180)); guard !Task.isCancelled else { return }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
             let found = await state.findPassChats(requested)
-            let records = await state.findPassCards(requested)
-            guard !Task.isCancelled, query == requested, unlocked else { return }
-            results = found; cards = records; searching = false
+            guard !Task.isCancelled, unlocked, query == requested else { return }
+            results = found; searching = false
         }
-        .onChange(of: query) { _, _ in limit = ConversationPolicy.pageSize; results = []; cards = [] }
-        .alert("Rename chat", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil; renameText = "" } })) {
-            TextField("Chat title", text: $renameText)
-            Button("Cancel", role: .cancel) { renameTarget = nil; renameText = "" }
-            Button("Save") { if let id = renameTarget?.id { let title = renameText; renameTarget = nil; renameText = ""; Task { await state.editPassChat(id, title: title) } } }
-        }
-        .confirmationDialog("Delete conversation?", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), titleVisibility: .visible) {
-            Button("Delete chat only", role: .destructive) { if let id = deleteTarget?.id { deleteTarget = nil; Task { await state.deletePassChat(id) } } }
-            Button("Cancel", role: .cancel) { deleteTarget = nil }
-        } message: { Text("Saved passwords and documents remain in Vault.") }
-        .sheet(item: $selectedCard) { item in
-            NavigationStack {
-                ScrollView { if unlocked { SecureVaultNativeCard(state: state, item: item).padding(20) } }
-                    .navigationTitle("Vault").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { selectedCard = nil } } }
-            }.privacySensitive().overlay { if !unlocked { KelvinDesign.background.ignoresSafeArea() } }
-        }
+        .onChange(of: query) { _, _ in limit = ConversationPolicy.pageSize; results = [] }
+        .onChange(of: unlocked) { _, allowed in if !allowed { query = ""; results = []; searchPresented = false } }
+        .onChange(of: state.workspace) { _, _ in query = ""; results = []; limit = ConversationPolicy.pageSize }
+        .onChange(of: searchPresented) { _, visible in if !visible { query = ""; results = [] } }
     }
-    private var dismissSurface: some View {
-        Color.clear.contentShape(Rectangle()).onTapGesture(perform: onDismiss).accessibilityHidden(true)
-    }
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            KelvinWordmark(width: 132).padding(.top, 18).padding(.bottom, 4)
-            Label("Secured by Kelvin Pass", systemImage: "checkmark.shield").font(.subheadline.weight(.semibold))
-            Text("Passwords, access keys and file contents are protected in your Vault. External AI does not receive protected values or file contents.")
-                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.padding(.bottom, 12).frame(maxWidth: .infinity, alignment: .leading)
-    }
-    private var footer: some View {
-        HStack(spacing: 10) {
-            if searchPresented && unlocked {
-                KelvinGlassSearch(prompt: KelvinLanguage.text("Search on device", locale: locale), text: $query, autoFocus: true)
-            } else {
-                Button { state.newPassChat(); onOpen() } label: {
-                    Label("New chat", systemImage: "square.and.pencil").font(.subheadline.weight(.semibold))
-                        .lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: .infinity, minHeight: 46)
-                        .foregroundStyle(.white).background(Color(red: 121.0/255, green: 72.0/255, blue: 197.0/255), in: Capsule())
-                }.buttonStyle(.plain).disabled(blocked || !unlocked).opacity(blocked || !unlocked ? 0.55 : 1)
-            }
-            Button { if searchPresented { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }; searchPresented.toggle() } label: {
-                Image(systemName: searchPresented ? "xmark" : "magnifyingglass").font(.system(size: 19, weight: .medium)).frame(width: 46, height: 46)
-            }.buttonStyle(.plain).overlayGlassCapsule().accessibilityLabel(Text(searchPresented ? "Close" : "Search on device")).disabled(!unlocked)
-            if !searchPresented {
-                Button(action: onAccount) {
-                    Image(systemName: "person.crop.circle.fill").font(.system(size: 29)).foregroundStyle(Color(red: 121.0/255, green: 72.0/255, blue: 197.0/255)).frame(width: 44, height: 46)
-                }.buttonStyle(.plain).accessibilityLabel("Kelvin ID").disabled(navigationBlocked)
-            }
-        }.padding(.horizontal, 20).padding(.top, 9).padding(.bottom, 8)
-        .background { dismissSurface }
-        .background(alignment: .top) { Divider().allowsHitTesting(false) }
-    }
-    private func empty(_ text: String) -> some View { Text(LocalizedStringKey(text)).font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8) }
-    private func sectionTitle(_ title: String) -> some View {
-        Text(LocalizedStringKey(title)).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader).padding(.top, 18).padding(.bottom, 5)
-    }
-    private func section(_ title: String, expanded: Binding<Bool>) -> some View {
-        Button { expanded.wrappedValue.toggle() } label: {
-            HStack(spacing: 8) { sectionTitle(title); Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 12) }
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain)
-    }
-    private func chatRow(_ chat: ConversationSummary) -> some View {
-        let active = chatSelected && chat.id == state.passConversation
-        return Button { Task { if await state.openPassChat(chat.id) { onOpen() } } } label: {
-            HStack(spacing: 9) {
-                if chat.pinned || chat.archived {
-                    Image(systemName: chat.pinned ? "pin.fill" : "archivebox").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 20)
-                }
-                Text(chat.title == "Vault" ? KelvinLanguage.text("Previous discussions", locale: locale) : chat.title).font(.body).lineLimit(2)
-                if active { Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor) }
-            }.padding(.horizontal, 8).padding(.vertical, 5).frame(minHeight: 46, alignment: .leading)
-                .background(active ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 13))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(blocked).accessibilityAddTraits(active ? .isSelected : [])
-        .contextMenu {
-            if !chat.archived { Button { Task { await state.editPassChat(chat.id, pinned: !chat.pinned) } } label: { Label(LocalizedStringKey(chat.pinned ? "Unpin chat" : "Pin chat"), systemImage: chat.pinned ? "pin.slash" : "pin") } }
-            Button { renameText = chat.title; renameTarget = chat } label: { Label("Rename chat", systemImage: "pencil") }
-            Button { Task { await state.editPassChat(chat.id, archived: !chat.archived) } } label: { Label(LocalizedStringKey(chat.archived ? "Unarchive chat" : "Archive chat"), systemImage: "archivebox") }
-            Button(role: .destructive) { deleteTarget = chat } label: { Label("Delete", systemImage: "trash") }
-        } preview: {
-            VStack(alignment: .leading, spacing: 12) {
-                Label(chat.title, systemImage: "lock.shield").font(.headline)
-                Text("Secured by Kelvin Pass").font(.caption).foregroundStyle(.secondary)
-            }.padding(24).frame(width: 250, alignment: .leading).privacySensitive()
-        }
-    }
-    private func clearSearch() { query = ""; results = []; cards = []; searching = false; limit = ConversationPolicy.pageSize }
 }
 private struct KelvinChatShareSheet: UIViewControllerRepresentable {
     let text: String
@@ -712,72 +602,175 @@ final class KelvinMarkdownCache: NSObject, @unchecked Sendable {
     private let lock = NSLock()
     private var generation = UUID()
     func clear() { lock.lock(); generation = UUID(); cache.removeAllObjects(); lock.unlock() }
-    func document(_ text: String) -> MarkdownDocumentModel {
+    func cachedDocument(_ text: String) -> MarkdownDocumentModel? {
+        lock.lock(); defer { lock.unlock() }; return cache.object(forKey: text as NSString)?.document
+    }
+    func revision() -> UUID { lock.lock(); defer { lock.unlock() }; return generation }
+    func document(_ text: String, expected: UUID? = nil) -> MarkdownDocumentModel {
         let key = text as NSString
-        lock.lock(); let epoch = generation; let existing = cache.object(forKey: key); lock.unlock()
+        lock.lock(); let epoch = expected ?? generation; let existing = generation == epoch ? cache.object(forKey: key) : nil; lock.unlock()
         if let existing { return existing.document }
         let doc = MarkdownDocumentModel(source: text)
         lock.lock(); if generation == epoch, text.utf8.count <= 256 * 1024 { cache.setObject(Entry(doc), forKey: key, cost: max(1, text.utf8.count * 4)) }; lock.unlock()
         return doc
     }
+    func warm(_ texts: [String]) async {
+        let epoch = revision()
+        let task = Task.detached(priority: .userInitiated) { [self] in
+            var budget = 240 * 1024
+            for text in texts.prefix(40) {
+                guard !Task.isCancelled, revision() == epoch else { break }
+                let bytes = text.utf8.count
+                guard bytes <= budget else { continue }
+                budget -= bytes; _ = document(text, expected: epoch)
+            }
+        }
+        await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+    }
 }
+// One appearance and one content renderer for streamed and committed answers.
+struct KelvinAnswerRender: View {
+    let document: MarkdownDocumentModel
+    var interactive = true
+    var checklistState: [String: Bool] = [:]
+    var onChecklist: ((String, Bool) -> Void)? = nil
+    var onCopyCode: ((String) -> Void)? = nil
+    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    @Environment(\.openURL) private var openURL
+    @Environment(\.locale) private var locale
+    private func safeImageURL(_ image: MarkdownImage) -> URL? {
+        guard image.source.utf8.count <= 2048, let url = URL(string: image.source),
+              url.scheme?.lowercased() == "https", url.host != nil,
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return nil }
+        return url
+    }
+    // Never automatically contact a URL suggested by a model: this is a
+    // private Vault. Local file previews use authenticated record IDs separately.
+    private func imageContent(_ image: MarkdownImage) -> AnyView {
+        AnyView(Button {
+            if interactive, let url = safeImageURL(image) { openURL(url) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "photo").font(.title2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(image.alt.isEmpty ? KelvinLanguage.text("Photo") : image.alt).lineLimit(3)
+                    if let host = safeImageURL(image)?.host { Text(host).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 4)
+                if safeImageURL(image) != nil { Image(systemName: "arrow.up.right").font(.caption) }
+            }.padding(12).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(.plain).disabled(!interactive || safeImageURL(image) == nil).privacySensitive())
+    }
+    var body: some View {
+        KelvinRichResponseView(document: document, theme: theme, imageContent: imageContent,
+            interactive: interactive, checklistState: checklistState,
+            onChecklist: interactive ? onChecklist : nil) { action in
+            guard interactive else { return }
+            switch action {
+            case .copyCode(let code): onCopyCode?(code)
+            case .openLink(let url):
+                if ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, url.user == nil, url.password == nil { openURL(url) }
+            case .image(let image): if let url = safeImageURL(image) { openURL(url) }
+            default: break
+            }
+        }.privacySensitive()
+    }
+    private var theme: KelvinRichResponseTheme {
+        var t = KelvinRichResponseTheme()
+        t.localize = { KelvinLanguage.text($0, locale: locale) }
+        t.foreground = KelvinDesign.foreground; t.link = KelvinDesign.accent(accent)
+        t.codeBackground = KelvinDesign.surface; t.rule = KelvinDesign.line
+        return t
+    }
+}
+
 struct KelvinAnswer: View {
     let text: String
+    var interactive = true
     var checklistState: [String: Bool] = [:]
     var onChecklist: ((String, Bool) -> Void)? = nil
     var onCopyCode: ((String) -> Void)? = nil
     @State private var parsed: MarkdownDocumentModel?
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
-    @Environment(\.openURL) private var openURL
-    @Environment(\.locale) private var locale
     var body: some View {
         Group {
-        if let parsed, parsed.source == text {
-        KelvinRichResponseView(document: parsed, theme: theme, checklistState: checklistState, onChecklist: onChecklist) { action in
-            switch action {
-            case .copyCode(let code): if let onCopyCode { onCopyCode(code) } else { UIPasteboard.general.string = code }
-            case .openLink(let url): if ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.user == nil, url.password == nil { openURL(url) }
-            default: break
+            if let document = (parsed?.source == text ? parsed : nil) ?? KelvinMarkdownCache.shared.cachedDocument(text) {
+                KelvinAnswerRender(document: document, interactive: interactive, checklistState: checklistState, onChecklist: onChecklist, onCopyCode: onCopyCode)
+            } else {
+                // Reserve the rough text height without flashing raw syntax.
+                Text(verbatim: text).font(.body).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+                    .hidden().accessibilityHidden(true).overlay(alignment: .topLeading) { ProgressView().controlSize(.small).padding(.top, 4) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-        }
-        } else { Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
         }.task(id: text) {
             let source = text
-            let document = await Task.detached(priority: .userInitiated) { KelvinMarkdownCache.shared.document(source) }.value
-            if !Task.isCancelled { parsed = document }
-        }
+            if let hit = KelvinMarkdownCache.shared.cachedDocument(source) { parsed = hit; return }
+            let epoch = KelvinMarkdownCache.shared.revision()
+            let worker = Task.detached(priority: .userInitiated) { KelvinMarkdownCache.shared.document(source, expected: epoch) }
+            let document = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            if !Task.isCancelled { var transaction = Transaction(); transaction.disablesAnimations = true; withTransaction(transaction) { parsed = document } }
+        }.privacySensitive()
     }
-    private var theme: KelvinRichResponseTheme { var t = KelvinRichResponseTheme(); t.localize = { KelvinLanguage.text($0, locale: locale) }; t.foreground = KelvinDesign.foreground; t.link = KelvinDesign.accent(accent); t.codeBackground = KelvinDesign.surface; t.rule = KelvinDesign.line; return t }
 }
 
-// Streaming state is observed only by the live row, not by the transcript.
+// Only the trailing live row observes streaming state. At most one parse is
+// running; newer snapshots replace pending work instead of queueing per token.
 @MainActor final class KelvinLiveReply: ObservableObject {
-    @Published private(set) var text = ""
+    @Published private(set) var document: MarkdownDocumentModel?
     @Published private(set) var phase = "Thinking…"
     private var token = UUID()
-    func begin(_ id: UUID) { token = id; text = ""; phase = "Thinking…" }
-    func reset() { token = UUID(); text = ""; phase = "Thinking…" }
-    func context(_ id: UUID) { if token == id && text.isEmpty { phase = "Restoring context…" } }
+    private var latest = ""
+    private var presented = ""
+    private var worker: Task<Void, Never>?
+    func begin(_ id: UUID) { reset(); token = id }
+    func reset() { worker?.cancel(); worker = nil; token = UUID(); latest = ""; presented = ""; document = nil; phase = "Thinking…" }
+    func context(_ id: UUID) { if token == id && latest.isEmpty { phase = "Restoring context…" } }
     func receive(_ event: PassResponseEvent, id: UUID) {
         guard token == id else { return }
         switch event {
-        case .text(let snapshot): if !snapshot.isEmpty && snapshot != text { text = snapshot }
-        case .thinking: phase = "Thinking…"
-        case .webSearch: phase = "Searching the web…"
+        case .text(let snapshot):
+            guard !snapshot.isEmpty, snapshot != latest else { return }
+            latest = snapshot; schedule(id)
+        case .thinking: if latest.isEmpty { phase = "Thinking…" }
+        case .webSearch: if latest.isEmpty { phase = "Searching the web…" }
         case .completed: break
+        }
+    }
+    private func schedule(_ id: UUID) {
+        guard worker == nil else { return }
+        worker = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { if self.token == id { self.worker = nil } }
+            while self.token == id, !Task.isCancelled, self.presented != self.latest {
+                let snapshot = self.latest
+                let parsed = await Task.detached(priority: .userInitiated) {
+                    MarkdownDocumentModel(source: KelvinMarkdownStream.visibleSource(snapshot))
+                }.value
+                guard !Task.isCancelled, self.token == id else { return }
+                self.presented = snapshot
+                if self.document != parsed {
+                    var t = Transaction(); t.disablesAnimations = true
+                    withTransaction(t) { self.document = parsed }
+                }
+                // Transport already coalesces snapshots; parsing is additionally
+                // rate-limited and never fills the committed-response cache.
+                do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
+            }
         }
     }
 }
 @MainActor struct KelvinLiveReplyRow: View {
     @ObservedObject var live: KelvinLiveReply
-    var onUpdate: (() -> Void)? = nil
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if live.text.isEmpty {
-                Text(LocalizedStringKey(live.phase)).foregroundStyle(.secondary)
-            } else { Text(live.text).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
-            // A live text row has no actions, selectable secrets, or Markdown work until completion.
-        }.accessibilityIdentifier("kelvin.liveReply").onChange(of: live.text) { _, _ in onUpdate?() }
+        VStack(alignment: .leading, spacing: 8) {
+            if let document = live.document, !document.blocks.isEmpty {
+                KelvinAnswerRender(document: document, interactive: false)
+                    .allowsHitTesting(false)
+            } else {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(LocalizedStringKey(live.phase)).foregroundStyle(.secondary) }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("kelvin.liveReply")
     }
 }
 @MainActor final class KelvinAnswerSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
@@ -887,360 +880,18 @@ struct KelvinAnswer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if message.alternativeOfID != nil { Text("Alternative answer").font(.caption).foregroundStyle(.secondary) }
-            KelvinAnswer(text: message.text, checklistState: message.checklistState ?? [:], onChecklist: { key, checked in
+            KelvinAnswer(text: message.text, interactive: !state.busy, checklistState: message.checklistState ?? [:], onChecklist: { key, checked in
                 Task { await state.setAnswerState(message.id, checklistKey: key, checked: checked) }
             }, onCopyCode: { code in
                 Task { @MainActor in
                     do { let safe = try await state.answerTextForExport(message, plainText: code); UIPasteboard.general.setItems([[UTType.plainText.identifier: safe]], options: [.localOnly: true]) }
                     catch { state.status = KelvinLanguage.text("Protected content cannot be exported.") }
                 }
-            }).disabled(state.busy)
+            })
             KelvinAnswerActions(state: state, message: message, speech: speech, branch: branch, retry: retry)
         }
     }
 }
-@MainActor private struct KelvinSimpleChat: View {
-    @ObservedObject var state: AppState
-    @Binding var focused: Bool
-    let keyboardChanged: (Bool) -> Void
-    let formaActive: Bool
-    let openVault: () -> Void
-    let openMenu: () -> Void
-    @ObservedObject private var account = PassSIWCAccount.shared
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
-    @AppStorage("kelvin.context.memory") private var useMemory = false
-    @AppStorage("kelvin.context.relatedHistory") private var useRelatedHistory = false
-    @Environment(\.locale) private var locale
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var draft = ""
-    @State private var visibleCount = ConversationPolicy.pageSize
-    @State private var pagingReady = false
-    @State private var attachments: [ComposerAttachment] = []
-    @State private var modelIndex = 0
-    @State private var connection = false
-    @State private var formaSettings = false
-    @State private var formaCollection = KelvinFormaCollection()
-    @Environment(\.accessibilityReduceTransparency) private var reduceHeaderTransparency
-    @State private var pending: String?
-    @State private var notice = ""
-    @State private var recentReply: UUID?
-    @State private var job: Task<Void, Never>?
-    @State private var generation = UUID()
-    @State private var live = KelvinLiveReply()
-    @StateObject private var speech = KelvinAnswerSpeech()
-    @State private var retrying = false
-    @State private var followLive = true
-    @State private var secretMode = false
-    @State private var secretDraft = ""
-    @State private var sealedFields: [Data] = []
-    @State private var stageKey = SymmetricKey(size: .bits256)
-    @State private var photo: PhotosPickerItem?
-    @State private var photoPicker = false
-    @State private var photoJob: Task<Void, Never>?
-    @State private var secureHint = ""
-    @State private var handledSecureRequest: UUID?
-    private var hasStaged: Bool { !sealedFields.isEmpty }
-    @State private var filePicker = false
-    private var model: String? { state.passOfflineMode || state.sessionExpired ? nil : account.status().confirmedModel }
-    private var config: ComposerConfiguration {
-        var c = ComposerConfiguration(); c.placeholder = KelvinLanguage.text(secretMode ? "Enter protected value" : hasStaged ? "Describe this password" : "Message Kelvin", locale: locale); c.secureEntry = secretMode; c.privateInput = secretMode; c.inlineAttachmentMenu = true; c.dismissKeyboardOnSend = false; c.accent = KelvinDesign.accent(accent); c.sendForeground = KelvinDesign.accentLabel(accent); c.useLiquidGlass = true; c.showCamera = false; c.showPhotos = true; c.photoTitle = KelvinLanguage.text("Protected photo", locale: locale); c.hasProtectedAttachment = hasStaged; c.useStableChatDock = true; c.showFiles = !hasStaged && !secretMode; c.fileTitle = KelvinLanguage.text("Attach file", locale: locale); c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.closeTitle = KelvinLanguage.text("Close", locale: locale); c.showPlugins = false; c.showPassword = true; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.showMicrophone = !secretMode && !hasStaged && formaActive && !formaSettings && !connection; c.showModel = false; c.builtInDictation = true; c.builtInRecording = false; c.dictationLocale = Locale(identifier: KelvinLanguage.supportedSpeechLocale(locale.identifier, supported: SFSpeechRecognizer.supportedLocales().map(\.identifier)) ?? KelvinLanguage.descriptor(locale.identifier).speechLocale); c.localize = { KelvinLanguage.text($0, locale: locale) }; c.voiceTitle = KelvinLanguage.text("Dictation", locale: locale); c.dictationTitle = c.voiceTitle; c.dictationRevealTitle = KelvinLanguage.text("Show transcript", locale: locale); c.dictationHideTitle = KelvinLanguage.text("Hide transcript", locale: locale); c.dictationFinishTitle = KelvinLanguage.text("Finish dictation", locale: locale); c.dictationWaitingTitle = KelvinLanguage.text("Recognizing speech…", locale: locale); c.allowsNetworkDictation = false; c.haptics = true; c.dictationContextID = [String(describing: state.session.account.id), state.workspace?.uuidString ?? "", state.conversation?.uuidString ?? "", state.chatResetGeneration.uuidString, c.dictationLocale.identifier, formaActive && !formaSettings && !connection ? "visible" : "hidden", secretMode ? "secret" : hasStaged ? "protected" : "chat"].joined(separator: "|"); c.clearOnSend = false; c.inputLocked = state.busy || photoJob != nil || state.workspace == nil || state.chatReadOnly || state.reachedChatLimit; c.sendTitle = KelvinLanguage.text("Send", locale: locale); c.stopTitle = KelvinLanguage.text("Stop", locale: locale); return c
-    }
-    private var headerFormaState: KelvinFormaState {
-        if !notice.isEmpty { return .alert }
-        if speech.speaking != nil { return .speaking }
-        if hasStaged && job != nil { return .working }
-        if pending != nil || job != nil || state.busy { return .thinking }
-        if let last = state.messages.last, recentReply == last.id {
-            return KelvinFormaState.answer(tone: last.voiceTone, fresh: true)
-        }
-        return .idle
-    }
-    private let formaHeaderHeight: CGFloat = 144
-    private func showFormaSettings() {
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
-        focused = false; formaSettings = true
-    }
-    private var formaHeader: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                KelvinIconButton(symbol: "line.3.horizontal", label: "Menu", haptics: false, action: openMenu)
-                Spacer(minLength: 8)
-                VStack(spacing: 2) {
-                    Button(action: showFormaSettings) {
-                        KelvinFormaAvatar(state: headerFormaState, size: 84, active: formaActive && !connection && !formaSettings, character: formaCollection.selected)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("Customize Kelvin")
-                    Button(action: showFormaSettings) {
-                        Text(formaCollection.selected.name).font(.headline).lineLimit(1).padding(.horizontal, 15).padding(.vertical, 7)
-                    }.buttonStyle(.plain).overlayGlassCapsule().accessibilityLabel("Character name")
-                    Menu {
-                        if account.connected {
-                            ForEach(account.status().models, id: \.self) { item in
-                                Button { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45); account.selectModel(item) } label: {
-                                    if item == model { Label(String(item.dropFirst(7)), systemImage: "checkmark") }
-                                    else { Text(String(item.dropFirst(7))) }
-                                }.disabled(account.isManaging || account.isInferring)
-                            }
-                            Divider()
-                            Button { Task { await account.restoreConnection(force: true) } } label: { Label("Refresh models", systemImage: "arrow.clockwise") }.disabled(account.isManaging || account.isInferring)
-                        }
-                        Button { focused = false; connection = true } label: { Label(LocalizedStringKey(account.connected ? "Connection settings" : "Connect ChatGPT"), systemImage: "gearshape") }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Circle().fill(model != nil && account.inferenceTested ? Color.green : Color.orange).frame(width: 5, height: 5)
-                            Text(model.map { String($0.dropFirst(7)) } ?? "ChatGPT").font(.caption2).lineLimit(1)
-                            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-                        }.foregroundStyle(.secondary).padding(.top, 3)
-                    }.disabled(!state.canManageProvider || job != nil || pending != nil)
-                }.frame(maxWidth: 200)
-                Spacer(minLength: 8)
-                KelvinIconButton(symbol: "square.and.pencil", label: "New chat") { focused = false; state.newChat() }.disabled(state.busy)
-            }.padding(.horizontal, 20).padding(.top, 4)
-            Spacer(minLength: 0)
-        }
-        .frame(height: formaHeaderHeight, alignment: .top)
-        .background(KelvinDesign.background)
-    }
-    var body: some View {
-        NativeComposerHost(focused: focused, keyboardVisibilityChanged: keyboardChanged) {
-            VStack(spacing: 0) {
-                ScrollViewReader { proxy in
-                ScrollView { LazyVStack(alignment: .leading, spacing: 18) {
-                    if state.workspace == nil { Text(LocalizedStringKey(state.cloudStatus)).foregroundStyle(.secondary); Button("Retry sync") { Task { await state.syncCloud() } }.disabled(state.busy || state.memorySyncBusy || state.passOfflineMode) }
-                    if state.messages.isEmpty && pending == nil && notice.isEmpty {
-                        VStack(spacing: 12) {
-                            Text("How can I help?").font(.title.weight(.semibold)).multilineTextAlignment(.center)
-                        }.frame(maxWidth: .infinity).padding(.vertical, 52)
-                    }
-                    if state.chatReadOnly { Text("This conversation is read-only.").foregroundStyle(.secondary) }
-                    if state.messages.count > visibleCount {
-                        Button("Load older messages") { loadOlder(proxy) }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 8)
-                            .onAppear { if pagingReady { let previous = visibleCount; DispatchQueue.main.async { if visibleCount == previous { loadOlder(proxy) } } } }
-                    }
-                    ForEach(Array(state.messages.suffix(visibleCount))) { message in
-                        VStack(alignment: .leading, spacing: 8) {
-                        if !message.text.isEmpty {
-                            if message.role == .user { bubble(message.text) }
-                            else {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    KelvinCompletedAnswer(state: state, message: message, speech: speech,
-                                        branch: state.chatReadOnly ? nil : { focused = false; speech.stop(); Task { await state.continueChat(through: message.id) } },
-                                        retry: state.retryInput(for: message) == nil ? nil : { web in regenerate(message, web: web) })
-                                }
-                            }
-                        }
-                        ForEach(message.attachments ?? []) { item in KelvinAttachmentRow(item: item, account: state.session.account.id) }
-                        SecureVaultMessageCards(state: state, message: message)
-                        }.id(message.id)
-                    }
-                    if state.reachedChatLimit && !state.chatReadOnly {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Conversation limit reached").font(.headline)
-                            Text("Continue in a new chat. The previous conversation stays available.").font(.subheadline).foregroundStyle(.secondary)
-                            Button("Continue in new chat") { focused = false; Task { await state.continueChat() } }.buttonStyle(.borderedProminent).disabled(state.busy || job != nil)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20))
-                    } else if state.messages.count >= ConversationPolicy.warning && !state.chatReadOnly {
-                        Text("This conversation is approaching its message limit.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if hasStaged && job != nil { HStack(spacing: 8) { Text("Organizing protected card…") }.foregroundStyle(.secondary) }
-                    if let pending { bubble(pending) }
-                    if (pending != nil || retrying) && job != nil { KelvinLiveReplyRow(live: live, onUpdate: { if followLive { proxy.scrollTo("end", anchor: .bottom) } }) }
-                    if !notice.isEmpty {
-                        HStack(alignment: .top, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(notice).font(.caption).textSelection(.enabled)
-                                Button("Copy diagnostics") { UIPasteboard.general.string = notice }
-                            }
-                        }
-                    }
-                    Color.clear.frame(height: 1).id("end")
-                }.padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity) }.contentMargins(.top, formaHeaderHeight, for: .scrollContent).scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
-                .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in if job != nil { followLive = false } })
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height < 80
-                } action: { _, nearBottom in if nearBottom { followLive = true } }
-                .onChange(of: state.messages.last?.id) { _, _ in if followLive { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } } }
-                .onChange(of: pending) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
-                .task(id: state.conversation) {
-                    pagingReady = false; visibleCount = ConversationPolicy.pageSize
-                    await Task.yield(); guard !Task.isCancelled else { return }; proxy.scrollTo("end", anchor: .bottom)
-                    try? await Task.sleep(for: .milliseconds(250)); if !Task.isCancelled { pagingReady = true }
-                }
-                }
-            }.overlay(alignment: .top) { formaHeader }
-        } composer: {
-            VStack(spacing: 4) {
-                if hasStaged {
-                    HStack(spacing: 10) {
-                        Image(systemName: "key.horizontal.fill").foregroundStyle(KelvinVaultCategory.passwords.color)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Protected attachment").font(.subheadline.weight(.semibold))
-                            Text("Encrypted · hidden values").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button { clearStaging() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 44) }.accessibilityLabel("Remove protected attachment").disabled(job != nil)
-                    }.padding(.leading, 12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 20)
-                }
-                if secretMode {
-                    HStack { Label("Protected input", systemImage: "lock.fill"); Spacer(); Button("Cancel") { secretDraft = ""; secretMode = false; refocus() } }.font(.caption).padding(.horizontal, 24)
-                }
-                NativeComposer(text: secretMode ? $secretDraft : $draft, attachments: $attachments, model: $modelIndex, focused: $focused, models: ["ChatGPT"], configuration: config, isGenerating: job != nil, onSend: { submission in send(submission.text) }, onPassword: { beginSecureInput() }, onPhotos: { focused = false; photoPicker = true }, onStop: { stop() }, onFiles: { focused = false; filePicker = true }, canSubmit: { submission in
-                    guard state.workspace != nil, !state.busy, photoJob == nil, job == nil, !state.chatReadOnly, !state.reachedChatLimit, submission.attachments.isEmpty else { return false }
-                    if secretMode { return !submission.text.isEmpty && submission.text.utf8.count <= 8192 }
-                    if hasStaged { return (!submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !secureHint.isEmpty) && submission.text.utf8.count <= 2500 }
-                    return !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && submission.text.utf8.count <= 2500 && model != nil
-                }).padding(.vertical, 6)
-
-            }
-        } bottomBar: { EmptyView() }
-        .sheet(isPresented: $formaSettings) {
-            KelvinFormaSettings(collection: formaCollection) { updated in
-                updated.save(account: state.session.account.id)
-                formaCollection = updated
-            }
-        }
-        .sheet(isPresented: $connection) {
-            NavigationStack {
-                ScrollView {
-                    KelvinDirectSIWCCard(enabled: state.canManageProvider, offline: state.passOfflineMode, enableOnline: { state.setPassOfflineMode(false) }, select: { _ in connection = false }, autoSelect: true).padding(KelvinDesign.pageInset)
-                }.navigationTitle("ChatGPT").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { connection = false } } }
-            }.presentationDetents([.large]).presentationDragIndicator(.visible)
-        }
-        .fileImporter(isPresented: $filePicker, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in if case .success(let urls) = result, let url = urls.first, !hasStaged, !secretMode { Task { await state.addAttachment(url) } } }
-        .photosPicker(isPresented: $photoPicker, selection: $photo, matching: .images)
-        .onChange(of: photo) { _, item in if let item { readProtectedPhoto(item) } }
-        .onChange(of: state.chatResetGeneration) { _, _ in stop(); draft = ""; attachments = []; notice = ""; recentReply = nil; clearStaging() }
-        .onChange(of: state.secureComposerRequest) { _, _ in handleSecureRequest() }
-        .onAppear { handleSecureRequest(); formaCollection = KelvinFormaCollection.load(account: state.session.account.id) }
-        .onChange(of: formaActive) { _, active in if active { handleSecureRequest() } }
-        .onChange(of: state.busy) { _, busy in if !busy { handleSecureRequest() } }
-        .task(id: recentReply) {
-            guard let reply = recentReply else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled && recentReply == reply { recentReply = nil }
-        }
-        .onChange(of: state.workspace) { _, _ in stop(); draft = ""; notice = ""; recentReply = nil; attachments = []; clearStaging() }
-        .onChange(of: state.conversation) { old, new in
-            if old != nil || new == nil { speech.stop(); clearStaging(); if job == nil { draft = "" } }
-            if job == nil { notice = ""; recentReply = nil }
-        }
-        .onChange(of: locale.identifier) { _, _ in speech.stop() }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { speech.stop(); if hasStaged || secretMode { stop(); draft = "" }; clearStaging() } }
-        .onDisappear { focused = false; keyboardChanged(false); stop(); clearStaging() }
-    }
-    private func loadOlder(_ proxy: ScrollViewProxy) {
-        guard state.messages.count > visibleCount, let first = state.messages.suffix(visibleCount).first?.id else { return }
-        visibleCount += ConversationPolicy.pageSize
-        DispatchQueue.main.async { proxy.scrollTo(first, anchor: .top) }
-    }
-    private func bubble(_ text: String) -> some View { HStack { Spacer(minLength: 36); Text(text).textSelection(.enabled).padding(12).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20)).contextMenu { Button("Copy message") { UIPasteboard.general.string = text } } } }
-    private func stop() { generation = UUID(); live.reset(); retrying = false; speech.stop(); job?.cancel(); job = nil; if let pending { draft = pending }; pending = nil }
-    private func refocus() {
-        focused = true
-        DispatchQueue.main.async { focused = true }
-    }
-    private func handleSecureRequest() {
-        guard formaActive, !state.busy, job == nil else { return }
-        let request = state.secureComposerRequest
-        if request != handledSecureRequest, state.consumeSecureComposerRequest() { beginSecureInput() }
-        handledSecureRequest = request
-    }
-    private func beginSecureInput() {
-        guard !state.busy, job == nil else { return }
-        secretDraft = ""; secretMode = true; notice = ""; refocus()
-    }
-    private func clearStaging() {
-        photoJob?.cancel(); photoJob = nil; photo = nil; photoPicker = false
-        secretDraft = ""; secretMode = false; sealedFields = []; secureHint = ""; stageKey = SymmetricKey(size: .bits256)
-    }
-    private func appendProtected(_ field: VaultSecretField) throws {
-        guard sealedFields.count < 12, !field.value.isEmpty, field.value.utf8.count <= 8192 else { throw KelvinError.invalidInput }
-        let box = try AES.GCM.seal(JSONEncoder().encode(field), using: stageKey)
-        guard let bytes = box.combined else { throw KelvinError.invalidInput }
-        sealedFields.append(bytes)
-    }
-    private func readProtectedPhoto(_ item: PhotosPickerItem) {
-        guard photoJob == nil, job == nil else { return }
-        photoJob = Task { @MainActor in
-            defer { if !Task.isCancelled { photoJob = nil; photo = nil; refocus() } }
-            do {
-                guard let photo = try await item.loadTransferable(type: KelvinPrivatePhoto.self) else { throw KelvinError.invalidInput }
-                let output = try await KelvinBackground.run { try SecureScreenshot.read(photo.bytes) }
-                try Task.checkCancellation()
-                secureHint = output.hint
-                let existing = try sealedFields.map { try JSONDecoder().decode(VaultSecretField.self, from: AES.GCM.open(AES.GCM.SealedBox(combined: $0), using: stageKey)) }
-                for field in output.fields where sealedFields.count < 12 && !existing.contains(where: { $0.value == field.value }) { try appendProtected(field) }
-                if !hasStaged { notice = KelvinLanguage.text("Enter protected value"); beginSecureInput() }
-            } catch { if !Task.isCancelled { notice = KelvinLanguage.text("Screenshot could not be read privately.") } }
-        }
-    }
-    private func saveProtected(_ text: String) {
-        guard let workspace = state.workspace, hasStaged else { return }
-        let id = UUID(); generation = id; focused = false; notice = ""
-        job = Task { @MainActor in
-            defer { if generation == id { job = nil } }
-            do {
-                var fields = try sealedFields.map { try JSONDecoder().decode(VaultSecretField.self, from: AES.GCM.open(AES.GCM.SealedBox(combined: $0), using: stageKey)) }
-                let metadata = try await state.classifyVaultCard(description: text, hint: secureHint, labels: fields.map(\.label), stagedValues: fields.map(\.value), workspace: workspace, model: nil)
-                try Task.checkCancellation(); guard generation == id, state.workspace == workspace else { return }
-                if let question = metadata.question, !question.isEmpty {
-                    try await state.appendVaultClarification(text, question: question, count: fields.count, stagedValues: fields.map(\.value), workspace: workspace)
-                    draft = ""; refocus(); return
-                }
-                guard let labels = metadata.fieldLabels, labels.count == fields.count else { throw KelvinError.invalidResponse }
-                for index in fields.indices { fields[index].label = labels[index] }
-                _ = try await state.saveVaultCard(workspace: workspace, metadata: metadata, fields: fields, description: text)
-                guard !Task.isCancelled, generation == id else { return }
-                clearStaging(); draft = ""
-            } catch { if generation == id && !Task.isCancelled { notice = KelvinLanguage.text("Unable to save protected attachment. Retry.") } }
-        }
-    }
-    private func regenerate(_ message: Message, web: Bool) {
-        guard job == nil, !state.busy, !hasStaged, !secretMode, let model, let input = state.retryInput(for: message) else { return }
-        let id = UUID(); generation = id; notice = ""; retrying = true; followLive = true; focused = false; speech.stop(); live.begin(id)
-        job = Task { @MainActor in
-            defer { if generation == id { job = nil; retrying = false; live.reset() } }
-            do {
-                try await state.reply(input, model: model, useMemory: useMemory, useRelatedHistory: useRelatedHistory, retryOf: message.id, webSearch: web, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, onContext: { live.context(id) })
-            } catch is CancellationError {} catch { if generation == id { notice = KelvinLanguage.text(web ? "Web search unavailable or failed." : "Request blocked or failed. Check your text and connection.") } }
-        }
-    }
-    private func send(_ input: String) {
-        guard job == nil, !state.busy, !state.chatReadOnly, !state.reachedChatLimit else { return }
-        if secretMode {
-            do { try appendProtected(.init(value: input)); secretDraft = ""; secretMode = false; notice = ""; refocus() }
-            catch { notice = KelvinLanguage.text("Unable to save protected attachment. Retry.") }
-            return
-        }
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if hasStaged { saveProtected(text); return }
-        guard !text.isEmpty else { return }
-        guard let model else { notice = KelvinLanguage.text("Connect ChatGPT to send messages."); return }
-        let id = UUID(); generation = id; draft = ""; focused = false; pending = text; notice = ""; recentReply = nil; followLive = true; speech.stop(); live.begin(id)
-        job = Task { @MainActor in
-            defer { if generation == id { job = nil; pending = nil; live.reset() } }
-            do {
-                let route = try await state.vaultRoute(text, model: model)
-                try Task.checkCancellation(); guard generation == id else { return }
-                switch route.action {
-                case .chat: try await state.reply(text, model: model, useMemory: useMemory, useRelatedHistory: useRelatedHistory, onEvent: { event in Task { @MainActor in live.receive(event, id: id) } }, onContext: { live.context(id) }, onSaved: { if generation == id { pending = nil; live.reset() } })
-                case .search: openVault(); return
-                case .correct: openVault(); return
-                case .capture:
-                    job = nil; pending = nil; beginSecureInput(); return
-                case .document, .note: openVault(); return
-                }
-                if generation == id, let reply = state.messages.last, reply.role == .assistant { recentReply = reply.id }
-            }
-            catch is CancellationError { }
-            catch { if generation == id { notice = KelvinLanguage.text("Request blocked or failed. Check your text and connection."); draft = text } }
-        }
-    }
-
-}
-
-// Kelvin ID Wallet is presentation only. It never loads secret values or recovery material.
 private struct KelvinIDWalletCard: View {
     let account: KelvinAccount
     var body: some View {
@@ -1553,7 +1204,7 @@ private enum KelvinIDRoute: Hashable {
         List {
             Section("Artificial intelligence") {
                 NavigationLink {
-                    ScrollView { KelvinDirectSIWCCard(enabled: state.canManageProvider, offline: state.passOfflineMode, enableOnline: { state.setPassOfflineMode(false) }, select: { _ in }, autoSelect: false).padding(16) }.kelvinSettingsPage("ChatGPT")
+                    ScrollView { KelvinDirectSIWCCard(enabled: state.canManageProvider, select: { _ in }, autoSelect: false).padding(16) }.kelvinSettingsPage("ChatGPT")
                 } label: { KelvinSettingsRow(title: "ChatGPT", symbol: "sparkles", value: KelvinLanguage.text(account.connected ? (account.inferenceTested ? "Connected" : "Account saved") : "Not connected", locale: locale), color: .gray) }
             }
         }.kelvinSettingsList().kelvinSettingsPage("Connections")

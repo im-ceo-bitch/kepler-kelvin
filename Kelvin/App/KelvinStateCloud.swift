@@ -142,7 +142,7 @@ extension AppState {
     private func reconcileCommittedSelection(_ store: MemoryStore) async {
         let reload = Task { @MainActor in
             guard (try? self.requireInteractiveSession()) != nil else { return }
-            KelvinMarkdownCache.shared.clear()
+            KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
             if await self.reloadSelection(store) { self.cloudSelectionNeedsReload = false }
         }
         await reload.value
@@ -160,7 +160,7 @@ extension AppState {
         let previous = workspace
         let remembered = UserDefaults.standard.string(forKey: "kelvin.quick.workspace." + session.account.id).flatMap(UUID.init(uuidString:))
         let selected = workspace.flatMap { id in spaces.first { $0.id == id }?.id } ?? remembered.flatMap { id in spaces.first { $0.id == id }?.id } ?? spaces.first?.id
-        guard let selected else { workspace = nil; conversations = []; current = nil; inheritedSegments = []; vaultMessages = []; passConversations = []; passConversation = nil; passCatalogWorkspace = nil; passHistoryRevision = UUID(); memories = []; conversation = nil; historyRevision = UUID(); return true }
+        guard let selected else { workspace = nil; conversations = []; current = nil; inheritedSegments = []; vaultMessages = []; passConversations = []; passConversation = nil; passTopicJump = nil; passNavigationRevision = UUID(); passCatalogWorkspace = nil; passHistoryRevision = UUID(); memories = []; conversation = nil; historyRevision = UUID(); return true }
         do {
             let records = try await store.records(selected)
             let preferred: UUID?

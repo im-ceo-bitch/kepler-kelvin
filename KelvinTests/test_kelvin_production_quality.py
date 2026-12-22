@@ -22,7 +22,8 @@ class ProductionQuality(unittest.TestCase):
         self.assertEqual(inference.count('beginOperation('), 1)
         self.assertLess(inference.index('beginOperation(.intelligence)'), inference.index('await directReply('))
         self.assertLess(inference.index('await directReply('), inference.index('await appendPrivateChat('))
-        self.assertIn('guard !passChatAtLimit', inference)
+        self.assertIn('guard !busy, workspace == w', inference)
+        self.assertIn('selected = selected.filter',inference)
         self.assertIn('quickPermit.check(self)', inference)
         self.assertIn('try checkTransfer(epoch)', inference)
         persist = app.split('func appendPrivateChat(', 1)[1].split('func vaultBrowseKey(', 1)[0]
@@ -46,8 +47,9 @@ class ProductionQuality(unittest.TestCase):
         self.assertIn('state.loadVaultBrowseSnapshot(workspace: w)', reload)
         self.assertLess(reload.index('let key = chatBrowseKey'), reload.index('await state.loadVaultBrowseSnapshot'))
         self.assertLess(reload.index('state.vaultBrowseKey(workspace: w) == key'), reload.index('documents = result.documents'))
-        history = feature('PassHistory').split('func openPassChat(', 1)[1].split('func newPassChat', 1)[0]
-        self.assertIn('refreshPassHistory(store, workspace: w, preferred: id)', history)
+        history = feature('PassHistory').split('func openPassChat(', 1)[1].split('func forgetPassFact', 1)[0]
+        self.assertIn('passTopicJump = topic.latestAnchor', history)
+        self.assertNotIn('refreshPassHistory', history)
         self.assertNotIn('passConversation = id', history)
         docs = feature('Documents').split('func savePassDocumentExchange(', 1)[1].split('func loadPassDocuments(', 1)[0]
         self.assertIn('try await persistVaultExchange(', docs)

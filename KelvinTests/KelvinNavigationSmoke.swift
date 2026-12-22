@@ -47,6 +47,28 @@ final class KelvinNavigationSmoke: XCTestCase {
         XCTAssertTrue(passwords.waitForExistence(timeout: 20), "Vault dashboard did not load")
     }
 
+    func testComposerFocusAndDraftAcrossTabs() {
+        enterLocal()
+        tab("Kelvin Pass")
+        let editor = app.textViews["kelvin.composer.editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        editor.tap()
+        editor.typeText("Synthetic draft")
+        XCTAssertTrue((editor.value as? String ?? "").contains("Synthetic draft"))
+        // This does not send any data to a provider.
+        for _ in 0..<5 {
+            app.swipeDown()
+            let bar = app.tabBars.buttons["Vault"]
+            XCTAssertTrue(bar.waitForExistence(timeout: 8), "Tab bar did not return after keyboard dismissal")
+            XCTAssertTrue(bar.isHittable, "Tab bar blocked by keyboard or overlay")
+            tab("Vault"); tab("Kelvin Pass")
+            XCTAssertTrue(editor.waitForExistence(timeout: 10))
+            XCTAssertTrue((editor.value as? String ?? "").contains("Synthetic draft"))
+            editor.tap()
+        }
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     func testTabRoutesCredentialAndRelaunch() {
         enterLocal()
         for _ in 0..<15 {

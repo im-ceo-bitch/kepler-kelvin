@@ -23,7 +23,8 @@ enum KelvinBootstrapPhase: Equatable {
     @Published var bootstrapPhase: KelvinBootstrapPhase = .idle
     @Published var conversations: [ConversationSummary] = []
     @Published var vaultMessages: [Message] = []
-    @Published var passConversations: [ConversationSummary] = []
+    @Published var passConversations: [PassTopic] = []
+    @Published var passTopicJump: UUID?
     @Published var passConversation: UUID?
     @Published var passNavigationRevision = UUID()
     @Published var passHistoryRevision = UUID()
@@ -68,8 +69,10 @@ enum KelvinBootstrapPhase: Equatable {
     var privateFilePreference: String { "kelvin.icloud.privateFiles." + session.account.id }
 
     @Published var documentIntelligenceEnabled = false
-    @Published var passOfflineMode = false
+    var passOfflineMode: Bool { false } // compatibility for sync gates; no offline assistant mode
     @Published var vaultAuthorizationEpoch = UUID()
+    var vaultUnlockFlight: Task<Void, Error>?
+    var vaultUnlockID: UUID?
     var vaultFaceIDKey: String { "kelvin.vault.faceID." + session.account.id }
     @Published var chatResetGeneration = UUID()
     @Published var secureComposerRequest = UUID()
@@ -79,7 +82,7 @@ enum KelvinBootstrapPhase: Equatable {
     var cloudSelectionNeedsReload = false
     var vaultCloudKeyInspected = false
     var markerKey: String { "kelvin.sync." + session.account.id }
-    init(session: KelvinSession, dependencies: KelvinStateDependencies = .live) { self.session = session; self.dependencies = dependencies; self.vault = dependencies.makeVault(session.account.id); self.vaultFaceIDEnabled = UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id); self.vaultAuthorized = !self.vaultFaceIDEnabled; self.documentIntelligenceEnabled = UserDefaults.standard.object(forKey: "kelvin.vault.documentAI." + session.account.id) == nil || UserDefaults.standard.bool(forKey: "kelvin.vault.documentAI." + session.account.id); self.passOfflineMode = UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + session.account.id) }
+    init(session: KelvinSession, dependencies: KelvinStateDependencies = .live) { self.session = session; self.dependencies = dependencies; self.vault = dependencies.makeVault(session.account.id); self.vaultFaceIDEnabled = UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id); self.vaultAuthorized = !self.vaultFaceIDEnabled; self.documentIntelligenceEnabled = UserDefaults.standard.object(forKey: "kelvin.vault.documentAI." + session.account.id) == nil || UserDefaults.standard.bool(forKey: "kelvin.vault.documentAI." + session.account.id); UserDefaults.standard.removeObject(forKey: "kelvin.vault.offline." + session.account.id) }
     var activeCount: Int { operationLedger.activeCount }
     let dependencies: KelvinStateDependencies
     @Published private var operationLedger = KelvinOperationLedger()

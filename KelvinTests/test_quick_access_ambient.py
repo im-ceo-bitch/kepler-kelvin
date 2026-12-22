@@ -71,7 +71,7 @@ class QuickAccessAmbient(unittest.TestCase):
         self.assertIn('privateChat: true', save)
         self.assertLess(save.index('state.saveVaultCard('), save.index('receipt = true'))
         self.assertIn('PassLocalDialogue.credential(text)', AMBIENT)
-        self.assertIn('LocalVaultIntelligence.route(text) == .chat', AMBIENT)
+        self.assertNotIn('LocalVaultIntelligence.route(text)', AMBIENT);self.assertIn('awaitActiveAfterAuthentication(epoch)',AMBIENT)
         self.assertIn('c.allowsNetworkDictation = false', AMBIENT)
         self.assertIn('c.allowPrivateTextSuggestions = false', AMBIENT)
 

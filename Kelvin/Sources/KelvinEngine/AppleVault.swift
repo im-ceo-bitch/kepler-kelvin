@@ -401,7 +401,14 @@ public final class AppleVault: @unchecked Sendable {
         let url = try activeDocumentURL(id, workspace: workspace)
         let cipher = try documentCipher(workspace, create: false)
         var document = try decodeDocument(url, workspace: workspace, cipher: cipher, maximumBytes: maximumBytes)
-        document.category = try readSummary(url, workspace: workspace, cipher: cipher, decoded: document.summary).category
+        let previous = try readSummary(url, workspace: workspace, cipher: cipher, decoded: document.summary)
+        document.category = previous.category
+        if document.imageGeometry == nil, document.mediaType.hasPrefix("image/") {
+            document.imageGeometry = previous.imageGeometry ?? VaultImageGeometry.read(document.bytes)
+        }
+        if let geometry = document.imageGeometry, geometry != previous.imageGeometry {
+            try? writeSummary(document.summary, url: url, cipher: cipher)
+        }
         return document
     }
     public func removeDocument(_ id: UUID, workspace: UUID, markForSync: Bool = true) throws {

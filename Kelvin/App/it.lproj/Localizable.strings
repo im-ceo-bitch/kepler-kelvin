@@ -1058,3 +1058,21 @@
 "Values stay on device" = "I valori restano sul dispositivo";
 "Save protected card" = "Salva scheda protetta";
 "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "In Kelvin Pass la chat diretta è facoltativa. Solo i messaggi normali autorizzati dopo l’attivazione sono utilizzabili. Schede protette, ricerche locali, messaggi precedenti e altre conversazioni sono esclusi. La descrizione di una scheda viene inviata solo in modalità connessa; valori ed etichette dei campi restano locali.";
+
+// Unified discussion and AI context
+"AI context" = "Contesto IA";
+"Allow ChatGPT to use ordinary chat, remembered facts and safe Vault descriptions to connect discussions and find records? Passwords, secret fields and file contents stay on your device. Use protected cards for secrets. You can reset this permission in the chat menu." = "Consentire a ChatGPT di usare chat ordinarie, fatti memorizzati e descrizioni sicure della cassaforte per collegare argomenti e trovare elementi? Password, campi segreti e contenuti dei file restano sul dispositivo. Usa schede protette per i segreti. Puoi ripristinare il permesso dal menu della chat.";
+"Allow and continue" = "Consenti e continua";
+"Could not save files. Check your AI connection, description and available storage." = "Impossibile salvare i file. Controlla connessione IA, descrizione e spazio disponibile.";
+"Describe the attachment before sending" = "Descrivi l’allegato prima di inviarlo";
+"Discussions" = "Discussioni";
+"Load older discussions" = "Carica discussioni precedenti";
+"Protected contents are never sent" = "I contenuti protetti non vengono mai inviati";
+"Reset AI context permission" = "Reimposta il permesso del contesto IA";
+"Search discussions" = "Cerca discussioni";
+"Use only a description, not protected values" = "Inserisci solo una descrizione, non valori protetti";
+"No discussions yet" = "Nessuna discussione";
+"Remembered" = "Memorizzato";
+"Remove from AI memory" = "Rimuovi dalla memoria IA";
+"The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "La conversazione resta visibile, ma questo fatto e il suo scambio originale non saranno più inviati come contesto IA.";
+"Private entries" = "Elementi privati";

@@ -219,7 +219,8 @@ import NativeComposerKit
         // Do not silently discard an unsaved credential or question on a mode switch.
         guard secret.isEmpty, title.isEmpty, login.isEmpty, draft.isEmpty else { notice = "Finish or close the current entry first."; return }
         speech.stop(); answer = ""; receipt = false; notice = ""; composerFocused = false; entryFocus = nil
-        mode = newMode; if newMode == .chat { composerFocused = true } else { entryFocus = .title }
+        if newMode == .chat { reset(); continueChat(); return }
+        mode = newMode; entryFocus = .title
     }
     private func unlock() {
         guard job == nil, scenePhase == .active, state.workspace != nil else { return }
@@ -229,12 +230,13 @@ import NativeComposerKit
             do {
                 // Always require an explicit device-owner check on this fast entry,
                 // even when the app's optional Vault Face ID preference is disabled.
+                let epoch = state.vaultAuthorizationEpoch
                 if state.vaultFaceIDEnabled && !state.vaultAuthorized {
                     try await state.authorizeVaultAccess()
                 } else {
                     try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel"))
                 }
-                try state.requireInteractiveSession(); try Task.checkCancellation()
+                try await state.awaitActiveAfterAuthentication(epoch); try Task.checkCancellation()
                 guard generation == token, state.vaultAuthorized, scenePhase == .active else { return }
                 authenticated = true
                 if mode == .chat { composerFocused = true } else { entryFocus = .title }
@@ -257,11 +259,6 @@ import NativeComposerKit
                 title = ""; secret = ""; mode = .chat; notice = "Use the full Kelvin chat for this private action."
             }
             return
-        }
-        if let note = PassLocalDialogue.titledNote(text) { stageNote(title: note.title, body: note.body); return }
-        if LocalVaultIntelligence.route(text) == .note, let body = PassLocalDialogue.noteBody(text) { stageNote(title: KelvinLanguage.text("Secure note"), body: body); return }
-        guard KelvinPrivateDocumentIntent.route(text) == nil, PassLocalDialogue.followUp(text) == nil, LocalVaultIntelligence.route(text) == .chat else {
-            notice = "Use the full Kelvin chat for this private action."; return
         }
         guard model != nil else { notice = "Check the ChatGPT connection first."; return }
         composerFocused = false; review = text

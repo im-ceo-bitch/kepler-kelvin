@@ -104,9 +104,9 @@ class LocalizationResources(unittest.TestCase):
             source = path.read_text()
             keys = re.findall(r'(?:onError|fail|localize)\("([^"\n]+)"|(?:self\.)?error = "([^"\n]+)"', source)
             self.assertFalse({a or b for a, b in keys} - set(base), path.name)
-        for path in (APP / 'KelvinRoot.swift', APP / 'KelvinDirectSIWC.swift'):
+        for path in (APP / 'KelvinDirectSIWC.swift',):
             self.assertIn('c.localize = { KelvinLanguage.text($0, locale: locale) }', path.read_text())
-        self.assertIn('c.allowsNetworkDictation = false', (APP / 'KelvinRoot.swift').read_text())
+        self.assertIn('c.allowsNetworkDictation = false', (APP / 'KelvinDirectSIWC.swift').read_text())
         self.assertIn('request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition', (kit / 'Dictation.swift').read_text())
 
     def test_literal_app_ui_keys(self):

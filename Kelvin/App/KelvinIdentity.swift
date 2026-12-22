@@ -235,7 +235,6 @@ enum KelvinSessionStore {
     }
     func validateSession() async {
         guard !validating, !working, let current = session, !current.isLocal else { return }
-        guard !UserDefaults.standard.bool(forKey: "kelvin.vault.offline." + current.account.id) else { return }
         validating = true; defer { validating = false }
         do {
             let account: KelvinAccount = try await KelvinCloudAPI.request("me", token: current.token)
@@ -297,7 +296,7 @@ enum KelvinSessionStore {
         UserDefaults.standard.removeObject(forKey: "kelvin.identity.scope")
         PassSIWCAccount.shared.resetForKelvinIdentity()
         KelvinQuickRuntime.shared.retireSession(current)
-        KelvinMarkdownCache.shared.clear()
+        KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
         importLocal = false; legalConsent = false; session = nil
         do { try KelvinSessionStore.completePendingSignout() }
         catch { self.error = KelvinLanguage.text("Unable to clear local credentials. Unlock your device and retry."); installationReady = false }
@@ -515,14 +514,14 @@ enum KelvinSessionStore {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
             clearIncomingDocument(); attempt = UUID(); authorizing = false; unlockFailed = false
             if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }
-            KelvinMarkdownCache.shared.clear()
+            KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
         }
         .alert("Kelvin", isPresented: $incomingError) {
             Button("OK", role: .cancel) { incomingError = false }
         } message: { Text("Invalid or unsupported Kelvin Pass document.") }
 
         .onChange(of: phase) { _, value in
-            if value == .background { clearIncomingDocument(); if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }; attempt = UUID(); authorizing = false; unlockFailed = false; KelvinMarkdownCache.shared.clear() }
+            if value == .background { clearIncomingDocument(); if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }; attempt = UUID(); authorizing = false; unlockFailed = false; KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear() }
             if value == .active { identity.prepareInstallation(); if !unlockFailed { unlock() }; Task { await identity.validateSession() } }
         }
         .onChange(of: identity.session?.account.id) { previous, next in if previous != nil && previous != next { clearIncomingDocument() }; authorizedAccount = nil; attempt = UUID(); authorizing = false; unlockFailed = false; unlock() }

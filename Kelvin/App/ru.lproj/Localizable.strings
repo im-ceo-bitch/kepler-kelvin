@@ -1058,3 +1058,21 @@
 "Values stay on device" = "Значения остаются на устройстве";
 "Save protected card" = "Сохранить защищённую карточку";
 "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "В Kelvin Pass прямой чат включается по желанию. Для контекста используются только обычные сообщения, разрешённые после включения прямого чата. Защищённые карточки, локальные поиски, старые сообщения и другие переписки исключены. Описание карточки отправляется только при Вашей отправке в подключённом режиме; значения и названия полей остаются локальными.";
+
+// Unified discussion and AI context
+"AI context" = "Контекст AI";
+"Allow ChatGPT to use ordinary chat, remembered facts and safe Vault descriptions to connect discussions and find records? Passwords, secret fields and file contents stay on your device. Use protected cards for secrets. You can reset this permission in the chat menu." = "Разрешить ChatGPT использовать обычную переписку, запомненные факты и безопасные описания сейфа для связи обсуждений и поиска записей? Пароли, секретные поля и содержимое файлов остаются на устройстве. Используйте защищённые карточки для секретов. Разрешение можно сбросить в меню чата.";
+"Allow and continue" = "Разрешить и продолжить";
+"Could not save files. Check your AI connection, description and available storage." = "Не удалось сохранить файлы. Проверьте подключение AI, описание и свободное место.";
+"Describe the attachment before sending" = "Опишите вложение перед отправкой";
+"Discussions" = "Обсуждения";
+"Load older discussions" = "Загрузить более ранние обсуждения";
+"Protected contents are never sent" = "Защищённое содержимое не отправляется";
+"Reset AI context permission" = "Сбросить разрешение на контекст AI";
+"Search discussions" = "Поиск обсуждений";
+"Use only a description, not protected values" = "Введите только описание, а не защищённые значения";
+"No discussions yet" = "Обсуждений пока нет";
+"Remembered" = "Запомнил";
+"Remove from AI memory" = "Удалить из памяти AI";
+"The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "Переписка останется видимой, но этот сохранённый факт и исходный обмен больше не будут отправляться как контекст AI.";
+"Private entries" = "Личные записи";

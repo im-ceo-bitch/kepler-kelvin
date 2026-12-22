@@ -68,7 +68,13 @@ struct KelvinInteractiveResponseCard: View {
                     if card.kind == .bar { BarMark(x: .value("Label", item.label), y: .value("Value", item.value ?? 0)).foregroundStyle(Color.accentColor.opacity(selectedLabel == nil || selectedLabel == item.label ? 0.85 : 0.25)) }
                     else { LineMark(x: .value("Label", item.label), y: .value("Value", item.value ?? 0)).foregroundStyle(Color.accentColor); PointMark(x: .value("Label", item.label), y: .value("Value", item.value ?? 0)).foregroundStyle(Color.accentColor) }
                 }.chartXSelection(value: $selectedLabel).frame(height: 170)
-                if let item = card.items.first(where: { $0.label == selectedLabel }) { Text(item.label + ": " + display(item)).font(.subheadline.monospacedDigit()) }
+                    .overlay(alignment: .topTrailing) {
+                        if let item = card.items.first(where: { $0.label == selectedLabel }) {
+                            Text(item.label + ": " + display(item)).font(.caption.monospacedDigit()).lineLimit(1)
+                                .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                                .allowsHitTesting(false)
+                        }
+                    }
                 DisclosureGroup("Values") { ForEach(card.items, id: \.label) { item in HStack { Text(item.label); Spacer(); Text(display(item)).monospacedDigit() }.font(.caption) } }
             }
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 28))

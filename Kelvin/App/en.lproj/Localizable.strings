@@ -1058,3 +1058,21 @@
 "Values stay on device" = "Values stay on device";
 "Save protected card" = "Save protected card";
 "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local.";
+
+// Unified discussion and AI context
+"AI context" = "AI context";
+"Allow ChatGPT to use ordinary chat, remembered facts and safe Vault descriptions to connect discussions and find records? Passwords, secret fields and file contents stay on your device. Use protected cards for secrets. You can reset this permission in the chat menu." = "Allow ChatGPT to use ordinary chat, remembered facts and safe Vault descriptions to connect discussions and find records? Passwords, secret fields and file contents stay on your device. Use protected cards for secrets. You can reset this permission in the chat menu.";
+"Allow and continue" = "Allow and continue";
+"Could not save files. Check your AI connection, description and available storage." = "Could not save files. Check your AI connection, description and available storage.";
+"Describe the attachment before sending" = "Describe the attachment before sending";
+"Discussions" = "Discussions";
+"Load older discussions" = "Load older discussions";
+"Protected contents are never sent" = "Protected contents are never sent";
+"Reset AI context permission" = "Reset AI context permission";
+"Search discussions" = "Search discussions";
+"Use only a description, not protected values" = "Use only a description, not protected values";
+"No discussions yet" = "No discussions yet";
+"Remembered" = "Remembered";
+"Remove from AI memory" = "Remove from AI memory";
+"The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context.";
+"Private entries" = "Private entries";

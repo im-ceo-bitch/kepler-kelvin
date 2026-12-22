@@ -27,7 +27,7 @@ class SecurePolish(unittest.TestCase):
         chat = (APP/'KelvinDirectSIWC.swift').read_text()
         self.assertIn('if state.vaultAuthorized { transcript } else { lockedContent }',chat)
         self.assertIn('if state.vaultAuthorized { composer } else { EmptyView() }',chat)
-        self.assertIn('if scrollPolicy.shouldFollowLayout { scrollLatest(proxy',chat)
+        self.assertIn('if scrollPolicy.shouldFollowLayout { scheduleFollow(proxy)',chat); self.assertIn('cancelFollow();',chat)
         self.assertIn('scrollPolicy.beginUserScroll()',chat)
         self.assertIn('scrollPolicy.endUserScroll()',chat)
         self.assertIn('if !scrollPolicy.nearBottom',chat)

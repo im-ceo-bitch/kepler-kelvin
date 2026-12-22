@@ -1058,3 +1058,21 @@
 "Values stay on device" = "Qiymatlar qurilmada qoladi";
 "Save protected card" = "Himoyalangan kartani saqlash";
 "In Kelvin Pass, direct chat is optional. Only ordinary messages approved for context after enabling direct chat are eligible. Protected cards, local searches, older messages and other conversations are excluded. A protected card description is sent only when you send it in connected mode; its values and field labels stay local." = "Kelvin Pass’da bevosita chat ixtiyoriy. Faqat yoqilgandan keyin kontekst uchun ruxsat etilgan oddiy xabarlar ishlatiladi. Himoyalangan kartalar, mahalliy qidiruvlar, eski xabarlar va boshqa suhbatlar bundan mustasno. Karta tavsifi faqat ulangan rejimda yuborganda uzatiladi; qiymatlar va maydon nomlari qurilmada qoladi.";
+
+// Unified discussion and AI context
+"AI context" = "AI konteksti";
+"Allow ChatGPT to use ordinary chat, remembered facts and safe Vault descriptions to connect discussions and find records? Passwords, secret fields and file contents stay on your device. Use protected cards for secrets. You can reset this permission in the chat menu." = "ChatGPT mavzularni bog‘lash va yozuvlarni topish uchun oddiy suhbatlar, eslab qolingan faktlar va seyfning xavfsiz tavsiflaridan foydalansinmi? Parollar, maxfiy maydonlar va fayl mazmuni qurilmangizda qoladi. Sirlar uchun himoyalangan kartalardan foydalaning. Ruxsatni chat menyusida bekor qilishingiz mumkin.";
+"Allow and continue" = "Ruxsat berish va davom etish";
+"Could not save files. Check your AI connection, description and available storage." = "Fayllar saqlanmadi. AI ulanishi, tavsif va bo‘sh joyni tekshiring.";
+"Describe the attachment before sending" = "Yuborishdan oldin biriktirmani tavsiflang";
+"Discussions" = "Mavzular";
+"Load older discussions" = "Oldingi mavzularni yuklash";
+"Protected contents are never sent" = "Himoyalangan mazmun yuborilmaydi";
+"Reset AI context permission" = "AI konteksti ruxsatini tiklash";
+"Search discussions" = "Mavzularni qidirish";
+"Use only a description, not protected values" = "Maxfiy qiymatlarni emas, faqat tavsifni kiriting";
+"No discussions yet" = "Hozircha mavzular yo‘q";
+"Remembered" = "Eslab qolindi";
+"Remove from AI memory" = "AI xotirasidan o‘chirish";
+"The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "Suhbat ko‘rinishda qoladi, ammo ushbu fakt va dastlabki muloqot AI konteksti sifatida boshqa yuborilmaydi.";
+"Private entries" = "Shaxsiy yozuvlar";

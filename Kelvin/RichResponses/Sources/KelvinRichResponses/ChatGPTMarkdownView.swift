@@ -25,9 +25,9 @@
     }
 
     public struct KelvinRichResponseView: View {
-        @State private var availableWidth: CGFloat = 361
         public let document: MarkdownDocumentModel
         public var theme: KelvinRichResponseTheme
+        private let interactive: Bool
         private let checklistState: [String: Bool]
         private let onChecklist: ((String, Bool) -> Void)?
         private let onAction: (MarkdownAction) -> Void
@@ -37,10 +37,11 @@
             document: MarkdownDocumentModel, theme: KelvinRichResponseTheme = .init(),
             imageContent: ((MarkdownImage) -> AnyView)? = nil,
             unsupportedContent: ((MarkdownUnsupportedKind, String) -> AnyView)? = nil,
-            checklistState: [String: Bool] = [:], onChecklist: ((String, Bool) -> Void)? = nil,
+            interactive: Bool = true, checklistState: [String: Bool] = [:], onChecklist: ((String, Bool) -> Void)? = nil,
             onAction: @escaping (MarkdownAction) -> Void = { _ in }
         ) {
             self.document = document
+            self.interactive = interactive
             self.theme = theme
             self.imageContent = imageContent
             self.unsupportedContent = unsupportedContent
@@ -53,14 +54,10 @@
         ) { self.init(document: .init(source: source), theme: theme, onAction: onAction) }
         public var body: some View {
             blocks(document.blocks).foregroundStyle(theme.foreground)
-                .onGeometryChange(for: CGFloat.self) {
-                    $0.size.width
-                } action: {
-                    if $0 > 0 { availableWidth = $0 }
-                }
                 .environment(
                     \.openURL,
                     OpenURLAction { url in
+                        guard interactive else { return .handled }
                         if let local = MarkdownAction.decodePresentationURL(url) {
                             onAction(local)
                         } else {
@@ -79,16 +76,34 @@
                 SelectableInlineCode(content: content, font: font ?? theme.bodyFont, theme: theme, onAction: onAction)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text(attributed(content, font: font ?? theme.bodyFont)).lineSpacing(theme.lineSpacing).textSelection(
-                    .enabled
-                ).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                selectableText(attributed(content, font: font ?? theme.bodyFont)).lineSpacing(theme.lineSpacing).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+        @ViewBuilder private func selectableText(_ value: AttributedString) -> some View {
+            if interactive { Text(value).textSelection(.enabled) } else { Text(value) }
+        }
+        private func paragraphParts(_ content: [MarkdownInline]) -> [[MarkdownInline]] {
+            var parts: [[MarkdownInline]] = [], run: [MarkdownInline] = []
+            for item in content {
+                if case .image = item {
+                    if !run.isEmpty { parts.append(run); run = [] }
+                    parts.append([item])
+                } else { run.append(item) }
+            }
+            if !run.isEmpty { parts.append(run) }
+            return parts
         }
         private func render(_ block: MarkdownBlock, path: String) -> AnyView {
             switch block {
             case .paragraph(let content):
-                if content.count == 1, case .image(let image) = content[0], let imageContent {
-                    return imageContent(image)
+                if let imageContent, content.contains(where: { if case .image = $0 { return true }; return false }) {
+                    let parts = paragraphParts(content)
+                    return AnyView(VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                            if part.count == 1, case .image(let image) = part[0] { imageContent(image) }
+                            else { inline(part) }
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading))
                 }
                 return AnyView(inline(content))
             case .heading(let level, let content):
@@ -111,10 +126,10 @@
                     VStack(alignment: .leading, spacing: theme.listSpacing) {
                         ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                if let initial = item.checked, let onChecklist {
+                                if let initial = item.checked {
                                     let key = path + String(index) + ".99999"
                                     let checked = checklistState[key] ?? initial
-                                    Button { onChecklist(key, !checked) } label: { Image(systemName: checked ? "checkmark.circle.fill" : "circle").frame(minWidth: 24, minHeight: 28) }.buttonStyle(.plain).accessibilityValue(theme.localize(checked ? "Checked" : "Not checked"))
+                                    Button { onChecklist?(key, !checked) } label: { Image(systemName: checked ? "checkmark.circle.fill" : "circle").frame(minWidth: 24, minHeight: 28) }.buttonStyle(.plain).disabled(!interactive || onChecklist == nil).accessibilityValue(theme.localize(checked ? "Checked" : "Not checked"))
                                 } else {
                                     Text(item.checked.map { $0 ? "☑" : "☐" } ?? start.map { "\($0 + index)." } ?? "•").font(theme.bodyFont).frame(minWidth: 18, alignment: .trailing)
                                 }
@@ -123,19 +138,27 @@
                         }
                     }.accessibilityIdentifier("markdown.list"))
             case .code(let language, let content):
-                if language == "kelvin-card", let card = KelvinResponseCard.parse(content) { return AnyView(KelvinInteractiveResponseCard(card: card, path: path, persisted: checklistState, onChecklist: onChecklist).id(path)) }
-                return AnyView(KelvinResponseCodeCard(language: language, content: content, theme: theme, onAction: onAction))
+                if language == "kelvin-card" {
+                    if let card = KelvinResponseCard.parse(content) {
+                        return AnyView(KelvinInteractiveResponseCard(card: card, path: path, persisted: checklistState, onChecklist: onChecklist).id(path))
+                    }
+                    return AnyView(DisclosureGroup(theme.localize("Open content")) {
+                        Text(verbatim: content).font(theme.codeFont).textSelection(.enabled)
+                    }.disabled(!interactive))
+                }
+                return AnyView(KelvinResponseCodeCard(language: language, content: content, theme: theme, interactive: interactive, onAction: onAction))
             case .table(let header, let rows, let alignments):
+                let widths = tableWidths(header: header, rows: rows)
                 return AnyView(
                     ScrollView(.horizontal) {
                         VStack(spacing: 0) {
                             tableRow(
-                                header, widths: tableWidths(header: header, rows: rows), alignments: alignments,
+                                header, widths: widths, alignments: alignments,
                                 header: true)
                             Rectangle().fill(theme.rule).frame(height: 1)
                             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                                 tableRow(
-                                    row, widths: tableWidths(header: header, rows: rows), alignments: alignments,
+                                    row, widths: widths, alignments: alignments,
                                     header: false)
                                 Rectangle().fill(theme.rule).frame(height: 0.5)
                             }
@@ -157,8 +180,9 @@
                         ([header] + rows).map { index < $0.count ? $0[index].map(\.plainText).joined().count : 0 }.max()
                             ?? 5))
             }
-            let total = max(1, weights.reduce(0, +))
-            return weights.map { max(72, availableWidth * $0 / total) }
+            // Content-derived widths do not feed geometry measurements back into
+            // the vertical layout. The table scrolls horizontally on small screens.
+            return weights.map { max(72, min(theme.tableColumnWidth * 1.7, 24 + $0 * 7)) }
         }
         private func tableRow(
             _ cells: [[MarkdownInline]], widths: [CGFloat], alignments: [MarkdownColumnAlignment], header: Bool
@@ -235,8 +259,11 @@
         let language: String?
         let content: String
         let theme: KelvinRichResponseTheme
+        let interactive: Bool
         let onAction: (MarkdownAction) -> Void
         @State private var copied = false
+        @State private var colorTokens: [PythonCodePresentation.Token] = []
+        @State private var coloredSource: String?
         var body: some View {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
@@ -250,6 +277,7 @@
                             .system(size: 18)
                         ).frame(width: 26, height: 26)
                     }
+                    .disabled(!interactive)
                     .accessibilityIdentifier("markdown.code.copy").accessibilityLabel(
                         theme.localize(copied ? "Code copied" : "Copy code"))
                 }
@@ -260,6 +288,13 @@
                 }.scrollIndicators(.hidden).environment(\.layoutDirection, .leftToRight)
             }.padding(16).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
                 .overlay { RoundedRectangle(cornerRadius: 24).stroke(.secondary.opacity(0.1), lineWidth: 1) }
+                .task(id: interactive ? content : "") {
+                    guard interactive, content.utf8.count <= 32_768 else { colorTokens = []; coloredSource = nil; return }
+                    let source = content, lang = language
+                    let worker = Task.detached(priority: .utility) { PythonCodePresentation.tokens(source, language: lang) }
+                    let tokens = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+                    if !Task.isCancelled { colorTokens = tokens; coloredSource = source }
+                }
                 .task(id: copied) {
                     guard copied else { return }
                     do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -267,7 +302,7 @@
                 }
         }
         private var highlighted: AttributedString {
-            let tokens = PythonCodePresentation.tokens(content, language: language)
+            let tokens = coloredSource == content ? colorTokens : [.init(content, .plain)]
             var result = AttributedString()
             for token in tokens {
                 var run = AttributedString(token.text)

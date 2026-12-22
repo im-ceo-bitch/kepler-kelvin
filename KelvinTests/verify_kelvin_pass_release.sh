@@ -11,6 +11,7 @@ if [[ "$mode" == --apple-archive ]]; then
 fi
 export PYTHONDONTWRITEBYTECODE=1
 swift test --package-path Kelvin/KelvinPassKit --jobs 4
+swift test --package-path Kelvin/RichResponses --jobs 4
 swift test --package-path Kelvin/KelvinPassKit -c release --jobs 4
 bash KelvinTests/run-native-transfer-checks.sh debug
 bash KelvinTests/run-native-transfer-checks.sh release

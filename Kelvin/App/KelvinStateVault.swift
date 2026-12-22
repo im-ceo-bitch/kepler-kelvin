@@ -30,7 +30,16 @@ extension AppState {
         let epoch = vaultAuthorizationEpoch
         let hadPendingRepair = cloudSelectionNeedsReload
         var linked = assistant; linked.replyToID = user.id
-        let id = try await store.appendVaultExchange(user: user, assistant: linked, conversation: privateChat ? passConversation : conversation, workspace: w, privateChat: privateChat, separatePrivateThread: privateChat, preferredTitle: preferredTitle)
+        if privateChat, linked.passTopicID == nil {
+            // Explicit UI/Quick Access writes can still persist when no provider is
+            // available. They are receipts, not an offline AI answer.
+            let title = preferredTitle ?? "Private entries"
+            let bounded = String(title.prefix(72))
+            let known = passConversations.first { $0.title.compare(bounded, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+            linked.passTopicID = known?.id ?? user.id
+            linked.passTopicTitle = known?.title ?? bounded
+        }
+        let id = try await store.appendVaultExchange(user: user, assistant: linked, conversation: privateChat ? nil : conversation, workspace: w, privateChat: privateChat, separatePrivateThread: false, preferredTitle: preferredTitle)
         // The write has committed. Never report an operation failure/retry a write
         // because a later presentation read was cancelled or failed.
         cloudSelectionNeedsReload = true
@@ -49,7 +58,7 @@ extension AppState {
             }
         }
     }
-    func saveVaultCard(workspace w: UUID, metadata: VaultCardMetadata, fields: [VaultSecretField], description: String, privateChat: Bool = false, quickPermit: KelvinQuickPermit? = nil, requestID: UUID = UUID()) async throws -> VaultItemSummary {
+    func saveVaultCard(workspace w: UUID, metadata: VaultCardMetadata, fields: [VaultSecretField], description: String, privateChat: Bool = false, quickPermit: KelvinQuickPermit? = nil, requestID: UUID = UUID(), topic: PassOnlineTopic? = nil) async throws -> VaultItemSummary {
         guard privateChat || (!chatReadOnly && !reachedChatLimit) else { throw KelvinError.conversationLimit }
         guard !busy, workspace == w else { throw KelvinError.busy }
         guard let operation = beginOperation(.vault) else { throw KelvinError.busy }; defer { endOperation(operation) }
@@ -58,15 +67,15 @@ extension AppState {
         item.purpose = metadata.purpose
         let known = try await vault.protectedValues() + item.protectedValues
         let message = description.isEmpty ? KelvinLanguage.text("Protected attachment") : description
-        let category = KelvinLanguage.text(kind == .password ? "Passwords" : kind == .apiKey ? "Access keys" : "Secure notes")
-        let reply = privateChat ? KelvinLanguage.format("Saved on this device in %@.", category) : KelvinLanguage.format("Saved in Vault: %@.", metadata.title)
-        try TrustEngine.rejectSecrets([metadata.title, metadata.service, metadata.project, metadata.purpose ?? "", message, reply] + fields.map(\.label), protectedValues: known)
+        let reply = KelvinLanguage.format("Saved in Vault: %@.", metadata.title)
+        try TrustEngine.rejectSecrets([metadata.title, metadata.service, metadata.project, metadata.purpose ?? "", message, reply] + [topic?.title, topic?.recordTitle].compactMap { $0 } + fields.map(\.label), protectedValues: known)
         _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
         if let quickPermit { try quickPermit.check(self) } else { try await authorizeVaultAccess() }; try Task.checkCancellation()
         guard workspace == w else { throw KelvinError.denied }
         try vault.addItem(item)
         var receipt = Message(role: .assistant, text: reply, vaultCardIDs: [item.id])
         receipt.passOperation = .savedCard
+        receipt.passTopicID = topic?.id; receipt.passTopicTitle = topic?.title
         do { try await persistVaultExchange(Message(id: requestID, role: .user, text: message, protectedAttachmentCount: fields.count), receipt, workspace: w, privateChat: true, preferredTitle: metadata.title) }
         catch { try? vault.discardUncommittedItem(item.id, workspace: w); vaultCloudGeneration += 1; throw error }
         scheduleVaultSync(); return item.summary
@@ -178,10 +187,16 @@ extension AppState {
         try await persistVaultExchange(Message(role: .user, text: text, protectedAttachmentCount: count), Message(role: .assistant, text: question), workspace: w, privateChat: true)
     }
     // Called only by vaultChatReply while its inference/commit lease is held.
-    func appendPrivateChat(_ text: String, answer: String, workspace w: UUID, info: PassResponseInfo?, requestID: UUID, epoch: UUID, quickPermit: KelvinQuickPermit?, contextApproved: Bool = false) async throws {
+    func appendPrivateChat(_ text: String, answer: String, workspace w: UUID, info: PassResponseInfo?, requestID: UUID, epoch: UUID, quickPermit: KelvinQuickPermit?, contextApproved: Bool = false, topic: PassOnlineTopic? = nil, rememberedFact: String? = nil, references: [PassOnlineReference] = []) async throws {
         guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         var user = Message(id: requestID, role: .user, text: text); var assistant = Message(role: .assistant, text: answer)
-        if contextApproved { user.passContextApproved = true; assistant.passContextApproved = true }
+        if contextApproved && references.isEmpty { user.passContextApproved = true; assistant.passContextApproved = true }
+        assistant.passTopicID = topic?.id; assistant.passTopicTitle = topic?.title
+        assistant.passRememberedFact = rememberedFact
+        let cards = references.filter { $0.kind == .card }.map(\.id)
+        let docs = references.filter { $0.kind == .document }.map(\.id)
+        assistant.vaultCardIDs = cards.isEmpty ? nil : cards
+        assistant.vaultDocumentIDs = docs.isEmpty ? nil : docs
         assistant.replyToID = user.id
         let secrets = try await vault.protectedValues()
         if let model = info?.model, model.range(of: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$", options: .regularExpression) != nil, (try? TrustEngine.rejectSecrets([model], protectedValues: secrets)) != nil { assistant.responseModel = model }
@@ -190,7 +205,7 @@ extension AppState {
             return AnswerSource(kind: "web", title: source.title, url: source.url)
         }
         assistant.answerSources = sources.isEmpty ? nil : Array(sources.prefix(64))
-        try TrustEngine.rejectSecrets([text, answer], protectedValues: secrets)
+        try TrustEngine.rejectSecrets([text, answer] + [topic?.title, rememberedFact].compactMap { $0 }, protectedValues: secrets)
         if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
         guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
         try await persistVaultExchange(user, assistant, workspace: w, privateChat: true)

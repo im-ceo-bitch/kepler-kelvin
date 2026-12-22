@@ -278,7 +278,7 @@ import KelvinPassKit
                     Button { fileTap(document) } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             KelvinFilePreview(state: state, workspace: workspace, document: document, size: 104, previewPixels: 320, thumbnailRequested: documentFilter && (fileType == .photos || fileType == .videos)).frame(maxWidth: .infinity)
-                            Text(document.title).font(.subheadline.weight(.semibold)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(document.cardTitle ?? document.title).font(.subheadline.weight(.semibold)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                             fileMetadata(document)
                         }
                     }.buttonStyle(.plain).disabled(busy || state.busy)
@@ -297,8 +297,8 @@ import KelvinPassKit
                             if selectingFiles { fileSelectionIndicator(document.id) }
                             KelvinFilePreview(state: state, workspace: workspace, document: document, thumbnailRequested: documentFilter && (fileType == .photos || fileType == .videos))
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(document.title).font(.headline).lineLimit(2)
-                                if let caption = document.cardTitle, caption != document.title { Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                Text(document.cardTitle ?? document.title).font(.headline).lineLimit(2)
+                                if document.cardTitle != nil { Text(document.title).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                                 fileMetadata(document)
                             }
                             Spacer(minLength: 0)

@@ -143,7 +143,8 @@ class CoreArchitecture(unittest.TestCase):
         lifecycle=feature('Lifecycle')
         self.assertLess(lifecycle.index('await pauseSyncForExclusiveOperation()'),lifecycle.index('beginOperation(.account)'))
         security=feature('Security')
-        self.assertIn('suspendScheduledSync()',security)
+        self.assertIn('vaultUnlockFlight?.cancel()',security)
+        self.assertIn('guard !enabled',security)
         self.assertIn('resumeScheduledSync()',security)
         root=(APP/'KelvinRoot.swift').read_text()
         periodic=root.split('private func runPeriodicSync() async',1)[1].split('private func resumeHost()',1)[0]
@@ -257,8 +258,8 @@ class CoreArchitecture(unittest.TestCase):
         self.assertNotIn('await refreshPassHistory',select)
         self.assertIn('applyPassHistorySnapshot',select)
         apply=feature('PassHistory').split('func applyPassHistorySnapshot(',1)[1].split('func refreshPassHistory',1)[0]
-        self.assertIn('guard changedWorkspace || changedCatalog || changedSelection || changedMessages',apply)
-        self.assertIn('if changedMessages { vaultMessages = snapshot.messages }',apply)
+        self.assertIn('guard changedWorkspace || passConversations != snapshot.catalog',apply)
+        self.assertIn('if vaultMessages != snapshot.messages { vaultMessages = snapshot.messages }',apply)
 
     def test_provider_auth_ui_does_not_require_workspace(self):
         app=(APP/'KelvinState.swift').read_text()
@@ -275,11 +276,12 @@ class CoreArchitecture(unittest.TestCase):
         self.assertIn('state.workspace != nil',submit)
         self.assertIn('state.vaultAuthorized',submit)
         self.assertIn('!state.busy',submit)
-        self.assertIn('if state.passOfflineMode { Text("Offline · stored on device")',card)
+        self.assertNotIn('Use offline mode',card)
+        self.assertIn('guard verified != nil else',card)
 
     def test_document_operations_hold_ownership(self):
         source = feature('Documents')
-        for name in ('organizePassDocuments','savePassDocumentExchange','appendPassLocalReply','followUpPass','searchPassVault'):
+        for name in ('organizePassDocuments','savePassDocumentExchange'):
             body = source.split('func '+name+'(',1)[1].split('\n    func ',1)[0]
             self.assertLess(body.index('beginOperation('),body.index('await authorizeVaultAccess()'))
             self.assertIn('defer { endOperation(operation)',body)
