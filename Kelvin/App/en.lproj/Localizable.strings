@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "Remove from AI memory";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context.";
 "Private entries" = "Private entries";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "Activity";
+"Amethyst" = "Amethyst";
+"Drafts" = "Drafts";
+"New draft" = "New draft";
+"Edit draft" = "Edit draft";
+"Delete draft?" = "Delete draft?";
+"High priority" = "High priority";
+"Describe the task" = "Describe the task";
+"Drafts stay on this device. They are not sent to a model or Mac." = "Drafts stay on this device. They are not sent to a model or Mac.";
+"No task drafts" = "No task drafts";
+"Search drafts" = "Search drafts";
+"No activity yet" = "No activity yet";
+"No active operations" = "No active operations";
+"In progress" = "In progress";
+"Queued" = "Queued";
+"Sync complete" = "Sync complete";
+"Retry scheduled" = "Retry scheduled";
+"Needs attention" = "Needs attention";
+"Ended" = "Ended";
+"Recent transfers" = "Recent transfers";
+"Drafts unavailable" = "Drafts unavailable";
+"Couldn’t save draft" = "Couldn’t save draft";
+"Couldn’t delete draft" = "Couldn’t delete draft";
+"Draft changed. Reopen it to continue." = "Draft changed. Reopen it to continue.";
+"Draft limit reached" = "Draft limit reached";
+"Unlock to view activity" = "Unlock to view activity";
+"Discard changes?" = "Discard changes?";
+"Discard changes" = "Discard changes";
+"Keep editing" = "Keep editing";
+"Live" = "Live";
+"Task draft" = "Task draft";
+"Local activity" = "Local activity";
+"Drafts are limited to 2,000 characters." = "Drafts are limited to 2,000 characters.";
+"New task draft" = "New task draft";
+"Preparing Kelvin" = "Preparing Kelvin";
+"Memory sync" = "Memory sync";
+"Vault sync" = "Vault sync";
+"Private file sync" = "Private file sync";
+"Encrypted transfer" = "Encrypted transfer";
+"Updated" = "Updated";
+"No matches" = "No matches";
+"Priority" = "Priority";
+"Session history" = "Session history";
+"Clear session history" = "Clear session history";
+"Operations on this device" = "Operations on this device";
+"View activity" = "View activity";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "Save before leaving the app. Unsaved changes are cleared when Kelvin locks.";
+
+"Workstations" = "Workstations";
+
+"Awaiting pairing" = "Awaiting pairing";
+
+"Cancel task" = "Cancel task";
+
+"Cancel task?" = "Cancel task?";
+
+"Choose" = "Choose";
+
+"Completed" = "Completed";
+
+"Connect Mac" = "Connect Mac";
+
+"Connection revoked or expired" = "Connection revoked or expired";
+
+"Connectivity verified" = "Connectivity verified";
+
+"Create pairing code" = "Create pairing code";
+
+"Device" = "Device";
+
+"Device name" = "Device name";
+
+"Draft" = "Draft";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "Enter this code in Kelvin on your Mac within ten minutes. It grants task access only.";
+
+"Expires" = "Expires";
+
+"Forget locally" = "Forget locally";
+
+"Forget only on this Mac?" = "Forget only on this Mac?";
+
+"Invalid pairing code" = "Invalid pairing code";
+
+"Invalid task text" = "Invalid task text";
+
+"Keychain unavailable" = "Keychain unavailable";
+
+"New task" = "New task";
+
+"No connected workstations" = "No connected workstations";
+
+"No tasks" = "No tasks";
+
+"Offline" = "Offline";
+
+"Pairing code" = "Pairing code";
+
+"Pairing gives access to the workspace queue only." = "Pairing gives access to the workspace queue only.";
+
+"Quit Kelvin" = "Quit Kelvin";
+
+"Retry submission" = "Retry submission";
+
+"Revoke this workstation on your iPhone separately." = "Revoke this workstation on your iPhone separately.";
+
+"Revoke workstation?" = "Revoke workstation?";
+
+"Send to workspace?" = "Send to workspace?";
+
+"Sign in to connect Mac" = "Sign in to connect Mac";
+
+"Submit draft" = "Submit draft";
+
+"Task or device unavailable" = "Task or device unavailable";
+
+"Task submission conflict" = "Task submission conflict";
+
+"The Mac checks connectivity when its worker is running." = "The Mac checks connectivity when its worker is running.";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys.";
+
+"Waiting for engine" = "Waiting for engine";
+
+"Worker paused" = "Worker paused";
+
+"Worker running" = "Worker running";
+
+"Workspace service unavailable" = "Workspace service unavailable";
+
+"Pause worker" = "Pause worker";
+
+"Start worker" = "Start worker";
+
+"Renew pairing" = "Renew pairing";
+
+"Expired" = "Expired";
+
+"Execution" = "Execution";
+
+"AI answer" = "AI answer";
+
+"Local tool" = "Local tool";
+
+"Run selected mode on Mac. No passwords or keys." = "Run selected mode on Mac. No passwords or keys.";
+
+"Rust Engine" = "Rust Engine";
+
+"Engine not installed" = "Engine not installed";
+
+"Engine unavailable" = "Engine unavailable";
+
+"Allow Rust execution" = "Allow Rust execution";
+
+"Answers and read-only tools only." = "Answers and read-only tools only.";

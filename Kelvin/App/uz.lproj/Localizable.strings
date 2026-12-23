@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "AI xotirasidan o‘chirish";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "Suhbat ko‘rinishda qoladi, ammo ushbu fakt va dastlabki muloqot AI konteksti sifatida boshqa yuborilmaydi.";
 "Private entries" = "Shaxsiy yozuvlar";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "Faollik";
+"Amethyst" = "Ametist";
+"Drafts" = "Qoralamalar";
+"New draft" = "Yangi qoralama";
+"Edit draft" = "Qoralamani tahrirlash";
+"Delete draft?" = "Qoralama o‘chirilsinmi?";
+"High priority" = "Yuqori ustuvorlik";
+"Describe the task" = "Vazifani tavsiflang";
+"Drafts stay on this device. They are not sent to a model or Mac." = "Qoralamalar shu qurilmada saqlanadi. Ular modelga ham, Mac’ga ham yuborilmaydi.";
+"No task drafts" = "Vazifa qoralamalari yo‘q";
+"Search drafts" = "Qoralamalardan qidirish";
+"No activity yet" = "Hozircha faollik yo‘q";
+"No active operations" = "Faol amallar yo‘q";
+"In progress" = "Bajarilmoqda";
+"Queued" = "Navbatda";
+"Sync complete" = "Sinxronlash tugadi";
+"Retry scheduled" = "Qayta urinish rejalashtirildi";
+"Needs attention" = "E’tibor talab etiladi";
+"Ended" = "Yakunlandi";
+"Recent transfers" = "So‘nggi uzatishlar";
+"Drafts unavailable" = "Qoralamalar mavjud emas";
+"Couldn’t save draft" = "Qoralamani saqlab bo‘lmadi";
+"Couldn’t delete draft" = "Qoralamani o‘chirib bo‘lmadi";
+"Draft changed. Reopen it to continue." = "Qoralama o‘zgardi. Davom etish uchun uni qayta oching.";
+"Draft limit reached" = "Qoralamalar soni cheklovga yetdi";
+"Unlock to view activity" = "Faollikni ko‘rish uchun qulfni oching";
+"Discard changes?" = "O‘zgarishlar bekor qilinsinmi?";
+"Discard changes" = "O‘zgarishlarni bekor qilish";
+"Keep editing" = "Tahrirlashni davom ettirish";
+"Live" = "Hozir";
+"Task draft" = "Vazifa qoralamasi";
+"Local activity" = "Qurilmadagi faollik";
+"Drafts are limited to 2,000 characters." = "Qoralama 2 000 ta belgidan oshmasligi kerak.";
+"New task draft" = "Yangi vazifa qoralamasi";
+"Preparing Kelvin" = "Kelvin tayyorlanmoqda";
+"Memory sync" = "Xotirani sinxronlash";
+"Vault sync" = "Seyfni sinxronlash";
+"Private file sync" = "Shaxsiy fayllarni sinxronlash";
+"Encrypted transfer" = "Shifrlangan uzatish";
+"Updated" = "Yangilandi";
+"No matches" = "Mos natija topilmadi";
+"Priority" = "Ustuvorlik";
+"Session history" = "Seans tarixi";
+"Clear session history" = "Seans tarixini tozalash";
+"Operations on this device" = "Shu qurilmadagi amallar";
+"View activity" = "Faollikni ko‘rish";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "Ilovadan chiqishdan oldin saqlang. Kelvin qulflanganda saqlanmagan o‘zgarishlar o‘chadi.";
+
+"Workstations" = "Ish stansiyalari";
+
+"Awaiting pairing" = "Ulanish kutilmoqda";
+
+"Cancel task" = "Vazifani bekor qilish";
+
+"Cancel task?" = "Vazifa bekor qilinsinmi?";
+
+"Choose" = "Tanlash";
+
+"Completed" = "Bajarildi";
+
+"Connect Mac" = "Mac ulash";
+
+"Connection revoked or expired" = "Ulanish bekor qilingan yoki muddati tugagan";
+
+"Connectivity verified" = "Aloqa tasdiqlandi";
+
+"Create pairing code" = "Ulanish kodini yaratish";
+
+"Device" = "Qurilma";
+
+"Device name" = "Qurilma nomi";
+
+"Draft" = "Qoralama";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "Kodni 10 daqiqa ichida Mac dagi Kelvin ilovasiga kiriting. U faqat vazifalarga ruxsat beradi.";
+
+"Expires" = "Muddati tugaydi";
+
+"Forget locally" = "Mahalliy o‘chirish";
+
+"Forget only on this Mac?" = "Faqat shu Mac dan o‘chirilsinmi?";
+
+"Invalid pairing code" = "Ulanish kodi noto‘g‘ri";
+
+"Invalid task text" = "Vazifa matni noto‘g‘ri";
+
+"Keychain unavailable" = "Kalitlar ombori mavjud emas";
+
+"New task" = "Yangi vazifa";
+
+"No connected workstations" = "Ulangan stansiyalar yo‘q";
+
+"No tasks" = "Vazifalar yo‘q";
+
+"Offline" = "Oflayn";
+
+"Pairing code" = "Ulanish kodi";
+
+"Pairing gives access to the workspace queue only." = "Ulanish faqat vazifalar navbatiga ruxsat beradi.";
+
+"Quit Kelvin" = "Kelvin dan chiqish";
+
+"Retry submission" = "Yuborishni takrorlash";
+
+"Revoke this workstation on your iPhone separately." = "Bu stansiyani iPhone da alohida bekor qiling.";
+
+"Revoke workstation?" = "Stansiya ruxsatini bekor qilinsinmi?";
+
+"Send to workspace?" = "Navbatga yuborilsinmi?";
+
+"Sign in to connect Mac" = "Mac ulash uchun kiring";
+
+"Submit draft" = "Qoralamani yuborish";
+
+"Task or device unavailable" = "Vazifa yoki qurilma mavjud emas";
+
+"Task submission conflict" = "Vazifa yuborish ziddiyati";
+
+"The Mac checks connectivity when its worker is running." = "Mac ijrochi ishlaganda aloqani tekshiradi.";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "Shifrlangan vazifa serverda saqlanadi. Ijro yangi dvigatelni kutadi. Parol yoki kalit kiritmang.";
+
+"Waiting for engine" = "Dvigatel kutilmoqda";
+
+"Worker paused" = "Ijrochi to‘xtatilgan";
+
+"Worker running" = "Ijrochi ishlamoqda";
+
+"Workspace service unavailable" = "Vazifalar xizmati mavjud emas";
+
+"Pause worker" = "Ijrochini to‘xtatish";
+
+"Start worker" = "Ijrochini ishga tushirish";
+
+"Renew pairing" = "Ulanishni yangilash";
+
+"Expired" = "Muddati tugagan";
+
+"Execution" = "Ijro";
+
+"AI answer" = "AI javobi";
+
+"Local tool" = "Mahalliy vosita";
+
+"Run selected mode on Mac. No passwords or keys." = "Tanlangan rejimni Mac da bajaring. Parol va kalitlarsiz.";
+
+"Rust Engine" = "Rust dvigateli";
+
+"Engine not installed" = "Dvigatel o‘rnatilmagan";
+
+"Engine unavailable" = "Dvigatel mavjud emas";
+
+"Allow Rust execution" = "Rust ijrosiga ruxsat";
+
+"Answers and read-only tools only." = "Faqat javob va o‘qish vositalari.";

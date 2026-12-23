@@ -35,9 +35,9 @@ class PrivateDocumentIntelligence(unittest.TestCase):
             self.assertNotIn(token,KIT)
         self.assertIn('case .choose: return []',KIT)
         self.assertIn('requested.isSubset(of:',KIT)
-    def test_no_new_tab(self):
+    def test_documents_remain_in_four_tab_shell(self):
         root = (APP/'KelvinRoot.swift').read_text().split('private func menuButton',1)[0]
-        self.assertEqual(root.count('.tabItem {'),3)
+        self.assertEqual(root.count('.tabItem {'),4)
         self.assertRegex(root, r'KelvinVaultChat\(\s*state: state,')
         self.assertIn('.tag(Page.chat)', root)
 

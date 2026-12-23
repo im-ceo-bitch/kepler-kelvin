@@ -473,3 +473,142 @@ public actor MemoryStore {
     }
 }
 
+// A draft is local author input only. It is never a submitted job, a conversation
+// message or a memory record. It is deliberately absent from MemoryState, the
+// recovery archive, the model context and the cloud synchronization payload.
+struct KelvinTaskDraft: Identifiable, Equatable, Sendable, Codable {
+    let id: UUID
+    let workspace: UUID
+    let text: String
+    let isPriority: Bool
+    let updatedAt: Date
+    let revision: UUID
+}
+
+extension MemoryStore {
+    private struct ActivityDraftEnvelope: Codable {
+        let format: String
+        let workspace: UUID
+        let drafts: [KelvinTaskDraft]
+    }
+    private static let draftFormat = "kelvin-activity-drafts-v1"
+    private static let draftFileLimit = 10 * 1024 * 1024
+    // The app is the only writer. Two scenes can temporarily have different
+    // MemoryStore instances; hold the same lock across read, compare and write.
+    // No suspension points or MainActor callbacks inside this critical section.
+    private static let draftFileLock = NSLock()
+
+    private var draftFolder: URL {
+        checkpointURL.deletingPathExtension().appendingPathExtension("activity-drafts-v1")
+    }
+
+    private static func validDraftText(_ text: String) -> Bool {
+        // A single grapheme can contain arbitrarily many combining marks.
+        text.utf8.count <= 65536 && text.count <= 2000 &&
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func draftAttributes(_ url: URL) throws -> [FileAttributeKey: Any]? {
+        do { return try FileManager.default.attributesOfItem(atPath: url.path) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    private func readDrafts(_ workspace: UUID) throws -> [KelvinTaskDraft] {
+        try Task.checkCancellation()
+        try check(workspace)
+        guard let folder = try draftAttributes(draftFolder) else { return [] }
+        guard folder[.type] as? FileAttributeType == .typeDirectory else { throw KelvinError.denied }
+        let url = draftFolder.appendingPathComponent(workspace.uuidString)
+        guard let attrs = try draftAttributes(url) else { return [] }
+        guard attrs[.type] as? FileAttributeType == .typeRegular,
+              let size = (attrs[.size] as? NSNumber)?.intValue,
+              size > 0, size <= Self.draftFileLimit else { throw KelvinError.invalidResponse }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let sealed = try handle.read(upToCount: size + 1), sealed.count == size else {
+            throw KelvinError.invalidResponse
+        }
+        let plaintext = try checkpointCipher.open(sealed)
+        guard plaintext.count <= Self.draftFileLimit else { throw KelvinError.invalidResponse }
+        let box = try JSONDecoder().decode(ActivityDraftEnvelope.self, from: plaintext)
+        guard box.format == Self.draftFormat, box.workspace == workspace, box.drafts.count <= 100,
+              Set(box.drafts.map(\.id)).count == box.drafts.count,
+              box.drafts.allSatisfy({ $0.workspace == workspace && Self.validDraftText($0.text) &&
+                  $0.updatedAt.timeIntervalSinceReferenceDate.isFinite }) else { throw KelvinError.invalidResponse }
+        try Task.checkCancellation()
+        return box.drafts
+    }
+
+    private func writeDrafts(_ drafts: [KelvinTaskDraft], workspace: UUID) throws {
+        let box = ActivityDraftEnvelope(format: Self.draftFormat, workspace: workspace, drafts: drafts)
+        let plaintext = try JSONEncoder().encode(box)
+        guard plaintext.count <= Self.draftFileLimit else { throw KelvinError.budgetExceeded }
+        let sealed = try checkpointCipher.seal(plaintext)
+        guard !sealed.isEmpty, sealed.count <= Self.draftFileLimit else { throw KelvinError.budgetExceeded }
+        guard try checkpointCipher.open(sealed) == plaintext else { throw KelvinError.invalidResponse }
+        var folder = draftFolder
+        if try draftAttributes(folder) == nil {
+            // Never re-create a removed account directory after account deletion.
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        guard let attrs = try draftAttributes(folder),
+              attrs[.type] as? FileAttributeType == .typeDirectory else { throw KelvinError.denied }
+        #if canImport(Darwin)
+        // Exclude the parent before publishing any data, even when an atomic
+        // replacement changes file attributes. Fail closed on an exclusion error.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        #endif
+        let url = folder.appendingPathComponent(workspace.uuidString)
+        try Task.checkCancellation()
+        #if os(iOS)
+        try sealed.write(to: url, options: [.atomic, .completeFileProtection])
+        #else
+        try sealed.write(to: url, options: [.atomic])
+        #endif
+    }
+
+    func activityDrafts(workspace: UUID) throws -> [KelvinTaskDraft] {
+        Self.draftFileLock.lock()
+        defer { Self.draftFileLock.unlock() }
+        return try readDrafts(workspace).sorted { lhs, rhs in
+            if lhs.isPriority != rhs.isPriority { return lhs.isPriority }
+            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+    }
+
+    @discardableResult
+    func saveActivityDraft(id: UUID, workspace: UUID, text: String, isPriority: Bool,
+                           expectedRevision: UUID?) throws -> KelvinTaskDraft {
+        guard Self.validDraftText(text) else { throw KelvinError.invalidInput }
+        Self.draftFileLock.lock()
+        defer { Self.draftFileLock.unlock() }
+        var drafts = try readDrafts(workspace)
+        let draft = KelvinTaskDraft(id: id, workspace: workspace, text: text,
+                                    isPriority: isPriority, updatedAt: Date(), revision: UUID())
+        if let index = drafts.firstIndex(where: { $0.id == id }) {
+            guard expectedRevision == drafts[index].revision else { throw KelvinError.busy }
+            drafts[index] = draft
+        } else {
+            guard expectedRevision == nil else { throw KelvinError.busy }
+            guard drafts.count < 100 else { throw KelvinError.budgetExceeded }
+            drafts.append(draft)
+        }
+        try writeDrafts(drafts, workspace: workspace)
+        return draft
+    }
+
+    func deleteActivityDraft(id: UUID, workspace: UUID, expectedRevision: UUID) throws {
+        Self.draftFileLock.lock()
+        defer { Self.draftFileLock.unlock() }
+        var drafts = try readDrafts(workspace)
+        guard let index = drafts.firstIndex(where: { $0.id == id }),
+              drafts[index].revision == expectedRevision else { throw KelvinError.busy }
+        drafts.remove(at: index)
+        try writeDrafts(drafts, workspace: workspace)
+    }
+}

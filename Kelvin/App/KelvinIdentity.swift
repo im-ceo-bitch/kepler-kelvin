@@ -21,8 +21,8 @@ struct KelvinPreferences: Codable, Equatable, Sendable {
     // useHistory is a legacy snapshot field; normal chat always has working context.
     // Preserve old stored values for digest/revision compatibility.
     var language: String; var accent: String; var appearance: String; var useMemory: Bool; var useHistory: Bool; var useRelatedHistory: Bool? = nil; var suggestMemory: Bool? = nil
-    static var defaults: Self { .init(language: KelvinLanguage.cloudCode(), accent: "Black", appearance: "System", useMemory: false, useHistory: true) }
-    static func read() -> Self { let d = UserDefaults.standard; return .init(language: KelvinLanguage.cloudCode(), accent: d.string(forKey: "kelvin.ui.accent") ?? "Black", appearance: d.string(forKey: "kelvin.ui.appearance") ?? "System", useMemory: d.bool(forKey: "kelvin.context.memory"), useHistory: (d.object(forKey: "kelvin.context.history") as? Bool) ?? true, useRelatedHistory: d.bool(forKey: "kelvin.context.relatedHistory"), suggestMemory: d.bool(forKey: "kelvin.context.suggestions")) }
+    static var defaults: Self { .init(language: KelvinLanguage.cloudCode(), accent: KelvinDesign.defaultAccent, appearance: "System", useMemory: false, useHistory: true) }
+    static func read() -> Self { let d = UserDefaults.standard; return .init(language: KelvinLanguage.cloudCode(), accent: d.string(forKey: "kelvin.ui.accent") ?? KelvinDesign.defaultAccent, appearance: d.string(forKey: "kelvin.ui.appearance") ?? "System", useMemory: d.bool(forKey: "kelvin.context.memory"), useHistory: (d.object(forKey: "kelvin.context.history") as? Bool) ?? true, useRelatedHistory: d.bool(forKey: "kelvin.context.relatedHistory"), suggestMemory: d.bool(forKey: "kelvin.context.suggestions")) }
     func apply() { let d = UserDefaults.standard; KelvinLanguage.applyCloudCode(language, defaults: d); d.set(accent, forKey: "kelvin.ui.accent"); d.set(appearance, forKey: "kelvin.ui.appearance"); d.set(useMemory, forKey: "kelvin.context.memory"); d.set(useHistory, forKey: "kelvin.context.history"); d.set(useRelatedHistory ?? false, forKey: "kelvin.context.relatedHistory"); d.set(suggestMemory ?? false, forKey: "kelvin.context.suggestions") }
 }
 struct KelvinCloudSnapshot: Codable, Equatable, Sendable {
@@ -244,7 +244,23 @@ enum KelvinSessionStore {
             if session == current && !working { expired() }
         } catch { /* Temporary network failure is not proof of session expiry. */ }
     }
-    private func activate(_ value: KelvinSession) { UserDefaults.standard.set(value.account.id, forKey: "kelvin.identity.scope"); let data = UserDefaults.standard.data(forKey: "kelvin.preferences." + value.account.id); (data.flatMap { try? JSONDecoder().decode(KelvinPreferences.self, from: $0) } ?? .defaults).apply(); PassSIWCAccount.shared.resetForKelvinIdentity(); session = value }
+    private func activate(_ value: KelvinSession) {
+        let defaults = UserDefaults.standard
+        let account = value.account.id
+        let returning = defaults.string(forKey: "kelvin.identity.scope") == account
+        let stored = defaults.data(forKey: "kelvin.preferences." + account)
+            .flatMap { try? JSONDecoder().decode(KelvinPreferences.self, from: $0) }
+        var preferences = stored ?? .defaults
+        // A returning profile may not yet have a cloud snapshot. Retain its local
+        // selection (including an implicit legacy Black), never another account's.
+        if returning, stored == nil {
+            preferences.accent = defaults.string(forKey: "kelvin.ui.accent") ?? "Black"
+        }
+        defaults.set(account, forKey: "kelvin.identity.scope")
+        preferences.apply()
+        PassSIWCAccount.shared.resetForKelvinIdentity()
+        session = value
+    }
     private func accept(_ value: KelvinSession) throws { guard installationReady, session == nil, legalConsent else { throw KelvinError.denied }; try KelvinSessionStore.save(value); KelvinLegalDocument.recordAcceptance(account: value.account.id); legalConsent = false; if importLocal { UserDefaults.standard.set(true, forKey: "kelvin.import." + value.account.id) }; activate(value) }
     func startLocal() {
         guard installationReady, session == nil, !working, legalConsent else { return }

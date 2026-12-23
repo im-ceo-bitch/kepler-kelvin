@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "Yapay zekâ belleğinden kaldır";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "Sohbet görünür kalır ancak bu bilgi ve ilk konuşması artık yapay zekâ bağlamı olarak gönderilmez.";
 "Private entries" = "Özel kayıtlar";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "Etkinlik";
+"Amethyst" = "Ametist";
+"Drafts" = "Taslaklar";
+"New draft" = "Yeni taslak";
+"Edit draft" = "Taslağı düzenle";
+"Delete draft?" = "Taslak silinsin mi?";
+"High priority" = "Yüksek öncelik";
+"Describe the task" = "Görevi açıklayın";
+"Drafts stay on this device. They are not sent to a model or Mac." = "Taslaklar bu aygıtta kalır. Bir modele veya Mac’e gönderilmez.";
+"No task drafts" = "Görev taslağı yok";
+"Search drafts" = "Taslaklarda ara";
+"No activity yet" = "Henüz etkinlik yok";
+"No active operations" = "Etkin işlem yok";
+"In progress" = "Devam ediyor";
+"Queued" = "Sırada";
+"Sync complete" = "Eşzamanlama tamamlandı";
+"Retry scheduled" = "Yeniden deneme planlandı";
+"Needs attention" = "İlgilenmeniz gerekiyor";
+"Ended" = "Bitti";
+"Recent transfers" = "Son aktarımlar";
+"Drafts unavailable" = "Taslaklar kullanılamıyor";
+"Couldn’t save draft" = "Taslak kaydedilemedi";
+"Couldn’t delete draft" = "Taslak silinemedi";
+"Draft changed. Reopen it to continue." = "Taslak değişti. Devam etmek için taslağı yeniden açın.";
+"Draft limit reached" = "Taslak sınırına ulaşıldı";
+"Unlock to view activity" = "Etkinliği görmek için kilidi açın";
+"Discard changes?" = "Değişiklikler silinsin mi?";
+"Discard changes" = "Değişiklikleri sil";
+"Keep editing" = "Düzenlemeye devam et";
+"Live" = "Canlı";
+"Task draft" = "Görev taslağı";
+"Local activity" = "Yerel etkinlik";
+"Drafts are limited to 2,000 characters." = "Taslaklar en fazla 2.000 karakter olabilir.";
+"New task draft" = "Yeni görev taslağı";
+"Preparing Kelvin" = "Kelvin hazırlanıyor";
+"Memory sync" = "Bellek eşzamanlama";
+"Vault sync" = "Kasa eşzamanlama";
+"Private file sync" = "Özel dosya eşzamanlama";
+"Encrypted transfer" = "Şifreli aktarım";
+"Updated" = "Güncellendi";
+"No matches" = "Eşleşme yok";
+"Priority" = "Öncelik";
+"Session history" = "Oturum geçmişi";
+"Clear session history" = "Oturum geçmişini temizle";
+"Operations on this device" = "Bu aygıttaki işlemler";
+"View activity" = "Etkinliği görüntüle";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "Uygulamadan çıkmadan önce kaydedin. Kelvin kilitlendiğinde kaydedilmemiş değişiklikler silinir.";
+
+"Workstations" = "İş istasyonları";
+
+"Awaiting pairing" = "Eşleştirme bekleniyor";
+
+"Cancel task" = "Görevi iptal et";
+
+"Cancel task?" = "Görev iptal edilsin mi?";
+
+"Choose" = "Seç";
+
+"Completed" = "Tamamlandı";
+
+"Connect Mac" = "Mac bağla";
+
+"Connection revoked or expired" = "Bağlantı iptal edildi veya süresi doldu";
+
+"Connectivity verified" = "Bağlantı doğrulandı";
+
+"Create pairing code" = "Eşleştirme kodu oluştur";
+
+"Device" = "Cihaz";
+
+"Device name" = "Cihaz adı";
+
+"Draft" = "Taslak";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "Kodu on dakika içinde Mac’teki Kelvin’e girin. Yalnızca görevlere erişim sağlar.";
+
+"Expires" = "Son kullanma";
+
+"Forget locally" = "Yerel olarak unut";
+
+"Forget only on this Mac?" = "Yalnızca bu Mac’te unutulsun mu?";
+
+"Invalid pairing code" = "Geçersiz eşleştirme kodu";
+
+"Invalid task text" = "Geçersiz görev metni";
+
+"Keychain unavailable" = "Anahtar zinciri kullanılamıyor";
+
+"New task" = "Yeni görev";
+
+"No connected workstations" = "Bağlı iş istasyonu yok";
+
+"No tasks" = "Görev yok";
+
+"Offline" = "Çevrimdışı";
+
+"Pairing code" = "Eşleştirme kodu";
+
+"Pairing gives access to the workspace queue only." = "Eşleştirme yalnızca görev kuyruğuna erişim sağlar.";
+
+"Quit Kelvin" = "Kelvin’den çık";
+
+"Retry submission" = "Göndermeyi yeniden dene";
+
+"Revoke this workstation on your iPhone separately." = "Bu iş istasyonunu iPhone’da ayrıca kaldırın.";
+
+"Revoke workstation?" = "İş istasyonu kaldırılsın mı?";
+
+"Send to workspace?" = "Çalışma alanına gönderilsin mi?";
+
+"Sign in to connect Mac" = "Mac bağlamak için oturum açın";
+
+"Submit draft" = "Taslağı gönder";
+
+"Task or device unavailable" = "Görev veya cihaz kullanılamıyor";
+
+"Task submission conflict" = "Görev gönderme çakışması";
+
+"The Mac checks connectivity when its worker is running." = "Mac, yürütücü çalışırken bağlantıyı kontrol eder.";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "Şifreli görev sunucuda saklanır. Yürütme yeni motoru bekler. Parola veya anahtar eklemeyin.";
+
+"Waiting for engine" = "Motor bekleniyor";
+
+"Worker paused" = "Yürütücü duraklatıldı";
+
+"Worker running" = "Yürütücü çalışıyor";
+
+"Workspace service unavailable" = "Çalışma alanı hizmeti kullanılamıyor";
+
+"Pause worker" = "Yürütücüyü duraklat";
+
+"Start worker" = "Yürütücüyü başlat";
+
+"Renew pairing" = "Eşleştirmeyi yenile";
+
+"Expired" = "Süresi doldu";
+
+"Execution" = "Yürütme";
+
+"AI answer" = "Yapay zekâ yanıtı";
+
+"Local tool" = "Yerel araç";
+
+"Run selected mode on Mac. No passwords or keys." = "Seçilen modu Mac’te çalıştırın. Parola veya anahtar yok.";
+
+"Rust Engine" = "Rust motoru";
+
+"Engine not installed" = "Motor kurulu değil";
+
+"Engine unavailable" = "Motor kullanılamıyor";
+
+"Allow Rust execution" = "Rust yürütmesine izin ver";
+
+"Answers and read-only tools only." = "Yalnızca yanıtlar ve salt okunur araçlar.";

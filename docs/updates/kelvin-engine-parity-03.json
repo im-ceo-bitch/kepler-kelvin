@@ -1,0 +1,232 @@
+{
+  "inventory_sha256": "5bd4ce970f599f2177b6a9caf55d1b7102f728009e522cf0a683e343e88070c6",
+  "inventory_generated_at": "2026-12-22T14:05:32.673768+00:00",
+  "live_health": "MAC_OFFLINE; no live audit available",
+  "static_inventory_not_proof": true,
+  "agents_from_inventory": [
+    "kelvin",
+    "kelvin-engineer",
+    "main",
+    "openclaw",
+    "sales-agency",
+    "sales-freelance",
+    "sales-linkedin"
+  ],
+  "plugins_from_inventory": [
+    "anthropic",
+    "telegram",
+    "mcp-relay",
+    "kelvin-engine",
+    "skill-workshop",
+    "codex",
+    "kelvin-remote"
+  ],
+  "skills_from_inventory": {
+    "workspace": [
+      "build-and-launch-ios",
+      "kelvin-eng",
+      "mac-computer-control",
+      "mac-health-report",
+      "sales-bridge"
+    ],
+    "workspace-kelvin-engineer": []
+  },
+  "mcp_server_names": [
+    "chatplace"
+  ],
+  "launchd_labels": [
+    "ai.salesengine.scheduler",
+    "ai.kelvin.watchdog",
+    "ai.kelvin.connect",
+    "ai.salesengine.runtime",
+    "ai.kelvin.remote-fallback",
+    "ai.openclaw.gateway",
+    "ai.kelvin.connect.secondary"
+  ],
+  "known_module_paths": {
+    "workspace": [
+      "AGENTS.md",
+      "MEMORY.md",
+      "USER.md",
+      "download_cf.py",
+      "download_real.py",
+      "engine/cli.mjs",
+      "engine/gateway-v2/README.md",
+      "engine/gateway-v2/staging_contract.py",
+      "engine/gateway-v2/staging_queue.py",
+      "engine/gateway-v2/staging_site_wire.py",
+      "engine/gateway-v2/test_staging_contract.py",
+      "engine/gateway-v2/test_staging_drain.py",
+      "engine/gateway-v2/test_staging_queue.py",
+      "engine/gateway-v2/test_staging_site_wire.py",
+      "engine/gateway-v2/test_staging_workspaces.py",
+      "engine/lib/adapters.mjs",
+      "engine/lib/analyzer.mjs",
+      "engine/lib/context.mjs",
+      "engine/lib/engine.mjs",
+      "engine/lib/engineer-guard.mjs",
+      "engine/lib/executor.mjs",
+      "engine/lib/governor.mjs",
+      "engine/lib/graph.mjs",
+      "engine/lib/hybrid.mjs",
+      "engine/lib/logwatch.mjs",
+      "engine/lib/notify.mjs",
+      "engine/lib/panel.mjs",
+      "engine/lib/privacy.mjs",
+      "engine/lib/profiles.mjs",
+      "engine/lib/quality.mjs",
+      "engine/lib/registry.mjs",
+      "engine/lib/router.mjs",
+      "engine/lib/settings.mjs",
+      "engine/lib/stop.mjs",
+      "engine/lib/store.mjs",
+      "engine/lib/strategies.mjs",
+      "engine/lib/tasks.mjs",
+      "engine/plugin/index.js",
+      "engine/plugin/main.mjs",
+      "engine/plugin/package.json",
+      "engine/test/engine.test.mjs",
+      "engine/test/engineer-guard-pbx.test.mjs",
+      "engine/test/engineer-guard.test.mjs",
+      "engine/test/plugin.test.mjs",
+      "engine/watchdog.mjs",
+      "get_cf.py",
+      "install_cf.py",
+      "kelvin-native-ui/Package.swift",
+      "kelvin-native-ui/README.md",
+      "kelvin-native-ui/Sources/DesignSystem/Haptics.swift",
+      "kelvin-native-ui/Sources/DesignSystem/LiquidGlass.swift",
+      "kelvin-native-ui/Sources/DesignSystem/Theme.swift",
+      "kelvin-native-ui/Sources/KelvinNativeUIApp.swift",
+      "kelvin-native-ui/Sources/Views/ChatComposerView.swift",
+      "kelvin-native-ui/Sources/Views/MainChatView.swift",
+      "kelvin-native-ui/Sources/Views/SettingsView.swift",
+      "kelvin-native-ui/Sources/Views/SidebarView.swift",
+      "remote-control/README.md",
+      "remote-control/cli.mjs",
+      "remote-control/fallback/bot.mjs",
+      "remote-control/lib/rc-v2.mjs",
+      "remote-control/lib/rc.mjs",
+      "remote-control/lib/security.mjs",
+      "remote-control/plugin/index.js",
+      "remote-control/plugin/package.json",
+      "remote-control/test/fallback-test.mjs",
+      "remote-control/test/routing-test.mjs",
+      "remote-control/test/test.mjs",
+      "scripts/adaptive-engine-v2.js",
+      "scripts/chatplace-inbox-watch.js",
+      "scripts/chatplace-probe.mjs",
+      "scripts/engine-notifier.js",
+      "scripts/inquiries.mjs",
+      "scripts/stt-whisper.sh",
+      "setup_tunnel.py",
+      "skills/build-and-launch-ios/SKILL.md",
+      "skills/build-and-launch-ios/scripts/run.mjs",
+      "skills/mac-computer-control/scripts/cc.mjs",
+      "skills/mac-health-report/SKILL.md",
+      "skills/mac-health-report/scripts/report.mjs",
+      "skills/sales-bridge/SKILL.md",
+      "update_plist.py"
+    ],
+    "workspace-kelvin-engineer": [
+      "AGENTS.md",
+      "MEMORY.md",
+      "USER.md",
+      "acceptance/operator-fixture/bill.py",
+      "acceptance/operator-fixture/test_bill.py",
+      "cc-check.RmJ5uU/ComputerControl.swift",
+      "cc-check.RmJ5uU/InstantLearning.swift",
+      "cc-check.RmJ5uU/build.sh",
+      "cc-check.RmJ5uU/foreground.swift",
+      "tools/queue.py"
+    ]
+  },
+  "cutover_approved": false,
+  "capabilities": [
+    {
+      "capability": "Durable queue, receipts, idempotency, leases",
+      "status": "implemented-source / server-tests-passed",
+      "acceptance": "Run Rust tests on Mac; restart, offline, lost ACK and two simultaneous claims."
+    },
+    {
+      "capability": "ChatGPT / Codex subscription",
+      "status": "implemented-adapter / live-unverified",
+      "acceptance": "Install official Codex (static inventory absent), sign in with ChatGPT, test entitlement and one synthetic answer."
+    },
+    {
+      "capability": "Claude Code subscription",
+      "status": "implemented-adapter / live-unverified",
+      "acceptance": "Check existing official claude auth status and one synthetic answer."
+    },
+    {
+      "capability": "Gemini fallback",
+      "status": "not migrated",
+      "acceptance": "Verify official supported authentication and model availability."
+    },
+    {
+      "capability": "Agent roles and routing",
+      "status": "partial / blocked-live-audit",
+      "acceptance": "Compare actual per-agent profiles, bindings, permissions, concurrency and routes; no replay of production work."
+    },
+    {
+      "capability": "Safari, Chrome, native applications",
+      "status": "local helper implemented / autonomous parity unverified",
+      "acceptance": "Open local fixture pages, activate app, verify focus/input/result; browser profiles and sessions remain on Mac."
+    },
+    {
+      "capability": "Peekaboo, Accessibility, Screen Recording",
+      "status": "partial local helper / TCC unverified",
+      "acceptance": "Compare Peekaboo schemas, signed TCC permission identity, AX tree and screenshot behavior on fixture apps."
+    },
+    {
+      "capability": "Keyboard, mouse, clipboard, screenshots",
+      "status": "manual local implementation",
+      "acceptance": "Use fixture app; verify state after key/type/click and permission-denied behavior; no uploads."
+    },
+    {
+      "capability": "Files and project tooling",
+      "status": "partial local typed workflows",
+      "acceptance": "Validate path-permission policy, file operations parity, local edits and build scripts; autonomous writes blocked."
+    },
+    {
+      "capability": "GitHub and Cloudflare",
+      "status": "read-only local workflow / mutation blocked",
+      "acceptance": "Validate CLI status and fixtures; separately verify approved connector schemas and repo/account scoping."
+    },
+    {
+      "capability": "Xcode and Simulator",
+      "status": "list and explicit local unsigned build",
+      "acceptance": "Run on Mac, verify app build/test/launch; TestFlight/App Store Connect publication not enabled."
+    },
+    {
+      "capability": "Telegram and ChatPlace bridge",
+      "status": "not migrated",
+      "acceptance": "Audit channels, bot account status and MCP schema; test synthetic receipt without duplicate sending."
+    },
+    {
+      "capability": "MCP, skills, plugins and custom JS runtime",
+      "status": "not migrated / live schemas unavailable",
+      "acceptance": "Compare actual tool names/arguments, permissions, workflow execution and plugin compatibility; no copying secrets."
+    },
+    {
+      "capability": "Scheduler, watchdog, launchd, continuous service",
+      "status": "stage 04 / not migrated",
+      "acceptance": "Inventory launchd nodes; graceful drain and review service, restart/reconnect and no double consumers."
+    },
+    {
+      "capability": "Memory and workspace history",
+      "status": "existing iOS store retained / old migration blocked",
+      "acceptance": "Audit legacy content and scope; migrate consented data without provider credentials/secret exports."
+    },
+    {
+      "capability": "Sales engines and agency/linkedin/freelance agents",
+      "status": "not migrated / preserve legacy",
+      "acceptance": "Validate agent-specific actions and approval boundaries without commercial sending."
+    },
+    {
+      "capability": "Legacy Kelvin Connect transport v2",
+      "status": "preserved / not cut over",
+      "acceptance": "Compare contracts, receipts, claim drain, retention, and route schema; do not recreate existing jobs."
+    }
+  ]
+}

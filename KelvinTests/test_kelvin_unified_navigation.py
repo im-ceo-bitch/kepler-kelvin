@@ -18,9 +18,9 @@ class UnifiedNavigation(unittest.TestCase):
         self.assertIn('stop(); cancelSavingFiles(); documentRequest = nil',CHAT)
         self.assertIn('rootActive ? state.passNavigationRevision : nil',CHAT)
         self.assertIn('proxy.scrollTo(rowID, anchor: .top)',CHAT)
-    def test_three_tabs_and_external_viewer(self):
+    def test_four_tabs_and_external_viewer(self):
         host = SHELL.split('private func menuButton',1)[0]
-        self.assertEqual(host.count('.tabItem {'),3)
+        self.assertEqual(host.count('.tabItem {'),4)
         self.assertIn('navigationBlocked: { passNavigationBlocked = $0 }',host)
         self.assertIn('!passNavigationBlocked',host)
         self.assertIn('.fullScreenCover(item: $incomingDocument)',host)

@@ -9,7 +9,6 @@ enum KelvinDesign {
     static let target: CGFloat = 44
     static let foreground = adaptive(0x111111, 0xF5F5F5)
     static let surface = adaptive(0xF5F5F7, 0x232323)
-    static let amethyst = adaptive(0x7948C5, 0xB99AE8)
     static let background = adaptive(0xFFFFFF, 0x101010)
     static let line = adaptive(0x000000, 0xFFFFFF).opacity(0.10)
     static let cardSurface = surface
@@ -20,15 +19,35 @@ enum KelvinDesign {
             return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
         })
     }
-    static let accents: [(String, UInt32)] = [("Blue", 0x3067EF), ("Cyan", 0x00B2FD), ("Green", 0x03BB9D), ("Lime", 0xB8D811), ("Yellow", 0xFFCB3C), ("Orange", 0xFF7F67), ("Pink", 0xFF49AE), ("Magenta", 0xDE69DA), ("Purple", 0xA15DFF), ("Red", 0xD71920), ("Black", 0x0D0D0D)]
+    // Persist the original names. The swatch and opaque controls use the user's
+    // selected colour. Links, tabs and glyphs use a legible shade of the same hue
+    // on the light/dark grouped surfaces. No data migration or colour remapping.
+    static let defaultAccent = "Amethyst"
+    private static let palette: [(name: String, fill: UInt32, light: UInt32, dark: UInt32)] = [
+        ("Amethyst", 0x7948C5, 0x7948C5, 0xB99AE8),
+        ("Blue",     0x3067EF, 0x2F64E8, 0x6890F3),
+        ("Cyan",     0x00B2FD, 0x0075A7, 0x00B2FD),
+        ("Green",    0x03BB9D, 0x027D69, 0x03BB9D),
+        ("Lime",     0xB8D811, 0x637509, 0xB8D811),
+        ("Yellow",   0xFFCB3C, 0x856A1F, 0xFFCB3C),
+        ("Orange",   0xFF7F67, 0xAB5545, 0xFF7F67),
+        ("Pink",     0xFF49AE, 0xBF3782, 0xFF49AE),
+        ("Magenta",  0xDE69DA, 0xA24D9F, 0xDE69DA),
+        ("Purple",   0xA15DFF, 0x874ED6, 0xAF75FF),
+        ("Red",      0xD71920, 0xD71920, 0xE66E73),
+        ("Black",    0x0D0D0D, 0x111111, 0xF5F5F5)
+    ]
+    static let accents: [(String, UInt32)] = palette.map { ($0.name, $0.fill) }
     static func accent(_ name: String) -> Color {
-        guard name != "Black", let rgb = accents.first(where: { $0.0 == name })?.1 else { return foreground }
+        guard let swatch = palette.first(where: { $0.name == name }) else { return foreground }
+        return adaptive(swatch.light, swatch.dark)
+    }
+    static func accentFill(_ name: String) -> Color {
+        guard name != "Black", let rgb = palette.first(where: { $0.name == name })?.fill else { return foreground }
         return adaptive(rgb, rgb)
     }
-    // Primary capsule uses a high-contrast label, even for bright yellow/lime.
     static func accentLabel(_ name: String) -> Color {
-        if name == "Black" { return background }
-        guard let rgb = accents.first(where: { $0.0 == name })?.1 else { return background }
+        guard name != "Black", let rgb = palette.first(where: { $0.name == name })?.fill else { return background }
         let channels = [Double((rgb >> 16) & 255), Double((rgb >> 8) & 255), Double(rgb & 255)].map { v -> Double in
             let c = v / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
         }
@@ -45,11 +64,11 @@ extension EnvironmentValues {
     }
 }
 struct KelvinCapsuleAction: ButtonStyle {
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.horizontal, 16).frame(minHeight: 52)
-            .foregroundStyle(KelvinDesign.accentLabel(accent)).background(KelvinDesign.accent(accent), in: Capsule())
+            .foregroundStyle(KelvinDesign.accentLabel(accent)).background(KelvinDesign.accentFill(accent), in: Capsule())
             .contentShape(Capsule()).opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.45)
     }
 }
@@ -65,7 +84,7 @@ struct KelvinWordmark: View {
     var width: CGFloat = 108
     var body: some View {
         Image("KelvinWordmark").resizable().scaledToFit().frame(width: width)
-            .accessibilityLabel("Kelvin passwords")
+            .accessibilityLabel("Kelvin")
     }
 }
 
@@ -83,11 +102,12 @@ struct KelvinLockMark: View {
 struct KelvinBrandWordmark: View {
     var width: CGFloat = 210
     var body: some View {
-        Image("KelvinBrandMark")
+        Image("KelvinWordmark")
             .resizable()
+            .environment(\.colorScheme, .dark)
             .scaledToFit()
             .frame(width: width)
-            .accessibilityLabel("Kelvin passwords")
+            .accessibilityLabel("Kelvin")
     }
 }
 
@@ -104,7 +124,7 @@ struct KelvinPrivacyShield: View {
             .padding(.top, compact ? 6 : 0)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Kelvin passwords")
+        .accessibilityLabel("Kelvin")
     }
 }
 
@@ -148,14 +168,14 @@ struct KelvinIconButton: View {
     var prominent = false
     var haptics = true
     var neutral = false
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     let action: () -> Void
     var body: some View {
         Button { if haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45) }; action() } label: {
             Image(systemName: symbol).font(.system(size: 22, weight: .medium))
                 .frame(width: KelvinDesign.target, height: KelvinDesign.target)
                 .foregroundStyle(prominent ? KelvinDesign.accentLabel(accent) : (neutral ? Color.primary : KelvinDesign.accent(accent)))
-                .modifier(KelvinCircleGlass(prominent: prominent, accent: KelvinDesign.accent(accent)))
+                .modifier(KelvinCircleGlass(prominent: prominent, accent: KelvinDesign.accentFill(accent)))
                 .contentShape(Circle())
         }.buttonStyle(.plain).accessibilityLabel(LocalizedStringKey(label))
     }
@@ -226,16 +246,20 @@ struct KelvinRow: View {
 
 
 // Shared navigation and selection components for Kelvin's native screens.
-// Settings Design 1.0. Semantic colors are independent of the user's accent.
+// Navigation icons are neutral. Status, warning and destructive roles stay on their own controls.
 struct KelvinSettingsIcon: View {
     let symbol: String
-    let color: Color
-    var size: CGFloat = 30
+    let size: CGFloat
+    // Accept the legacy colour argument so existing settings destinations remain source-compatible.
+    init(symbol: String, color _: Color, size: CGFloat = 30) {
+        self.symbol = symbol
+        self.size = size
+    }
     var body: some View {
-        Image(systemName: symbol).font(.system(size: size * 0.63, weight: .semibold))
-            .symbolRenderingMode(.monochrome).foregroundStyle(.white)
+        Image(systemName: symbol).font(.system(size: size * 0.60, weight: .medium))
+            .symbolRenderingMode(.monochrome).foregroundStyle(KelvinDesign.foreground)
             .frame(width: size, height: size)
-            .background(LinearGradient(colors: [color.opacity(0.72), color], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
+            .background(KelvinDesign.foreground.opacity(0.07), in: RoundedRectangle(cornerRadius: size * 0.30, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -294,7 +318,7 @@ struct KelvinSettingsToggle: View {
     @Binding var isOn: Bool
     var body: some View {
         Toggle(LocalizedStringKey(title), isOn: $isOn).frame(minHeight: 52)
-            .tint(.green).listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
 }
 extension View {
@@ -348,7 +372,7 @@ struct KelvinAccentField: View {
         Button { presented = true } label: {
             HStack {
                 KelvinSettingsRow(title: "Accent color", symbol: "paintpalette")
-                Circle().fill(KelvinDesign.accent(selection)).frame(width: 24, height: 24)
+                Circle().fill(KelvinDesign.accentFill(selection)).frame(width: 24, height: 24)
                 Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
         }.buttonStyle(.plain)
@@ -359,7 +383,7 @@ struct KelvinAccentField: View {
                         ForEach(KelvinDesign.accents, id: \.0) { item in
                             Button { selection = item.0 } label: {
                                 VStack(spacing: 8) {
-                                    Circle().fill(KelvinDesign.accent(item.0)).frame(width: 48, height: 48)
+                                    Circle().fill(KelvinDesign.accentFill(item.0)).frame(width: 48, height: 48)
                                         .overlay { if selection == item.0 { Image(systemName: "checkmark").font(.headline).foregroundStyle(KelvinDesign.accentLabel(item.0)) } }
                                     Text(LocalizedStringKey(item.0)).font(.caption).foregroundStyle(.primary)
                                 }.frame(maxWidth: .infinity, minHeight: 76)
@@ -397,7 +421,7 @@ enum KelvinVaultCategory: String, CaseIterable, Hashable {
     var title: String {
         switch self { case .passwords: return "Passwords"; case .accessKeys: return "Access keys"; case .documents: return "Documents"; case .notes: return "Secure notes" }
     }
-    var color: Color { switch self { case .passwords: return .blue; case .accessKeys: return .orange; case .documents: return .teal; case .notes: return .purple } }
+    var color: Color { KelvinDesign.foreground }
     var symbol: String {
         switch self { case .passwords: return "lock"; case .accessKeys: return "key"; case .documents: return "doc.text"; case .notes: return "note.text" }
     }
@@ -406,7 +430,6 @@ enum KelvinVaultCategory: String, CaseIterable, Hashable {
 struct KelvinVaultCategoryTile: View {
     let category: KelvinVaultCategory
     let action: () -> Void
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 12) {

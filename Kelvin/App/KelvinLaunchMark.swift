@@ -22,7 +22,7 @@ struct KelvinLaunchMark: View {
         }
         .background(Color.black.ignoresSafeArea())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Kelvin passwords")
+        .accessibilityLabel("Kelvin")
         .accessibilityAddTraits(.isHeader)
         .task { revealed = true }
     }

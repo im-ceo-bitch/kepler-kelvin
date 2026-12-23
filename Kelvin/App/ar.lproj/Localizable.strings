@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "إزالة من ذاكرة الذكاء الاصطناعي";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "ستظل المحادثة مرئية، لكن هذه الحقيقة وتبادلها الأصلي لن يُرسلا بعد الآن كسياق للذكاء الاصطناعي.";
 "Private entries" = "سجلات خاصة";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "النشاط";
+"Amethyst" = "الجمشت";
+"Drafts" = "المسودات";
+"New draft" = "مسودة جديدة";
+"Edit draft" = "تعديل المسودة";
+"Delete draft?" = "هل تريد حذف المسودة؟";
+"High priority" = "أولوية عالية";
+"Describe the task" = "صِف المهمة";
+"Drafts stay on this device. They are not sent to a model or Mac." = "تبقى المسودات على هذا الجهاز ولا تُرسل إلى أي نموذج أو جهاز Mac.";
+"No task drafts" = "لا توجد مسودات مهام";
+"Search drafts" = "البحث في المسودات";
+"No activity yet" = "لا يوجد نشاط بعد";
+"No active operations" = "لا توجد عمليات نشطة";
+"In progress" = "قيد التنفيذ";
+"Queued" = "في قائمة الانتظار";
+"Sync complete" = "اكتملت المزامنة";
+"Retry scheduled" = "تمت جدولة محاولة أخرى";
+"Needs attention" = "يتطلب انتباهك";
+"Ended" = "انتهى";
+"Recent transfers" = "عمليات النقل الأخيرة";
+"Drafts unavailable" = "المسودات غير متاحة";
+"Couldn’t save draft" = "تعذّر حفظ المسودة";
+"Couldn’t delete draft" = "تعذّر حذف المسودة";
+"Draft changed. Reopen it to continue." = "تغيّرت المسودة. افتحها مجددًا للمتابعة.";
+"Draft limit reached" = "بلغت الحد الأقصى للمسودات";
+"Unlock to view activity" = "افتح القفل لعرض النشاط";
+"Discard changes?" = "هل تريد تجاهل التغييرات؟";
+"Discard changes" = "تجاهل التغييرات";
+"Keep editing" = "متابعة التعديل";
+"Live" = "الآن";
+"Task draft" = "مسودة مهمة";
+"Local activity" = "النشاط المحلي";
+"Drafts are limited to 2,000 characters." = "الحد الأقصى للمسودة ٢٬٠٠٠ حرف.";
+"New task draft" = "مسودة مهمة جديدة";
+"Preparing Kelvin" = "جارٍ إعداد Kelvin";
+"Memory sync" = "مزامنة الذاكرة";
+"Vault sync" = "مزامنة الخزنة";
+"Private file sync" = "مزامنة الملفات الخاصة";
+"Encrypted transfer" = "نقل مشفّر";
+"Updated" = "تم التحديث";
+"No matches" = "لا توجد نتائج مطابقة";
+"Priority" = "الأولوية";
+"Session history" = "سجل الجلسة";
+"Clear session history" = "مسح سجل الجلسة";
+"Operations on this device" = "العمليات على هذا الجهاز";
+"View activity" = "عرض النشاط";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "احفظ قبل مغادرة التطبيق. عند قفل Kelvin، تُحذف التغييرات غير المحفوظة.";
+
+"Workstations" = "محطات العمل";
+
+"Awaiting pairing" = "بانتظار الاقتران";
+
+"Cancel task" = "إلغاء المهمة";
+
+"Cancel task?" = "إلغاء المهمة؟";
+
+"Choose" = "اختيار";
+
+"Completed" = "مكتملة";
+
+"Connect Mac" = "ربط Mac";
+
+"Connection revoked or expired" = "تم إلغاء الاتصال أو انتهت صلاحيته";
+
+"Connectivity verified" = "تم التحقق من الاتصال";
+
+"Create pairing code" = "إنشاء رمز اقتران";
+
+"Device" = "الجهاز";
+
+"Device name" = "اسم الجهاز";
+
+"Draft" = "مسودة";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "أدخل الرمز في Kelvin على جهاز Mac خلال عشر دقائق. يمنح وصولًا إلى المهام فقط.";
+
+"Expires" = "تنتهي الصلاحية";
+
+"Forget locally" = "نسيان محلي";
+
+"Forget only on this Mac?" = "نسيان على جهاز Mac هذا فقط؟";
+
+"Invalid pairing code" = "رمز اقتران غير صالح";
+
+"Invalid task text" = "نص مهمة غير صالح";
+
+"Keychain unavailable" = "سلسلة المفاتيح غير متاحة";
+
+"New task" = "مهمة جديدة";
+
+"No connected workstations" = "لا توجد محطات متصلة";
+
+"No tasks" = "لا مهام";
+
+"Offline" = "غير متصل";
+
+"Pairing code" = "رمز الاقتران";
+
+"Pairing gives access to the workspace queue only." = "يمنح الاقتران وصولًا إلى قائمة انتظار المهام فقط.";
+
+"Quit Kelvin" = "إنهاء Kelvin";
+
+"Retry submission" = "إعادة محاولة الإرسال";
+
+"Revoke this workstation on your iPhone separately." = "ألغِ هذه المحطة بشكل منفصل على iPhone.";
+
+"Revoke workstation?" = "إلغاء وصول المحطة؟";
+
+"Send to workspace?" = "إرسال إلى مساحة العمل؟";
+
+"Sign in to connect Mac" = "سجل الدخول لربط Mac";
+
+"Submit draft" = "إرسال المسودة";
+
+"Task or device unavailable" = "المهمة أو الجهاز غير متاح";
+
+"Task submission conflict" = "تعارض في إرسال المهمة";
+
+"The Mac checks connectivity when its worker is running." = "يتحقق Mac من الاتصال عند تشغيل المنفذ.";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "ستُحفظ المهمة المشفرة على الخادم. ينتظر التنفيذ المحرك الجديد. لا تدرج كلمات مرور أو مفاتيح.";
+
+"Waiting for engine" = "بانتظار المحرك";
+
+"Worker paused" = "المنفذ متوقف مؤقتًا";
+
+"Worker running" = "المنفذ يعمل";
+
+"Workspace service unavailable" = "خدمة مساحة العمل غير متاحة";
+
+"Pause worker" = "إيقاف المنفذ مؤقتًا";
+
+"Start worker" = "تشغيل المنفذ";
+
+"Renew pairing" = "تجديد الاقتران";
+
+"Expired" = "منتهي الصلاحية";
+
+"Execution" = "التنفيذ";
+
+"AI answer" = "رد الذكاء الاصطناعي";
+
+"Local tool" = "أداة محلية";
+
+"Run selected mode on Mac. No passwords or keys." = "شغّل الوضع المحدد على Mac دون كلمات مرور أو مفاتيح.";
+
+"Rust Engine" = "محرك Rust";
+
+"Engine not installed" = "المحرك غير مثبت";
+
+"Engine unavailable" = "المحرك غير متاح";
+
+"Allow Rust execution" = "السماح بتنفيذ Rust";
+
+"Answers and read-only tools only." = "ردود وأدوات للقراءة فقط.";

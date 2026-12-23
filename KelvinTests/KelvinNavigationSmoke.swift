@@ -34,7 +34,7 @@ final class KelvinNavigationSmoke: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
     private func enterLocal() {
-        let chat = app.tabBars.buttons["Kelvin Pass"]
+        let chat = app.tabBars.buttons["Kelvin"]
         if !chat.waitForExistence(timeout: 5) {
             tapVisible(app.buttons["I accept the Privacy Policy and Terms of Use"], label: "legal consent")
             tapVisible(app.buttons["Continue without an account"], label: "device-only account")
@@ -49,7 +49,7 @@ final class KelvinNavigationSmoke: XCTestCase {
 
     func testComposerFocusAndDraftAcrossTabs() {
         enterLocal()
-        tab("Kelvin Pass")
+        tab("Kelvin")
         let editor = app.textViews["kelvin.composer.editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         editor.tap()
@@ -61,7 +61,7 @@ final class KelvinNavigationSmoke: XCTestCase {
             let bar = app.tabBars.buttons["Vault"]
             XCTAssertTrue(bar.waitForExistence(timeout: 8), "Tab bar did not return after keyboard dismissal")
             XCTAssertTrue(bar.isHittable, "Tab bar blocked by keyboard or overlay")
-            tab("Vault"); tab("Kelvin Pass")
+            tab("Vault"); tab("Kelvin")
             XCTAssertTrue(editor.waitForExistence(timeout: 10))
             XCTAssertTrue((editor.value as? String ?? "").contains("Synthetic draft"))
             editor.tap()
@@ -69,13 +69,47 @@ final class KelvinNavigationSmoke: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    func testLocalDraftPersistenceAndRemoval() {
+        enterLocal()
+        tab("Activity")
+        let create = find("kelvin.activity.new")
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
+        let input = find("kelvin.draft.text")
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        let text = "Device-only draft " + String(UUID().uuidString.prefix(8))
+        input.typeText(text)
+        let save = find("kelvin.draft.save")
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        let filter = NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                 "kelvin.activity.draft.", text)
+        XCTAssertTrue(app.buttons.matching(filter).firstMatch.waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        tab("Activity")
+        let row = app.buttons.matching(filter).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let erase = find("kelvin.draft.delete")
+        XCTAssertTrue(erase.waitForExistence(timeout: 8))
+        tapVisible(erase, label: "delete task draft")
+        let confirm = app.alerts.buttons["Delete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8))
+        tab("Kelvin")
+    }
+
     func testTabRoutesCredentialAndRelaunch() {
         enterLocal()
         for _ in 0..<15 {
+            tab("Activity")
             vaultReady()
             tab("Kelvin ID")
             XCTAssertTrue(find("kelvin.id.My profile").waitForExistence(timeout: 15))
-            tab("Kelvin Pass")
+            tab("Kelvin")
         }
         vaultReady()
         for name in ["Passwords", "Access keys", "Documents", "Secure notes", "Photos", "All files", "Favorites", "Recent items"] {
@@ -111,7 +145,7 @@ final class KelvinNavigationSmoke: XCTestCase {
         tapVisible(find("kelvin.connectedMail.entry"), label: "mail settings")
         XCTAssertEqual(app.state, .runningForeground)
         app.navigationBars.buttons.firstMatch.tap()
-        tab("Kelvin Pass")
+        tab("Kelvin")
         XCUIDevice.shared.press(.home)
         app.activate()
         vaultReady()

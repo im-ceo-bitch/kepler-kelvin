@@ -17,7 +17,7 @@ import NativeComposerKit
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.locale) private var locale
-    @AppStorage("kelvin.ui.accent") private var accentName = "Black"
+    @AppStorage("kelvin.ui.accent") private var accentName = KelvinDesign.defaultAccent
     @State private var character = KelvinFormaCatalog.presets[0]
     @State private var mode: KelvinQuickMode = .chat
     @State private var authenticated = false
@@ -40,7 +40,7 @@ import NativeComposerKit
     @State private var voiceLevel: Double = 0
     @StateObject private var speech = KelvinAnswerSpeech()
     private enum EntryField: Hashable { case title, login, secret }
-    private var accent: Color { accentName == "Black" ? KelvinDesign.amethyst : KelvinDesign.accent(accentName) }
+    private var accent: Color { KelvinDesign.accent(accentName) }
     private var formaState: KelvinFormaState {
         if !notice.isEmpty { return .alert }
         if speech.speaking != nil { return .speaking }
@@ -181,7 +181,9 @@ import NativeComposerKit
         var c = ComposerConfiguration()
         c.localize = { KelvinLanguage.text($0, locale: locale) }
         c.placeholder = KelvinLanguage.text("Message Kelvin", locale: locale)
-        c.accent = accent; c.sendForeground = accentName == "Black" ? .white : KelvinDesign.accentLabel(accentName)
+        c.accent = KelvinDesign.accentFill(accentName)
+        c.accentInk = accent
+        c.sendForeground = KelvinDesign.accentLabel(accentName)
         c.useLiquidGlass = true; c.useStableChatDock = true
         c.showCamera = false; c.showPhotos = false; c.showFiles = false; c.showPlugins = false; c.showPassword = false; c.showModel = false
         c.privateInput = true; c.allowPrivateOnDeviceDictation = true; c.allowPrivateTextSuggestions = false

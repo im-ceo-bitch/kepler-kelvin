@@ -20,6 +20,8 @@ TESTS = 'KelvinTests/'
 # Each check is compiled separately: the files have independent @main entry points.
 SWIFT_CHECKS = {
     'CoreChecks': CORE,
+    'ActivityDraftChecks': CORE+STORE,
+    'ActivityLedgerChecks': [APP+'KelvinOperationLedger.swift'],
     'VaultChecks': CORE+VAULT,
     'PassDocumentChecks': CORE+VAULT,
     'PassSecureCardChecks': CORE+VAULT,

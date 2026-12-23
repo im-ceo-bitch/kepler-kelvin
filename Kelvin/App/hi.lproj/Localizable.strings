@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "AI मेमोरी से हटाएँ";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "बातचीत दिखाई देगी, लेकिन यह तथ्य और इसकी मूल बातचीत अब AI संदर्भ के रूप में नहीं भेजी जाएगी।";
 "Private entries" = "निजी रिकॉर्ड";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "गतिविधि";
+"Amethyst" = "जमुनिया";
+"Drafts" = "ड्राफ़्ट";
+"New draft" = "नया ड्राफ़्ट";
+"Edit draft" = "ड्राफ़्ट संपादित करें";
+"Delete draft?" = "ड्राफ़्ट मिटाएँ?";
+"High priority" = "उच्च प्राथमिकता";
+"Describe the task" = "काम का विवरण लिखें";
+"Drafts stay on this device. They are not sent to a model or Mac." = "ड्राफ़्ट इस डिवाइस पर ही रहते हैं। इन्हें किसी मॉडल या Mac पर नहीं भेजा जाता।";
+"No task drafts" = "काम का कोई ड्राफ़्ट नहीं है";
+"Search drafts" = "ड्राफ़्ट खोजें";
+"No activity yet" = "अभी कोई गतिविधि नहीं है";
+"No active operations" = "कोई प्रक्रिया चालू नहीं है";
+"In progress" = "जारी है";
+"Queued" = "कतार में है";
+"Sync complete" = "सिंक पूरा हुआ";
+"Retry scheduled" = "दोबारा कोशिश का समय तय है";
+"Needs attention" = "ध्यान देना ज़रूरी है";
+"Ended" = "समाप्त";
+"Recent transfers" = "हाल के ट्रांसफ़र";
+"Drafts unavailable" = "ड्राफ़्ट उपलब्ध नहीं हैं";
+"Couldn’t save draft" = "ड्राफ़्ट सहेजा नहीं जा सका";
+"Couldn’t delete draft" = "ड्राफ़्ट मिटाया नहीं जा सका";
+"Draft changed. Reopen it to continue." = "ड्राफ़्ट बदल गया है। जारी रखने के लिए इसे फिर से खोलें।";
+"Draft limit reached" = "ड्राफ़्ट की सीमा पूरी हो गई है";
+"Unlock to view activity" = "गतिविधि देखने के लिए अनलॉक करें";
+"Discard changes?" = "बदलाव हटाएँ?";
+"Discard changes" = "बदलाव हटाएँ";
+"Keep editing" = "संपादन जारी रखें";
+"Live" = "अभी";
+"Task draft" = "काम का ड्राफ़्ट";
+"Local activity" = "स्थानीय गतिविधि";
+"Drafts are limited to 2,000 characters." = "ड्राफ़्ट में ज़्यादा से ज़्यादा 2,000 अक्षर हो सकते हैं।";
+"New task draft" = "काम का नया ड्राफ़्ट";
+"Preparing Kelvin" = "Kelvin तैयार हो रहा है";
+"Memory sync" = "मेमोरी सिंक";
+"Vault sync" = "वॉल्ट सिंक";
+"Private file sync" = "निजी फ़ाइलों का सिंक";
+"Encrypted transfer" = "एन्क्रिप्टेड ट्रांसफ़र";
+"Updated" = "अपडेट हुआ";
+"No matches" = "कोई मिलान नहीं";
+"Priority" = "प्राथमिकता";
+"Session history" = "सत्र का इतिहास";
+"Clear session history" = "सत्र का इतिहास साफ़ करें";
+"Operations on this device" = "इस डिवाइस पर हो रही प्रक्रियाएँ";
+"View activity" = "गतिविधि देखें";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "ऐप से निकलने से पहले सेव करें। Kelvin लॉक होने पर बिना सेव किए गए बदलाव मिट जाते हैं।";
+
+"Workstations" = "वर्कस्टेशन";
+
+"Awaiting pairing" = "पेयरिंग की प्रतीक्षा";
+
+"Cancel task" = "कार्य रद्द करें";
+
+"Cancel task?" = "कार्य रद्द करें?";
+
+"Choose" = "चुनें";
+
+"Completed" = "पूरा हुआ";
+
+"Connect Mac" = "Mac कनेक्ट करें";
+
+"Connection revoked or expired" = "कनेक्शन रद्द हुआ या समाप्त हो गया";
+
+"Connectivity verified" = "कनेक्टिविटी सत्यापित";
+
+"Create pairing code" = "पेयरिंग कोड बनाएं";
+
+"Device" = "डिवाइस";
+
+"Device name" = "डिवाइस का नाम";
+
+"Draft" = "ड्राफ़्ट";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "दस मिनट के भीतर Mac पर Kelvin में कोड डालें। यह केवल कार्यों तक पहुँच देता है।";
+
+"Expires" = "समाप्ति";
+
+"Forget locally" = "स्थानीय रूप से भूलें";
+
+"Forget only on this Mac?" = "केवल इस Mac पर भूलें?";
+
+"Invalid pairing code" = "अमान्य पेयरिंग कोड";
+
+"Invalid task text" = "अमान्य कार्य पाठ";
+
+"Keychain unavailable" = "कीचेन उपलब्ध नहीं";
+
+"New task" = "नया कार्य";
+
+"No connected workstations" = "कोई वर्कस्टेशन कनेक्ट नहीं है";
+
+"No tasks" = "कोई कार्य नहीं";
+
+"Offline" = "ऑफ़लाइन";
+
+"Pairing code" = "पेयरिंग कोड";
+
+"Pairing gives access to the workspace queue only." = "पेयरिंग केवल कार्य कतार तक पहुँच देती है।";
+
+"Quit Kelvin" = "Kelvin बंद करें";
+
+"Retry submission" = "फिर भेजें";
+
+"Revoke this workstation on your iPhone separately." = "इस वर्कस्टेशन को iPhone पर अलग से निरस्त करें।";
+
+"Revoke workstation?" = "वर्कस्टेशन निरस्त करें?";
+
+"Send to workspace?" = "वर्कस्पेस में भेजें?";
+
+"Sign in to connect Mac" = "Mac कनेक्ट करने के लिए साइन इन करें";
+
+"Submit draft" = "ड्राफ़्ट भेजें";
+
+"Task or device unavailable" = "कार्य या डिवाइस उपलब्ध नहीं";
+
+"Task submission conflict" = "कार्य भेजने में टकराव";
+
+"The Mac checks connectivity when its worker is running." = "Mac कार्यकर्ता के चलने पर कनेक्शन जाँचता है।";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "एन्क्रिप्टेड कार्य सर्वर पर रहेगा। निष्पादन नए इंजन की प्रतीक्षा में है। पासवर्ड या कुंजियाँ न डालें।";
+
+"Waiting for engine" = "इंजन की प्रतीक्षा";
+
+"Worker paused" = "कार्यकर्ता रुका है";
+
+"Worker running" = "कार्यकर्ता चल रहा है";
+
+"Workspace service unavailable" = "वर्कस्पेस सेवा उपलब्ध नहीं";
+
+"Pause worker" = "कार्यकर्ता रोकें";
+
+"Start worker" = "कार्यकर्ता शुरू करें";
+
+"Renew pairing" = "पेयरिंग नवीनीकृत करें";
+
+"Expired" = "समाप्त";
+
+"Execution" = "निष्पादन";
+
+"AI answer" = "AI उत्तर";
+
+"Local tool" = "स्थानीय टूल";
+
+"Run selected mode on Mac. No passwords or keys." = "Mac पर चुना मोड चलाएं। पासवर्ड या कुंजी न डालें।";
+
+"Rust Engine" = "Rust इंजन";
+
+"Engine not installed" = "इंजन इंस्टॉल नहीं";
+
+"Engine unavailable" = "इंजन उपलब्ध नहीं";
+
+"Allow Rust execution" = "Rust निष्पादन की अनुमति";
+
+"Answers and read-only tools only." = "केवल उत्तर और पढ़ने के टूल।";

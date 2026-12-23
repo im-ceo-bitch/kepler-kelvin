@@ -269,7 +269,7 @@ import KelvinPassKit
     }
     private func fileSelectionIndicator(_ id: UUID) -> some View {
         Image(systemName: selectedFiles.contains(id) ? "checkmark.circle.fill" : "circle")
-            .font(.title2).foregroundStyle(selectedFiles.contains(id) ? KelvinDesign.amethyst : .secondary)
+            .font(.title2).foregroundStyle(selectedFiles.contains(id) ? Color.accentColor : .secondary)
     }
     private func fileCard(_ document: VaultDocumentSummary, grid: Bool) -> some View {
         Group {
@@ -312,7 +312,7 @@ import KelvinPassKit
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
-        .overlay { if selectingFiles && selectedFiles.contains(document.id) { RoundedRectangle(cornerRadius: 32).strokeBorder(KelvinDesign.amethyst, lineWidth: 2) } }
+        .overlay { if selectingFiles && selectedFiles.contains(document.id) { RoundedRectangle(cornerRadius: 32).strokeBorder(Color.accentColor, lineWidth: 2) } }
         .contextMenu { if unlocked && !selectingFiles && !busy && !state.busy { fileActions(document) } }
         .accessibilityAddTraits(selectingFiles && selectedFiles.contains(document.id) ? .isSelected : [])
         .privacySensitive()
@@ -328,8 +328,8 @@ import KelvinPassKit
             }
             .swipeActions(edge: .leading, allowsFullSwipe: false) {
                 if !selectingFiles && !busy && !state.busy && unlocked {
-                    Button { togglePin(document.id) } label: { Label(LocalizedStringKey(pinnedIDs.contains(document.id) ? "Unpin" : "Pin"), systemImage: "pin") }.tint(KelvinDesign.amethyst)
-                    Button { moveChoices = [document.id] } label: { Label("Move", systemImage: "folder") }.tint(.blue)
+                    Button { togglePin(document.id) } label: { Label(LocalizedStringKey(pinnedIDs.contains(document.id) ? "Unpin" : "Pin"), systemImage: "pin") }.tint(Color.accentColor)
+                    Button { moveChoices = [document.id] } label: { Label("Move", systemImage: "folder") }.tint(.gray)
                 }
             }
     }
@@ -407,7 +407,7 @@ import KelvinPassKit
         Button(action: action) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Image(systemName: symbol).font(.title2.weight(.medium)).foregroundStyle(KelvinDesign.amethyst)
+                    Image(systemName: symbol).font(.title2.weight(.medium)).foregroundStyle(Color.accentColor)
                     Spacer()
                     KelvinLocalizedNumber(number: count).font(.headline).monospacedDigit()
                 }
@@ -945,7 +945,7 @@ import Vision
             HStack {
                 Spacer(minLength: 48)
                 HStack(spacing: 9) {
-                    Image(systemName: "lock.shield.fill").foregroundStyle(KelvinDesign.amethyst)
+                    Image(systemName: "lock.shield.fill").foregroundStyle(Color.accentColor)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Protected attachment").font(.subheadline.weight(.medium))
                         HStack(spacing: 4) { KelvinLocalizedNumber(number: count); Text("Hidden values") }
@@ -979,9 +979,9 @@ import Vision
                 Button { flow.capture = true } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "lock.shield.fill").font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(KelvinDesign.amethyst)
+                            .foregroundStyle(Color.accentColor)
                             .frame(width: 38, height: 38)
-                            .background(KelvinDesign.amethyst.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+                            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text("Protected attachment").font(.subheadline.weight(.medium))
@@ -1020,7 +1020,7 @@ import Vision
     @State private var copyFeedback: Task<Void,Never>?
     @State private var copied = false
     @State private var notice = false
-    private var accent: Color { KelvinDesign.adaptive(0x7948C5, 0xB99AF5) }
+    private var accent: Color { Color.accentColor }
     private var accessible: Bool {
         phase == .active && state.vaultAuthorized && state.workspace == item.workspaceID && !state.sessionExpired && UIApplication.shared.isProtectedDataAvailable
     }
@@ -1159,9 +1159,9 @@ import Vision
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: "lock.shield.fill").font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(KelvinDesign.amethyst)
+                            .foregroundStyle(Color.accentColor)
                             .frame(width: 48, height: 48)
-                            .background(KelvinDesign.amethyst.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+                            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
                         Text("Values are never sent to ChatGPT. Add a screenshot here, not in the regular chat.")
                             .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
@@ -1436,7 +1436,7 @@ private struct KelvinVaultPassCreationRequest: Identifiable {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Image(systemName: "lock.doc.fill").font(.system(size: 38)).foregroundStyle(KelvinDesign.adaptive(0x7948C5, 0xB99AE8))
+                        Image(systemName: "lock.doc.fill").font(.system(size: 38)).foregroundStyle(Color.accentColor)
                         Text("Create Kelvin Pass").font(.title2.bold())
                         Text("Create a protected interactive document from your Vault records.").font(.subheadline).foregroundStyle(.secondary)
                     }.kelvinCard()

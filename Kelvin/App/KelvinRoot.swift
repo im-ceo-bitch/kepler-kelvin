@@ -11,7 +11,7 @@ import UserNotifications
 import AVFoundation
 
 @MainActor struct KelvinInterfaceHost: View {
-    private enum Page: Hashable { case chat, vault, you }
+    private enum Page: Hashable { case chat, activity, vault, you }
     @StateObject private var state: AppState
     @ObservedObject var identity: KelvinIdentity
     @Environment(\.scenePhase) private var scenePhase
@@ -21,6 +21,8 @@ import AVFoundation
         _incomingDocument = incomingDocument
     }
     @State private var page: Page = .chat
+    // Only a route identifier crosses tabs. Text stays inside the protected Activity tree.
+    @State private var draftRoute: KelvinActivityDraftRoute?
     @ObservedObject private var quickRouter = KelvinQuickAccessRouter.shared
     @State private var quickMode: KelvinQuickMode?
     @State private var vaultSearch = ""
@@ -37,13 +39,13 @@ import AVFoundation
     @State private var keyboard = false
     @State private var systemKeyboard = false
     @State private var launch = true
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     @AppStorage("kelvin.ui.appearance") private var appearance = "System"
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     private var drawerConfig: OverlayConfiguration {
         var config = OverlayConfiguration.kelvinReference
         config.edgeWidth = 24
-        config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch && !passNavigationBlocked && quickMode == nil
+        config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch && !passNavigationBlocked && quickMode == nil && draftRoute == nil
         config.hapticsEnabled = false
         config.closingSwipeEnabled = !systemKeyboard && !keyboard
         return config
@@ -64,7 +66,8 @@ import AVFoundation
                     rootActive: page == .chat,
                     keyboardVisibilityChanged: { keyboard = $0 },
                     openStorage: { _ in page = .vault },
-                    navigationBlocked: { passNavigationBlocked = $0 }
+                    navigationBlocked: { passNavigationBlocked = $0 },
+                    newTaskDraft: beginDraft
                 )
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
@@ -75,8 +78,32 @@ import AVFoundation
             )
         }
         .toolbar(keyboard || systemKeyboard || focused ? .hidden : .visible, for: .tabBar)
-        .tabItem { Label("Kelvin Pass", systemImage: "message") }
+        .tabItem { Label("Kelvin", systemImage: "message.fill") }
         .tag(Page.chat)
+    }
+
+    private func beginDraft() {
+        guard page == .chat, scenePhase == .active, !passNavigationBlocked,
+              state.vaultAuthorized, !state.sessionExpired, !state.retired,
+              let workspace = state.workspace, state.store != nil, incomingDocument == nil else { return }
+        focused = false
+        draftRoute = KelvinActivityDraftRoute(workspace: workspace, epoch: state.vaultAuthorizationEpoch)
+        page = .activity
+    }
+
+    private var activityTab: some View {
+        NavigationStack {
+            rootChrome(
+                KelvinActivityHome(state: state, active: page == .activity, route: $draftRoute)
+                    .navigationTitle("Activity")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }
+                    .privacySensitive(),
+                page: .activity
+            )
+        }
+        .tabItem { Label("Activity", systemImage: "waveform.path.ecg") }
+        .tag(Page.activity)
     }
 
     private var vaultPlaceholder: some View {
@@ -165,9 +192,22 @@ import AVFoundation
         if !vaultSearch.isEmpty { vaultSearch = "" }
     }
 
+    private var selectedTab: Binding<Page> {
+        Binding(get: { page }, set: { requested in
+            guard requested != page else { return }
+            // Leaving a protected composer tears down its working state.
+            guard draftRoute == nil, page != .chat || !passNavigationBlocked else {
+                if draftRoute == nil { state.status = KelvinLanguage.text("Finish or close the current entry first.") }
+                return
+            }
+            page = requested
+        })
+    }
+
     private var tabs: some View {
-        TabView(selection: $page) {
+        TabView(selection: selectedTab) {
             chatTab
+            activityTab
             vaultTab
             identityTab
         }
@@ -191,12 +231,13 @@ import AVFoundation
             guard !Task.isCancelled, page == .vault else { return }
             vaultMountReady = true
         }
-        .onChange(of: state.workspace) { _, _ in resetVaultSearch() }
+        .onChange(of: state.workspace) { _, _ in draftRoute = nil; resetVaultSearch() }
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in draftRoute = nil }
         .onChange(of: state.vaultAuthorized) { _, allowed in
-            if !allowed { resetVaultSearch() }
+            if !allowed { draftRoute = nil; resetVaultSearch() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { resetVaultSearch() }
+            if phase == .background { draftRoute = nil; resetVaultSearch() }
         }
     }
 
@@ -206,6 +247,7 @@ import AVFoundation
             onDismiss: { menu = false },
             onOpen: { page = .chat; menu = false },
             onHome: { page = .chat; menu = false },
+            onActivity: { page = .activity; menu = false },
             onVault: { page = .vault; menu = false },
             onAccount: { page = .you; menu = false })
     }
@@ -273,7 +315,7 @@ import AVFoundation
     private var presentationSurface: some View {
         providerSurface
             .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
-            .tint(accent == "Black" || accent == "Magenta" ? KelvinDesign.amethyst : KelvinDesign.accent(accent))
+            .tint(KelvinDesign.accent(accent))
             .preferredColorScheme(preferredScheme)
             .accessibilityHidden(quickMode != nil)
             .allowsHitTesting(quickMode == nil)
@@ -412,13 +454,13 @@ import AVFoundation
     private func receiveQuickAccess() {
         guard scenePhase == .active, !launch, state.workspace != nil, incomingDocument == nil, quickRouter.pending != nil else { return }
         guard let mode = quickRouter.consume(account: state.session.account.id) else { return }
-        guard !passNavigationBlocked, quickMode == nil, !state.sessionExpired else {
+        guard !passNavigationBlocked, draftRoute == nil, quickMode == nil, !state.sessionExpired else {
             state.status = KelvinLanguage.text("Finish or close the current entry first."); return
         }
         openQuickAccess(mode)
     }
     private func openQuickAccess(_ mode: KelvinQuickMode) {
-        guard !launch, !passNavigationBlocked, state.workspace != nil, incomingDocument == nil, quickMode == nil, !state.sessionExpired else { return }
+        guard !launch, !passNavigationBlocked, draftRoute == nil, state.workspace != nil, incomingDocument == nil, quickMode == nil, !state.sessionExpired else { return }
         focused = false; menu = false; pendingMenuOpen = false; sidebarSearch = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if mode == .chat { page = .chat; state.jumpToPassLatest(); return }
@@ -515,6 +557,7 @@ import AVFoundation
     let onDismiss: () -> Void
     let onOpen: () -> Void
     let onHome: () -> Void
+    let onActivity: () -> Void
     let onVault: () -> Void
     let onAccount: () -> Void
     @State private var query = ""
@@ -537,7 +580,8 @@ import AVFoundation
             }.padding(.horizontal, 18).disabled(!unlocked)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    OverlaySidebarRow("Kelvin Pass", systemImage: "message", style: .primary) { state.jumpToPassLatest(); onHome() }.disabled(blocked)
+                    OverlaySidebarRow("Kelvin", systemImage: "message", style: .primary) { state.jumpToPassLatest(); onHome() }.disabled(blocked)
+                    OverlaySidebarRow("Activity", systemImage: "waveform.path.ecg", style: .primary, action: onActivity).disabled(navigationBlocked)
                     OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary, action: onVault).disabled(navigationBlocked)
                     OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary, action: onAccount).disabled(navigationBlocked)
                     if unlocked {
@@ -635,7 +679,7 @@ struct KelvinAnswerRender: View {
     var checklistState: [String: Bool] = [:]
     var onChecklist: ((String, Bool) -> Void)? = nil
     var onCopyCode: ((String) -> Void)? = nil
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     @Environment(\.openURL) private var openURL
     @Environment(\.locale) private var locale
     private func safeImageURL(_ image: MarkdownImage) -> URL? {
@@ -965,11 +1009,11 @@ private enum KelvinIDRoute: Hashable {
                 walletActions
                 connectedMailSettings
                 rootCard {
-                    rootLink("iCloud", "icloud", .cyan, route: .iCloud)
+                    rootLink("iCloud", "icloud", .gray, route: .iCloud)
                     rootDivider
-                    rootLink("Kelvin Pass", "lock.doc", KelvinDesign.amethyst, value: ".kelvinpass", route: .transfer)
+                    rootLink("Kelvin Pass", "lock.doc", Color.accentColor, value: ".kelvinpass", route: .transfer)
                     rootDivider
-                    rootLink("Devices", "iphone.and.arrow.forward", .blue, route: .devices)
+                    rootLink("Devices", "iphone.and.arrow.forward", .gray, route: .devices)
                 }
                 rootCard {
                     rootLink("Privacy", "lock.shield.fill", .gray, route: .privacy)
@@ -982,7 +1026,7 @@ private enum KelvinIDRoute: Hashable {
                     rootLink("More settings", "slider.horizontal.3", .gray, route: .more)
                 }
                 rootCard {
-                    rootLink("Kelvin Technologies", "square.stack.3d.up", KelvinDesign.amethyst, route: .technologies)
+                    rootLink("Kelvin Technologies", "square.stack.3d.up", Color.accentColor, route: .technologies)
                     rootDivider
                     rootLink("About Kelvin", "info.circle", .gray, route: .about)
                     rootDivider
@@ -1082,7 +1126,7 @@ private enum KelvinIDRoute: Hashable {
     }
     private var connectedMailSettings: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Kelvin Intelligence", systemImage: "fingerprint").font(.headline).foregroundStyle(KelvinDesign.amethyst)
+            Label("Kelvin Intelligence", systemImage: "fingerprint").font(.headline).foregroundStyle(Color.accentColor)
             Text("Private mail connections").font(.subheadline).foregroundStyle(.secondary)
             NavigationLink(value: KelvinIDRoute.mail) {
                 Text("Connect mail").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
@@ -1104,7 +1148,7 @@ private enum KelvinIDRoute: Hashable {
             KelvinSettingsGroup {
                 link("Memory", "brain", .green, route: .memory)
                 link("Contexts", "square.stack.fill", .blue, value: contextTitle, route: .contexts)
-                link("Connections", "link", .purple, value: account.connected ? "ChatGPT" : nil, route: .connections)
+                link("Connections", "link", .accentColor, value: account.connected ? "ChatGPT" : nil, route: .connections)
             }
             KelvinSettingsGroup {
                 link("Notifications and sounds", "bell.fill", .red, route: .notifications)
@@ -1150,7 +1194,7 @@ private enum KelvinIDRoute: Hashable {
             Section {
                 KelvinSettingsRow(title: "Chat history", symbol: "bubble.left.and.bubble.right.fill", color: .blue)
                 KelvinSettingsRow(title: "Memory", symbol: "brain", color: .green)
-                KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple)
+                KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .accentColor)
                 KelvinSettingsRow(title: "Personalization", symbol: "paintpalette.fill", color: .cyan)
                 Button("Sync now") { Task { await state.syncCloud() } }.disabled(state.busy || state.memorySyncBusy || state.passOfflineMode || state.cloudConflict)
                 if state.memorySyncBusy { ProgressView().controlSize(.small) }
@@ -1236,7 +1280,7 @@ private enum KelvinIDRoute: Hashable {
             Section {
                 NavigationLink(value: KelvinIDRoute.cloud) { KelvinSettingsRow(title: "Kelvin Cloud", symbol: "icloud.fill", color: .cyan) }
                 NavigationLink(value: KelvinIDRoute.privacy) { KelvinSettingsRow(title: "Privacy", symbol: "lock.shield.fill", color: .gray) }
-                NavigationLink(value: KelvinIDRoute.connections) { KelvinSettingsRow(title: "Connections", symbol: "link", color: .purple) }
+                NavigationLink(value: KelvinIDRoute.connections) { KelvinSettingsRow(title: "Connections", symbol: "link", color: .accentColor) }
             }
         }.kelvinSettingsList().kelvinSettingsPage("Help")
     }
@@ -1439,8 +1483,7 @@ private struct KelvinLegalHistoryPage: View {
             Section {
                 NavigationLink { KelvinLegalPage(document: .privacy, revision: .proposed, russian: russian) } label: { revisionLabel(.privacy, revision: .proposed) }
                 NavigationLink { KelvinLegalPage(document: .terms, revision: .proposed, russian: russian) } label: { revisionLabel(.terms, revision: .proposed) }
-            } header: { Text(verbatim: russian ? "Проект следующей редакции" : "Proposed next revision") }
-            footer: { Text(verbatim: russian ? "Проект не вступил в силу и не изменяет ранее принятое согласие." : "The proposal is not in effect and does not change prior acceptance.") }
+            } header: { Text(verbatim: russian ? "Проект следующей редакции" : "Proposed next revision") } footer: { Text(verbatim: russian ? "Проект не вступил в силу и не изменяет ранее принятое согласие." : "The proposal is not in effect and does not change prior acceptance.") }
             Section {
                 if let receipt, let privacy = receipt["privacyVersion"], let terms = receipt["termsVersion"] {
                     LabeledContent("Privacy Policy", value: privacy)
@@ -1568,10 +1611,10 @@ private extension MemoryCategory {
                         NavigationLink { KelvinMemoryManagePage(state: state, context: context) } label: { KelvinSettingsRow(title: "Edit overview", symbol: "square.and.pencil", color: .blue) }
                         NavigationLink { KelvinMemoryHistoryPage(state: state, context: context) } label: { KelvinSettingsRow(title: "Memory history", symbol: "clock.fill", color: .orange) }
                         NavigationLink { KelvinChatGPTImportPage(state: state, context: context) } label: { KelvinSettingsRow(title: "Import ChatGPT history", symbol: "square.and.arrow.down", color: .blue) }
-                        if personal { NavigationLink(value: KelvinIDRoute.contexts) { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple) } }
+                        if personal { NavigationLink(value: KelvinIDRoute.contexts) { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .accentColor) } }
                     }
                 }
-            } else { Section { Text("No context available yet.").foregroundStyle(.secondary); NavigationLink(value: KelvinIDRoute.contexts) { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .purple) } } }
+            } else { Section { Text("No context available yet.").foregroundStyle(.secondary); NavigationLink(value: KelvinIDRoute.contexts) { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .accentColor) } } }
         }.kelvinSettingsList().navigationTitle(personal ? Text("Memory") : Text(context?.name ?? KelvinLanguage.text("Context")))
         .navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
         .task(id: state.memoryRevision.uuidString + (context?.id.uuidString ?? "")) { await reload() }
@@ -1716,8 +1759,7 @@ private extension MemoryCategory {
                     HStack { Text("Last updated"); Spacer(); KelvinLocalizedDate(date: updated) }.font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(.vertical, 8)
-        } header: { Text(LocalizedStringKey(personal ? "What Kelvin knows about you" : "Saved knowledge")) }
-        footer: { Text("This overview updates from saved memory. It does not include unsaved conversations or Vault secrets.") }
+        } header: { Text(LocalizedStringKey(personal ? "What Kelvin knows about you" : "Saved knowledge")) } footer: { Text("This overview updates from saved memory. It does not include unsaved conversations or Vault secrets.") }
     }
 }
 @MainActor private struct KelvinMemoryManagePage: View {
@@ -1866,7 +1908,7 @@ private struct KelvinMemoryCategoryPage: View {
 }
 @MainActor private struct KelvinAppearancePage: View {
     @ObservedObject var state: AppState
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     @AppStorage("kelvin.ui.appearance") private var appearance = "System"
     var body: some View {
         List {
@@ -1888,7 +1930,7 @@ private struct KelvinMemoryCategoryPage: View {
                     ForEach(KelvinDesign.accents, id: \.0) { option in
                         Button { accent = option.0; state.scheduleCloudSync() } label: {
                             VStack(spacing: 6) {
-                                Circle().fill(KelvinDesign.accent(option.0)).frame(width: 38, height: 38)
+                                Circle().fill(KelvinDesign.accentFill(option.0)).frame(width: 38, height: 38)
                                     .overlay { if accent == option.0 { Image(systemName: "checkmark").foregroundStyle(KelvinDesign.accentLabel(option.0)) } }
                                 Text(LocalizedStringKey(option.0)).font(.caption2).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.center)
                             }.frame(maxWidth: .infinity, minHeight: 60)
@@ -1897,7 +1939,7 @@ private struct KelvinMemoryCategoryPage: View {
                 }.padding(.vertical, 8)
             }
             Section("Preview") {
-                HStack { Text("Message Kelvin").foregroundStyle(.secondary); Spacer(); Image(systemName: "arrow.up").font(.headline).foregroundStyle(KelvinDesign.accentLabel(accent)).frame(width: 34, height: 34).background(KelvinDesign.accent(accent), in: Circle()) }
+                HStack { Text("Message Kelvin").foregroundStyle(.secondary); Spacer(); Image(systemName: "arrow.up").font(.headline).foregroundStyle(KelvinDesign.accentLabel(accent)).frame(width: 34, height: 34).background(KelvinDesign.accentFill(accent), in: Circle()) }
             }
         }.kelvinSettingsList().kelvinSettingsPage("Appearance").disabled(state.busy)
     }
@@ -1910,7 +1952,7 @@ private struct KelvinThemePreview: View {
     var body: some View {
         VStack(spacing: 8) {
             Capsule().fill(dark ? Color.white.opacity(0.25) : Color.black.opacity(0.12)).frame(width: 28, height: 5)
-            HStack { Spacer(); RoundedRectangle(cornerRadius: 6).fill(KelvinDesign.accent(accent)).frame(width: 30, height: 14) }
+            HStack { Spacer(); RoundedRectangle(cornerRadius: 6).fill(KelvinDesign.accentFill(accent)).frame(width: 30, height: 14) }
             HStack { RoundedRectangle(cornerRadius: 5).fill(dark ? Color.white.opacity(0.2) : Color.white).frame(width: 42, height: 20); Spacer() }
             Spacer(minLength: 4)
             Capsule().fill(dark ? Color.white.opacity(0.2) : Color.white).frame(height: 12)
@@ -2030,8 +2072,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
                     }.foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
                 }.disabled(loading || !loaded || otherRows.isEmpty)
             }
-        } header: { Text("This device") }
-        footer: { Text(LocalizedStringKey(token == nil ? "A local profile has no remote sessions." : "Sign out on all devices except this one.")) }
+        } header: { Text("This device") } footer: { Text(LocalizedStringKey(token == nil ? "A local profile has no remote sessions." : "Sign out on all devices except this one.")) }
     }
     private var otherSection: some View {
         Section {
@@ -2048,8 +2089,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) { Button("Sign out session", role: .destructive) { choose(row) } }
                 .disabled(loading)
             }
-        } header: { Text("Active sessions") }
-        footer: { Text("Revoking a session ends its Kelvin Cloud access, not copies already stored on the device.") }
+        } header: { Text("Active sessions") } footer: { Text("Revoking a session ends its Kelvin Cloud access, not copies already stored on the device.") }
     }
     private var statusSection: some View {
         Section {
@@ -2061,7 +2101,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
         let model = thisDevice ? KelvinDeviceMetadata.model() : (row?.device_model ?? KelvinLanguage.text("Unknown device"))
         let platform = thisDevice ? KelvinDeviceMetadata.platform() : (row?.platform ?? "")
         let version = thisDevice ? KelvinDeviceMetadata.version : (row?.app_version ?? "")
-        let detail = ["Kelvin Passwords", platform, version].filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = ["Kelvin", platform, version].filter { !$0.isEmpty }.joined(separator: " · ")
         let localSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         let symbol = thisDevice ? localSymbol : (row?.symbol ?? "iphone")
         let color: Color = thisDevice ? .blue : (row?.iconColor ?? .blue)
@@ -2135,7 +2175,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
     var body: some View {
         List {
             Section {
-                KelvinSettingsHeader(symbol: "lock.doc.fill", color: KelvinDesign.adaptive(0x7948C5, 0xB99AE8), title: "Kelvin Pass", detail: ".kelvinpass · 1.0")
+                KelvinSettingsHeader(symbol: "lock.doc.fill", color: Color.accentColor, title: "Kelvin Pass", detail: ".kelvinpass · 1.0")
             }
             Section {
                 Button { launch(.create(.choose)) } label: { Label("Create Kelvin Pass", systemImage: "doc.badge.plus") }
@@ -2225,7 +2265,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
             Section {
                 VStack(spacing: 12) {
                     Image("KelvinPassDocumentMark").resizable().scaledToFit().frame(width: 88, height: 104).accessibilityHidden(true)
-                    KelvinSettingsHeader(symbol: "lock.doc.fill", color: KelvinDesign.adaptive(0x7948C5, 0xB99AE8), title: "Kelvin Technologies", detail: "Engineered by Kelvin")
+                    KelvinSettingsHeader(symbol: "lock.doc.fill", color: Color.accentColor, title: "Kelvin Technologies", detail: "Engineered by Kelvin")
                 }.frame(maxWidth: .infinity)
             }
             Section("Kelvin Pass Format") {

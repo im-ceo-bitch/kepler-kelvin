@@ -20,7 +20,7 @@ class VaultManagement(unittest.TestCase):
         tab=root.split('private var vaultTab:',1)[1].split('private var identityTab:',1)[0]
         self.assertRegex(tab, r'rootChrome\(\s*vaultContent')
         self.assertIn('.tag(Page.vault)', tab)
-        self.assertEqual(root.split('private func menuButton',1)[0].count('.tabItem {'),3)
+        self.assertEqual(root.split('private func menuButton',1)[0].count('.tabItem {'),4)
     def test_batch_and_lifecycle(self):
         for key in ('selectedFiles = Set(visibleDocuments.map(\\.id))','selectedFiles.subtract(completed)', 'batchDelete = ids', 'clearFileSelection(); batchDelete = []', 'exportFolder = nil; exportSession = nil','Set(ids).isSubset(of: Set(documents.map(\\.id)))'):
             self.assertIn(key,UI)

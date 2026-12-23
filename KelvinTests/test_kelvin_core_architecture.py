@@ -136,7 +136,7 @@ class CoreArchitecture(unittest.TestCase):
         self.assertNotIn('!passOfflineMode',request)
         self.assertIn('next.request(kind)',request)
         self.assertIn('syncNetworkAllowed, !busy, operationLedger.syncKind == nil',state)
-        self.assertIn('guard next.endSync(flight)',state)
+        self.assertIn('guard next.endSync(flight, outcome: outcome)',state)
         self.assertIn('outcome == .retry || outcome == .deferred',state)
         self.assertIn('syncRetry.deadline(for:',state)
         self.assertIn('syncWorker?.cancel()',state)

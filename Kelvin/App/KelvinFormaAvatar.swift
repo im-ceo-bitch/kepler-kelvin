@@ -144,7 +144,7 @@ private struct KelvinFormaThumbnail: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @AppStorage("kelvin.ui.accent") private var accent = "Black"
+    @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     @State private var collection: KelvinFormaCollection
     @State private var editor = false
     @State private var draft = KelvinFormaCharacter()

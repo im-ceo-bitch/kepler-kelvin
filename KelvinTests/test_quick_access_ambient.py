@@ -83,7 +83,7 @@ class QuickAccessAmbient(unittest.TestCase):
         self.assertIn('quickRouter.consume(account: state.session.account.id)', HOST)
         self.assertIn('!passNavigationBlocked', HOST)
         self.assertIn('allowsHitTesting(quickMode == nil)', HOST)
-        self.assertEqual(HOST.split('private func menuButton',1)[0].count('.tabItem {'),3)
+        self.assertEqual(HOST.split('private func menuButton',1)[0].count('.tabItem {'),4)
 
     def test_project_sources_registered_once(self):
         project = (ROOT/'Kelvin.xcodeproj/project.pbxproj').read_text()
@@ -92,6 +92,6 @@ class QuickAccessAmbient(unittest.TestCase):
             ref = re.search(r'([A-F0-9]{24}) = \{ isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Kelvin/App/'+name+'"', project).group(1)
             builds = re.findall(r'([A-F0-9]{24}) = \{ isa = PBXBuildFile; fileRef = '+ref+';', project)
             self.assertEqual(sum(sources.count(b) for b in builds), 1)
-        self.assertEqual(project.count('isa = PBXNativeTarget;'), 2)
+        self.assertEqual(project.count('isa = PBXNativeTarget;'), 3)
 
 if __name__ == '__main__': unittest.main()

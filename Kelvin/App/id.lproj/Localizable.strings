@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "Hapus dari memori AI";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "Percakapan tetap terlihat, tetapi fakta ini dan percakapan awalnya tidak lagi dikirim sebagai konteks AI.";
 "Private entries" = "Catatan pribadi";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "Aktivitas";
+"Amethyst" = "Kecubung";
+"Drafts" = "Draf";
+"New draft" = "Draf baru";
+"Edit draft" = "Edit draf";
+"Delete draft?" = "Hapus draf?";
+"High priority" = "Prioritas tinggi";
+"Describe the task" = "Jelaskan tugas";
+"Drafts stay on this device. They are not sent to a model or Mac." = "Draf tetap di perangkat ini dan tidak dikirim ke model atau Mac.";
+"No task drafts" = "Tidak ada draf tugas";
+"Search drafts" = "Cari draf";
+"No activity yet" = "Belum ada aktivitas";
+"No active operations" = "Tidak ada operasi aktif";
+"In progress" = "Sedang berjalan";
+"Queued" = "Dalam antrean";
+"Sync complete" = "Sinkronisasi selesai";
+"Retry scheduled" = "Percobaan ulang dijadwalkan";
+"Needs attention" = "Perlu perhatian";
+"Ended" = "Berakhir";
+"Recent transfers" = "Transfer terbaru";
+"Drafts unavailable" = "Draf tidak tersedia";
+"Couldn’t save draft" = "Tidak dapat menyimpan draf";
+"Couldn’t delete draft" = "Tidak dapat menghapus draf";
+"Draft changed. Reopen it to continue." = "Draf telah berubah. Buka kembali untuk melanjutkan.";
+"Draft limit reached" = "Batas draf tercapai";
+"Unlock to view activity" = "Buka kunci untuk melihat aktivitas";
+"Discard changes?" = "Buang perubahan?";
+"Discard changes" = "Buang perubahan";
+"Keep editing" = "Lanjutkan mengedit";
+"Live" = "Saat ini";
+"Task draft" = "Draf tugas";
+"Local activity" = "Aktivitas lokal";
+"Drafts are limited to 2,000 characters." = "Panjang draf maksimal 2.000 karakter.";
+"New task draft" = "Draf tugas baru";
+"Preparing Kelvin" = "Menyiapkan Kelvin";
+"Memory sync" = "Sinkronisasi memori";
+"Vault sync" = "Sinkronisasi brankas";
+"Private file sync" = "Sinkronisasi file pribadi";
+"Encrypted transfer" = "Transfer terenkripsi";
+"Updated" = "Diperbarui";
+"No matches" = "Tidak ada hasil";
+"Priority" = "Prioritas";
+"Session history" = "Riwayat sesi";
+"Clear session history" = "Hapus riwayat sesi";
+"Operations on this device" = "Operasi di perangkat ini";
+"View activity" = "Lihat aktivitas";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "Simpan sebelum meninggalkan aplikasi. Saat Kelvin terkunci, perubahan yang belum disimpan akan dihapus.";
+
+"Workstations" = "Stasiun kerja";
+
+"Awaiting pairing" = "Menunggu pemasangan";
+
+"Cancel task" = "Batalkan tugas";
+
+"Cancel task?" = "Batalkan tugas?";
+
+"Choose" = "Pilih";
+
+"Completed" = "Selesai";
+
+"Connect Mac" = "Hubungkan Mac";
+
+"Connection revoked or expired" = "Koneksi dicabut atau kedaluwarsa";
+
+"Connectivity verified" = "Konektivitas terverifikasi";
+
+"Create pairing code" = "Buat kode pemasangan";
+
+"Device" = "Perangkat";
+
+"Device name" = "Nama perangkat";
+
+"Draft" = "Draf";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "Masukkan kode ini ke Kelvin pada Mac dalam sepuluh menit. Kode hanya memberi akses tugas.";
+
+"Expires" = "Kedaluwarsa";
+
+"Forget locally" = "Lupakan secara lokal";
+
+"Forget only on this Mac?" = "Lupakan hanya pada Mac ini?";
+
+"Invalid pairing code" = "Kode pemasangan tidak valid";
+
+"Invalid task text" = "Teks tugas tidak valid";
+
+"Keychain unavailable" = "Rantai kunci tidak tersedia";
+
+"New task" = "Tugas baru";
+
+"No connected workstations" = "Tidak ada stasiun kerja terhubung";
+
+"No tasks" = "Tidak ada tugas";
+
+"Offline" = "Luring";
+
+"Pairing code" = "Kode pemasangan";
+
+"Pairing gives access to the workspace queue only." = "Pemasangan hanya memberi akses ke antrean tugas.";
+
+"Quit Kelvin" = "Keluar dari Kelvin";
+
+"Retry submission" = "Coba kirim ulang";
+
+"Revoke this workstation on your iPhone separately." = "Cabut stasiun kerja ini secara terpisah di iPhone.";
+
+"Revoke workstation?" = "Cabut stasiun kerja?";
+
+"Send to workspace?" = "Kirim ke ruang kerja?";
+
+"Sign in to connect Mac" = "Masuk untuk menghubungkan Mac";
+
+"Submit draft" = "Kirim draf";
+
+"Task or device unavailable" = "Tugas atau perangkat tidak tersedia";
+
+"Task submission conflict" = "Konflik pengiriman tugas";
+
+"The Mac checks connectivity when its worker is running." = "Mac memeriksa koneksi saat pelaksana berjalan.";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "Tugas terenkripsi disimpan di server. Eksekusi menunggu mesin baru. Jangan sertakan sandi atau kunci.";
+
+"Waiting for engine" = "Menunggu mesin";
+
+"Worker paused" = "Pelaksana dijeda";
+
+"Worker running" = "Pelaksana berjalan";
+
+"Workspace service unavailable" = "Layanan ruang kerja tidak tersedia";
+
+"Pause worker" = "Jeda pelaksana";
+
+"Start worker" = "Mulai pelaksana";
+
+"Renew pairing" = "Perbarui pemasangan";
+
+"Expired" = "Kedaluwarsa";
+
+"Execution" = "Eksekusi";
+
+"AI answer" = "Jawaban AI";
+
+"Local tool" = "Alat lokal";
+
+"Run selected mode on Mac. No passwords or keys." = "Jalankan mode terpilih di Mac tanpa sandi atau kunci.";
+
+"Rust Engine" = "Mesin Rust";
+
+"Engine not installed" = "Mesin belum terpasang";
+
+"Engine unavailable" = "Mesin tidak tersedia";
+
+"Allow Rust execution" = "Izinkan eksekusi Rust";
+
+"Answers and read-only tools only." = "Hanya jawaban dan alat baca saja.";

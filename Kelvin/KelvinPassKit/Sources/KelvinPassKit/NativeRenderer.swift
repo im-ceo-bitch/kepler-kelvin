@@ -13,7 +13,6 @@ import AppKit
 @MainActor public struct KelvinNativeRenderer: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
-    @Environment(\.colorScheme) private var colorScheme
     @State private var presentation: KelvinDocumentPresentation?
     @State private var path: [Route] = []
     @State private var query = ""
@@ -41,7 +40,7 @@ import AppKit
     }
     private var selectionEnabled: Bool { allowsSelectionReview || onReviewImport != nil }
     private var words: KelvinRendererWords { KelvinRendererWords(locale: locale) }
-    private var accent: Color { colorScheme == .dark ? Color(red: 0.75, green: 0.62, blue: 0.94) : Color(red: 0.475, green: 0.282, blue: 0.773) }
+    private var accent: Color { Color.accentColor }
     public var body: some View {
         NavigationStack(path: $path) {
             Group {

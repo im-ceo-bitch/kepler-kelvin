@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "Удалить из памяти AI";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "Переписка останется видимой, но этот сохранённый факт и исходный обмен больше не будут отправляться как контекст AI.";
 "Private entries" = "Личные записи";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "Активность";
+"Amethyst" = "Аметист";
+"Drafts" = "Черновики";
+"New draft" = "Новый черновик";
+"Edit draft" = "Изменить черновик";
+"Delete draft?" = "Удалить черновик?";
+"High priority" = "Высокий приоритет";
+"Describe the task" = "Опишите задачу";
+"Drafts stay on this device. They are not sent to a model or Mac." = "Черновики хранятся на этом устройстве. Они не отправляются ни модели, ни на Mac.";
+"No task drafts" = "Нет черновиков задач";
+"Search drafts" = "Поиск по черновикам";
+"No activity yet" = "Здесь пока нет действий";
+"No active operations" = "Нет активных операций";
+"In progress" = "Выполняется";
+"Queued" = "В очереди";
+"Sync complete" = "Синхронизация завершена";
+"Retry scheduled" = "Повтор запланирован";
+"Needs attention" = "Требует внимания";
+"Ended" = "Завершено";
+"Recent transfers" = "Недавние передачи";
+"Drafts unavailable" = "Черновики недоступны";
+"Couldn’t save draft" = "Не удалось сохранить черновик";
+"Couldn’t delete draft" = "Не удалось удалить черновик";
+"Draft changed. Reopen it to continue." = "Черновик изменился. Откройте его заново, чтобы продолжить.";
+"Draft limit reached" = "Достигнут лимит черновиков";
+"Unlock to view activity" = "Разблокируйте для просмотра активности";
+"Discard changes?" = "Отменить изменения?";
+"Discard changes" = "Отменить изменения";
+"Keep editing" = "Продолжить редактирование";
+"Live" = "Сейчас";
+"Task draft" = "Черновик задачи";
+"Local activity" = "Активность на устройстве";
+"Drafts are limited to 2,000 characters." = "В черновике может быть до 2 000 символов.";
+"New task draft" = "Новый черновик задачи";
+"Preparing Kelvin" = "Подготовка Kelvin";
+"Memory sync" = "Синхронизация памяти";
+"Vault sync" = "Синхронизация сейфа";
+"Private file sync" = "Синхронизация личных файлов";
+"Encrypted transfer" = "Зашифрованная передача";
+"Updated" = "Обновлено";
+"No matches" = "Совпадений нет";
+"Priority" = "Приоритет";
+"Session history" = "История сеанса";
+"Clear session history" = "Очистить историю сеанса";
+"Operations on this device" = "Операции на этом устройстве";
+"View activity" = "Посмотреть активность";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "Перед выходом из приложения нажмите «Сохранить». При блокировке Kelvin несохранённые изменения удаляются.";
+
+"Workstations" = "Рабочие станции";
+
+"Awaiting pairing" = "Ожидает привязки";
+
+"Cancel task" = "Отменить задачу";
+
+"Cancel task?" = "Отменить задачу?";
+
+"Choose" = "Выбрать";
+
+"Completed" = "Выполнено";
+
+"Connect Mac" = "Подключить Mac";
+
+"Connection revoked or expired" = "Подключение отозвано или истекло";
+
+"Connectivity verified" = "Связь подтверждена";
+
+"Create pairing code" = "Создать код привязки";
+
+"Device" = "Устройство";
+
+"Device name" = "Имя устройства";
+
+"Draft" = "Черновик";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "Введите код в Kelvin на Mac в течение 10 минут. Он даёт доступ только к задачам.";
+
+"Expires" = "Истекает";
+
+"Forget locally" = "Забыть на Mac";
+
+"Forget only on this Mac?" = "Забыть только на этом Mac?";
+
+"Invalid pairing code" = "Неверный код привязки";
+
+"Invalid task text" = "Недопустимый текст задачи";
+
+"Keychain unavailable" = "Связка ключей недоступна";
+
+"New task" = "Новая задача";
+
+"No connected workstations" = "Нет подключённых станций";
+
+"No tasks" = "Нет задач";
+
+"Offline" = "Не в сети";
+
+"Pairing code" = "Код привязки";
+
+"Pairing gives access to the workspace queue only." = "Привязка даёт доступ только к очереди задач.";
+
+"Quit Kelvin" = "Выйти из Kelvin";
+
+"Retry submission" = "Повторить отправку";
+
+"Revoke this workstation on your iPhone separately." = "Отзовите эту станцию отдельно на iPhone.";
+
+"Revoke workstation?" = "Отозвать доступ станции?";
+
+"Send to workspace?" = "Отправить в очередь?";
+
+"Sign in to connect Mac" = "Войдите, чтобы подключить Mac";
+
+"Submit draft" = "Отправить черновик";
+
+"Task or device unavailable" = "Задача или устройство недоступны";
+
+"Task submission conflict" = "Конфликт отправки задачи";
+
+"The Mac checks connectivity when its worker is running." = "Mac проверит связь при запущенном исполнителе.";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "Зашифрованная задача сохранится на сервере. Выполнение ждёт новый движок. Не вводите пароли и ключи.";
+
+"Waiting for engine" = "Ожидает движок";
+
+"Worker paused" = "Исполнитель на паузе";
+
+"Worker running" = "Исполнитель работает";
+
+"Workspace service unavailable" = "Сервис задач недоступен";
+
+"Pause worker" = "Приостановить исполнитель";
+
+"Start worker" = "Запустить исполнитель";
+
+"Renew pairing" = "Обновить привязку";
+
+"Expired" = "Срок истёк";
+
+"Execution" = "Исполнение";
+
+"AI answer" = "Ответ ИИ";
+
+"Local tool" = "Локальный инструмент";
+
+"Run selected mode on Mac. No passwords or keys." = "Выполнить выбранный режим на Mac. Без паролей и ключей.";
+
+"Rust Engine" = "Движок Rust";
+
+"Engine not installed" = "Движок не установлен";
+
+"Engine unavailable" = "Движок недоступен";
+
+"Allow Rust execution" = "Разрешить исполнение Rust";
+
+"Answers and read-only tools only." = "Только ответы и инструменты для чтения.";

@@ -5,6 +5,7 @@ import KelvinPassKit
 
 @main struct KelvinApp: App {
     @AppStorage private var language: String
+    @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     @State private var preferredLanguages = Locale.preferredLanguages
     @State private var deviceLocale = Locale.current
     init() {
@@ -15,6 +16,9 @@ import KelvinPassKit
         WindowGroup {
             let code = KelvinLanguage.resolved(language, preferred: preferredLanguages)
             KelvinIdentityGate()
+                // SwiftUI native controls consume tint, custom package views use Color.accentColor.
+                .accentColor(KelvinDesign.accent(accent))
+                .tint(KelvinDesign.accent(accent))
                 .environment(\.locale, Locale(identifier: code))
                 .environment(\.kelvinRegionalLocale, KelvinLanguage.regionalLocale(code, device: deviceLocale))
                 .environment(\.layoutDirection, KelvinLanguage.descriptor(code).isRightToLeft ? .rightToLeft : .leftToRight)

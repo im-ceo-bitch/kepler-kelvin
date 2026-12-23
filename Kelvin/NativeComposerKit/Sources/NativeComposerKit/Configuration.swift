@@ -17,6 +17,9 @@
     public var placeholder = "Отправить сообщение"
     public var modelPrefix = "6.2"
     public var accent = Color(red: 0, green: 0.64, blue: 0.95)
+    /// Separate foreground shade for thin glyphs, dictation and text on light/dark backgrounds.
+    public var accentInk: Color?
+    var foregroundAccent: Color { accentInk ?? accent }
     public var lightSurface = Color(white: 0.94)
     public var darkSurface = Color(white: 0.12)
     public var useLiquidGlass = true

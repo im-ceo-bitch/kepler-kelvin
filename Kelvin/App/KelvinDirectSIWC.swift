@@ -236,8 +236,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     let keyboardVisibilityChanged: (Bool) -> Void
     let openStorage: (KelvinVaultCategory) -> Void
     let navigationBlocked: (Bool) -> Void
+    let newTaskDraft: () -> Void
     @ObservedObject private var account = PassSIWCAccount.shared
-    @AppStorage("kelvin.ui.accent") private var accentName = "Black"
+    @AppStorage("kelvin.ui.accent") private var accentName = KelvinDesign.defaultAccent
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -298,7 +299,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     @State private var protectedCommit = false
     @State private var speech = KelvinAnswerSpeech()
     @State private var notice = ""
-    init(state: AppState, focused: Binding<Bool>, rootActive: Bool = true, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void, navigationBlocked: @escaping (Bool) -> Void = { _ in }) { self.state = state; self._focused = focused; self.rootActive = rootActive; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage; self.navigationBlocked = navigationBlocked }
+    init(state: AppState, focused: Binding<Bool>, rootActive: Bool = true, keyboardVisibilityChanged: @escaping (Bool) -> Void = { _ in }, openStorage: @escaping (KelvinVaultCategory) -> Void, navigationBlocked: @escaping (Bool) -> Void = { _ in }, newTaskDraft: @escaping () -> Void) { self.state = state; self._focused = focused; self.rootActive = rootActive; self.keyboardVisibilityChanged = keyboardVisibilityChanged; self.openStorage = openStorage; self.navigationBlocked = navigationBlocked; self.newTaskDraft = newTaskDraft }
     private var preventsNavigation: Bool { job != nil || savingFiles || pending != nil || secure.capture || !secure.fields.isEmpty || !attachments.isEmpty || preview != nil || privateIntent != nil || documentRequest != nil || showConnection || showLocalSearch }
     // Only a non-secret model identifier is cached. Authorization is still
     // validated by the provider at each request; never read Keychain from body.
@@ -316,8 +317,9 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         var c = ComposerConfiguration()
         c.localize = { KelvinLanguage.text($0, locale: locale) }
         c.placeholder = KelvinLanguage.text(secure.fields.isEmpty ? "Message Kelvin" : "Describe this protected card", locale: locale)
-        c.accent = accentName == "Black" ? KelvinDesign.adaptive(0x7948C5, 0x7948C5) : KelvinDesign.accent(accentName)
-        c.useLiquidGlass = true; c.useStableChatDock = true; c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.sendForeground = accentName == "Black" ? .white : KelvinDesign.accentLabel(accentName)
+        c.accent = KelvinDesign.accentFill(accentName)
+        c.accentInk = KelvinDesign.accent(accentName)
+        c.useLiquidGlass = true; c.useStableChatDock = true; c.attachmentTitle = KelvinLanguage.text("Attachments", locale: locale); c.sendForeground = KelvinDesign.accentLabel(accentName)
         c.lightSurface = KelvinDesign.surface; c.darkSurface = KelvinDesign.surface
         c.inlineAttachmentMenu = false; c.compactAttachmentMenu = true; c.showCamera = secure.fields.isEmpty; c.builtInCamera = true; c.compactCamera = true; c.showPhotos = secure.fields.isEmpty; c.showFiles = secure.fields.isEmpty; c.showPlugins = false; c.showPassword = attachments.isEmpty; c.passwordTitle = KelvinLanguage.text("Password", locale: locale); c.hasProtectedAttachment = !secure.fields.isEmpty
         c.cameraTitle = KelvinLanguage.text("Camera", locale: locale); c.photoTitle = KelvinLanguage.text("Photos", locale: locale); c.fileTitle = KelvinLanguage.text("Files", locale: locale)
@@ -454,7 +456,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
             if turn.role == .assistant {
                 if let fact = turn.passRememberedFact {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "brain.head.profile").foregroundStyle(KelvinDesign.amethyst)
+                        Image(systemName: "brain.head.profile").foregroundStyle(Color.accentColor)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Remembered").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             Text(fact).font(.subheadline).fixedSize(horizontal: false, vertical: true)
@@ -760,7 +762,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
     }
     private var lockedContent: some View {
         VStack(spacing: 14) {
-            Image(systemName: "lock.shield").font(.system(size: 36, weight: .light)).foregroundStyle(KelvinDesign.adaptive(0x7948C5, 0xB99AF5))
+            Image(systemName: "lock.shield").font(.system(size: 36, weight: .light)).foregroundStyle(Color.accentColor)
             Text("Unlock Kelvin Pass").font(.title2.weight(.semibold))
             Button { unlock() } label: { Text("Unlock Vault").padding(.horizontal, 20).frame(minHeight: 44) }.buttonStyle(.borderedProminent).disabled(unlockTask != nil)
             if unlockTask != nil { ProgressView() }
@@ -788,6 +790,11 @@ struct KelvinDirectSIWCFailure: LocalizedError {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button { focused = false; newTaskDraft() } label: {
+                        Label("New task draft", systemImage: "square.and.pencil")
+                    }
+                    .disabled(preventsNavigation || state.store == nil)
+                    .accessibilityIdentifier("kelvin.chat.newDraft")
                     Button { focused = false; localQuery = ""; showLocalSearch = true } label: { Label("Search Vault", systemImage: "magnifyingglass") }
                     if directHistorySince != nil {
                         Button { disableDirectChat() } label: { Label("Reset AI context permission", systemImage: "checkmark.shield") }
@@ -799,7 +806,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
                 } label: { Image(systemName: "ellipsis.circle") }.disabled(!state.vaultAuthorized || state.workspace == nil || state.busy || job != nil || savingFiles)
             }
             ToolbarItem(placement: .principal) {
-                KelvinChatHeader(title: "Kelvin Pass", connected: verified != nil && account.inferenceTested, modelName: verified.map { String($0.dropFirst(7)) }) { focused = false; showConnection = true }
+                KelvinChatHeader(title: "Kelvin", connected: verified != nil && account.inferenceTested, modelName: verified.map { String($0.dropFirst(7)) }) { focused = false; showConnection = true }
                     .disabled(!state.canManageProvider || job != nil || pending != nil)
             }
         }
@@ -1141,7 +1148,7 @@ struct KelvinDirectSIWCFailure: LocalizedError {
 
         .sheet(isPresented: $export) { if let url = copyURL { KelvinPassExportPicker(url: url) } }
         .sheet(isPresented: $sharing) { if let url = copyURL { KelvinPassShareSheet(url: url) } }
-        .alert("Kelvin Pass", isPresented: Binding(get: { !notice.isEmpty }, set: { if !$0 { notice = "" } })) { Button("OK") { notice = "" } } message: { Text(notice) }
+        .alert("Kelvin", isPresented: Binding(get: { !notice.isEmpty }, set: { if !$0 { notice = "" } })) { Button("OK") { notice = "" } } message: { Text(notice) }
         .onChange(of: phase) { _, value in if value == .background { cleanup(); dismiss() } }
         .onDisappear { cleanup() }
     }
@@ -1324,7 +1331,7 @@ struct KelvinPrivateDocumentRequest: Identifiable {
                     ForEach(matchingDocuments) { document in
                         Button { openStored(document.id) } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "lock.doc.fill").foregroundStyle(KelvinDesign.adaptive(0x7948C5, 0xB99AE8))
+                                Image(systemName: "lock.doc.fill").foregroundStyle(Color.accentColor)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(verbatim: document.title).foregroundStyle(.primary)
                                     Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary)

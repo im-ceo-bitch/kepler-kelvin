@@ -70,7 +70,7 @@ class PassCenterTests(unittest.TestCase):
             subprocess.run([str(exe)],check=True,timeout=10)
     def test_no_navigation_or_wallet_regression(self):
         root = ROOT_SOURCE.split('private func menuButton',1)[0]
-        self.assertEqual(root.count('.tabItem {'),3)
+        self.assertEqual(root.count('.tabItem {'),4)
         self.assertIn('KelvinIDWalletCard(account: state.session.account)',ROOT_SOURCE)
         self.assertIn('KelvinAccountSessionsPage(token: state.session.isLocal ? nil : state.session.token)',ROOT_SOURCE)
         self.assertIn('KelvinPrivateFileSyncPage(state: state)',ROOT_SOURCE)

@@ -1,3 +1,4 @@
+import {workspace} from './workspace.mjs';
 const enc = new TextEncoder(), dec = new TextDecoder('utf-8', {fatal:true});
 const origin = 'https://api.kelvin.ac', callback = `${origin}/v1/identity/google/callback`, scheme = 'kelvin-identity://oauth';
 const MAX = 24 * 1024 * 1024, CHUNK = 384 * 1024;
@@ -301,6 +302,7 @@ async function spyExchange(req,env){const cfg=spyConfig(env),b=await body(req);i
 async function spyProfile(req,env){const {u}=await auth(req,env);const link=await stmt(env,'SELECT identity_id FROM kelvin_spyder_links WHERE user_id=?',u.id).first();return json({identity_id:link?.identity_id??null});}
 
 export default {async fetch(req,env){try{const url=new URL(req.url),p=url.pathname,m=req.method;
+ if(p.startsWith('/v1/workspace/'))return await workspace(req,env,{auth,body,stmt,fail,json,random,hash,now,dataKey,seal,open,enc,dec,uuid,digest32});
  if(p==='/v1/identity/health'&&m==='GET'){await stmt(env,'SELECT id FROM kelvin_identity_users LIMIT 1').first();await dataKey(env);return json({ok:true,service:'kelvin-backend',database:true,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)})}
  if(p==='/v1/identity/provider-health'&&m==='GET')return await providerHealth();
  if(p==='/v1/identity/spyder/status'&&m==='GET'){const cfg=spyConfig(env);return json({configured:true,chain_id:cfg.chain,genesis_hash:cfg.genesis})}

@@ -1,0 +1,198 @@
+{
+  "Kelvin.xcodeproj/project.pbxproj": {
+    "before": "b3942a9bf9d1439ba5c70ba297afd7b61d172ed0207f0f5facabccb42100933e",
+    "after": "cc88693f247c49ca6eae4abd049c3a0c6d656cce8361d4be37b0be9be8233adc"
+  },
+  "Kelvin/App/KelvinActivity.swift": {
+    "before": null,
+    "after": "13c2b23bee20d331f8143ce5a3fd90b7f8076e2b27e2fa8e47c59ca6783558a4"
+  },
+  "Kelvin/App/KelvinAmbientExperience.swift": {
+    "before": "d1b7597cb3e7608cac62aac6a3fc96ae4a1bfd96837efd9be8b8bf96aa05a208",
+    "after": "0452bacd4be08ac913b08690b9bbb02901ce59545cd3378301b2275b91e2add9"
+  },
+  "Kelvin/App/KelvinApp.swift": {
+    "before": "322592d2822f61b18c6cdb69ac72c2fd404ed1515a299172687da223faddd841",
+    "after": "3269194f11bd692ea120409f24b7052acc7fd204e9dddb6b69b1684c355c5017"
+  },
+  "Kelvin/App/KelvinConnectedMail.swift": {
+    "before": "dec3a86ff421c9facb7f90b89c26eb7c6e5b8ab705b67aa7d5550cf559d74862",
+    "after": "b895f06bd567b75a11509de0200a591d4f76ffe97db8a4296c552bf051a265f3"
+  },
+  "Kelvin/App/KelvinDesign.swift": {
+    "before": "677d0d63f75168a23fd0ff3fe466e6794fd464f5c25d8c90680888f2e4fe18c3",
+    "after": "00b27afe95a71a45b9aa34cf333cfef30dfb99859a0f75251484a5cd231b604c"
+  },
+  "Kelvin/App/KelvinDirectSIWC.swift": {
+    "before": "5897f46f003016f078ef0b358f87679d6922f6459a0bbfe82a9d1635720f406f",
+    "after": "9c4997ea19f0379a78c5dc8bb08a9a30ebf8318a3dee2b7e5e9306a6c37f2aaa"
+  },
+  "Kelvin/App/KelvinFormaAvatar.swift": {
+    "before": "f7f0ee7178383a8c474713498b1b081b2f8f193198d1e2d6d7f6fed4d1ab32b8",
+    "after": "352ed09b875ff2a62c8bcc5567b26355245c968c99237246cd797dc026591fb9"
+  },
+  "Kelvin/App/KelvinIdentity.swift": {
+    "before": "bd8fdd51bc6979b844a6b41abb879ff9e9cff359bfd8983910e33b3a5adfdd3b",
+    "after": "d0e3f91b4552426e703affe38141c13bdde7f1cba11a93f428e1533e11983b86"
+  },
+  "Kelvin/App/KelvinLaunchMark.swift": {
+    "before": "38a8db7708470d0af8a026fcad67c53656dcbffcead8756560089314f18bd3b4",
+    "after": "7f32abdd60b925887d604086de006d598736dd38a72b77614509d8d47f0d6909"
+  },
+  "Kelvin/App/KelvinOperationLedger.swift": {
+    "before": "18eb37c379f26d8bfd3cb1c0863f28afb279c4ec903b9e80610fc611ea4dc9e9",
+    "after": "c6057b55305409f59e1e78bfe096f49a2fd9ebc30b6134d486bbb627e35ddfbe"
+  },
+  "Kelvin/App/KelvinRoot.swift": {
+    "before": "e0c0bde46ded323dd0d216ce83d99f67258b2fa7f3aacbb79d2990a09a30988c",
+    "after": "a17c19df557b55c7a635ded6916c2b7e113894b24ff0cff6648b8cfbac0069b7"
+  },
+  "Kelvin/App/KelvinState.swift": {
+    "before": "0acafb4a263df46a038d2d41ede030ee9cc3438dce49e216118d40e391dff082",
+    "after": "b6b877cd4bc9a43d703c571e2768aa4d7f89621aab465bbadb1da74d5382360f"
+  },
+  "Kelvin/App/KelvinVaultItems.swift": {
+    "before": "a37a39202215ec372cdc6c528cd5241c61ffb4bdb9babe2bd70c4d544e809135",
+    "after": "9a012def4fbe5c5b8c7ed3e6e74f2a796168a77c0341384e4e51aec9b48085ab"
+  },
+  "Kelvin/App/ar.lproj/Localizable.strings": {
+    "before": "373ed2ea9f52ab4b0a125b1a0e572fae16603f92629821d331a4a0e158774c4e",
+    "after": "9910e845e1d5fe7abc1f5e20c282d7cb2658fc96645b51f4e6cd698f435691c5"
+  },
+  "Kelvin/App/de.lproj/Localizable.strings": {
+    "before": "aa7891dbb812f859215ce1b3daa66cd7b8ec36ed7fa9c3ed695d3991fc3037eb",
+    "after": "68482463d1d3a05dfe8de5048949271f75210e23f45d293cc4fb9d4e14be1996"
+  },
+  "Kelvin/App/en.lproj/Localizable.strings": {
+    "before": "046f0cdf89c27fb9245b854e23060baccf080e47eed9c8309d417f3b81e01407",
+    "after": "b05b63c1fdd74afad0f489b200fd22714f64a8689ebe18fd8a3f73e9aa9cf73f"
+  },
+  "Kelvin/App/es.lproj/Localizable.strings": {
+    "before": "795671199b78602a287f164b9c991b9faf4bccb6332f553f07209edcd4994f41",
+    "after": "8b32c666a4b1c0065f0afe45ade2366ff0db5ad88a2b7a7c2625a4e509d60303"
+  },
+  "Kelvin/App/fr.lproj/Localizable.strings": {
+    "before": "88582b6c753bbc6d2486ed26cbf9e3cf8eef4571f7ef0d1100a42cc6f0ae9830",
+    "after": "d58875733325aeb95cc8f49dd092f5a9dfa4e737be72739806e7250217189df1"
+  },
+  "Kelvin/App/hi.lproj/Localizable.strings": {
+    "before": "03874238191dc05ccfda4726f606e456f2c8261d06b1cb35f4b039115100e349",
+    "after": "4688c15bc9d2f8a11f36707fc0acbadc64dd3bffdce1e714cf3462aa37acdbc6"
+  },
+  "Kelvin/App/id.lproj/Localizable.strings": {
+    "before": "b303d4436be63c8c8a3dc75cc97c0f733d4f034ffcc1a2603b2347b8fa8436ec",
+    "after": "273f6086483fb718b3b4bc2367d8d7c51aa34b9f1f163fe1d465a3c81b621544"
+  },
+  "Kelvin/App/it.lproj/Localizable.strings": {
+    "before": "d1f1fd8ece3fa6991417bc4a019ab1729f0397b2fbb5fd4f576e1394d26fa9e7",
+    "after": "11ff527eee57ba9fc398fe6cf70f0ecfa43352e2235d3c29ec272d2b0ec08e29"
+  },
+  "Kelvin/App/ja.lproj/Localizable.strings": {
+    "before": "75173616d4f2071eb28933506393063fb0f8fe527874e6c23adf5d50ff637aec",
+    "after": "cfcde35179f7f69d451b3d392974f781c049dc9fcf5550eb3e15a7ffa6968e33"
+  },
+  "Kelvin/App/ko.lproj/Localizable.strings": {
+    "before": "fa42952f0a2384f4c19b07affb8cf0a203e545c00490674d5b5b8cd3d6f69cc5",
+    "after": "c24a41c88e6b36a6ee645f94d7ae4f2b900bb78dbca15dbac8ea6f559d26dce7"
+  },
+  "Kelvin/App/pt-BR.lproj/Localizable.strings": {
+    "before": "32dd58e86dc55667644fece8d3638a74b78804c885fe640bdbf6ada95d09cbc8",
+    "after": "083813bcc02bbb824bcbe0a9c12dd6706059e11dc2388a9c93b6731011104716"
+  },
+  "Kelvin/App/ru.lproj/Localizable.strings": {
+    "before": "f60b25ff0c8cdd112cfeb7904249e9c4d4f381b6812250e8426cd0df14e319e4",
+    "after": "300cb26bffa2f293eb8f4f7783d8e44568272e1606dfc35c92d3277e7ad6156e"
+  },
+  "Kelvin/App/tr.lproj/Localizable.strings": {
+    "before": "7cf55bdb11b4ef2bcccb92c3989a122245398ff6754fba86227860f8df2d64af",
+    "after": "9e17335475dc17348344a3ab63221f8b6f18ffb1e8672706912cffea0d829123"
+  },
+  "Kelvin/App/uk.lproj/Localizable.strings": {
+    "before": "2a83b5f987fcc967e17a807662c51bae98aab77c185619cdda9375132f2651e4",
+    "after": "4dcefce217d92774a820b913b8b195729b9a787a2610018b386b9baddbd13bf4"
+  },
+  "Kelvin/App/uz.lproj/Localizable.strings": {
+    "before": "fce02dec453d981d3a961b4a883fd504c8fecf11f1b00ea00e6c9c8d0728598c",
+    "after": "e5d5b4e5486bd01d60c093d0eda92f2b217d470ab83f8d03ca20eda22394b632"
+  },
+  "Kelvin/KelvinPassKit/Sources/KelvinPassKit/NativeRenderer.swift": {
+    "before": "e30c308aef5cfff40f8359e8d33324b71ac02108ebe41f9202eab1c50f65292d",
+    "after": "e468e8f7f4fa105ea4a01fbbfc4fb7e1e27567d2cbb26fe251a8a2cd12a0b1d2"
+  },
+  "Kelvin/NativeComposerKit/Sources/NativeComposerKit/Composer.swift": {
+    "before": "321df2bc185951aed7e20d8fbcb5fb93ec5cf61b89503a006dd6ba6f400c4ee6",
+    "after": "cec3b3ebbf10f5ee51b17b16896f290a991879629378f065887d2a4e15e87784"
+  },
+  "Kelvin/NativeComposerKit/Sources/NativeComposerKit/Configuration.swift": {
+    "before": "5cbb9c2c336ff4a71f6f6a88fe6b42cdaa87bbebc8ed191c2c4783591be6d184",
+    "after": "1098e8f5fe0606408ecd4d4253d2a78b4eea5b95f9582c02b5c18ca396ceb21a"
+  },
+  "Kelvin/Sources/KelvinEngine/Store.swift": {
+    "before": "632ae798216b8f7bcbfde0245e26902b3703a907a5f51e7163fc90dfcdd90dc8",
+    "after": "b7ed5bc7cdce048f522482016444af63bcd8ed2427db65f9b08828af45a31bd9"
+  },
+  "KelvinTests/ActivityDraftChecks.swift": {
+    "before": null,
+    "after": "4cea43dfaac5d889a89640cc06f747e7c754fc226d22d334a443bda2e9fbd27c"
+  },
+  "KelvinTests/ActivityLedgerChecks.swift": {
+    "before": null,
+    "after": "d5ce84c6b57f7ae34864819f2ffa517b805c568316f718bce45149513cd17156"
+  },
+  "KelvinTests/KelvinNavigationSmoke.swift": {
+    "before": "4d003f35b3cdd453a7100048c7f8682b604cedbba76d362370e561036c4cd340",
+    "after": "5cd9fff7b7934a42ee89f616692cf86a060349d59af45df9f206ab735a349323"
+  },
+  "KelvinTests/test_file_experience.py": {
+    "before": "66bd54da9197e1122b3f9aa9724d03b7d9ecd3a726ce462dd02bdfd3e417ce77",
+    "after": "7ffa34e05d0f97fe3ca9955f8663d64ed54dd55d9f19f17ade99bab9c7e6359e"
+  },
+  "KelvinTests/test_kelvin_core_architecture.py": {
+    "before": "5632602d19cba0c8b5531a44226389af3f09a04632c5251dc28c3ba8be2419d9",
+    "after": "cf0e880b5805e85660110d1036b1761606256b82a574b454bf627cec26e158fe"
+  },
+  "KelvinTests/test_kelvin_pass_center.py": {
+    "before": "1e9878a73350963902b817256fb6997df674366d4f3c7f9d8fce7f85c026adb8",
+    "after": "1b95a4e91a3504a0639c50520f24e5d5419ff2e7b8aa4ad4ce6212ad63571ddc"
+  },
+  "KelvinTests/test_kelvin_unified_navigation.py": {
+    "before": "a646430d93c7e84704859e284d6ea3203596848d34d23da67cbbd2805ae66660",
+    "after": "ab9b349032cd1aca00390cc47805fdf282127189a0e17f9ad45a7cc710c81c1d"
+  },
+  "KelvinTests/test_performance_reliability.py": {
+    "before": "aca862c197eedc4368865af62152b9cae1b0e6464451aa64459a89d7af3f72f4",
+    "after": "8cb499ab710a335f441cd4bbf4a2dde64b2855e1b4e44b76d9694d31e28221bc"
+  },
+  "KelvinTests/test_private_document_intelligence.py": {
+    "before": "29ba647403cde55426d2218850f7519acf99075586b319bb9f0295a10b6d56d1",
+    "after": "007651c132c3e5b7a84f9892f5b63589bf2212e7a8dc4631eb95951b8f4c4616"
+  },
+  "KelvinTests/test_quick_access_ambient.py": {
+    "before": "2eb240e533b1335215ee82fe3e0c7f24ebe32f06268aaafdb6139a3317ccb8f5",
+    "after": "d1cb8f79f13749530dc3f5e153b243018489dee49fa4321d54e9aec435c9adf8"
+  },
+  "KelvinTests/test_unified_platform_01.py": {
+    "before": null,
+    "after": "a92f35dd6c90659df6545e86d2333e61f16793c428fe6e738ec0b634b809d6ff"
+  },
+  "KelvinTests/test_vault_management.py": {
+    "before": "fc4bd182940e95b81958688be21cd8ce21e9bacc6f5827ea45dc7f5850484655",
+    "after": "b258e1a9bbb3f151e876cea7349cf9e1568f782ad6c196eec54d931515e4e3a1"
+  },
+  "KelvinTests/verify_production.py": {
+    "before": "9a594c85ec2d09c8e3eddd74d5969349af24adaea19798d4666decead73638c7",
+    "after": "f8416cfb74a524787592d1f311c1bf1a6407575b0b4d8f055860c46339f90152"
+  },
+  "docs/localization/coverage.json": {
+    "before": "6fe696da6eb46002aff21f3b155b627ca7d9df3966f389c0daf32adda8b5a527",
+    "after": "70e389ca057315c53582544e21810351468fb9bc85cf325b41f36a3cb599e4f4"
+  },
+  "docs/updates/kelvin-unified-01.md": {
+    "before": null,
+    "after": "73c59838c9623d91ca7777f7cf2d5eff5fe6173333c13ca4716ab26f0f17edb8"
+  },
+  "docs/updates/kelvin-unified-platform-3.0.md": {
+    "before": null,
+    "after": "9162e9aa47d4e98a602e11ce8be84bcb21c19d2d49aa44a6c5bebe89f946e8ae"
+  }
+}

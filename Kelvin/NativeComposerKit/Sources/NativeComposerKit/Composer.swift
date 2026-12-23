@@ -353,7 +353,7 @@
             }
           }
             if configuration.secureEntry {
-              Image(systemName: "key.horizontal.fill").foregroundStyle(configuration.accent)
+              Image(systemName: "key.horizontal.fill").foregroundStyle(configuration.foregroundAccent)
                 .accessibilityLabel(configuration.passwordTitle)
             }
             Spacer(minLength: 0)
@@ -855,7 +855,7 @@
                   Text(configuration.dictationTitle).foregroundStyle(.secondary)
                 } else {
                   (Text(dictation.draft.stableText).foregroundColor(.secondary) +
-                   Text(dictation.draft.changing).foregroundColor(configuration.accent))
+                   Text(dictation.draft.changing).foregroundColor(configuration.foregroundAccent))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Color.clear.frame(height: 1).id("dictationEnd")
@@ -878,7 +878,7 @@
           } label: {
             Group {
               if dictation.pending { ProgressView().controlSize(.small) }
-              else { ComposerWave(levels: dictation.levels).foregroundStyle(configuration.accent) }
+              else { ComposerWave(levels: dictation.levels).foregroundStyle(configuration.foregroundAccent) }
             }.frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
           }.buttonStyle(.plain).disabled(dictation.pending)
             .accessibilityLabel(revealDictation ? configuration.dictationHideTitle : configuration.dictationRevealTitle)
@@ -923,7 +923,7 @@
               width: 44, height: 44)
         }.buttonStyle(.plain).accessibilityLabel(configuration.closeTitle)
         Text(voiceDuration(recorder.elapsed)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        ComposerWave(levels: recorder.levels).foregroundStyle(configuration.accent)
+        ComposerWave(levels: recorder.levels).foregroundStyle(configuration.foregroundAccent)
         if !recorder.stopped {
           Button {
             recorder.stopCapture()
@@ -937,7 +937,7 @@
           focused = focusBeforeVoice
         } label: {
           Image(systemName: "arrow.up").font(.system(size: 18, weight: .semibold)).foregroundStyle(
-            .white
+            configuration.sendForeground
           ).frame(width: 32, height: 32).background(configuration.accent, in: Circle()).frame(
             width: 44, height: 44)
         }.buttonStyle(.plain).accessibilityLabel(configuration.sendTitle)
@@ -990,11 +990,11 @@
       VStack(spacing: 10) {
         HStack(spacing: 4) {
           Text(configuration.modelPrefix)
-          Text(modelName).foregroundStyle(configuration.accent.opacity(0.8))
+          Text(modelName).foregroundStyle(configuration.foregroundAccent)
         }.font(.system(size: 20, weight: .medium))
         ComposerModelTrack(
           count: models.count, selection: Binding(get: { currentModel }, set: { model = $0 }),
-          accent: configuration.accent, glass: configuration.useLiquidGlass,
+          accent: configuration.accent, thumb: configuration.sendForeground, glass: configuration.useLiquidGlass,
           haptics: configuration.haptics, motion: motion, onDone: { portal.dismiss() })
       }
     }
@@ -1111,6 +1111,7 @@
     let count: Int
     @Binding var selection: Int
     let accent: Color
+    let thumb: Color
     let glass: Bool
     let haptics: Bool
     let motion: Animation
@@ -1128,11 +1129,11 @@
           Capsule().fill(accent)
           HStack {
             ForEach(0..<max(1, count), id: \.self) { i in
-              Circle().fill(.white.opacity(0.2)).frame(width: 10, height: 10)
+              Circle().fill(thumb.opacity(0.35)).frame(width: 10, height: 10)
               if i < max(1, count) - 1 { Spacer(minLength: 0) }
             }
           }.padding(.horizontal, 24)
-          Circle().fill(.white).shadow(color: .black.opacity(0.14), radius: 3).frame(
+          Circle().fill(thumb).shadow(color: .black.opacity(0.14), radius: 3).frame(
             width: diameter, height: diameter
           ).offset(x: 3 + travel * fraction)
         }.frame(width: width, height: 46).padding(10).contentShape(Rectangle()).modifier(

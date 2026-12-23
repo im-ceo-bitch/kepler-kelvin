@@ -408,7 +408,7 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
     @State private var savedCandidates: Set<String> = []
     @State private var saving = false
     @State private var saveTask: Task<Void, Never>?
-    private let accent = KelvinDesign.adaptive(0x7948C5, 0xB99AE8)
+    private var accent: Color { Color.accentColor }
     init(state: AppState) { self.state = state; _model = StateObject(wrappedValue: KelvinMailModel(session: state.session)) }
     private func t(_ key: String) -> String { KelvinLanguage.text(key, locale: locale) }
     private var visible: Bool { pageVisible && authorized && model.loaded && state.vaultAuthorized && !state.sessionExpired && phase == .active }

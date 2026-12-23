@@ -13,7 +13,7 @@ class FileExperience(unittest.TestCase):
             subprocess.run([str(exe)],check=True,timeout=10)
     def test_search_scoped_to_vault(self):
         s=(APP/'KelvinRoot.swift').read_text(); host=s.split('private func menuButton',1)[0]
-        self.assertEqual(host.count('.tabItem {'),3)
+        self.assertEqual(host.count('.tabItem {'),4)
         self.assertEqual(host.count('.searchToolbarBehavior(.minimize)'),1)
         self.assertIn('search: $vaultSearch, rootDashboard: true',host)
         reset=host.split('private func resetVaultSearch()',1)[1].split('private var tabs:',1)[0]

@@ -3,7 +3,7 @@ import Foundation
 /// Local mutations have one exclusive owner. A separate sync flight may wait for
 /// the network while the user works; it must obtain a commit lease to mutate.
 enum KelvinOperationKind: Hashable, Sendable {
-    case startup, account, conversation, pass, memory, intelligence, vault, documents, transfer
+    case startup, account, conversation, pass, memory, intelligence, vault, documents, transfer, taskDraft
     case memorySync, vaultSync, privateFiles
     var isSync: Bool { self == .memorySync || self == .vaultSync || self == .privateFiles }
 }
@@ -30,7 +30,36 @@ struct KelvinSyncRetrySchedule {
         }
     }
 }
+// Local activity contains no content, account identifiers, filenames or raw errors.
+// A released lease only means the operation ended. It is not proof of success.
+struct KelvinLocalEvent: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let kind: KelvinOperationKind
+    let date: Date
+    let outcome: KelvinSyncOutcome?
+}
 struct KelvinOperationLedger: Equatable {
+    private(set) var history: [KelvinLocalEvent] = []
+    // The lifecycle ledger continues to own its leases during a scope change.
+    // Their results must not be shown in the next authorization epoch.
+    private var hiddenLeases: Set<UUID> = []
+    mutating func resetActivityScope() {
+        clearHistory()
+        hiddenLeases = Set([active?.id, sync?.id].compactMap { $0 })
+    }
+    var runningKinds: [KelvinOperationKind] {
+        var kinds: [KelvinOperationKind] = []
+        if let flight = sync, !hiddenLeases.contains(flight.id) { kinds.append(flight.kind) }
+        if let foreground = active, !hiddenLeases.contains(foreground.id), foreground.kind != sync?.kind { kinds.append(foreground.kind) }
+        return kinds
+    }
+    mutating func clearHistory() { history.removeAll(keepingCapacity: false) }
+    private mutating func remember(_ lease: KelvinOperationLease, outcome: KelvinSyncOutcome?) {
+        let event = KelvinLocalEvent(id: lease.id, kind: lease.kind, date: Date(), outcome: outcome)
+        history.insert(event, at: 0)
+        if history.count > 50 { history.removeLast(history.count - 50) }
+    }
+
     private var active: KelvinOperationLease?
     private var sync: KelvinOperationLease?
     private var pending: [KelvinOperationKind] = []
@@ -65,11 +94,14 @@ struct KelvinOperationLedger: Equatable {
     @discardableResult mutating func end(_ lease: KelvinOperationLease) -> Bool {
         guard active == lease else { return false }
         active = nil
+        // A network flight and its short local commit are one operation.
+        if hiddenLeases.remove(lease.id) == nil, sync?.kind != lease.kind { remember(lease, outcome: nil) }
         return true
     }
-    @discardableResult mutating func endSync(_ lease: KelvinOperationLease) -> Bool {
+    @discardableResult mutating func endSync(_ lease: KelvinOperationLease, outcome: KelvinSyncOutcome? = nil) -> Bool {
         guard sync == lease else { return false }
         sync = nil
+        if hiddenLeases.remove(lease.id) == nil { remember(lease, outcome: outcome) }
         return true
     }
     mutating func request(_ kind: KelvinOperationKind) {

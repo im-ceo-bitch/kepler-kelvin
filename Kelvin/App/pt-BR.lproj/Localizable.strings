@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "Remover da memória de IA";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "A conversa continuará visível, mas este fato e sua troca original não serão mais enviados como contexto de IA.";
 "Private entries" = "Registros privados";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "Atividade";
+"Amethyst" = "Ametista";
+"Drafts" = "Rascunhos";
+"New draft" = "Novo rascunho";
+"Edit draft" = "Editar rascunho";
+"Delete draft?" = "Apagar rascunho?";
+"High priority" = "Alta prioridade";
+"Describe the task" = "Descreva a tarefa";
+"Drafts stay on this device. They are not sent to a model or Mac." = "Os rascunhos ficam neste dispositivo. Eles não são enviados a um modelo nem a um Mac.";
+"No task drafts" = "Nenhum rascunho de tarefa";
+"Search drafts" = "Buscar rascunhos";
+"No activity yet" = "Ainda não há atividade";
+"No active operations" = "Nenhuma operação ativa";
+"In progress" = "Em andamento";
+"Queued" = "Na fila";
+"Sync complete" = "Sincronização concluída";
+"Retry scheduled" = "Nova tentativa agendada";
+"Needs attention" = "Requer atenção";
+"Ended" = "Encerrado";
+"Recent transfers" = "Transferências recentes";
+"Drafts unavailable" = "Rascunhos indisponíveis";
+"Couldn’t save draft" = "Não foi possível salvar o rascunho";
+"Couldn’t delete draft" = "Não foi possível apagar o rascunho";
+"Draft changed. Reopen it to continue." = "O rascunho mudou. Abra-o novamente para continuar.";
+"Draft limit reached" = "Limite de rascunhos atingido";
+"Unlock to view activity" = "Desbloqueie para ver a atividade";
+"Discard changes?" = "Descartar alterações?";
+"Discard changes" = "Descartar alterações";
+"Keep editing" = "Continuar editando";
+"Live" = "Em tempo real";
+"Task draft" = "Rascunho de tarefa";
+"Local activity" = "Atividade local";
+"Drafts are limited to 2,000 characters." = "Os rascunhos podem ter até 2.000 caracteres.";
+"New task draft" = "Novo rascunho de tarefa";
+"Preparing Kelvin" = "Preparando o Kelvin";
+"Memory sync" = "Sincronização da memória";
+"Vault sync" = "Sincronização do cofre";
+"Private file sync" = "Sincronização de arquivos privados";
+"Encrypted transfer" = "Transferência criptografada";
+"Updated" = "Atualizado";
+"No matches" = "Nenhum resultado";
+"Priority" = "Prioridade";
+"Session history" = "Histórico da sessão";
+"Clear session history" = "Limpar histórico da sessão";
+"Operations on this device" = "Operações neste dispositivo";
+"View activity" = "Ver atividade";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "Salve antes de sair do app. Quando o Kelvin é bloqueado, as alterações não salvas são apagadas.";
+
+"Workstations" = "Estações de trabalho";
+
+"Awaiting pairing" = "Aguardando pareamento";
+
+"Cancel task" = "Cancelar tarefa";
+
+"Cancel task?" = "Cancelar tarefa?";
+
+"Choose" = "Escolher";
+
+"Completed" = "Concluída";
+
+"Connect Mac" = "Conectar Mac";
+
+"Connection revoked or expired" = "Conexão revogada ou expirada";
+
+"Connectivity verified" = "Conectividade verificada";
+
+"Create pairing code" = "Criar código de pareamento";
+
+"Device" = "Dispositivo";
+
+"Device name" = "Nome do dispositivo";
+
+"Draft" = "Rascunho";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "Digite o código no Kelvin do Mac em até dez minutos. Ele só permite acesso às tarefas.";
+
+"Expires" = "Expira";
+
+"Forget locally" = "Esquecer localmente";
+
+"Forget only on this Mac?" = "Esquecer apenas neste Mac?";
+
+"Invalid pairing code" = "Código de pareamento inválido";
+
+"Invalid task text" = "Texto da tarefa inválido";
+
+"Keychain unavailable" = "Chaves indisponíveis";
+
+"New task" = "Nova tarefa";
+
+"No connected workstations" = "Nenhuma estação conectada";
+
+"No tasks" = "Sem tarefas";
+
+"Offline" = "Offline";
+
+"Pairing code" = "Código de pareamento";
+
+"Pairing gives access to the workspace queue only." = "O pareamento só dá acesso à fila de tarefas.";
+
+"Quit Kelvin" = "Sair do Kelvin";
+
+"Retry submission" = "Tentar enviar novamente";
+
+"Revoke this workstation on your iPhone separately." = "Revogue esta estação separadamente no iPhone.";
+
+"Revoke workstation?" = "Revogar estação?";
+
+"Send to workspace?" = "Enviar ao espaço de trabalho?";
+
+"Sign in to connect Mac" = "Entre para conectar o Mac";
+
+"Submit draft" = "Enviar rascunho";
+
+"Task or device unavailable" = "Tarefa ou dispositivo indisponível";
+
+"Task submission conflict" = "Conflito no envio da tarefa";
+
+"The Mac checks connectivity when its worker is running." = "O Mac verifica a conexão quando o executor está ativo.";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "A tarefa criptografada será armazenada no servidor. A execução aguarda o novo motor. Não inclua senhas ou chaves.";
+
+"Waiting for engine" = "Aguardando o motor";
+
+"Worker paused" = "Executor pausado";
+
+"Worker running" = "Executor ativo";
+
+"Workspace service unavailable" = "Serviço de tarefas indisponível";
+
+"Pause worker" = "Pausar executor";
+
+"Start worker" = "Iniciar executor";
+
+"Renew pairing" = "Renovar pareamento";
+
+"Expired" = "Expirado";
+
+"Execution" = "Execução";
+
+"AI answer" = "Resposta de IA";
+
+"Local tool" = "Ferramenta local";
+
+"Run selected mode on Mac. No passwords or keys." = "Executar o modo escolhido no Mac, sem senhas ou chaves.";
+
+"Rust Engine" = "Motor Rust";
+
+"Engine not installed" = "Motor não instalado";
+
+"Engine unavailable" = "Motor indisponível";
+
+"Allow Rust execution" = "Permitir execução Rust";
+
+"Answers and read-only tools only." = "Apenas respostas e ferramentas de leitura.";

@@ -19,7 +19,7 @@ enum KelvinBootstrapPhase: Equatable {
 // Observable compatibility facade; feature implementations are in KelvinState*.swift.
 @MainActor final class AppState: ObservableObject {
     @Published var workspaces: [Workspace] = []
-    @Published var workspace: UUID? { didSet { if oldValue != workspace { invalidateVaultBrowseSnapshot() } } }
+    @Published var workspace: UUID? { didSet { if oldValue != workspace { invalidateVaultBrowseSnapshot(); operationLedger.resetActivityScope() } } }
     @Published var bootstrapPhase: KelvinBootstrapPhase = .idle
     @Published var conversations: [ConversationSummary] = []
     @Published var vaultMessages: [Message] = []
@@ -70,7 +70,7 @@ enum KelvinBootstrapPhase: Equatable {
 
     @Published var documentIntelligenceEnabled = false
     var passOfflineMode: Bool { false } // compatibility for sync gates; no offline assistant mode
-    @Published var vaultAuthorizationEpoch = UUID()
+    @Published var vaultAuthorizationEpoch = UUID() { didSet { operationLedger.resetActivityScope() } }
     var vaultUnlockFlight: Task<Void, Error>?
     var vaultUnlockID: UUID?
     var vaultFaceIDKey: String { "kelvin.vault.faceID." + session.account.id }
@@ -86,6 +86,15 @@ enum KelvinBootstrapPhase: Equatable {
     var activeCount: Int { operationLedger.activeCount }
     let dependencies: KelvinStateDependencies
     @Published private var operationLedger = KelvinOperationLedger()
+    var runningLocalOperations: [KelvinOperationKind] { operationLedger.runningKinds }
+    var queuedLocalOperations: [KelvinOperationKind] { operationLedger.pendingKinds }
+    var localHistory: [KelvinLocalEvent] { operationLedger.history }
+    func clearLocalHistory() {
+        guard !operationLedger.history.isEmpty else { return }
+        var next = operationLedger
+        next.clearHistory()
+        operationLedger = next
+    }
     var busy: Bool { operationLedger.activeCount != 0 }
     var vaultCloudBusy: Bool { operationLedger.syncKind == .vaultSync || operationLedger.activeKind == .vaultSync || operationLedger.activeKind == .account }
     var memorySyncBusy: Bool { operationLedger.syncKind == .memorySync || operationLedger.activeKind == .memorySync }
@@ -193,7 +202,7 @@ enum KelvinBootstrapPhase: Equatable {
     }
     private func finishSync(_ flight: KelvinOperationLease, outcome: KelvinSyncOutcome) {
         var next = operationLedger
-        guard next.endSync(flight) else { return }
+        guard next.endSync(flight, outcome: outcome) else { return }
         syncWorker = nil
         if !retired, !sessionExpired {
             syncRetry.finish(flight.kind, outcome: outcome, now: Date())

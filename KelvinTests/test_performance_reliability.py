@@ -69,7 +69,7 @@ class PerformanceReliability(unittest.TestCase):
         for name in ('vaultCloudGeneration','vaultDocumentGeneration','vaultRecencyGeneration'):
             prop=state.split('@Published var '+name,1)[1].split('@Published var',1)[0]
             self.assertIn('cancelVaultBrowseFlight()',prop)
-        self.assertIn('if oldValue != workspace { invalidateVaultBrowseSnapshot() }',state)
+        self.assertIn('if oldValue != workspace { invalidateVaultBrowseSnapshot(); operationLedger.resetActivityScope() }',state)
         self.assertIn('if sessionExpired && !oldValue { lockVaultAccess(); suspendScheduledSync(clearBaseline: true) }',state)
         self.assertIn('retired = true; lockVaultAccess(); cancelScheduledSync()',state)
         self.assertIn('suspendScheduledSync(clearBaseline: true)',state.split('func cancelScheduledSync()',1)[1])

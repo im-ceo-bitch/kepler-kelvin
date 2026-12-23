@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "AIの記憶から削除";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "会話は表示されたままですが、この事実と元のやり取りはAIコンテキストとして送信されなくなります。";
 "Private entries" = "個人記録";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "アクティビティ";
+"Amethyst" = "アメジスト";
+"Drafts" = "下書き";
+"New draft" = "新規下書き";
+"Edit draft" = "下書きを編集";
+"Delete draft?" = "下書きを削除しますか？";
+"High priority" = "優先度高";
+"Describe the task" = "タスクの内容を入力";
+"Drafts stay on this device. They are not sent to a model or Mac." = "下書きはこのデバイスにのみ保存され、モデルやMacには送信されません。";
+"No task drafts" = "タスクの下書きはありません";
+"Search drafts" = "下書きを検索";
+"No activity yet" = "アクティビティはまだありません";
+"No active operations" = "実行中の操作はありません";
+"In progress" = "実行中";
+"Queued" = "待機中";
+"Sync complete" = "同期完了";
+"Retry scheduled" = "再試行を予定";
+"Needs attention" = "要確認";
+"Ended" = "終了";
+"Recent transfers" = "最近の転送";
+"Drafts unavailable" = "下書きを利用できません";
+"Couldn’t save draft" = "下書きを保存できませんでした";
+"Couldn’t delete draft" = "下書きを削除できませんでした";
+"Draft changed. Reopen it to continue." = "下書きが変更されました。開き直して続けてください。";
+"Draft limit reached" = "下書き数が上限に達しました";
+"Unlock to view activity" = "ロックを解除してアクティビティを表示";
+"Discard changes?" = "変更を破棄しますか？";
+"Discard changes" = "変更を破棄";
+"Keep editing" = "編集を続ける";
+"Live" = "現在";
+"Task draft" = "タスクの下書き";
+"Local activity" = "デバイス上のアクティビティ";
+"Drafts are limited to 2,000 characters." = "下書きは2,000文字まで入力できます。";
+"New task draft" = "新しいタスクの下書き";
+"Preparing Kelvin" = "Kelvinを準備中";
+"Memory sync" = "メモリの同期";
+"Vault sync" = "保管庫の同期";
+"Private file sync" = "プライベートファイルの同期";
+"Encrypted transfer" = "暗号化された転送";
+"Updated" = "更新日時";
+"No matches" = "一致する項目はありません";
+"Priority" = "優先度";
+"Session history" = "セッション履歴";
+"Clear session history" = "セッション履歴を消去";
+"Operations on this device" = "このデバイスでの操作";
+"View activity" = "アクティビティを表示";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "アプリを離れる前に保存してください。Kelvin がロックされると未保存の変更は破棄されます。";
+
+"Workstations" = "ワークステーション";
+
+"Awaiting pairing" = "ペアリング待ち";
+
+"Cancel task" = "タスクを取り消す";
+
+"Cancel task?" = "タスクを取り消しますか？";
+
+"Choose" = "選択";
+
+"Completed" = "完了";
+
+"Connect Mac" = "Macを接続";
+
+"Connection revoked or expired" = "接続が取り消されたか期限切れです";
+
+"Connectivity verified" = "接続確認済み";
+
+"Create pairing code" = "ペアリングコードを作成";
+
+"Device" = "デバイス";
+
+"Device name" = "デバイス名";
+
+"Draft" = "下書き";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "10分以内にMacのKelvinにコードを入力してください。タスクへのアクセスのみ許可されます。";
+
+"Expires" = "有効期限";
+
+"Forget locally" = "ローカルで削除";
+
+"Forget only on this Mac?" = "このMacのみで削除しますか？";
+
+"Invalid pairing code" = "無効なペアリングコード";
+
+"Invalid task text" = "無効なタスク本文";
+
+"Keychain unavailable" = "キーチェーンを利用できません";
+
+"New task" = "新しいタスク";
+
+"No connected workstations" = "接続された端末はありません";
+
+"No tasks" = "タスクなし";
+
+"Offline" = "オフライン";
+
+"Pairing code" = "ペアリングコード";
+
+"Pairing gives access to the workspace queue only." = "ペアリングではタスクキューへのアクセスのみ許可されます。";
+
+"Quit Kelvin" = "Kelvinを終了";
+
+"Retry submission" = "送信を再試行";
+
+"Revoke this workstation on your iPhone separately." = "iPhoneでこの端末の接続を別途取り消してください。";
+
+"Revoke workstation?" = "端末の接続を取り消しますか？";
+
+"Send to workspace?" = "ワークスペースへ送信しますか？";
+
+"Sign in to connect Mac" = "Macを接続するにはサインイン";
+
+"Submit draft" = "下書きを送信";
+
+"Task or device unavailable" = "タスクまたは端末が利用できません";
+
+"Task submission conflict" = "タスク送信の競合";
+
+"The Mac checks connectivity when its worker is running." = "Macはワーカー稼働中に接続を確認します。";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "暗号化されたタスクはサーバーに保存されます。実行は新エンジンを待ちます。パスワードや鍵を含めないでください。";
+
+"Waiting for engine" = "エンジン待ち";
+
+"Worker paused" = "ワーカー一時停止中";
+
+"Worker running" = "ワーカー稼働中";
+
+"Workspace service unavailable" = "ワークスペースサービスを利用できません";
+
+"Pause worker" = "ワーカーを一時停止";
+
+"Start worker" = "ワーカーを開始";
+
+"Renew pairing" = "ペアリングを更新";
+
+"Expired" = "期限切れ";
+
+"Execution" = "実行";
+
+"AI answer" = "AI回答";
+
+"Local tool" = "ローカルツール";
+
+"Run selected mode on Mac. No passwords or keys." = "Macで選択したモードを実行します。パスワードや鍵は禁止です。";
+
+"Rust Engine" = "Rustエンジン";
+
+"Engine not installed" = "エンジン未インストール";
+
+"Engine unavailable" = "エンジン利用不可";
+
+"Allow Rust execution" = "Rust実行を許可";
+
+"Answers and read-only tools only." = "回答と読み取り専用ツールのみ。";

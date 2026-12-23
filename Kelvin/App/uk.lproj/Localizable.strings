@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "Видалити з пам’яті ШІ";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "Розмова залишиться видимою, але цей факт і початковий обмін більше не надсилатимуться як контекст ШІ.";
 "Private entries" = "Особисті записи";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "Активність";
+"Amethyst" = "Аметист";
+"Drafts" = "Чернетки";
+"New draft" = "Нова чернетка";
+"Edit draft" = "Редагувати чернетку";
+"Delete draft?" = "Видалити чернетку?";
+"High priority" = "Високий пріоритет";
+"Describe the task" = "Опишіть завдання";
+"Drafts stay on this device. They are not sent to a model or Mac." = "Чернетки зберігаються на цьому пристрої. Вони не надсилаються моделі чи на Mac.";
+"No task drafts" = "Немає чернеток завдань";
+"Search drafts" = "Пошук у чернетках";
+"No activity yet" = "Активності ще немає";
+"No active operations" = "Немає активних операцій";
+"In progress" = "Виконується";
+"Queued" = "У черзі";
+"Sync complete" = "Синхронізацію завершено";
+"Retry scheduled" = "Заплановано повторну спробу";
+"Needs attention" = "Потребує уваги";
+"Ended" = "Завершено";
+"Recent transfers" = "Нещодавні передавання";
+"Drafts unavailable" = "Чернетки недоступні";
+"Couldn’t save draft" = "Не вдалося зберегти чернетку";
+"Couldn’t delete draft" = "Не вдалося видалити чернетку";
+"Draft changed. Reopen it to continue." = "Чернетку змінено. Відкрийте її знову, щоб продовжити.";
+"Draft limit reached" = "Досягнуто ліміту чернеток";
+"Unlock to view activity" = "Розблокуйте для перегляду активності";
+"Discard changes?" = "Відкинути зміни?";
+"Discard changes" = "Відкинути зміни";
+"Keep editing" = "Продовжити редагування";
+"Live" = "Зараз";
+"Task draft" = "Чернетка завдання";
+"Local activity" = "Активність на пристрої";
+"Drafts are limited to 2,000 characters." = "Чернетка може містити до 2 000 символів.";
+"New task draft" = "Нова чернетка завдання";
+"Preparing Kelvin" = "Підготовка Kelvin";
+"Memory sync" = "Синхронізація пам’яті";
+"Vault sync" = "Синхронізація сховища";
+"Private file sync" = "Синхронізація приватних файлів";
+"Encrypted transfer" = "Зашифроване передавання";
+"Updated" = "Оновлено";
+"No matches" = "Збігів немає";
+"Priority" = "Пріоритет";
+"Session history" = "Історія сеансу";
+"Clear session history" = "Очистити історію сеансу";
+"Operations on this device" = "Операції на цьому пристрої";
+"View activity" = "Переглянути активність";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "Збережіть зміни, перш ніж вийти із застосунку. Після блокування Kelvin незбережені зміни видаляються.";
+
+"Workstations" = "Робочі станції";
+
+"Awaiting pairing" = "Очікує з’єднання";
+
+"Cancel task" = "Скасувати завдання";
+
+"Cancel task?" = "Скасувати завдання?";
+
+"Choose" = "Вибрати";
+
+"Completed" = "Виконано";
+
+"Connect Mac" = "Підключити Mac";
+
+"Connection revoked or expired" = "З’єднання відкликано або прострочено";
+
+"Connectivity verified" = "Зв’язок підтверджено";
+
+"Create pairing code" = "Створити код з’єднання";
+
+"Device" = "Пристрій";
+
+"Device name" = "Назва пристрою";
+
+"Draft" = "Чернетка";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "Введіть код у Kelvin на Mac протягом 10 хвилин. Він дає доступ лише до завдань.";
+
+"Expires" = "Дійсний до";
+
+"Forget locally" = "Забути локально";
+
+"Forget only on this Mac?" = "Забути лише на цьому Mac?";
+
+"Invalid pairing code" = "Недійсний код з’єднання";
+
+"Invalid task text" = "Недійсний текст завдання";
+
+"Keychain unavailable" = "В’язка ключів недоступна";
+
+"New task" = "Нове завдання";
+
+"No connected workstations" = "Немає підключених станцій";
+
+"No tasks" = "Немає завдань";
+
+"Offline" = "Не в мережі";
+
+"Pairing code" = "Код з’єднання";
+
+"Pairing gives access to the workspace queue only." = "З’єднання дає доступ лише до черги завдань.";
+
+"Quit Kelvin" = "Вийти з Kelvin";
+
+"Retry submission" = "Повторити надсилання";
+
+"Revoke this workstation on your iPhone separately." = "Відкличте цю станцію окремо на iPhone.";
+
+"Revoke workstation?" = "Відкликати доступ станції?";
+
+"Send to workspace?" = "Надіслати в чергу?";
+
+"Sign in to connect Mac" = "Увійдіть, щоб підключити Mac";
+
+"Submit draft" = "Надіслати чернетку";
+
+"Task or device unavailable" = "Завдання або пристрій недоступні";
+
+"Task submission conflict" = "Конфлікт надсилання завдання";
+
+"The Mac checks connectivity when its worker is running." = "Mac перевірить зв’язок, коли виконавець працює.";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "Зашифроване завдання збережеться на сервері. Виконання очікує новий рушій. Не додавайте паролі чи ключі.";
+
+"Waiting for engine" = "Очікує рушій";
+
+"Worker paused" = "Виконавець призупинений";
+
+"Worker running" = "Виконавець працює";
+
+"Workspace service unavailable" = "Сервіс завдань недоступний";
+
+"Pause worker" = "Призупинити виконавець";
+
+"Start worker" = "Запустити виконавець";
+
+"Renew pairing" = "Оновити з’єднання";
+
+"Expired" = "Прострочено";
+
+"Execution" = "Виконання";
+
+"AI answer" = "Відповідь ШІ";
+
+"Local tool" = "Локальний інструмент";
+
+"Run selected mode on Mac. No passwords or keys." = "Виконати вибраний режим на Mac. Без паролів і ключів.";
+
+"Rust Engine" = "Рушій Rust";
+
+"Engine not installed" = "Рушій не встановлено";
+
+"Engine unavailable" = "Рушій недоступний";
+
+"Allow Rust execution" = "Дозволити виконання Rust";
+
+"Answers and read-only tools only." = "Лише відповіді та інструменти читання.";

@@ -1076,3 +1076,160 @@
 "Remove from AI memory" = "Eliminar de la memoria de IA";
 "The conversation remains visible, but this saved fact and its original exchange will no longer be sent as AI context." = "La conversación seguirá visible, pero este hecho y su intercambio original ya no se enviarán como contexto de IA.";
 "Private entries" = "Registros privados";
+
+/* Unified Platform 01 — Activity and appearance */
+"Activity" = "Actividad";
+"Amethyst" = "Amatista";
+"Drafts" = "Borradores";
+"New draft" = "Nuevo borrador";
+"Edit draft" = "Editar borrador";
+"Delete draft?" = "¿Eliminar borrador?";
+"High priority" = "Prioridad alta";
+"Describe the task" = "Describe la tarea";
+"Drafts stay on this device. They are not sent to a model or Mac." = "Los borradores se guardan en este dispositivo. No se envían a ningún modelo ni a un Mac.";
+"No task drafts" = "No hay borradores de tareas";
+"Search drafts" = "Buscar borradores";
+"No activity yet" = "Aún no hay actividad";
+"No active operations" = "No hay operaciones activas";
+"In progress" = "En curso";
+"Queued" = "En cola";
+"Sync complete" = "Sincronización completada";
+"Retry scheduled" = "Reintento programado";
+"Needs attention" = "Requiere atención";
+"Ended" = "Finalizado";
+"Recent transfers" = "Transferencias recientes";
+"Drafts unavailable" = "Borradores no disponibles";
+"Couldn’t save draft" = "No se pudo guardar el borrador";
+"Couldn’t delete draft" = "No se pudo eliminar el borrador";
+"Draft changed. Reopen it to continue." = "El borrador ha cambiado. Vuelve a abrirlo para continuar.";
+"Draft limit reached" = "Se alcanzó el límite de borradores";
+"Unlock to view activity" = "Desbloquea para ver la actividad";
+"Discard changes?" = "¿Descartar cambios?";
+"Discard changes" = "Descartar cambios";
+"Keep editing" = "Seguir editando";
+"Live" = "En directo";
+"Task draft" = "Borrador de tarea";
+"Local activity" = "Actividad local";
+"Drafts are limited to 2,000 characters." = "Los borradores admiten hasta 2000 caracteres.";
+"New task draft" = "Nuevo borrador de tarea";
+"Preparing Kelvin" = "Preparando Kelvin";
+"Memory sync" = "Sincronización de memoria";
+"Vault sync" = "Sincronización de la caja fuerte";
+"Private file sync" = "Sincronización de archivos privados";
+"Encrypted transfer" = "Transferencia cifrada";
+"Updated" = "Actualizado";
+"No matches" = "Sin coincidencias";
+"Priority" = "Prioridad";
+"Session history" = "Historial de la sesión";
+"Clear session history" = "Borrar historial de la sesión";
+"Operations on this device" = "Operaciones en este dispositivo";
+"View activity" = "Ver actividad";
+"Save before leaving the app. Unsaved changes are cleared when Kelvin locks." = "Guarda antes de salir de la app. Al bloquearse Kelvin se borran los cambios sin guardar.";
+
+"Workstations" = "Estaciones de trabajo";
+
+"Awaiting pairing" = "Pendiente de vincular";
+
+"Cancel task" = "Cancelar tarea";
+
+"Cancel task?" = "¿Cancelar tarea?";
+
+"Choose" = "Elegir";
+
+"Completed" = "Completada";
+
+"Connect Mac" = "Conectar Mac";
+
+"Connection revoked or expired" = "Conexión revocada o vencida";
+
+"Connectivity verified" = "Conectividad verificada";
+
+"Create pairing code" = "Crear código de vinculación";
+
+"Device" = "Dispositivo";
+
+"Device name" = "Nombre del dispositivo";
+
+"Draft" = "Borrador";
+
+"Enter this code in Kelvin on your Mac within ten minutes. It grants task access only." = "Introduce este código en Kelvin en tu Mac antes de diez minutos. Solo permite acceder a tareas.";
+
+"Expires" = "Vence";
+
+"Forget locally" = "Olvidar localmente";
+
+"Forget only on this Mac?" = "¿Olvidar solo en este Mac?";
+
+"Invalid pairing code" = "Código de vinculación inválido";
+
+"Invalid task text" = "Texto de tarea inválido";
+
+"Keychain unavailable" = "Llavero no disponible";
+
+"New task" = "Nueva tarea";
+
+"No connected workstations" = "No hay estaciones conectadas";
+
+"No tasks" = "Sin tareas";
+
+"Offline" = "Sin conexión";
+
+"Pairing code" = "Código de vinculación";
+
+"Pairing gives access to the workspace queue only." = "La vinculación solo permite acceder a la cola de tareas.";
+
+"Quit Kelvin" = "Salir de Kelvin";
+
+"Retry submission" = "Reintentar envío";
+
+"Revoke this workstation on your iPhone separately." = "Revoca esta estación por separado en tu iPhone.";
+
+"Revoke workstation?" = "¿Revocar estación?";
+
+"Send to workspace?" = "¿Enviar al espacio de trabajo?";
+
+"Sign in to connect Mac" = "Inicia sesión para conectar el Mac";
+
+"Submit draft" = "Enviar borrador";
+
+"Task or device unavailable" = "Tarea o dispositivo no disponible";
+
+"Task submission conflict" = "Conflicto al enviar tarea";
+
+"The Mac checks connectivity when its worker is running." = "El Mac verifica la conexión cuando el ejecutor está activo.";
+
+"The encrypted task will be stored on the server. Execution awaits the new engine. Do not include passwords or keys." = "La tarea cifrada se guardará en el servidor. La ejecución espera al nuevo motor. No incluyas contraseñas ni claves.";
+
+"Waiting for engine" = "En espera del motor";
+
+"Worker paused" = "Ejecutor en pausa";
+
+"Worker running" = "Ejecutor activo";
+
+"Workspace service unavailable" = "Servicio de tareas no disponible";
+
+"Pause worker" = "Pausar ejecutor";
+
+"Start worker" = "Iniciar ejecutor";
+
+"Renew pairing" = "Renovar vinculación";
+
+"Expired" = "Vencido";
+
+"Execution" = "Ejecución";
+
+"AI answer" = "Respuesta IA";
+
+"Local tool" = "Herramienta local";
+
+"Run selected mode on Mac. No passwords or keys." = "Ejecutar el modo elegido en Mac, sin contraseñas ni claves.";
+
+"Rust Engine" = "Motor Rust";
+
+"Engine not installed" = "Motor no instalado";
+
+"Engine unavailable" = "Motor no disponible";
+
+"Allow Rust execution" = "Permitir ejecución Rust";
+
+"Answers and read-only tools only." = "Solo respuestas y herramientas de lectura.";
