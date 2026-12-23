@@ -11,8 +11,9 @@ class WorkspacePlatform(unittest.TestCase):
     def test_native_targets_and_scheme(self):
         app_targets=re.findall(r'isa = PBXNativeTarget;[^\n]+name = (\w+);[^\n]+productType = "com.apple.product-type.application"',P)
         self.assertEqual(set(app_targets),{'Kelvin','KelvinMac'})
-        self.assertEqual(P.count('PRODUCT_BUNDLE_IDENTIFIER = com.kelvin.ac;'),2)
-        self.assertEqual(P.count('PRODUCT_BUNDLE_IDENTIFIER = com.kelvin.ac.mac;'),2)
+        self.assertEqual(P.count('PRODUCT_BUNDLE_IDENTIFIER = com.kelvin.ac;'),4)
+        mac_configs = re.findall(r'SDKROOT = macosx; SUPPORTED_PLATFORMS = macosx; [^\n]*?PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);', P)
+        self.assertEqual(mac_configs, ['com.kelvin.ac', 'com.kelvin.ac'])
         for path in ('Kelvin/Shared/KelvinWorkspace.swift','Kelvin/Mac/KelvinMacApp.swift','Kelvin/App/KelvinWorkspaceMobile.swift'):
             ref,=re.findall(r'([A-F0-9]{24}) = \{ isa = PBXFileReference;[^\n]+path = "'+re.escape(path)+r'";',P)
             ids=re.findall(r'([A-F0-9]{24}) = \{ isa = PBXBuildFile; fileRef = '+ref+r';',P)

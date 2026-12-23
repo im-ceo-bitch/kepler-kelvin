@@ -36,7 +36,7 @@ app="$stage/KelvinMac.app"
 /usr/bin/ditto "$stage/derived/Build/Products/Release/KelvinMac.app" "$app"
 /usr/libexec/PlistBuddy -c 'Add :KelvinDistribution string desktop' "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :KelvinEngineVersion string 1.0.0' "$app/Contents/Info.plist"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.kelvin.ac.mac
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.kelvin.ac
 bin="$app/Contents/Resources/KelvinRuntime/bin"
 mkdir -p "$bin/operator" "$bin/migration" "$bin/desktop" "$app/Contents/Library/LaunchAgents"
 /usr/bin/install -m 755 "$engine/target/release/kelvin-engine" "$bin/kelvin-engine"

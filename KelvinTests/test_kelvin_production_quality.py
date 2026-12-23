@@ -66,7 +66,7 @@ class ProductionQuality(unittest.TestCase):
     def test_identity_and_signing_remain_consistent(self):
         project = (ROOT/'Kelvin.xcodeproj/project.pbxproj').read_text()
         self.assertEqual(project.count('productType = "com.apple.product-type.application"'), 2)
-        self.assertEqual(project.count('PRODUCT_BUNDLE_IDENTIFIER = com.kelvin.ac;'), 2)
+        self.assertEqual(project.count('PRODUCT_BUNDLE_IDENTIFIER = com.kelvin.ac;'), 4)
         self.assertEqual(project.count('CODE_SIGN_ENTITLEMENTS = Kelvin/KelvinCloud.entitlements;'), 2)
         self.assertIn('relativePath = Kelvin/KelvinPassKit;', project)
         self.assertIn('productName = KelvinPassKit;', project)

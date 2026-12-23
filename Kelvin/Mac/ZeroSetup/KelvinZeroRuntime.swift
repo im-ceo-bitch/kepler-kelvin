@@ -78,7 +78,7 @@ enum KelvinZeroRuntime {
             let rows=String(decoding:d,as:UTF8.self).split(separator:"\n")
             return rows.contains { row in
                 guard let label=row.split(whereSeparator:{$0.isWhitespace}).last?.lowercased() else{return false}
-                if label=="ac.kelvin.desktop.worker" || label.hasPrefix("application.com.kelvin.ac.mac.") {return false}
+                if label=="ac.kelvin.desktop.worker" || label.range(of: #"^application\.com\.kelvin\.ac\.[0-9]+(?:\.[0-9]+)*$"#, options:.regularExpression) != nil {return false}
                 return label.contains("openclaw") || label.contains("kelvin") || label.contains("salesengine") || label.contains("sellbird")
             }
         }catch{return true}

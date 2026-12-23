@@ -72,7 +72,7 @@ class Mac:
         r=self.ctl("/bin/launchctl","list")
         for l in r.stdout.decode(errors="replace").splitlines():
             cols=l.split()
-            if len(cols)>=3 and relevant(cols[-1]) and not cols[-1].startswith(PREFIX) and not cols[-1].startswith("application.com.kelvin.ac.mac."):
+            if len(cols)>=3 and relevant(cols[-1]) and not cols[-1].startswith(PREFIX) and not re.fullmatch(r"application\.com\.kelvin\.ac\.[0-9]+(?:\.[0-9]+)*",cols[-1]):
                 check(cols[-1] in found,"Loaded legacy service without reviewed plist")
         return found
     def no_legacy_processes(self,roots):
@@ -91,7 +91,7 @@ class Mac:
         else:
             owned(app,self.home,"dir");owned(engine,self.home,"dir")
             check(engine==self.home/"Library/Application Support/Kelvin/Engine/1.0.0/bin","Unexpected engine version directory")
-        check(info.get("CFBundleIdentifier")=="com.kelvin.ac.mac" and info.get("CFBundleExecutable")=="KelvinMac")
+        check(info.get("CFBundleIdentifier")=="com.kelvin.ac" and info.get("CFBundleExecutable")=="KelvinMac")
         run(["/usr/bin/codesign","--verify","--deep","--strict",app],timeout=120)
         s=run(["/usr/bin/codesign","-dv","--verbose=4",app],allow_failure=True)
         check(re.search(rb"(?m)^TeamIdentifier=[A-Z0-9]{10}$",s.stderr),"A stable signing identity is required for Keychain/TCC")

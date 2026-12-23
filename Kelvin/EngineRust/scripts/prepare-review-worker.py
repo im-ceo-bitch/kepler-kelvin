@@ -14,7 +14,7 @@ def prepare(app, output):
         raise ValueError("Select built KelvinMac.app")
     with (app / "Contents/Info.plist").open("rb") as f:
         info = plistlib.load(f)
-    if info.get("CFBundleIdentifier") != "com.kelvin.ac.mac":
+    if info.get("CFBundleIdentifier") != "com.kelvin.ac":
         raise ValueError("Not the Kelvin macOS target")
     name = info.get("CFBundleExecutable")
     if not isinstance(name,str) or name != "KelvinMac":

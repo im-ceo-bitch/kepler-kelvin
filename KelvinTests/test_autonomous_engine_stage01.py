@@ -59,7 +59,7 @@ class StageOne(unittest.TestCase):
         (app/'Contents/MacOS').mkdir(parents=True)
         b=app/'Contents/MacOS/KelvinMac';b.write_text('fixture');b.chmod(0o700)
         (app/'Contents/Info.plist').write_bytes(plistlib.dumps({
-            'CFBundleIdentifier':'com.kelvin.ac.mac','CFBundleExecutable':'KelvinMac'}))
+            'CFBundleIdentifier':'com.kelvin.ac','CFBundleExecutable':'KelvinMac'}))
         return app
     def test_generator_is_review_only_and_never_launches(self):
         with tempfile.TemporaryDirectory() as t:
