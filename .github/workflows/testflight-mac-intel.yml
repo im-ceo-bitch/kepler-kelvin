@@ -8,6 +8,15 @@ on:
         required: true
         default: '1.1'
         type: string
+      platform:
+        description: 'Select release platform (macOS only to retry the Mac upload)'
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - ios
+          - macos
 
 permissions:
   contents: read # checkout and read historic reservation tags
@@ -20,7 +29,7 @@ concurrency:
 jobs:
   deploy:
     # Only reviewed main; never expose signing secrets to PR code.
-    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main'
+    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main' && inputs.platform != 'macos'
     runs-on: macos-26-intel
     timeout-minutes: 90
     env:
@@ -116,7 +125,7 @@ jobs:
           if len(macs) != 1 or macs[0].get('productType') != 'com.apple.product-type.application':
               sys.exit('Expected exactly one independent KelvinMac target')
           mac_configs = [objects[i] for i in objects[macs[0]['buildConfigurationList']]['buildConfigurations']]
-          if not mac_configs or any(c['buildSettings'].get('PRODUCT_BUNDLE_IDENTIFIER') != 'com.kelvin.ac.mac' or c['buildSettings'].get('SDKROOT') != 'macosx' for c in mac_configs):
+          if len(mac_configs) != 2 or any(c['buildSettings'].get('PRODUCT_BUNDLE_IDENTIFIER') != os.environ['BUNDLE_ID'] or c['buildSettings'].get('SDKROOT') != 'macosx' or c['buildSettings'].get('SUPPORTED_PLATFORMS') != 'macosx' for c in mac_configs):
               sys.exit('Unexpected macOS target identity')
           ios_ids = [i for i in root['targets'] if objects[i].get('name') != 'KelvinMac']
           apps = [(i, objects[i]) for i in ios_ids if objects[i].get('productType') == 'com.apple.product-type.application']
@@ -705,11 +714,12 @@ jobs:
 
   deploy-macos:
     # Independent Mac archive; does not modify the iOS signing or upload.
-    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main'
+    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main' && inputs.platform != 'ios'
     runs-on: macos-26-intel
     timeout-minutes: 90
     env:
-      BUNDLE_ID: com.kelvin.ac.mac
+      BUNDLE_ID: com.kelvin.ac
+      ASC_APP_ID: '6840878583'
       EXPECTED_TEAM: HVT4U96286
       PROJECT: Kelvin.xcodeproj
       SCHEME: KelvinMac
@@ -843,7 +853,7 @@ jobs:
                   numbers.append(int(value))
               result = max(numbers) + 1
               if result > 9999:
-                  raise ValueError('Integer build range exhausted; select a new macOS version')
+                  raise ValueError('Integer macOS build range exhausted; review build-number format before releasing')
               return str(result)
 
 
@@ -974,14 +984,14 @@ jobs:
               base = 'https://'+host+'/v1/'
               for item in pages(base+'apps/'+app_id+'/preReleaseVersions?limit=200'):
                   attr = item['attributes']
-                  if attr['platform'] == 'MAC_OS' and normalize_version(attr['version']) == version:
+                  if attr['platform'] == 'MAC_OS':
                       identifier = urllib.parse.quote(item['id'],safe='')
                       for build in pages(base+'preReleaseVersions/'+identifier+'/builds?limit=200'):
                           yield build['attributes']['version']
 
 
           def artifact_reservations(base, token, host, version):
-              prefix = 'kelvin-macos-build-'+version+'-'
+              pattern = re.compile(r'kelvin-macos-build-[0-9]+\.[0-9]+(?:\.[0-9]+)?-([1-9][0-9]*)')
               reserved = []
               seen_ids = set()
               for page in range(1, 501):
@@ -995,10 +1005,9 @@ jobs:
                           continue
                       seen_ids.add(identifier)
                       name = item.get('name','')
-                      if name.startswith(prefix):
-                          number = name[len(prefix):]
-                          if re.fullmatch(r'[1-9][0-9]*',number):
-                              reserved.append(number)
+                      match = pattern.fullmatch(name)
+                      if match:
+                          reserved.append(match.group(1))
                   if len(artifacts)<100:
                       return reserved
               raise ValueError('Artifact pagination limit reached; no build uploaded')
@@ -1009,27 +1018,36 @@ jobs:
               if os.environ['GITHUB_REPOSITORY'] != 'im-ceo-bitch/kepler-kelvin' or os.environ['GITHUB_REF'] != 'refs/heads/main':
                   raise ValueError('Release allocation is allowed only on reviewed main')
               asc_token = apple_token()
-              # Mac target already has a distinct Bundle ID. Discover its existing
-              # ASC record using the same credentials, never create or change one.
+              # Universal purchase: use the exact same ASC record and bundle ID as iOS,
+              # while selecting only macOS builds and keeping independent reservations.
               host_apple = 'api.appstoreconnect.apple.com'
-              query = urllib.parse.urlencode({'filter[bundleId]':os.environ['BUNDLE_ID'],'limit':2})
-              payload = request('https://'+host_apple+'/v1/apps?'+query,asc_token,host_apple)
-              apps = payload.get('data',[])
-              if len(apps) != 1 or (apps[0].get('attributes') or {}).get('bundleId') != os.environ['BUNDLE_ID']:
-                  raise ValueError('Create or authorize the unique macOS App Store Connect record for '+os.environ['BUNDLE_ID'])
-              if not re.fullmatch(r'[0-9]+',apps[0]['id']):
-                  raise ValueError('Unexpected macOS App Store Connect app ID')
-              apple = list(apple_builds(version, asc_token, apps[0]['id']))
+              app_id = os.environ['ASC_APP_ID']
+              if app_id != '6840878583' or os.environ['BUNDLE_ID'] != 'com.kelvin.ac':
+                  raise ValueError('Unexpected shared Kelvin App Store Connect identity')
+              app_url = 'https://'+host_apple+'/v1/apps/'+app_id
+              payload = request(app_url+'?fields%5Bapps%5D=bundleId',asc_token,host_apple)
+              app = payload.get('data')
+              if not isinstance(app,dict) or app.get('type') != 'apps' or app.get('id') != app_id or (app.get('attributes') or {}).get('bundleId') != os.environ['BUNDLE_ID']:
+                  raise ValueError('Shared Kelvin App Store Connect record does not match the reviewed Bundle ID')
+              query = urllib.parse.urlencode({'filter[platform]':'MAC_OS','limit':1})
+              payload = request(app_url+'/appStoreVersions?'+query,asc_token,host_apple)
+              versions = payload.get('data')
+              if not isinstance(versions,list):
+                  raise ValueError('Unexpected App Store Connect platform response')
+              if not versions or not any((v.get('attributes') or {}).get('platform') == 'MAC_OS' for v in versions):
+                  raise ValueError('Add macOS platform to existing Kelvin app (Apple ID 6840878583) in App Store Connect, then rerun macos only. Do not create a separate app.')
+              apple = list(apple_builds(version, asc_token, app_id))
               token = os.environ['GH_RELEASE_TOKEN']
               host = 'api.github.com'
               base = 'https://'+host+'/repos/'+os.environ['GITHUB_REPOSITORY']+'/'
               # Read historic reservations for compatibility with previous workflow versions.
               # No Git ref creation or repository write permission is needed.
-              prefix = 'tags/kelvin-macos-build/'+version+'/'
+              prefix = 'tags/kelvin-macos-build/'
               refs = request(base+'git/matching-refs/'+prefix,token,host)
               if not isinstance(refs,list):
                   raise ValueError('Invalid historic GitHub reservation list')
-              reserved = [r['ref'][len('refs/'+prefix):] for r in refs if r['ref'].startswith('refs/'+prefix)]
+              pattern = re.compile(r'refs/tags/kelvin-macos-build/[0-9]+\.[0-9]+(?:\.[0-9]+)?/([1-9][0-9]*)')
+              reserved = [m.group(1) for r in refs if (m := pattern.fullmatch(r['ref']))]
               reserved += artifact_reservations(base, token, host, version)
               number = next_build(apple, reserved)
               # The original workflow concurrency lock also protects this Mac upload.

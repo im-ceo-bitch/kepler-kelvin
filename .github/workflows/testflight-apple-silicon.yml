@@ -117,9 +117,16 @@ jobs:
           project = pathlib.Path(os.environ['PROJECT'])
           data = json.loads(subprocess.check_output(['/usr/bin/plutil', '-convert', 'json', '-o', '-', str(project/'project.pbxproj')]))
           objects = data['objects']; root = objects[data['rootObject']]
-          apps = [(i, objects[i]) for i in root['targets'] if objects[i].get('productType') == 'com.apple.product-type.application']
-          extensions = [objects[i] for i in root['targets'] if objects[i].get('productType') == 'com.apple.product-type.app-extension']
-          if len(apps) != 1 or len(extensions) != 1 or len(root['targets']) != 2:
+          macs = [objects[i] for i in root['targets'] if objects[i].get('name') == 'KelvinMac']
+          if len(macs) != 1 or macs[0].get('productType') != 'com.apple.product-type.application':
+              sys.exit('Expected exactly one independent KelvinMac target')
+          mac_configs = [objects[i] for i in objects[macs[0]['buildConfigurationList']]['buildConfigurations']]
+          if len(mac_configs) != 2 or any(c['buildSettings'].get('PRODUCT_BUNDLE_IDENTIFIER') != os.environ['BUNDLE_ID'] or c['buildSettings'].get('SDKROOT') != 'macosx' or c['buildSettings'].get('SUPPORTED_PLATFORMS') != 'macosx' for c in mac_configs):
+              sys.exit('Unexpected macOS target identity')
+          ios_ids = [i for i in root['targets'] if objects[i].get('name') != 'KelvinMac']
+          apps = [(i, objects[i]) for i in ios_ids if objects[i].get('productType') == 'com.apple.product-type.application']
+          extensions = [objects[i] for i in ios_ids if objects[i].get('productType') == 'com.apple.product-type.app-extension']
+          if len(apps) != 1 or len(extensions) != 1 or len(ios_ids) != 2:
               sys.exit('Expected Kelvin app and exactly one QuickWidgets extension')
           ext = extensions[0]
           ext_configs = [objects[i] for i in objects[ext['buildConfigurationList']]['buildConfigurations']]
@@ -549,7 +556,7 @@ jobs:
           def load_project():
               return json.loads(subprocess.check_output(['plutil', '-convert', 'json', '-o', '-', '--', str(path)]))
           before = load_project(); objects = before['objects']; project = objects[before['rootObject']]
-          targets = [objects[i] for i in project['targets']]
+          targets = [objects[i] for i in project['targets'] if objects[i].get('name') != 'KelvinMac']
           expected_ids = {os.environ['BUNDLE_ID']: ('Kelvin', 'com.apple.product-type.application', os.environ['PROFILE_UUID']),
                           os.environ['EXTENSION_BUNDLE_ID']: ('KelvinQuickWidgets', 'com.apple.product-type.app-extension', os.environ['EXTENSION_PROFILE_UUID'])}
           if len(targets) != 2: sys.exit('Expected exactly two native targets')
