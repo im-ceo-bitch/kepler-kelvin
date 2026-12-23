@@ -1,0 +1,68 @@
+name: Kelvin Desktop Intel
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Desktop version (e.g. 1.1)'
+        required: true
+        default: '1.1'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kelvin-desktop-intel
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'im-ceo-bitch/kepler-kelvin' && github.ref == 'refs/heads/main'
+    runs-on: macos-26-intel
+    timeout-minutes: 100
+    steps:
+      - name: Checkout reviewed main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Select installed Xcode 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          python3 - <<'PY'
+          import glob,os,pathlib,plistlib,re,sys
+          c=[]
+          for f in glob.glob('/Applications/Xcode*.app'):
+              p=pathlib.Path(f)
+              try:
+                  with (p/'Contents/Info.plist').open('rb') as stream: v=plistlib.load(stream)['CFBundleShortVersionString']
+                  if re.fullmatch(r'26(?:\.[0-9]+){0,2}',v) and (p/'Contents/Developer/usr/bin/xcodebuild').is_file():
+                      c.append((tuple(map(int,v.split('.'))),str(p/'Contents/Developer')))
+              except (OSError,ValueError,KeyError):pass
+          if not c:sys.exit('No installed Xcode 26')
+          preferred=[x for x in c if x[0][:2]==(26,6)]
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write('DEVELOPER_DIR='+max(preferred or c)[1]+'\n')
+          PY
+          xcodebuild -version
+          if compgen -G 'kelvin-update-*.zip' >/dev/null; then
+            echo 'Wait for the ZIP unpack workflow before building.'; exit 1
+          fi
+      - name: Build signed Desktop DMG and notarize
+        env:
+          KELVIN_DESKTOP_VERSION: ${{ inputs.version }}
+          KELVIN_DEVELOPER_ID_P12_BASE64: ${{ secrets.KELVIN_DEVELOPER_ID_P12_BASE64 }}
+          KELVIN_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.KELVIN_DEVELOPER_ID_P12_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        shell: bash
+        run: bash Kelvin/EngineRust/desktop/build-desktop.sh "$RUNNER_TEMP/kelvin-desktop-artifact"
+      - name: Publish private workflow artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Kelvin-Desktop-Intel
+          path: ${{ runner.temp }}/kelvin-desktop-artifact
+          compression-level: 0
+          if-no-files-found: error

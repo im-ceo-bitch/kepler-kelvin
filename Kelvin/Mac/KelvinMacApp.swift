@@ -80,9 +80,13 @@ private struct EngineCompletion: Encodable {
 private struct EngineAck: Decodable { let ok: Bool; let receipt: String }
 private enum KelvinRustBridge {
     static var binary: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Kelvin/Engine/1.0.0/bin/kelvin-engine")
+        if KelvinZeroRuntime.isDesktop { return KelvinZeroRuntime.engine }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Kelvin/Engine/1.0.0/bin/kelvin-engine")
     }
-    static var installed: Bool { FileManager.default.isExecutableFile(atPath: binary.path) }
+    static var installed: Bool {
+        if KelvinZeroRuntime.isDesktop {return KelvinZeroRuntime.bundled && KelvinZeroRuntime.installedLocation}
+        return FileManager.default.isExecutableFile(atPath: binary.path)
+    }
     static var operatorInstalled: Bool {
         installed && FileManager.default.fileExists(atPath:binary.deletingLastPathComponent().appendingPathComponent("operator/kelvin_operator.py").path)
     }
@@ -219,12 +223,15 @@ private final class MacExecutionLock {
     @Published private(set) var engineError: String?
     @Published private(set) var otherExecutorOwnsTransport = false
     private let backgroundReview: Bool
+    private let standaloneWorker: Bool
+    private var workerDrainRequested: Bool {MacExecutionLock.drainRequested || (standaloneWorker && !KelvinZeroRuntime.startRequested)}
     private var executionLock: MacExecutionLock?
     var backgroundCanContinue: Bool {
         backgroundReview && executionLock != nil && hasCredential &&
-        ((!accessRejected && !MacExecutionLock.drainRequested) || busy || !engineSlots.isEmpty)
+        ((!accessRejected && !workerDrainRequested) || busy || !engineSlots.isEmpty)
     }
     private var engineSlots = Set<Int>()
+    private var lastScheduleTick=Date.distantPast
     private var credential: String?
     private var poll: Task<Void, Never>?
     private var currentClaim: WorkspaceClaim?
@@ -234,11 +241,13 @@ private final class MacExecutionLock {
     var canPair: Bool { keychainReady && !accessRejected && device == nil && !busy }
     var status: String {
         if !online { return "Offline" }
+        if KelvinZeroRuntime.isDesktop && !backgroundReview { return "Check Zero-Setup background service" }
         if otherExecutorOwnsTransport { return "Transport owned by another Kelvin process" }
         return running ? "Worker running" : "Worker paused"
     }
-    init(backgroundReview:Bool = false) {
+    init(backgroundReview:Bool = false, standaloneWorker:Bool = false) {
         self.backgroundReview=backgroundReview
+        self.standaloneWorker=standaloneWorker
         do {
             if let data = try MacWorkspaceKeychain.read("credential") {
                 guard let value = String(data: data, encoding: .utf8), value.utf8.count == 43 else { throw WorkspaceConnectionError.invalid }
@@ -252,7 +261,7 @@ private final class MacExecutionLock {
             keychainReady = false
             self.error = "Keychain unavailable"
         }
-        if backgroundReview && keychainReady && hasCredential && KelvinRustBridge.installed && !MacExecutionLock.drainRequested {
+        if backgroundReview && keychainReady && hasCredential && KelvinRustBridge.installed && !workerDrainRequested {
             do {
                 executionLock=try MacExecutionLock.acquire()
                 running=executionLock != nil
@@ -301,7 +310,7 @@ private final class MacExecutionLock {
         guard keychainReady, !accessRejected, let credential, !busy else { return }
         if backgroundReview {
             guard executionLock != nil else { return }
-            if MacExecutionLock.drainRequested {
+            if workerDrainRequested {
                 running=false
                 // No new claims during drain. Already-started slots finish/retain receipts.
                 if engineSlots.isEmpty { return }
@@ -314,15 +323,22 @@ private final class MacExecutionLock {
             // Heartbeat records contact separately from the worker's running state.
             try await refresh(api)
             engineReady = KelvinRustBridge.installed
+            if KelvinZeroRuntime.isDesktop && !backgroundReview {return}
             // A paused window can read jobs but must not overwrite another worker's
             // heartbeat or claim cloud work. Hold the lock across the heartbeat.
             if executionLock == nil { executionLock=try MacExecutionLock.acquire() }
             otherExecutorOwnsTransport=executionLock == nil
             guard executionLock != nil else { return }
-            if backgroundReview && MacExecutionLock.drainRequested { running=false }
+            if backgroundReview && workerDrainRequested { running=false }
             let _: WorkspaceOK = try await api.post("device/heartbeat", WorkspaceHeartbeat(running: running,protocolVersion:engineReady ? 2 : 1,operatorVersion:KelvinRustBridge.operatorInstalled ? 1 : 0))
-            if backgroundReview && MacExecutionLock.drainRequested { running=false }
+            if backgroundReview && workerDrainRequested { running=false }
             if running, allowEngine, engineReady, let id=device?.id {
+                if KelvinZeroRuntime.isDesktop && backgroundReview && !workerDrainRequested && Date().timeIntervalSince(lastScheduleTick)>=15 {
+                    lastScheduleTick=Date()
+                    do {_=try await KelvinZeroRuntime.call("schedule-tick",["device":id])}
+                    catch {engineError="Local schedule tick unavailable"}
+                }
+
                 for slot in 0..<2 where !engineSlots.contains(slot) {
                     engineSlots.insert(slot)
                     Task { [weak self] in
@@ -331,13 +347,13 @@ private final class MacExecutionLock {
                             self?.releasePausedOwner()
                         }
                         guard let self, self.running,
-                              !self.backgroundReview || !MacExecutionLock.drainRequested else { return }
+                              !self.backgroundReview || !self.workerDrainRequested else { return }
                         do { try await KelvinRustBridge.step(credential:credential,device:id,slot:slot); self.engineError=nil }
                         catch { self.engineError="Engine unavailable" }
                     }
                 }
             }
-            if backgroundReview && MacExecutionLock.drainRequested { running=false }
+            if backgroundReview && workerDrainRequested { running=false }
             if running {
                 if currentClaim == nil {
                     let response: WorkspaceClaimResult = try await api.post("device/claim", WorkspaceEmpty())
@@ -358,6 +374,7 @@ private final class MacExecutionLock {
         } catch { report(error) }
     }
     func toggleWorker() {
+        if KelvinZeroRuntime.isDesktop {error="Manage background execution in Kelvin Zero-Setup";return}
         if running { running = false; releasePausedOwner(); return }
         guard online, device != nil else { return }
         do {
@@ -484,10 +501,15 @@ private enum MacSection: String, CaseIterable, Identifiable {
 
 @MainActor @main struct KelvinMacEntrypoint {
     static func main() async {
-        if CommandLine.arguments.dropFirst().elementsEqual(["--kelvin-background-review"]) || CommandLine.arguments.dropFirst().elementsEqual(["--kelvin-background-worker"]) {
+        let standalone=CommandLine.arguments.dropFirst().elementsEqual(["--kelvin-zero-worker"])
+        if standalone {
+            guard KelvinZeroRuntime.bundled, KelvinZeroRuntime.installedLocation, KelvinZeroRuntime.startRequested, !KelvinZeroRuntime.legacyPresent() else{return}
+        }
+        if standalone || CommandLine.arguments.dropFirst().elementsEqual(["--kelvin-background-review"]) || CommandLine.arguments.dropFirst().elementsEqual(["--kelvin-background-worker"]) {
             // An explicit local review invocation, never activated by pairing or a UI launch.
             // Same signed executable and Keychain identity as the Mac window.
-            let model=MacWorkspaceModel(backgroundReview:true)
+            if KelvinZeroRuntime.isDesktop && !standalone && !KelvinZeroRuntime.allowedMigrationWorker{return}
+            let model=standalone ? MacWorkspaceModel(backgroundReview:true,standaloneWorker:true) : MacWorkspaceModel(backgroundReview:true)
             while model.backgroundCanContinue {
                 do { try await Task.sleep(for:.seconds(1)) } catch { break }
             }
@@ -529,8 +551,10 @@ private enum MacSection: String, CaseIterable, Identifiable {
     var body: some View {
         Text(LocalizedStringKey(model.status))
         Button("Open Kelvin") { openWindow(id: "main") }
-        Button(LocalizedStringKey(model.running ? "Pause worker" : "Start worker")) { model.toggleWorker() }
-            .disabled(!model.online && !model.running)
+        if !KelvinZeroRuntime.isDesktop {
+            Button(LocalizedStringKey(model.running ? "Pause worker" : "Start worker")) { model.toggleWorker() }
+                .disabled(!model.online && !model.running)
+        }
         Divider()
         Button("Quit Kelvin") { NSApplication.shared.terminate(nil) }
     }
@@ -540,6 +564,8 @@ private enum MacSection: String, CaseIterable, Identifiable {
     @ObservedObject var model: MacWorkspaceModel
     @Binding var accent: String
     @State private var section: MacSection? = .kelvin
+    @State private var showZeroSetup=false
+    @AppStorage("kelvin.zero.setup.presented") private var zeroSetupPresented=false
     @State private var jobID: String?
     @State private var code = ""
     @State private var send = false
@@ -578,8 +604,8 @@ private enum MacSection: String, CaseIterable, Identifiable {
             .toolbar {
                 ToolbarItem {
                     Button(LocalizedStringKey(model.running ? "Pause worker" : "Start worker"), systemImage: model.running ? "pause.circle" : "play.circle") {
-                        model.toggleWorker()
-                    }.disabled(!model.online && !model.running)
+                        if KelvinZeroRuntime.isDesktop {showZeroSetup=true}else{model.toggleWorker()}
+                    }.disabled(!KelvinZeroRuntime.isDesktop && !model.online && !model.running)
                 }
             }
         }
@@ -598,6 +624,8 @@ private enum MacSection: String, CaseIterable, Identifiable {
             Button("Cancel task", role: .destructive) { cancelID = nil; Task { await model.cancel(id) } }
         }
         .onChange(of: model.device?.id) { _, _ in jobID = nil }
+        .sheet(isPresented:$showZeroSetup){KelvinZeroSetupView(model:model)}
+        .task {if KelvinZeroRuntime.isDesktop && !zeroSetupPresented {zeroSetupPresented=true;showZeroSetup=true}}
     }
     private var composer: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -689,13 +717,14 @@ private enum MacSection: String, CaseIterable, Identifiable {
     }
     private var devices: some View {
         Form {
+            Section("Kelvin Zero-Setup"){Button("Open setup"){showZeroSetup=true}}
             Section("Connect Mac") {
                 if let device = model.device {
                     LabeledContent("Device name", value: device.name)
                     LabeledContent("Status") { Text(LocalizedStringKey(model.status)) }
                     LabeledContent("Rust Engine") { Text(LocalizedStringKey(model.engineReady ? "Ready" : "Engine not installed")) }
                     if let error=model.engineError { Text(LocalizedStringKey(error)).foregroundStyle(.orange) }
-                    Toggle("Allow Rust execution",isOn:$model.allowEngine).disabled(!model.engineReady)
+                    Toggle("Allow Rust execution",isOn:$model.allowEngine).disabled(!model.engineReady || KelvinZeroRuntime.isDesktop)
                     Text("Answers and read-only tools only.").font(.caption).foregroundStyle(.secondary)
                     LabeledContent("Expires") { Text(Date(timeIntervalSince1970: Double(device.expires)), style: .date) }
                     Button("Remove", role: .destructive) { disconnect = true }.disabled(model.busy)
@@ -751,8 +780,14 @@ private struct KelvinOperatorReview: View {
             guard UUID(uuidString:deviceID) != nil,KelvinRustBridge.operatorInstalled else{throw WorkspaceConnectionError.invalid}
             let root=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Kelvin/Engine/0.3.0/state/").appendingPathComponent(deviceID).appendingPathComponent("operator")
             let script=KelvinRustBridge.binary.deletingLastPathComponent().appendingPathComponent("operator/kelvin_operator.py")
-            let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/bin/env")
-            p.arguments=["python3",script.path,"--root",root.path]+args
+            let p=Process()
+            if KelvinZeroRuntime.isDesktop {
+                p.executableURL=KelvinZeroRuntime.python
+                p.arguments=["-B","-E","-s",script.path,"--root",root.path]+args
+            } else {
+                p.executableURL=URL(fileURLWithPath:"/usr/bin/env")
+                p.arguments=["python3",script.path,"--root",root.path]+args
+            }
             p.environment=["HOME":FileManager.default.homeDirectoryForCurrentUser.path,"PATH":"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin","LANG":"en_US.UTF-8"]
             let pipe=Pipe();p.standardOutput=pipe;p.standardError=FileHandle.nullDevice;p.standardInput=FileHandle.nullDevice
             try p.run()

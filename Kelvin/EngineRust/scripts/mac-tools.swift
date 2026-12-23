@@ -63,6 +63,15 @@ do {
     case "permissions":
         try exact(a,1)
         try emit(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess()])
+    // These two explicit, local onboarding operations are deliberately absent
+    // from the remote Rust and operator allowlists. macOS remains the authority.
+    case "request-accessibility":
+        try exact(a,1)
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        try emit(["accessibility": AXIsProcessTrustedWithOptions(options)])
+    case "request-screen-recording":
+        try exact(a,1)
+        try emit(["screenRecording": CGRequestScreenCaptureAccess()])
     case "browsers":
         try exact(a,1)
         try emit(["apps": browserIDs.map { ["bundleID": $0, "installed": NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil] }])

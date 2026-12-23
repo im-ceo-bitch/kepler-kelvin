@@ -24,7 +24,7 @@ fn fail(message:&str)->Execution {output("failed","none",message)}
 fn home()->Result<PathBuf>{Ok(PathBuf::from(std::env::var_os("HOME").ok_or_else(||anyhow!("HOME unavailable"))?))}
 fn find(name:&str)->Option<PathBuf>{
     let mut dirs=vec![PathBuf::from("/opt/homebrew/bin"),PathBuf::from("/usr/local/bin"),PathBuf::from("/usr/bin"),PathBuf::from("/bin")];
-    if let Ok(h)=home(){dirs.push(h.join(".local/bin"));dirs.push(h.join(".npm-global/bin"));dirs.push(h.join(".cargo/bin"));}
+    if let Ok(h)=home(){dirs.push(h.join(".local/bin"));dirs.push(h.join(".local/node/bin"));dirs.push(h.join(".npm-global/bin"));dirs.push(h.join(".cargo/bin"));}
     // The path is fixed to locally installed programs. Remote input never selects an executable.
     dirs.into_iter().map(|d|d.join(name)).find(|p|p.is_file())
 }
@@ -39,7 +39,7 @@ fn drain<R:Read+Send+'static>(mut r:R,limit:usize)->std::sync::mpsc::Receiver<(V
 }
 fn command(path:&Path,args:&[&str],stdin:Option<&str>,cwd:&Path,timeout:Duration)->Result<CommandResult>{
     let mut c=Command::new(path);c.args(args).current_dir(cwd).env_clear()
-        .env("HOME",home()?).env("PATH","/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+        .env("HOME",home()?).env("PATH",format!("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{}:{}:{}:{}",home()?.join(".local/bin").display(),home()?.join(".local/node/bin").display(),home()?.join(".npm-global/bin").display(),home()?.join(".cargo/bin").display()))
         .env("LANG","en_US.UTF-8").env("TMPDIR",cwd)
         .stdin(if stdin.is_some(){Stdio::piped()}else{Stdio::null()})
         .stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -247,11 +247,13 @@ fn operator_request(text:&str,id:&str,agent:&str,parent:&Path,run_dir:&Path)->Ex
  let attempt:Result<Value>=(||{
   let mut v:Value=serde_json::from_str(text)?;
   if v["operation"]=="operator.request"{v["id"]=json!(id);v["agent"]=json!(agent);}
-  let python=find("python3").ok_or_else(||anyhow!("python3 missing"))?;
+  let engine_parent=std::env::current_exe()?.parent().ok_or_else(||anyhow!("engine location"))?.to_path_buf();
+  let bundled=engine_parent.join("python/bin/python3");
+  let python=if bundled.is_file(){bundled}else{find("python3").ok_or_else(||anyhow!("python3 missing"))?};
   let script=std::env::current_exe()?.parent().ok_or_else(||anyhow!("engine location"))?.join("operator/kelvin_operator.py");
   if !script.is_file(){bail!("operator adapter missing")}
   let root=parent.join("operator");
-  let r=command(&python,&[script.to_str().ok_or_else(||anyhow!("path"))?,"--root",root.to_str().ok_or_else(||anyhow!("path"))?,"remote"],Some(&v.to_string()),run_dir,Duration::from_secs(20))?;
+  let r=command(&python,&["-B","-E","-s",script.to_str().ok_or_else(||anyhow!("path"))?,"--root",root.to_str().ok_or_else(||anyhow!("path"))?,"remote"],Some(&v.to_string()),run_dir,Duration::from_secs(20))?;
   if !r.success{bail!("operator request denied")}
   Ok(serde_json::from_str(&r.stdout)?)
  })();

@@ -72,7 +72,7 @@ class Mac:
         r=self.ctl("/bin/launchctl","list")
         for l in r.stdout.decode(errors="replace").splitlines():
             cols=l.split()
-            if len(cols)>=3 and relevant(cols[-1]) and not cols[-1].startswith(PREFIX):
+            if len(cols)>=3 and relevant(cols[-1]) and not cols[-1].startswith(PREFIX) and not cols[-1].startswith("application.com.kelvin.ac.mac."):
                 check(cols[-1] in found,"Loaded legacy service without reviewed plist")
         return found
     def no_legacy_processes(self,roots):
@@ -81,18 +81,27 @@ class Mac:
         for line in r.stdout.decode(errors="replace").splitlines():
             check(not any(m in line for m in markers),"Legacy process still running; inspect locally")
     def release(self,app,engine,python):
-        owned(app,self.home,"dir");owned(engine,self.home,"dir")
-        check(engine==self.home/"Library/Application Support/Kelvin/Engine/1.0.0/bin","Unexpected engine version directory")
+        check(app.is_absolute() and app.resolve()==app and app.is_dir(),"Canonical app bundle required")
         info=plistlib.loads((app/"Contents/Info.plist").read_bytes())
+        desktop=info.get("KelvinDistribution")=="desktop"
+        if desktop:
+            check(app in (path("/Applications/KelvinMac.app"),self.home/"Applications/KelvinMac.app"),"Install KelvinMac.app in Applications first")
+            check(engine==app/"Contents/Resources/KelvinRuntime/bin" and engine.resolve()==engine,"Expected signed embedded runtime")
+            check(python==(engine/"python/bin/python3").resolve() and python.is_relative_to(engine),"Expected embedded Python")
+        else:
+            owned(app,self.home,"dir");owned(engine,self.home,"dir")
+            check(engine==self.home/"Library/Application Support/Kelvin/Engine/1.0.0/bin","Unexpected engine version directory")
         check(info.get("CFBundleIdentifier")=="com.kelvin.ac.mac" and info.get("CFBundleExecutable")=="KelvinMac")
         run(["/usr/bin/codesign","--verify","--deep","--strict",app],timeout=120)
         s=run(["/usr/bin/codesign","-dv","--verbose=4",app],allow_failure=True)
         check(re.search(rb"(?m)^TeamIdentifier=[A-Z0-9]{10}$",s.stderr),"A stable signing identity is required for Keychain/TCC")
+        if desktop:
+            check(re.search(rb"(?m)^TeamIdentifier=HVT4U96286$",s.stderr) and b"Authority=Developer ID Application:" in s.stderr,"Expected Kelvin Developer ID signature")
         arch=os.uname().machine
         for b in (app/"Contents/MacOS/KelvinMac",engine/"kelvin-engine",engine/"kelvin-mac-tools"):
             check(arch in run(["/usr/bin/lipo","-archs",b]).stdout.decode().split(),"Wrong CPU architecture")
         check(python.is_absolute() and python.resolve()==python and python.is_file())
-        run([python,"-c","import sys; assert sys.version_info >= (3,10)"])
+        run([python,"-B","-E","-s","-c","import sys; assert sys.version_info >= (3,10)"])
         return {"app":tree_identity(app),"engine":tree_identity(engine),"python":hash_file(python)}
 def sql_count(p,query):
     if not p.exists():return 0
@@ -373,7 +382,7 @@ def prepare(root,home,mac,manifest):
             private_read(credential)
         dest=root/"configs"/(alias+".json");write_new(dest,canonical(selected).encode())
         publishers[alias]={"root":str(r),"config":str(dest),"sha256":hash_file(dest),"origin":w.origin}
-        service("gateway."+alias,"gateway",[python,"-B",engine/"operator/kelvin_gateway.py","--root",r,"--config",dest,"--serve","--admit","--confirm-exclusive"])
+        service("gateway."+alias,"gateway",[python,"-B","-E","-s",engine/"operator/kelvin_gateway.py","--root",r,"--config",dest,"--serve","--admit","--confirm-exclusive"])
     check(set(obj["bots"])=={"primary","secondary"},"Explicit two-bot wiring required")
     ids=set()
     for alias,v in obj["bots"].items():
@@ -383,9 +392,9 @@ def prepare(root,home,mac,manifest):
         token=owned(cfg["token_file"],home,"file");private_read(token)
         check(not any(overlap(token,path(x)) for x in roots.values()),"Telegram token file inside legacy storage")
         bots[alias]={"root":str(r),"config_sha256":hash_file(r/"operator-config.json")}
-        service("telegram."+alias,"telegram",[python,"-B",engine/"operator/kelvin_telegram.py","--root",r,"--bot",alias,"--confirm-exclusive","--serve"])
+        service("telegram."+alias,"telegram",[python,"-B","-E","-s",engine/"operator/kelvin_telegram.py","--root",r,"--bot",alias,"--confirm-exclusive","--serve"])
     scheduler=enrolled_root(obj["scheduler"]);load_config(scheduler)
-    service("scheduler","scheduler",[python,"-B",engine/"operator/kelvin_local.py","--root",scheduler,"schedule-serve"])
+    service("scheduler","scheduler",[python,"-B","-E","-s",engine/"operator/kelvin_local.py","--root",scheduler,"schedule-serve"])
     plan={"version":1,"app":str(app),"engine":str(engine),"python":str(python),"release":release,"publishers":publishers,"bots":bots,"scheduler":str(scheduler),"legacy":legacy,"legacy_roots":roots,"new_services":services}
     write_new(root/"plan.json",canonical(plan).encode());write_new(root/"journal.json",canonical({"digest":digest(plan),"phase":"prepared","created_at":now(),"evidence":{}}).encode())
     return {"phase":"prepared","plan_digest":digest(plan),"services":len(services),"required_pre":PRE,"required_live":LIVE,"required_post":CAPS}

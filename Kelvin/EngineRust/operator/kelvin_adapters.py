@@ -1,6 +1,6 @@
 """Typed local adapters. No account login flow, no shell interpolation, no remote command strings."""
 import concurrent.futures, hashlib, json, os, pathlib, queue, re, shutil, signal, stat, subprocess, tempfile, threading, time, uuid
-import urllib.request, urllib.error
+import urllib.request, urllib.error, ssl
 from urllib.parse import urlsplit
 
 class AdapterError(Exception):pass
@@ -63,7 +63,14 @@ def http_json(url,body,headers=None,timeout=30):
     u=urlsplit(url);check((u.scheme=="https" and u.hostname and not u.username and not u.password) or (u.scheme=="http" and u.hostname=="127.0.0.1" and not u.username and not u.password))
     req=urllib.request.Request(url,data=stable(body).encode(),headers={"Content-Type":"application/json","Accept":"application/json",**(headers or {})},method="POST")
     try:
-        with urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler({})).open(req,timeout=timeout) as r:
+        # The private portable interpreter includes a reviewed CA bundle. No insecure
+        # TLS setting and no ambient proxy or redirect is allowed.
+        try:
+            import certifi
+            context=ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            context=ssl.create_default_context()
+        with urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=context)).open(req,timeout=timeout) as r:
             b=r.read(2*1024*1024+1);check(len(b)<=2*1024*1024);return json.loads(b)
     except (urllib.error.URLError,TimeoutError,ValueError):raise AdapterError("HTTP unavailable or ambiguous")
 class MCP:
