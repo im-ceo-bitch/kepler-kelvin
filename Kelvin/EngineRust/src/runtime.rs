@@ -6,7 +6,7 @@ use serde::{Deserialize,Serialize};
 use serde_json::{json,Value};
 use fs2::FileExt;
 use std::{fs,io::{Read,Write},path::{Path,PathBuf},process::{Command,Stdio},thread,time::{Duration,Instant}};
-#[cfg(unix)] use std::os::unix::{fs::{OpenOptionsExt,PermissionsExt},process::CommandExt};
+#[cfg(unix)] use std::os::unix::{fs::{OpenOptionsExt,PermissionsExt,DirBuilderExt,MetadataExt},process::CommandExt};
 
 #[derive(Debug,Deserialize,Serialize,Clone)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -108,11 +108,37 @@ pub fn parse_claude(raw:&str)->Result<String>{
  if v["is_error"]!=false||v["type"]!="result"||v["subtype"]!="success"{bail!("provider failed");}
  v["result"].as_str().filter(|s|!s.trim().is_empty()).map(str::to_owned).ok_or_else(||anyhow!("empty answer"))
 }
-fn answer(text:&str,dir:&Path)->Execution{
+fn model_slot(subagent:bool)->Result<fs::File>{
+ let root=home()?.join("Library/Application Support/Kelvin/Engine/model-slots");
+ let mut builder=fs::DirBuilder::new();builder.recursive(true);
+ #[cfg(unix)] builder.mode(0o700);
+ builder.create(&root)?;
+ let m=fs::symlink_metadata(&root)?;
+ if !m.is_dir()||m.file_type().is_symlink(){bail!("private model slots required")}
+ #[cfg(unix)] if m.uid()!=unsafe{libc::geteuid()}||m.permissions().mode()&0o077!=0{bail!("private model slots required")}
+ let kind=if subagent{"subagent"}else{"main"};
+ let until=Instant::now()+Duration::from_secs(35);
+ loop{
+  for slot in 0..2{
+   let mut o=fs::OpenOptions::new();o.read(true).write(true).create(true);
+   #[cfg(unix)] o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+   let f=o.open(root.join(format!("{kind}-{slot}.lock")))?;
+   let m=f.metadata()?;if !m.is_file(){bail!("invalid model slot")}
+   #[cfg(unix)] if m.uid()!=unsafe{libc::geteuid()}||m.permissions().mode()&0o077!=0{bail!("invalid model slot")}
+   if f.try_lock_exclusive().is_ok(){return Ok(f)}
+  }
+  if Instant::now()>=until{bail!("model concurrency quota busy")}
+  thread::sleep(Duration::from_millis(150))
+ }
+}
+fn answer(text:&str,dir:&Path,route:Option<(&str,&str)>)->Execution{
  // Only preflight failures cause fallback. Once inference starts, a lost/error response
  // may have consumed quota; do not silently issue the same prompt to another model.
- let prompt=format!("Return an answer or a plan only. No commands, tools, file access, account access, publication, purchases, or external actions. Never claim that an action was executed.\n\nUser request:\n{text}");
+ let role_text=route.and_then(|(agent,_)|crate::parity::role(agent).ok()).unwrap_or("");
+ let prefix=if role_text.is_empty(){String::new()}else{format!("{role_text}\n")};
+ let prompt=format!("{prefix}Return an answer or a plan only. No commands, tools, file access, account access, publication, purchases, or external actions. Never claim that an action was executed.\n\nUser request:\n{text}");
  for provider in [Provider::Codex,Provider::Claude]{
+  if let Some((_,preference))=route {if preference!="auto"&&preference!=provider.name(){continue;}}
   let Some(path)=find(provider.name()) else{continue;};
   if !provider.ready(&path,dir){continue;}
   let config=r#"{"mcpServers":{}}"#;
@@ -153,14 +179,88 @@ fn tool(name:&str,dir:&Path)->Execution{
   _=>fail("Local tool failed or did not provide evidence."),
  }
 }
+fn parity_tool(text:&str,parent:&Path,run_dir:&Path)->Execution {
+ use crate::parity;
+ let result:Result<Value>=(||{
+  match text{
+    "agents.list"=>Ok(parity::agent_catalog()),
+    "skills.list"=>Ok(parity::skill_catalog()),
+    "projects.list"=>parity::catalog(parent),
+    "mac.frontmost"=>{
+      let p=native_helper().ok_or_else(||anyhow!("helper unavailable"))?;
+      let r=command(&p,&["frontmost"],None,run_dir,Duration::from_secs(10))?;
+      if !r.success{bail!("native tool failed")}
+      let v:Value=serde_json::from_str(&r.stdout)?;
+      let bundle=v["bundleID"].as_str().filter(|x|x.len()<=200).ok_or_else(||anyhow!("bundle not available"))?;
+      Ok(json!({"bundleID":bundle}))
+    },
+    _=>{
+      let r=parity::is_project(text).ok_or_else(||anyhow!("invalid project tool"))?;
+      parity::with_project(parent,&r.project,|cwd|{
+        let p=find("git").ok_or_else(||anyhow!("git unavailable"))?;
+        let mut args=vec!["--no-pager","--no-optional-locks","-c","core.fsmonitor=false","-c","core.hooksPath=/dev/null"];
+        match r.operation.as_str(){
+          "project.status"=>args.extend(["diff","--cached","--name-status","-z","--no-ext-diff","--no-textconv","--ignore-submodules=all","HEAD","--"]),
+          "project.diff"=>args.extend(["diff","--cached","--numstat","-z","--no-ext-diff","--no-textconv","--ignore-submodules=all","HEAD","--"]),
+          "project.files"=>args.extend(["ls-files","-z","--"]),
+          _=>bail!("unsupported project action")
+        }
+        let out=command(&p,&args,None,cwd,Duration::from_secs(30))?;
+        if !out.success{bail!("git observation failed")}
+        let count=out.stdout.split('\0').filter(|x|!x.is_empty()).count();
+        // Raw paths, file contents and git config are never returned.
+        Ok(json!({"project":r.project,"operation":r.operation,"record_count":count,
+          "detail":if r.operation=="project.files"{"tracked entries"}else{"staged changes only; raw NUL-delimited metadata records, renames may contribute extra records"},
+          "raw_paths_disclosed":false}))
+      })
+    }
+  }
+ })();
+ match result{Ok(v)=>output("completed","local",&v.to_string()),Err(_)=>fail("Typed local operation denied, not enrolled, or unavailable. No raw local error exported.")}
+}
 fn return_receipt(id:&str,r:Receipt)->Result<RemoteReceipt>{
  let e:Execution=serde_json::from_value(r.result)?;
  Ok(RemoteReceipt{id:id.into(),receipt:r.receipt_id,outcome:e.outcome,provider:e.provider,text:e.text})
 }
 pub fn run_remote(store:&mut Store,db:&Path,request:RemoteRequest)->Result<RemoteReceipt>{
+ run_common(store,db,request,None,false)
+}
+pub fn run_routed_remote(store:&mut Store,db:&Path,r:crate::parity::RoutedRequest)->Result<RemoteReceipt>{
+ crate::parity::validate(&r,tools())?;
+ let request=RemoteRequest{id:r.id,mode:r.mode,text:r.text,may_execute:r.may_execute};
+ run_common(store,db,request,Some((r.agent.as_str(),r.provider_preference.as_str())),false)
+}
+pub fn run_operator_remote(store:&mut Store,db:&Path,r:crate::parity::RoutedRequest)->Result<RemoteReceipt>{
+ if r.protocol_version!=2||r.mode!="tool"||r.provider_preference!="auto"||!crate::parity::AGENTS.contains(&r.agent.as_str()){bail!("invalid operator route")}
+ let v:Value=serde_json::from_str(&r.text)?;
+ let obj=v.as_object().ok_or_else(||anyhow!("invalid operator request"))?;
+ match v["operation"].as_str(){
+  Some("operator.catalog") if obj.len()==1=>{},
+  Some("operator.status") if obj.len()==2&&v["id"].as_str().and_then(|id|uuid::Uuid::parse_str(id).ok()).is_some()=>{},
+  Some("operator.request") if obj.len()==2&&v["plan"].is_object()=>{},
+  _=>bail!("invalid operator request")
+ }
+ let request=RemoteRequest{id:r.id,mode:r.mode,text:r.text,may_execute:r.may_execute};
+ run_common(store,db,request,Some((r.agent.as_str(),r.provider_preference.as_str())),true)
+}
+fn operator_request(text:&str,id:&str,agent:&str,parent:&Path,run_dir:&Path)->Execution{
+ let attempt:Result<Value>=(||{
+  let mut v:Value=serde_json::from_str(text)?;
+  if v["operation"]=="operator.request"{v["id"]=json!(id);v["agent"]=json!(agent);}
+  let python=find("python3").ok_or_else(||anyhow!("python3 missing"))?;
+  let script=std::env::current_exe()?.parent().ok_or_else(||anyhow!("engine location"))?.join("operator/kelvin_operator.py");
+  if !script.is_file(){bail!("operator adapter missing")}
+  let root=parent.join("operator");
+  let r=command(&python,&[script.to_str().ok_or_else(||anyhow!("path"))?,"--root",root.to_str().ok_or_else(||anyhow!("path"))?,"remote"],Some(&v.to_string()),run_dir,Duration::from_secs(20))?;
+  if !r.success{bail!("operator request denied")}
+  Ok(serde_json::from_str(&r.stdout)?)
+ })();
+ match attempt{Ok(v)=>output("completed","local",&v.to_string()),Err(_)=>fail("Operator request unavailable or denied. No external operation was executed.")}
+}
+fn run_common(store:&mut Store,db:&Path,request:RemoteRequest,route:Option<(&str,&str)>,operator:bool)->Result<RemoteReceipt>{
  let id=uuid::Uuid::parse_str(&request.id)?.to_string();
  if !matches!(request.mode.as_str(),"answer"|"tool")||request.text.trim().is_empty()||request.text.len()>12000 {bail!("invalid request");}
- if request.mode=="tool"&&!tools().contains(&request.text.as_str()){bail!("unknown tool");}
+ if route.is_none()&&request.mode=="tool"&&!tools().contains(&request.text.as_str()){bail!("unknown tool");}
  let parent=db.parent().ok_or_else(||anyhow!("private db directory required"))?;
  // The lock spans external execution and receipt commit; a second process can only
  // obtain the same receipt, never duplicate the call. OS releases lock on process exit.
@@ -168,14 +268,22 @@ pub fn run_remote(store:&mut Store,db:&Path,request:RemoteRequest)->Result<Remot
  #[cfg(unix)] options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
  let lock=options.open(parent.join(format!("remote-{id}.lock")))?;
  lock.try_lock_exclusive().map_err(|_|anyhow!("job already executing"))?;
- let spec=NewTask{idempotency_key:format!("remote:{id}"),agent:"kelvin".into(),kind:"remote".into(),resource:None,payload:json!({"mode":request.mode,"text":request.text}),retry_safe:false,max_attempts:1};
+ let payload=if let Some((agent,provider))=route{let mut v=json!({"mode":request.mode,"text":request.text,"protocolVersion":2,"agent":agent,"providerPreference":provider});if operator{v["operatorVersion"]=json!(1);}v}
+ else{json!({"mode":request.mode,"text":request.text})};
+ let spec=NewTask{idempotency_key:format!("remote:{id}"),agent:route.map(|x|x.0).unwrap_or("kelvin").into(),kind:"remote".into(),resource:None,payload,retry_safe:false,max_attempts:1};
  let task=store.submit(&spec,now_ms())?;
  if let Some(saved)=store.saved_receipt(&task.id)?{return return_receipt(&id,saved);}
  if !request.may_execute||task.state!="queued"{return return_receipt(&id,store.interrupt_remote(&task.id,now_ms())?);}
  let claim=store.claim_exact(&task.id,"native-transport",now_ms())?.ok_or_else(||anyhow!("claim unavailable"))?;
  let dir=tempfile::Builder::new().prefix("kelvin-run-").tempdir_in(parent)?;
  #[cfg(unix)] fs::set_permissions(dir.path(),fs::Permissions::from_mode(0o700))?;
- let result=if request.mode=="answer"{answer(&request.text,dir.path())}else{tool(&request.text,dir.path())};
+ let result=if operator{operator_request(&request.text,&id,route.map(|x|x.0).unwrap_or("kelvin"),parent,dir.path())}
+ else if request.mode=="answer"{
+    let subagent=parent.file_name().is_some_and(|n|n=="subagents");
+    match model_slot(subagent){Ok(_slot)=>answer(&request.text,dir.path(),route),Err(_)=>fail("Kelvin model slots busy or unavailable. No provider call was made.")}
+ }
+ else if route.is_some()&&!tools().contains(&request.text.as_str()){parity_tool(&request.text,parent,dir.path())}
+ else{tool(&request.text,dir.path())};
  // If local clock jumped or the machine slept, record interruption rather than retry.
  let receipt=match store.finish(&task.id,&claim.lease_token,if result.outcome=="completed"{"completed"}else{"failed"},&serde_json::to_value(&result)?,now_ms()){
   Ok(r)=>r,Err(_)=>store.interrupt_remote(&task.id,now_ms())?

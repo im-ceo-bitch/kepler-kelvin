@@ -8,6 +8,8 @@ use std::{path::Path, time::{Duration, SystemTime, UNIX_EPOCH}};
 use uuid::Uuid;
 
 pub mod runtime;
+pub mod scheduler;
+pub mod parity;
 pub const SCHEMA: &str = include_str!("schema.sql");
 const TASK_FIELDS: &str = "id,idempotency_key,agent,kind,resource,payload,retry_safe,max_attempts,state,attempt,worker,lease_until_ms,created_ms,updated_ms,result";
 

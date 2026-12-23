@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import Security
 import CryptoKit
+import Darwin
 
 // The Mac receives an independent, device-scoped credential, not the iPhone's session.
 private enum MacWorkspaceKeychain {
@@ -41,8 +42,12 @@ private struct MacPending: Codable {
     let text: String
     let priority: Bool
     var mode: String? = nil
+    var engineProtocol: Int? = nil
+    var agent: String? = nil
+    var providerPreference: String? = nil
+    var operatorVersion: Int? = nil
     var submission: WorkspaceSubmission {
-        WorkspaceSubmission(deviceId: deviceId, intent: intent, kind: kind, text: text, priority: priority, mode: mode)
+        WorkspaceSubmission(deviceId: deviceId, intent: intent, kind: kind, text: text, priority: priority, mode: mode, engineProtocol: engineProtocol, agent: agent, providerPreference: providerPreference, operatorVersion:operatorVersion)
     }
 }
 private struct EngineClaim: Codable, Sendable {
@@ -50,9 +55,13 @@ private struct EngineClaim: Codable, Sendable {
     let mode: String
     let text: String
     let mayExecute: Bool
+    var protocolVersion: Int? = nil
+    var agent: String? = nil
+    var providerPreference: String? = nil
+    var operatorVersion: Int? = nil
 }
 private struct EngineClaimResponse: Decodable { let claim: EngineClaim?; let deliveredReceipt: String? }
-private struct EngineLease: Codable { let lease: String }
+private struct EngineLease: Codable { let lease: String; var protocolVersion:Int? = nil; var operatorVersion:Int? = nil }
 private struct EngineResult: Codable, Sendable {
     let id: String
     let receipt: String
@@ -71,9 +80,14 @@ private struct EngineCompletion: Encodable {
 private struct EngineAck: Decodable { let ok: Bool; let receipt: String }
 private enum KelvinRustBridge {
     static var binary: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Kelvin/Engine/0.3.0/bin/kelvin-engine")
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Kelvin/Engine/1.0.0/bin/kelvin-engine")
     }
     static var installed: Bool { FileManager.default.isExecutableFile(atPath: binary.path) }
+    static var operatorInstalled: Bool {
+        installed && FileManager.default.fileExists(atPath:binary.deletingLastPathComponent().appendingPathComponent("operator/kelvin_operator.py").path)
+    }
+    // Preserve the Stage 03 durable receipt and per-task locks when replacing the binary.
+    // Do NOT put queue state under a new binary-version directory.
     static func run(_ claim: EngineClaim, device: String) async throws -> EngineResult {
         // No account credentials, lease token or provider credentials are passed to Rust.
         // The task is sent on stdin; the result is the durable receipt, never console logs.
@@ -130,7 +144,7 @@ private enum KelvinRustBridge {
             try MacWorkspaceKeychain.save(Data(lease.utf8),account:name)
         }
         let api=WorkspaceAPI(token:credential)
-        let response:EngineClaimResponse=try await api.post("device/engine/claim",EngineLease(lease:lease))
+        let response:EngineClaimResponse=try await api.post("device/engine/claim",EngineLease(lease:lease,protocolVersion:2,operatorVersion:KelvinRustBridge.operatorInstalled ? 1 : 0))
         guard let claim=response.claim else{if let receipt=response.deliveredReceipt{try await markDelivered(receipt,device:device)};try MacWorkspaceKeychain.remove(name);return}
         let result=try await run(claim,device:device)
         do {
@@ -148,6 +162,41 @@ private enum KelvinRustBridge {
         }
     }
 }
+// One local transport owner across the window and the independent launch agent.
+// Never remove the lock file: the kernel releases an open flock on process exit.
+private final class MacExecutionLock {
+    private let fd: Int32
+    private init(_ fd: Int32) { self.fd = fd }
+    deinit { _ = Darwin.flock(fd, LOCK_UN); _ = Darwin.close(fd) }
+    static var directory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Kelvin/Engine/transport-review", isDirectory:true)
+    }
+    static func acquire() throws -> MacExecutionLock? {
+        let root = directory
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        var info = stat()
+        guard Darwin.lstat(root.path, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid(),
+              (info.st_mode & 0o077) == 0 else { throw WorkspaceConnectionError.invalid }
+        let path=root.appendingPathComponent("executor.lock").path
+        let fd=Darwin.open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        guard fd >= 0 else { throw WorkspaceConnectionError.invalid }
+        guard Darwin.fstat(fd,&info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == getuid(), (info.st_mode & 0o077) == 0 else {
+            _ = Darwin.close(fd); throw WorkspaceConnectionError.invalid
+        }
+        if Darwin.flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let code=errno; _ = Darwin.close(fd)
+            if code == EWOULDBLOCK || code == EAGAIN { return nil }
+            throw WorkspaceConnectionError.invalid
+        }
+        return MacExecutionLock(fd)
+    }
+    static var drainRequested: Bool {
+        FileManager.default.fileExists(atPath:directory.appendingPathComponent("drain").path)
+    }
+}
 @MainActor final class MacWorkspaceModel: ObservableObject {
     @Published private(set) var device: WorkspaceDevice?
     @Published private(set) var jobs: [WorkspaceJob] = []
@@ -161,9 +210,20 @@ private enum KelvinRustBridge {
     @Published var priority = false
     @Published var mode = "held"
     @Published var tool = "system.health"
+    @Published var routed = false
+    @Published var agent = "kelvin"
+    @Published var providerPreference = "auto"
+    @Published var projectID = ""
     @Published var allowEngine = false
     @Published private(set) var engineReady = KelvinRustBridge.installed
     @Published private(set) var engineError: String?
+    @Published private(set) var otherExecutorOwnsTransport = false
+    private let backgroundReview: Bool
+    private var executionLock: MacExecutionLock?
+    var backgroundCanContinue: Bool {
+        backgroundReview && executionLock != nil && hasCredential &&
+        ((!accessRejected && !MacExecutionLock.drainRequested) || busy || !engineSlots.isEmpty)
+    }
     private var engineSlots = Set<Int>()
     private var credential: String?
     private var poll: Task<Void, Never>?
@@ -174,9 +234,11 @@ private enum KelvinRustBridge {
     var canPair: Bool { keychainReady && !accessRejected && device == nil && !busy }
     var status: String {
         if !online { return "Offline" }
+        if otherExecutorOwnsTransport { return "Transport owned by another Kelvin process" }
         return running ? "Worker running" : "Worker paused"
     }
-    init() {
+    init(backgroundReview:Bool = false) {
+        self.backgroundReview=backgroundReview
         do {
             if let data = try MacWorkspaceKeychain.read("credential") {
                 guard let value = String(data: data, encoding: .utf8), value.utf8.count == 43 else { throw WorkspaceConnectionError.invalid }
@@ -190,12 +252,34 @@ private enum KelvinRustBridge {
             keychainReady = false
             self.error = "Keychain unavailable"
         }
+        if backgroundReview && keychainReady && hasCredential && KelvinRustBridge.installed && !MacExecutionLock.drainRequested {
+            do {
+                executionLock=try MacExecutionLock.acquire()
+                running=executionLock != nil
+                allowEngine=running
+            } catch {
+                self.error="Background transport lock unavailable"
+            }
+        }
         poll = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.tick()
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
             }
         }
+    }
+    func finishBackgroundReview() async {
+        guard backgroundReview, executionLock != nil, !busy, engineSlots.isEmpty else { return }
+        running=false; allowEngine=false; poll?.cancel()
+        if !accessRejected, let credential {
+            // Final best-effort paused heartbeat; failure is not a successful drain receipt.
+            do {
+                let _:WorkspaceOK=try await WorkspaceAPI(token:credential).post("device/heartbeat", WorkspaceHeartbeat(running:false,protocolVersion:KelvinRustBridge.installed ? 2 : 1,operatorVersion:KelvinRustBridge.operatorInstalled ? 1 : 0))
+            } catch { /* server may still show last heartbeat until it expires */ }
+        }
+    }
+    private func releasePausedOwner() {
+        if !backgroundReview && !running && !busy && engineSlots.isEmpty { executionLock=nil }
     }
     private func report(_ e: Error) {
         online = false
@@ -215,24 +299,45 @@ private enum KelvinRustBridge {
     }
     private func tick() async {
         guard keychainReady, !accessRejected, let credential, !busy else { return }
+        if backgroundReview {
+            guard executionLock != nil else { return }
+            if MacExecutionLock.drainRequested {
+                running=false
+                // No new claims during drain. Already-started slots finish/retain receipts.
+                if engineSlots.isEmpty { return }
+            }
+        }
         busy = true
-        defer { busy = false }
+        defer { busy = false; releasePausedOwner() }
         let api = WorkspaceAPI(token: credential)
         do {
             // Heartbeat records contact separately from the worker's running state.
             try await refresh(api)
-            let _: WorkspaceOK = try await api.post("device/heartbeat", WorkspaceHeartbeat(running: running))
             engineReady = KelvinRustBridge.installed
+            // A paused window can read jobs but must not overwrite another worker's
+            // heartbeat or claim cloud work. Hold the lock across the heartbeat.
+            if executionLock == nil { executionLock=try MacExecutionLock.acquire() }
+            otherExecutorOwnsTransport=executionLock == nil
+            guard executionLock != nil else { return }
+            if backgroundReview && MacExecutionLock.drainRequested { running=false }
+            let _: WorkspaceOK = try await api.post("device/heartbeat", WorkspaceHeartbeat(running: running,protocolVersion:engineReady ? 2 : 1,operatorVersion:KelvinRustBridge.operatorInstalled ? 1 : 0))
+            if backgroundReview && MacExecutionLock.drainRequested { running=false }
             if running, allowEngine, engineReady, let id=device?.id {
                 for slot in 0..<2 where !engineSlots.contains(slot) {
                     engineSlots.insert(slot)
                     Task { [weak self] in
-                        defer { self?.engineSlots.remove(slot) }
-                        do { try await KelvinRustBridge.step(credential:credential,device:id,slot:slot); self?.engineError=nil }
-                        catch { self?.engineError="Engine unavailable" }
+                        defer {
+                            self?.engineSlots.remove(slot)
+                            self?.releasePausedOwner()
+                        }
+                        guard let self, self.running,
+                              !self.backgroundReview || !MacExecutionLock.drainRequested else { return }
+                        do { try await KelvinRustBridge.step(credential:credential,device:id,slot:slot); self.engineError=nil }
+                        catch { self.engineError="Engine unavailable" }
                     }
                 }
             }
+            if backgroundReview && MacExecutionLock.drainRequested { running=false }
             if running {
                 if currentClaim == nil {
                     let response: WorkspaceClaimResult = try await api.post("device/claim", WorkspaceEmpty())
@@ -253,19 +358,33 @@ private enum KelvinRustBridge {
         } catch { report(error) }
     }
     func toggleWorker() {
-        if running { running = false; return }
+        if running { running = false; releasePausedOwner(); return }
         guard online, device != nil else { return }
+        do {
+            if executionLock == nil { executionLock=try MacExecutionLock.acquire() }
+            guard executionLock != nil else {
+                otherExecutorOwnsTransport=true
+                error="Pause the background review service before starting the window worker"
+                return
+            }
+            otherExecutorOwnsTransport=false
+        } catch { error="Transport lock unavailable"; return }
         running = true
         Task { await tick() }
     }
     func pair(_ raw: String) async {
         guard canPair else { return }
+        do {
+            if executionLock == nil { executionLock=try MacExecutionLock.acquire() }
+            guard executionLock != nil else { error="Stop the background review service before pairing";return }
+        } catch { error="Transport lock unavailable"; return }
+        defer { releasePausedOwner() }
         let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard code.utf8.count == 43, code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
             error = "Invalid pairing code"; return
         }
         busy = true
-        defer { busy = false }
+        defer { busy = false; releasePausedOwner() }
         do {
             // Save before activation; if the response is lost, restart can still authenticate.
             let secret: String
@@ -283,12 +402,21 @@ private enum KelvinRustBridge {
     }
     func submit(diagnostic: Bool = false) async {
         guard let device, online, !busy, pending == nil else { return }
-        let content = diagnostic ? "" : mode == "tool" ? tool : text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let useV2 = !diagnostic && mode != "held" && routed
+        if useV2 && (!engineReady || device.engine_protocol != 2) {error="Update and connect the Mac worker for agent routing";return}
+        if !diagnostic && mode=="tool" && !useV2 && !WorkspaceRoute.legacyTools.contains(tool){error="Choose a legacy tool or enable agent routing";return}
+        let useOperator=useV2 && mode=="tool" && WorkspaceRoute.isOperator(tool)
+        if useOperator && (!KelvinRustBridge.operatorInstalled || device.engine_operator != 1){error="Update the Mac operator extension";return}
+        let toolContent=WorkspaceRoute.toolText(tool,project:projectID)
+        if !diagnostic && mode=="tool" && toolContent==nil{error="Invalid project ID";return}
+        let content = diagnostic ? "" : mode == "tool" ? (toolContent ?? "") : text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard diagnostic || (!content.isEmpty && content.utf16.count <= 8000 && content.utf8.count <= 12000) else {
             error = "Invalid task text"; return
         }
         let entry = MacPending(deviceId: device.id, intent: UUID().uuidString, kind: diagnostic ? "diagnostic" : "request",
-                               text: content, priority: !diagnostic && priority, mode: diagnostic ? nil : mode)
+                               text: content, priority: !diagnostic && priority, mode: diagnostic ? nil : mode,
+                               engineProtocol:useV2 ? 2 : nil,agent:useV2 ? (mode=="tool" ? WorkspaceRoute.toolAgent(tool) : agent) : nil,
+                               providerPreference:useV2 ? (mode=="tool" ? "auto" : providerPreference) : nil,operatorVersion:useOperator ? 1 : nil)
         do {
             try MacWorkspaceKeychain.save(JSONEncoder().encode(entry), account: "pending")
             pending = entry; pendingSubmission = true
@@ -298,7 +426,7 @@ private enum KelvinRustBridge {
     func retrySubmission() async {
         guard let pending, let device, pending.deviceId == device.id, let credential, online, !busy else { return }
         busy = true
-        defer { busy = false }
+        defer { busy = false; releasePausedOwner() }
         let api = WorkspaceAPI(token: credential)
         do {
             let response: WorkspaceTaskResult = try await api.post("device/submit", pending.submission)
@@ -312,7 +440,7 @@ private enum KelvinRustBridge {
     func cancel(_ id: String) async {
         guard let credential, online, !busy else { return }
         busy = true
-        defer { busy = false }
+        defer { busy = false; releasePausedOwner() }
         let api = WorkspaceAPI(token: credential)
         do {
             let _: WorkspaceOK = try await api.post("device/cancel", WorkspaceID(id: id))
@@ -320,9 +448,13 @@ private enum KelvinRustBridge {
         } catch { report(error) }
     }
     func disconnect(forgetLocally: Bool) async {
-        guard let credential, !busy else { return }
+        guard let credential, !busy, engineSlots.isEmpty else { error="Wait until active tasks finish";return }
+        do {
+            if executionLock == nil { executionLock=try MacExecutionLock.acquire() }
+            guard executionLock != nil else { error="Drain and stop the background review service before disconnecting";return }
+        } catch { error="Transport lock unavailable";return }
         busy = true; running = false
-        defer { busy = false }
+        defer { busy = false; releasePausedOwner() }
         do {
             if !forgetLocally {
                 do {
@@ -350,7 +482,23 @@ private enum MacSection: String, CaseIterable, Identifiable {
     }
 }
 
-@MainActor @main struct KelvinMacApp: App {
+@MainActor @main struct KelvinMacEntrypoint {
+    static func main() async {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--kelvin-background-review"]) || CommandLine.arguments.dropFirst().elementsEqual(["--kelvin-background-worker"]) {
+            // An explicit local review invocation, never activated by pairing or a UI launch.
+            // Same signed executable and Keychain identity as the Mac window.
+            let model=MacWorkspaceModel(backgroundReview:true)
+            while model.backgroundCanContinue {
+                do { try await Task.sleep(for:.seconds(1)) } catch { break }
+            }
+            await model.finishBackgroundReview()
+            return
+        }
+        KelvinMacApp.main()
+    }
+}
+
+@MainActor struct KelvinMacApp: App {
     @StateObject private var model = MacWorkspaceModel()
     @AppStorage("kelvin.mac.accent") private var accent = "Amethyst"
     private var tint: Color {
@@ -464,9 +612,23 @@ private enum MacSection: String, CaseIterable, Identifiable {
                     Text("AI answer").tag("answer")
                     Text("Local tool").tag("tool")
                 }.pickerStyle(.segmented).disabled(model.pendingSubmission)
+                if model.mode != "held" {
+                    Toggle("Agent routing",isOn:$model.routed).disabled(model.pendingSubmission || !model.engineReady)
+                        .onChange(of:model.routed){_,on in if !on && !WorkspaceRoute.legacyTools.contains(model.tool){model.tool="system.health"}}
+                }
+                if model.mode=="answer" && model.routed {
+                    Picker("Agent",selection:$model.agent){ForEach(WorkspaceRoute.agents,id:\.self){Text(verbatim:$0).tag($0)}}
+                    Picker("Provider",selection:$model.providerPreference){ForEach(WorkspaceRoute.providers,id:\.self){Text(verbatim:$0).tag($0)}}
+                }
                 if model.mode=="tool" {
                     Picker("Local tool",selection:$model.tool) {
-                        ForEach(["system.health","provider.status","git.version","github.version","cloudflare.version","xcode.version","simulator.list","mac.permissions","browser.apps"],id:\.self){Text(verbatim:$0).tag($0)}
+                        ForEach(model.routed ? WorkspaceRoute.legacyTools+WorkspaceRoute.parityTools+(model.device?.engine_operator==1 ? WorkspaceRoute.operatorTools : []) : WorkspaceRoute.legacyTools,id:\.self){Text(verbatim:$0).tag($0)}
+                    }
+                    if model.routed && WorkspaceRoute.requiresOperatorInput(model.tool) {
+                        TextField(model.tool=="operator.request" ? "Workflow JSON" : "Workflow ID",text:$model.projectID,axis:.vertical)
+                        Text("Actions require local approval on Mac. Only workflow status returns to this app.").font(.caption)
+                    } else if model.routed && WorkspaceRoute.requiresProject(model.tool) {
+                        TextField("Enrolled project ID",text:$model.projectID)
                     }
                 }
                 TextEditor(text: $model.text).font(.body).padding(12).scrollContentBackground(.hidden)
@@ -548,6 +710,11 @@ private enum MacSection: String, CaseIterable, Identifiable {
                     Button("Forget locally", role: .destructive) { forget = true }.disabled(model.busy)
                 }
             }
+            if let device=model.device, KelvinRustBridge.operatorInstalled {
+                Section("Operator review") {
+                    KelvinOperatorReview(deviceID:device.id).id(device.id)
+                }
+            }
             Section("Appearance") {
                 Picker("Accent color", selection: $accent) {
                     ForEach(KelvinMacApp.palette.map { $0.0 }, id: \.self) { name in
@@ -556,5 +723,92 @@ private enum MacSection: String, CaseIterable, Identifiable {
                 }
             }
         }.formStyle(.grouped).padding(16)
+    }
+}
+
+
+// Local review only. Remote callers cannot reach the approve/execute commands.
+private struct KelvinOperatorReview: View {
+    let deviceID:String
+    @State private var workflowID=""
+    @State private var review:Review?
+    @State private var busy=false
+    @State private var confirm=false
+    @State private var message=""
+    private struct Review:Sendable {
+        let id:String;let state:String;let agent:String;let digest:String;let configDigest:String;let plan:String
+        init(_ data:Data)throws{
+            guard let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                  let id=obj["id"] as? String,let state=obj["state"] as? String,let agent=obj["agent"] as? String,
+                  let digest=obj["digest"] as? String,let config=obj["current_config_digest"] as? String,
+                  let plan=obj["plan"],JSONSerialization.isValidJSONObject(plan) else{throw WorkspaceConnectionError.invalid}
+            self.id=id;self.state=state;self.agent=agent;self.digest=digest;self.configDigest=config
+            self.plan=String(decoding:try JSONSerialization.data(withJSONObject:plan,options:[.prettyPrinted,.sortedKeys]),as:UTF8.self)
+        }
+    }
+    private static func command(deviceID:String,args:[String]) async throws -> Data{
+        try await Task.detached(priority:.utility){
+            guard UUID(uuidString:deviceID) != nil,KelvinRustBridge.operatorInstalled else{throw WorkspaceConnectionError.invalid}
+            let root=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Kelvin/Engine/0.3.0/state/").appendingPathComponent(deviceID).appendingPathComponent("operator")
+            let script=KelvinRustBridge.binary.deletingLastPathComponent().appendingPathComponent("operator/kelvin_operator.py")
+            let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/bin/env")
+            p.arguments=["python3",script.path,"--root",root.path]+args
+            p.environment=["HOME":FileManager.default.homeDirectoryForCurrentUser.path,"PATH":"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin","LANG":"en_US.UTF-8"]
+            let pipe=Pipe();p.standardOutput=pipe;p.standardError=FileHandle.nullDevice;p.standardInput=FileHandle.nullDevice
+            try p.run()
+            var bytes=Data()
+            while let b=try pipe.fileHandleForReading.read(upToCount:8192),!b.isEmpty{
+                guard bytes.count+b.count<=131072 else{p.terminate();throw WorkspaceConnectionError.invalid}
+                bytes.append(b)
+            }
+            p.waitUntilExit()
+            guard p.terminationStatus==0 else{throw WorkspaceConnectionError.invalid}
+            return bytes
+        }.value
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:9){
+            TextField("Workflow ID",text:$workflowID).disabled(busy)
+                .onChange(of:workflowID){_,_ in review=nil;message=""}
+            Button("Review workflow"){
+                guard let id=UUID(uuidString:workflowID)?.uuidString.lowercased() else{return}
+                busy=true;review=nil;message=""
+                Task{
+                    defer{busy=false}
+                    do{review=try Review(await Self.command(deviceID:deviceID,args:["review",id]))}
+                    catch{message="Could not read local workflow."}
+                }
+            }.disabled(busy || UUID(uuidString:workflowID)==nil)
+            if let r=review {
+                LabeledContent("Agent",value:r.agent)
+                LabeledContent("Workflow state",value:r.state)
+                ScrollView{Text(verbatim:r.plan).font(.system(.caption,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.frame(maxHeight:220)
+                Text("Approval applies to these exact steps and the reviewed local configuration. External actions may be irreversible.").font(.caption).foregroundStyle(.secondary)
+                Text(verbatim:r.configDigest).font(.system(.caption2,design:.monospaced)).textSelection(.enabled)
+                if r.state=="pending"{
+                    Button("Approve and run"){confirm=true}.buttonStyle(.borderedProminent).disabled(busy)
+                    Button("Deny",role:.destructive){
+                        busy=true;Task{defer{busy=false};do{_=try await Self.command(deviceID:deviceID,args:["deny",r.id]);review=try Review(await Self.command(deviceID:deviceID,args:["review",r.id]))}catch{message="Denial unavailable."}}
+                    }.disabled(busy)
+                }
+            }
+            if busy{ProgressView()}
+            if !message.isEmpty{Text(verbatim:message).font(.caption).foregroundStyle(.secondary)}
+        }
+        .confirmationDialog("Approve these exact actions on this Mac?",isPresented:$confirm){
+            if let r=review {
+                Button("Approve and execute",role:.destructive){
+                    busy=true;message=""
+                    Task{
+                        defer{busy=false}
+                        do{_=try await Self.command(deviceID:deviceID,args:["approve",r.id,r.digest,r.configDigest])
+                            _=try await Self.command(deviceID:deviceID,args:["execute",r.id])
+                            message="Review local workflow result."
+                        }catch{message="Execution denied, failed, or uncertain. Inspect before retrying."}
+                        review=try? Review(await Self.command(deviceID:deviceID,args:["review",r.id]))
+                    }
+                }
+            }
+        }
     }
 }

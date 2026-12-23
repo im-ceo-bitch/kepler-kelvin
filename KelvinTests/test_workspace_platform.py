@@ -29,7 +29,7 @@ class WorkspacePlatform(unittest.TestCase):
             self.assertIn(key,MAC)
         self.assertIn('pending.deviceId == device.id',MAC)
         self.assertIn('credential = secret',MAC)
-        self.assertIn('WorkspaceHeartbeat(running: running)',MAC)
+        self.assertIn('WorkspaceHeartbeat(running: running,protocolVersion:engineReady ? 2 : 1,operatorVersion:KelvinRustBridge.operatorInstalled ? 1 : 0)',MAC)
         self.assertIn('while !Task.isCancelled',MAC)
         self.assertIn('MenuBarExtra',MAC)
         self.assertIn('private(set) var running = false',MAC)

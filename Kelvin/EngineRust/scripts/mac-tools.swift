@@ -9,6 +9,52 @@ enum ToolError: Error { case invalid, denied, failed }
 func emit(_ object: [String: Any]) throws { FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])); print() }
 func exact(_ a: [String], _ count: Int) throws { if a.count != count { throw ToolError.invalid } }
 func access() throws { if !AXIsProcessTrusted() { throw ToolError.denied } }
+func target(_ bundle:String) throws -> NSRunningApplication {
+    try access()
+    guard let app=NSWorkspace.shared.frontmostApplication,app.bundleIdentifier==bundle else{throw ToolError.denied}
+    return app
+}
+func windowAt(_ p:CGPoint)->Int?{
+    guard let windows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else{return nil}
+    let hit=windows.first{item in
+        guard let bounds=item[kCGWindowBounds as String] as? [String:Any],let r=CGRect(dictionaryRepresentation:bounds as CFDictionary) else{return false}
+        return r.contains(p)
+    }
+    return hit?[kCGWindowOwnerPID as String] as? Int
+}
+func axAttribute(_ e:AXUIElement,_ key:String)->CFTypeRef?{
+    var v:CFTypeRef?
+    return AXUIElementCopyAttributeValue(e,key as CFString,&v) == .success ? v : nil
+}
+func axSnapshot(_ e:AXUIElement,_ depth:Int,_ budget:inout Int)->[String:Any]{
+    guard budget>0 else{return [:]};budget-=1
+    let role=(axAttribute(e,kAXRoleAttribute) as? String) ?? "unknown"
+    var row:[String:Any]=["role":role]
+    // No AXValue, password fields or clipboard capture through this inspection.
+    if role != "AXSecureTextField" {
+        if let t=axAttribute(e,kAXTitleAttribute) as? String{row["title"]=String(t.prefix(256))}
+        if let d=axAttribute(e,kAXDescriptionAttribute) as? String{row["description"]=String(d.prefix(256))}
+    }
+    if depth<5,let children=axAttribute(e,kAXChildrenAttribute) as? [AXUIElement] {
+        var out:[[String:Any]]=[]
+        for child in children.prefix(40){if budget<=0{break};out.append(axSnapshot(child,depth+1,&budget))}
+        row["children"]=out
+    }
+    return row
+}
+func keyEvent(_ key:String)throws{
+    let keys:[String:CGKeyCode]=["return":36,"escape":53,"tab":48,"left":123,"right":124,"down":125,"up":126,"delete":51]
+    guard let k=keys[key],let down=CGEvent(keyboardEventSource:nil,virtualKey:k,keyDown:true),let up=CGEvent(keyboardEventSource:nil,virtualKey:k,keyDown:false) else{throw ToolError.invalid}
+    down.post(tap:.cghidEventTap);up.post(tap:.cghidEventTap)
+}
+func typeText()throws{
+    let data=FileHandle.standardInput.readData(ofLength:8193)
+    guard data.count<=8192,let text=String(data:data,encoding:.utf8),!text.isEmpty else{throw ToolError.invalid}
+    let units=Array(text.utf16)
+    guard let down=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:true),let up=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:false) else{throw ToolError.failed}
+    units.withUnsafeBufferPointer{p in down.keyboardSetUnicodeString(stringLength:p.count,unicodeString:p.baseAddress);up.keyboardSetUnicodeString(stringLength:p.count,unicodeString:p.baseAddress)}
+    down.post(tap:.cghidEventTap);up.post(tap:.cghidEventTap)
+}
 let browserIDs = ["com.apple.Safari","com.google.Chrome","org.mozilla.firefox","com.microsoft.edgemac"]
 let a = Array(CommandLine.arguments.dropFirst())
 do {
@@ -20,6 +66,46 @@ do {
     case "browsers":
         try exact(a,1)
         try emit(["apps": browserIDs.map { ["bundleID": $0, "installed": NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil] }])
+    case "frontmost":
+        try exact(a,1)
+        guard let id=NSWorkspace.shared.frontmostApplication?.bundleIdentifier, id.utf8.count<=200 else { throw ToolError.failed }
+        try emit(["bundleID":id])
+    case "inspect":
+        try exact(a,2);let app=try target(a[1])
+        let element=AXUIElementCreateApplication(app.processIdentifier)
+        var focused:CFTypeRef?
+        let status=AXUIElementCopyAttributeValue(element,kAXFocusedWindowAttribute as CFString,&focused)
+        // Metadata only. Screenshots and detailed results remain local.
+        guard status == .success,let focused,CFGetTypeID(focused)==AXUIElementGetTypeID() else{throw ToolError.denied}
+        var budget=150
+        let tree=axSnapshot(unsafeBitCast(focused,to:AXUIElement.self),0,&budget)
+        try emit(["bundleID":a[1],"tree":tree,"nodeLimit":150])
+    case "target-click":
+        try exact(a,4);let app=try target(a[1])
+        guard let x=Double(a[2]),let y=Double(a[3]),x.isFinite,y.isFinite else{throw ToolError.invalid}
+        let p=CGPoint(x:x,y:y)
+        guard let windows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else{throw ToolError.denied}
+        // The topmost window containing the point must belong to the chosen foreground app.
+        let hit=windows.first { item in
+            guard let bounds=item[kCGWindowBounds as String] as? [String:Any],
+                  let r=CGRect(dictionaryRepresentation:bounds as CFDictionary) else{return false}
+            return r.contains(p)
+        }
+        guard let hit,let pid=hit[kCGWindowOwnerPID as String] as? Int,pid==Int(app.processIdentifier) else{throw ToolError.denied}
+        _=try target(a[1])
+        guard let down=CGEvent(mouseEventSource:nil,mouseType:.leftMouseDown,mouseCursorPosition:p,mouseButton:.left),
+              let up=CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:p,mouseButton:.left) else{throw ToolError.failed}
+        down.post(tap:.cghidEventTap);up.post(tap:.cghidEventTap);try emit(["requested":true])
+    case "target-key":
+        try exact(a,3);_=try target(a[1]);try keyEvent(a[2]);try emit(["requested":true])
+    case "target-type":
+        try exact(a,2);_=try target(a[1]);try typeText();try emit(["requested":true])
+    case "target-scroll":
+        try exact(a,3);let app=try target(a[1])
+        guard let cursor=CGEvent(source:nil)?.location,windowAt(cursor)==Int(app.processIdentifier) else{throw ToolError.denied}
+        guard let delta=Int32(a[2]),delta != 0,delta >= -30,delta <= 30,
+              let e=CGEvent(scrollWheelEvent2Source:nil,units:.line,wheelCount:1,wheel1:delta,wheel2:0,wheel3:0) else{throw ToolError.invalid}
+        e.post(tap:.cghidEventTap);try emit(["requested":true])
     case "activate":
         try exact(a,2)
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: a[1]).first,
@@ -59,6 +145,10 @@ do {
         guard let down=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:true),let up=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:false) else{throw ToolError.failed}
         units.withUnsafeBufferPointer{ p in down.keyboardSetUnicodeString(stringLength:p.count,unicodeString:p.baseAddress);up.keyboardSetUnicodeString(stringLength:p.count,unicodeString:p.baseAddress) }
         down.post(tap:.cghidEventTap);up.post(tap:.cghidEventTap);try emit(["requested":true])
+    case "clipboard-read":
+        try exact(a,1)
+        guard let text=NSPasteboard.general.string(forType:.string),text.utf8.count<=8192 else{throw ToolError.denied}
+        try emit(["text":text])
     case "clipboard-write":
         try exact(a,1)
         let data=FileHandle.standardInput.readData(ofLength:8193)

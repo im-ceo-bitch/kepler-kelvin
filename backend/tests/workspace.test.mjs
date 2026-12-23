@@ -168,7 +168,105 @@ test('stage 02 migration preserves historical held requests, identity, and devic
  migrate(db,'0011_kelvin_engine_execution.sql');
  const item=db.prepare('SELECT id,device_id,state,payload,execution_mode,engine_receipt FROM kelvin_workstation_tasks').get();
  assert.equal(item.id,id);assert.equal(item.device_id,d);assert.equal(item.payload,'encrypted-test-fixture');assert.equal(item.state,'held');assert.equal(item.execution_mode,'held');assert.equal(item.engine_receipt,null);
+ migrate(db,'0012_kelvin_engine_agent_routing.sql');
+ const route=db.prepare('SELECT engine_protocol,engine_agent,engine_provider,payload FROM kelvin_workstation_tasks').get();
+ assert.equal(route.engine_protocol,1);assert.equal(route.engine_agent,'kelvin');assert.equal(route.engine_provider,'auto');assert.equal(route.payload,'encrypted-test-fixture');
+ assert.equal(db.prepare('SELECT engine_protocol FROM kelvin_workstation_devices').get().engine_protocol,1);
+ migrate(db,'0013_kelvin_operator_extension.sql');
+ assert.equal(db.prepare('SELECT engine_operator FROM kelvin_workstation_tasks').get().engine_operator,0);
+ assert.equal(db.prepare('SELECT engine_operator FROM kelvin_workstation_devices').get().engine_operator,0);
  assert.equal(db.prepare('SELECT count(*) n FROM kelvin_identity_users').get().n,1);
  assert.equal(db.prepare('SELECT count(*) n FROM kelvin_workstation_devices').get().n,1);
+ }finally{db.close()}
+});
+
+test('protocol 2 admission, owner isolation, role allowlist, old worker compatibility and durable receipts',async()=>{
+ const db=new DatabaseSync(':memory:');try{
+ db.exec('PRAGMA foreign_keys=ON;');for(const f of files)migrate(db,f);
+ const env=envFor(db);env.KELVIN_WORKSPACE_V1='enabled';env.KELVIN_ENGINE_V1='enabled';
+ const a=await user(db,'v2-a',now()+7200),b=await user(db,'v2-b',now()+7200);
+ const token=()=>Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+ const call=async(path,bearer,data,status=200)=>{
+  const r=await worker.fetch(new Request('https://api.kelvin.ac/v1/workspace/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+bearer,...(data===undefined?{}:{'Content-Type':'application/json'})},...(data===undefined?{}:{body:JSON.stringify(data)})}),env);
+  const j=await r.json();assert.equal(r.status,status,JSON.stringify(j));return j;
+ };
+ const pair=await call('pair',a.token,{name:'Protocol 2 review Mac'}),dt=token();
+ const device=(await call('device/activate',pair.code,{credential:dt})).id;
+ const base={deviceId:device,kind:'request',priority:true,mode:'answer',text:'Review a fictional proposal',engineProtocol:2,agent:'sales-agency',providerPreference:'claude'};
+ const submit=(obj={},status=200,who=a.token)=>call('submit',who,{...base,intent:crypto.randomUUID(),...obj},status);
+ assert.equal((await submit({},503)).error,'ENGINE_V2_DISABLED');
+ env.KELVIN_ENGINE_V2='enabled';
+ assert.equal((await submit({},409)).error,'ENGINE_DEVICE_UNSUPPORTED');
+ await call('device/heartbeat',dt,{running:true,protocolVersion:2});
+ assert.equal((await call('devices',a.token)).devices[0].engine_protocol,2);
+ await submit({},404,b.token);
+ await submit({agent:'main'},400);
+ await submit({providerPreference:'gemini'},400);
+ await submit({mode:'tool',providerPreference:'auto',text:'system.health'},400);
+ await submit({mode:'tool',agent:'kelvin-engineer',providerPreference:'auto',text:'{"operation":"project.status","project":"../private"}'},400);
+ await submit({mode:'tool',agent:'kelvin-engineer',providerPreference:'auto',text:'{"operation":"project.status","project":"repo","path":"/"}'},400);
+ const intent=crypto.randomUUID(),routed=(await submit({intent})).task;
+ assert.equal(routed.engine_agent,'sales-agency');assert.equal(routed.engine_provider,'claude');assert.equal(routed.engine_protocol,2);
+ assert.equal((await submit({intent})).task.id,routed.id);
+ await submit({intent,providerPreference:'codex'},409);
+ const legacy=(await submit({engineProtocol:1,agent:'kelvin',providerPreference:'auto',priority:false})).task;
+ const project=(await submit({agent:'kelvin-engineer',mode:'tool',providerPreference:'auto',text:'{"operation":"project.status","project":"repo"}',priority:false})).task;
+ const l1=token(),l2=token(),l3=token();
+ const oldClaim=(await call('device/engine/claim',dt,{lease:l1})).claim;
+ assert.equal(oldClaim.id,legacy.id);assert.equal('protocolVersion' in oldClaim,false);
+ assert.equal((await call('device/engine/claim',dt,{lease:token()})).claim,null);
+ const newClaim=(await call('device/engine/claim',dt,{lease:l2,protocolVersion:2})).claim;
+ assert.equal(newClaim.id,routed.id);assert.equal(newClaim.agent,'sales-agency');assert.equal(newClaim.providerPreference,'claude');
+ await call('device/engine/claim',dt,{lease:l2},409);
+ const receipt={lease:l2,id:routed.id,receipt:crypto.randomUUID(),outcome:'completed',provider:'claude',text:'Synthetic response'};
+ await call('device/engine/complete',dt,{...receipt,provider:'codex'},400);
+ delete env.KELVIN_ENGINE_V2;
+ assert.equal((await call('device/engine/claim',dt,{lease:l2,protocolVersion:2})).claim.mayExecute,false);
+ await call('device/engine/complete',dt,receipt);
+ await call('device/engine/complete',dt,receipt);
+ assert.equal((await call('device/engine/claim',dt,{lease:l2,protocolVersion:2})).deliveredReceipt,receipt.receipt);
+ assert.equal((await call('device/engine/claim',dt,{lease:l3,protocolVersion:2})).claim,null);
+ env.KELVIN_ENGINE_V2='enabled';
+ const pc=(await call('device/engine/claim',dt,{lease:l3,protocolVersion:2})).claim;
+ assert.equal(pc.id,project.id);assert.equal(pc.agent,'kelvin-engineer');
+ assert.equal((await call('tasks',b.token)).tasks.length,0);
+ assert.equal((await call('tasks',a.token)).tasks.find(x=>x.id===routed.id).engineResult.text,receipt.text);
+ }finally{db.close()}
+});
+
+test('operator extension opt-in and exact receipt drain; old protocol 2 never claims operator plans',async()=>{
+ const db=new DatabaseSync(':memory:');try{
+ db.exec('PRAGMA foreign_keys=ON;');for(const f of files)migrate(db,f);
+ const env=envFor(db);env.KELVIN_WORKSPACE_V1='enabled';env.KELVIN_ENGINE_V1='enabled';env.KELVIN_ENGINE_V2='enabled';
+ const a=await user(db,'operator-a',now()+7200),b=await user(db,'operator-b',now()+7200);
+ const token=()=>Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+ const call=async(path,bearer,data,status=200)=>{
+  const r=await worker.fetch(new Request('https://api.kelvin.ac/v1/workspace/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+bearer,...(data===undefined?{}:{'Content-Type':'application/json'})},...(data===undefined?{}:{body:JSON.stringify(data)})}),env);
+  const j=await r.json();assert.equal(r.status,status,JSON.stringify(j));return j;
+ };
+ const pair=await call('pair',a.token,{name:'Operator review Mac'}),dt=token(),device=(await call('device/activate',pair.code,{credential:dt})).id;
+ const base={deviceId:device,kind:'request',priority:true,mode:'tool',engineProtocol:2,agent:'kelvin',providerPreference:'auto',operatorVersion:1,text:JSON.stringify({operation:'operator.request',plan:{steps:[{operation:'mac.activate',bundle:'com.apple.TextEdit'}]}})};
+ const submit=(obj={},status=200,who=a.token)=>call('submit',who,{...base,intent:crypto.randomUUID(),...obj},status);
+ await call('device/heartbeat',dt,{running:true,protocolVersion:2});
+ assert.equal((await submit({},503)).error,'OPERATOR_DISABLED');
+ env.KELVIN_ENGINE_OPERATOR_V1='enabled';assert.equal((await submit({},409)).error,'OPERATOR_DEVICE_UNSUPPORTED');
+ await call('device/heartbeat',dt,{running:true,protocolVersion:2,operatorVersion:1});
+ assert.equal((await call('devices',a.token)).devices[0].engine_operator,1);
+ await submit({},404,b.token);
+ await submit({mode:'answer'},400);await submit({engineProtocol:1},400);
+ await submit({text:'{"operation":"operator.approve","id":"x"}'},400);
+ const job=(await submit()).task;assert.equal(job.engine_operator,1);
+ const legacy=(await submit({operatorVersion:0,text:'system.health',priority:false})).task;
+ const l1=token(),l2=token();assert.equal((await call('device/engine/claim',dt,{lease:l1,protocolVersion:2})).claim.id,legacy.id);
+ assert.equal((await call('device/engine/claim',dt,{lease:token(),protocolVersion:2})).claim,null);
+ const c=(await call('device/engine/claim',dt,{lease:l2,protocolVersion:2,operatorVersion:1})).claim;
+ assert.equal(c.id,job.id);assert.equal(c.operatorVersion,1);
+ await call('device/engine/claim',dt,{lease:l2,protocolVersion:2},409);
+ delete env.KELVIN_ENGINE_OPERATOR_V1;
+ assert.equal((await call('device/engine/claim',dt,{lease:l2,protocolVersion:2,operatorVersion:1})).claim.mayExecute,false);
+ const receipt={lease:l2,id:job.id,receipt:crypto.randomUUID(),outcome:'completed',provider:'local',text:'{"state":"pending"}'};
+ await call('device/engine/complete',dt,receipt);
+ assert.equal((await call('device/engine/claim',dt,{lease:l2,protocolVersion:2,operatorVersion:1})).deliveredReceipt,receipt.receipt);
+ assert.equal((await call('tasks',b.token)).tasks.length,0);
  }finally{db.close()}
 });

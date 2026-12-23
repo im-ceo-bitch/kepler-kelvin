@@ -1,3 +1,7 @@
+# Kelvin Engine 1.0.0 — controlled migration candidate
+
+Current release runbook: [final stage 03](../../docs/updates/kelvin-engine-final-03.md). Build and verify on the real Mac before switching. All previous stages are cumulative. The original design notes below are historical.
+
 # Kelvin Engine 0.1 — Rust staging foundation
 
 This is the FIRST isolated implementation stage. It is not a working replacement for OpenClaw yet; do not disconnect, remove, or restart the old system. No existing database, account, tasks, browser profile or connector is touched.

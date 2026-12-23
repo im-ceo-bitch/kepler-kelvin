@@ -1,0 +1,30 @@
+# Kelvin Engine — stage 02, functional parity foundation (review)
+23 December 2026. Cumulative update combining Autonomous Engine stage 01 and the new protocol 2 implementation. Source baseline: kepler-kelvin-main 5.zip. One repository and existing iOS/macOS targets. Engine 0.5.0 (not the iOS marketing version).
+
+## Implemented
+- Five agent profiles, with distinct prompt instructions for Kelvin, Kelvin Engineer, Agency, Freelance, LinkedIn. They provide answers and planning, not autonomous external account actions.
+- Selectable Codex / Claude / automatic fallback using the existing officially installed CLI login preflight. No API keys or billing changes; no fallback after an inference starts. No automatic Gemini authentication.
+- Versioned cloud task routing, additive D1 migration 0012. Historical protocol 1 task IDs, ciphertext, queues, receipt storage and device credentials preserved. Protocol 2 is separately opt-in and requires a capable paired Mac.
+- Agent/provider selection on Activity / Workstations on both native clients. Routed drafts use stable deterministic intent IDs. Tool submission and device credential handling use the existing transport.
+- Nine original remote diagnostic tools plus seven typed operations: agents.list, skills.list, projects.list, mac.frontmost, project.status, project.diff, project.files. Project tools use explicitly enrolled trusted local Git checkouts. They report counts/metadata only, not filenames, paths or code. Status and diff report **staged** changes only; uncommitted unstaged changes are excluded. No external mutation, no remote shell, no push/commit, no arbitrary file path. mac.frontmost returns only bundle ID. The existing helper has local operator-only browser and macOS commands, not remote interaction.
+- Skills inventory exposes implementation coverage honestly, not fake executable skills. Native provider, OS tools, and cloud scheduler remain subject to real acceptance.
+- 0.5.0 executable installs into its own version directory; retain the private device queue under Engine/0.3.0/state. Prior 0.4.0 and 0.3.0 binaries remain available; no installer deletes them.
+
+## Review order
+1. Apply the cumulative ZIP in the root of kepler-kelvin via the current single-archive unpack workflow. It includes stage 01. Leave CI, signing and protected Cloudflare configuration untouched.
+2. Test the D1 schema against a disposable review database, apply new migrations in order before running updated backend source. Do not enable KELVIN_ENGINE_V2 by default. For an isolated review deployment the flags are KELVIN_WORKSPACE_V1=enabled, KELVIN_ENGINE_V1=enabled, KELVIN_ENGINE_V2=enabled. Existing API origin is unchanged; a separate safe review backend must be configured explicitly before live acceptance.
+3. On actual Mac, stop previous Kelvin workers before testing. From Kelvin/EngineRust run: bash scripts/build-review.sh. Requires Cargo and Xcode and runs Cargo tests. Then build/sign the original Kelvin and KelvinMac schemes. The updated Mac advertises protocol 2 only when the new binary exists; no backfill of older tasks.
+4. In Workstations, select a paired review Mac; enable agent routing only for review tasks. Test agent catalog, skill catalog, provider preflight, response with explicit provider, disconnect/reconnect, and stable receipt replay. Confirm old Mac clients cannot claim protocol 2. Removing the V2 admission flag stops new routed submissions while allowing receipt drain.
+5. Project enrollment is local on Mac. Obtain the paired review device's UUID from Kelvin and the absolute path of a trusted checkout. Example:
+       BIN="$HOME/Library/Application Support/Kelvin/Engine/0.5.0/bin/kelvin-engine"
+       DB="$HOME/Library/Application Support/Kelvin/Engine/0.3.0/state/<review-device-uuid>/queue.sqlite"
+       "$BIN" --db "$DB" project-register kelvin-review --path "$HOME/Projects/kepler-kelvin"
+       "$BIN" --db "$DB" project-list
+   The paired review worker creates the private state directory first; don't enroll an untrusted repo. Project scopes are per-device; don't point at OpenClaw, the user's Library, or a general home directory. Only local CLI can enroll/remove. Test project.files, project.status and project.diff on a repo with commits, using alias kelvin-review. Remove via project-remove kelvin-review.
+6. Validate CLI versions, auth, Intel macOS compatibility, local helper permissions, persistence, launchd review and rollback before moving to stage 03. See stage 01 notes for scheduler and drain. Only one updated worker should own each device.
+
+## Verification and remaining parity gaps
+- 61 backend Node tests passed, including protocol 2 migration defaults, role/path allowlist, intent conflict, old claim isolation, feature flag and provider/receipt checks. 22 Python source and preflight tests passed (13 engine, 3 workspace, 6 migration). Rust integration tests added; the present Linux environment has no Rust compiler/Cargo, Swift or Xcode. Source has not been compiled or run on the user's Mac.
+- No production deploy, connector activation, account credential transfer, live Mac acceptance, or removal of OpenClaw performed. Native GUI and provider calls are unverified.
+- Pending: exact legacy OpenClaw agent prompts/skill and MCP schemas with authorization checks; Telegram/ChatPlace ingress and events, sales integrations, Kelvin Connect tool-by-tool validation (not just version reporting), remote permissioned browser/macOS actions with explicit local approval, full developer execution (build/test/simulator workflows), approved scheduler migration, consented memory/settings import, supported Gemini adapter if available. The role prompts here are replacement drafts, not imported legacy configurations.
+- Full functional parity is not certified. Keep OpenClaw and existing integrations available until individual equivalents and end-to-end tests pass. Stage 03 (production migration) is conditional on this acceptance, not a claim that the second block is complete.

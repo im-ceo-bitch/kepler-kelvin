@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "projects": {},
+  "browsers": {},
+  "mac_operations": [],
+  "mac_bundles": [],
+  "mcp": {},
+  "telegram": {},
+  "scripts": {},
+  "artifacts": {},
+  "allow_agent_batch": false,
+  "memory_agents": [],
+  "gemini": {"allow_billable_api": false}
+}

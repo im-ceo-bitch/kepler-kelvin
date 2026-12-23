@@ -14,6 +14,12 @@ import SwiftUI
     @State private var draftID: UUID?
     @State private var mode = "held"
     @State private var selectedTool = "system.health"
+    @State private var routed = false
+    @State private var agent = "kelvin"
+    @State private var providerPreference = "auto"
+    @State private var projectID = ""
+    private var operatorDevice:Bool {activeDevices.first(where:{$0.id==deviceID})?.engine_operator==1}
+    private var routedDevice:Bool {activeDevices.first(where:{$0.id==deviceID})?.engine_protocol==2}
     @State private var toolIntent = UUID()
     @State private var pair: WorkspacePair?
     @State private var pairName = "MacBook"
@@ -137,14 +143,32 @@ import SwiftUI
                     Text("AI answer").tag("answer")
                     Text("Local tool").tag("tool")
                 }
+                if mode != "held" {
+                    Toggle("Agent routing",isOn:$routed).disabled(!routedDevice)
+                        .onChange(of:routed){_,on in
+                            toolIntent=UUID()
+                            if !on && !WorkspaceRoute.legacyTools.contains(selectedTool){selectedTool="system.health"}
+                        }
+                }
+                if mode=="answer" && routed {
+                    Picker("Agent",selection:$agent){ForEach(WorkspaceRoute.agents,id:\.self){Text(verbatim:$0).tag($0)}}
+                    Picker("Provider",selection:$providerPreference){ForEach(WorkspaceRoute.providers,id:\.self){Text(verbatim:$0).tag($0)}}
+                }
                 if mode == "tool" {
                     Picker("Local tool", selection:$selectedTool) {
-                        ForEach(["system.health","provider.status","git.version","github.version","cloudflare.version","xcode.version","simulator.list","mac.permissions","browser.apps"],id:\.self){Text(verbatim:$0).tag($0)}
+                        ForEach(routed ? WorkspaceRoute.legacyTools+WorkspaceRoute.parityTools+(operatorDevice ? WorkspaceRoute.operatorTools : []) : WorkspaceRoute.legacyTools,id:\.self){Text(verbatim:$0).tag($0)}
                     }.onChange(of:selectedTool){_,_ in toolIntent=UUID()}
+                    if routed && WorkspaceRoute.requiresOperatorInput(selectedTool){
+                        TextField(selectedTool=="operator.request" ? "Workflow JSON" : "Workflow ID",text:$projectID,axis:.vertical).onChange(of:projectID){_,_ in toolIntent=UUID()}
+                        Text("Actions require local approval on Mac. Only workflow status returns to this app.").font(.caption)
+                    } else if routed && WorkspaceRoute.requiresProject(selectedTool){
+                        TextField("Enrolled project ID",text:$projectID).onChange(of:projectID){_,_ in toolIntent=UUID()}
+                    }
                     Button("Send") {
-                        guard let deviceID else{return}
-                        pending=WorkspaceSubmission(deviceId:deviceID,intent:toolIntent.uuidString,kind:"request",text:selectedTool,priority:false,mode:"tool")
-                    }.disabled(working || !loaded || deviceID==nil)
+                        guard let deviceID,(!routed || routedDevice),(!WorkspaceRoute.isOperator(selectedTool) || operatorDevice),let content=WorkspaceRoute.toolText(selectedTool,project:projectID) else{return}
+                        pending=WorkspaceSubmission(deviceId:deviceID,intent:toolIntent.uuidString,kind:"request",text:content,priority:false,mode:"tool",
+                            engineProtocol:routed ? 2 : nil,agent:routed ? WorkspaceRoute.toolAgent(selectedTool) : nil,providerPreference:routed ? "auto" : nil,operatorVersion:WorkspaceRoute.isOperator(selectedTool) ? 1 : nil)
+                    }.disabled(working || !loaded || deviceID==nil || (routed && !routedDevice) || (WorkspaceRoute.isOperator(selectedTool) && !operatorDevice) || WorkspaceRoute.toolText(selectedTool,project:projectID)==nil)
                 } else {
                 Picker("Draft", selection: $draftID) {
                     Text("Choose").tag(UUID?.none)
@@ -152,8 +176,12 @@ import SwiftUI
                 }
                 Button("Submit draft") {
                     guard let deviceID, let draft else { return }
-                    pending = WorkspaceSubmission(deviceId: deviceID, intent: draft.revision.uuidString, kind: "request", text: draft.text, priority: draft.isPriority, mode: mode)
-                }.disabled(working || !loaded || deviceID == nil || draft == nil)
+                    let v2=mode=="answer" && routed
+                    guard !v2 || routedDevice else{return}
+                    let intent=v2 ? WorkspaceRoute.routedIntent(revision:draft.revision,device:deviceID,agent:agent,provider:providerPreference) : draft.revision.uuidString
+                    pending = WorkspaceSubmission(deviceId: deviceID, intent: intent, kind: "request", text: draft.text, priority: draft.isPriority, mode: mode,
+                        engineProtocol:v2 ? 2 : nil,agent:v2 ? agent : nil,providerPreference:v2 ? providerPreference : nil)
+                }.disabled(working || !loaded || deviceID == nil || draft == nil || (mode=="answer" && routed && !routedDevice))
                 }
                 Button("Check connection") {
                     guard let deviceID else { return }
@@ -174,6 +202,7 @@ import SwiftUI
                 if jobs.isEmpty { Text("No tasks").foregroundStyle(.secondary) }
             }
         }
+        .onChange(of:deviceID){_,_ in routed=false;selectedTool="system.health";toolIntent=UUID()}
         .refreshable { await refresh() }
         .disabled(working || refreshing)
         .overlay { if working { ProgressView() } }
@@ -181,7 +210,7 @@ import SwiftUI
     @ViewBuilder private func detail(_ id: String) -> some View {
         if let job = jobs.first(where: { $0.id == id }) {
             Form {
-                Section("Task") { Text(job.text); Text(LocalizedStringKey(job.displayState)); Text(job.id).font(.caption).textSelection(.enabled) }
+                Section("Task") { Text(job.text); Text(LocalizedStringKey(job.displayState)); if job.engine_protocol==2,let agent=job.engine_agent {Text(verbatim:agent).font(.caption)}; Text(job.id).font(.caption).textSelection(.enabled) }
                 if job.verified { Label("Connectivity verified", systemImage: "checkmark.circle").foregroundStyle(.green) }
                 if let result=job.engineResult {
                     Section {

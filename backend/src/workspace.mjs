@@ -1,4 +1,5 @@
 import {engineRoute,engineTools} from "./workspace-engine.mjs";
+import {paritySubmission} from "./workspace-parity.mjs";
 // Candidate transport v1. The legacy Kelvin Connect gateway remains unchanged.
 // Explicit activation is required. All mutations are conditional SQL statements.
 export async function workspace(req,env,h) {
@@ -10,7 +11,7 @@ export async function workspace(req,env,h) {
  const failIf=(condition,status,code)=>{if(condition)fail(status,code)};
  const code=req.headers.get('Authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
  const deviceRoutes=path.startsWith('device/');
- const devicePublic='id,name,state,expires,last_seen,worker_running,created';
+ const devicePublic='id,name,state,expires,last_seen,worker_running,created,engine_protocol,engine_operator';
  const change=async q=>(await q.run()).meta.changes;
  const deviceAuth=async()=>{
   if(!digest32(code))fail(401,'DEVICE_REQUIRED');
@@ -50,7 +51,7 @@ export async function workspace(req,env,h) {
    if(!uuid(id))fail(400,'INVALID_DEVICE');
    // Re-pair an expired workstation IN PLACE; retain its task IDs, queue and receipts.
    // Active credentials are never silently replaced.
-   if(!await change(db("UPDATE kelvin_workstation_devices SET state='pending',name=?,pairing_digest=?,credential_digest=NULL,expires=?,last_seen=NULL,worker_running=0 WHERE id=? AND user_id=? AND state IN ('active','pending') AND expires<=? AND "+guardSQL,name,await hash(pairing),t+600,id,owner,t,...guardArgs)))fail(409,'DEVICE_NOT_RENEWABLE');
+   if(!await change(db("UPDATE kelvin_workstation_devices SET state='pending',name=?,pairing_digest=?,credential_digest=NULL,expires=?,last_seen=NULL,worker_running=0,engine_protocol=1,engine_operator=0 WHERE id=? AND user_id=? AND state IN ('active','pending') AND expires<=? AND "+guardSQL,name,await hash(pairing),t+600,id,owner,t,...guardArgs)))fail(409,'DEVICE_NOT_RENEWABLE');
    return json({id,code:pairing,expires:t+600});
   }
   const n=await change(db("INSERT INTO kelvin_workstation_devices(id,user_id,name,pairing_digest,state,expires,created) SELECT ?,?,?,?,'pending',?,? WHERE "+guardSQL+" AND (SELECT count(*) FROM kelvin_workstation_devices WHERE user_id=? AND state IN ('active','pending'))<8 AND (SELECT count(*) FROM kelvin_workstation_devices WHERE user_id=? AND created>?)<30",id,owner,name,await hash(pairing),t+600,t,...guardArgs,owner,owner,t-86400));
@@ -77,12 +78,12 @@ export async function workspace(req,env,h) {
   return json({device:row,serverTime:t});
  }
  if(path==='device/heartbeat'&&m==='POST'){
-  const b=await body(req);if(typeof b?.running!=='boolean')fail(400,'INVALID_HEARTBEAT');
-  if(!await change(db("UPDATE kelvin_workstation_devices SET last_seen=?,worker_running=? WHERE id=? AND "+guardSQL,t,b.running?1:0,d.id,...guardArgs)))fail(401,'DEVICE_REVOKED');
+  const b=await body(req),protocol=b?.protocolVersion??1,operator=b?.operatorVersion??0;if(typeof b?.running!=='boolean'||![1,2].includes(protocol)||![0,1].includes(operator)||(operator===1&&protocol!==2))fail(400,'INVALID_HEARTBEAT');
+  if(!await change(db("UPDATE kelvin_workstation_devices SET last_seen=?,worker_running=?,engine_protocol=?,engine_operator=? WHERE id=? AND "+guardSQL,t,b.running?1:0,protocol,operator,d.id,...guardArgs)))fail(401,'DEVICE_REVOKED');
   return json({ok:true,serverTime:t});
  }
  const taskPath=d?path.slice(7):path;
- const publicFields="id,device_id,intent,kind,priority,state,created,updated,attempt,lease_until,result,execution_mode,engine_outcome,engine_receipt,engine_response";
+ const publicFields="id,device_id,intent,kind,priority,state,created,updated,attempt,lease_until,result,execution_mode,engine_outcome,engine_receipt,engine_response,engine_protocol,engine_agent,engine_provider,engine_operator";
  const aad=(id)=>'kelvin-workstation-v1:'+owner+':'+id;
  async function present(row,k){
   const {payload,engine_response,...safe}=row;
@@ -99,19 +100,25 @@ export async function workspace(req,env,h) {
  if(taskPath==='submit'&&m==='POST'){
   const b=await body(req), device=d?.id??b?.deviceId,intent=typeof b?.intent==='string'?b.intent.toLowerCase():null,kind=b?.kind,priority=b?.priority===true?1:0;
   if(!uuid(intent)||!['diagnostic','request'].includes(kind)||typeof b?.priority!=='boolean'||!uuid(device))fail(400,'INVALID_TASK');
-  const text=kind==='diagnostic'?'Kelvin connectivity check':typeof b.text==='string'?b.text.trim():'';
+  let text=kind==='diagnostic'?'Kelvin connectivity check':typeof b.text==='string'?b.text.trim():'';
   if(!text||text.length>8000||enc.encode(text).length>12000)fail(400,'INVALID_TASK_TEXT');
   const mode=b?.mode??'held';
-  if(!['held','answer','tool'].includes(mode)||(kind==='diagnostic'&&mode!=='held')||(mode==='tool'&&!engineTools.has(text)))fail(400,'INVALID_EXECUTION_MODE');
+  if(!['held','answer','tool'].includes(mode)||(kind==='diagnostic'&&mode!=='held'))fail(400,'INVALID_EXECUTION_MODE');
+  const route=paritySubmission(b,mode,text,engineTools,fail);
+  text=route.text??text;
+  if(route.operator===1&&env.KELVIN_ENGINE_OPERATOR_V1!=='enabled')fail(503,'OPERATOR_DISABLED');
+  if(route.protocol===2&&env.KELVIN_ENGINE_V2!=='enabled')fail(503,'ENGINE_V2_DISABLED');
   if(mode!=='held'&&env.KELVIN_ENGINE_V1!=='enabled')fail(503,'ENGINE_DISABLED');
   const k=await key();
-  const matches=async row=>row.device_id===device&&row.kind===kind&&row.execution_mode===mode&&row.priority===priority&&dec.decode(await open(k,row.payload,aad(row.id)))===text;
+  const matches=async row=>row.device_id===device&&row.kind===kind&&row.execution_mode===mode&&row.engine_protocol===route.protocol&&row.engine_operator===route.operator&&row.engine_agent===route.agent&&row.engine_provider===route.provider&&row.priority===priority&&dec.decode(await open(k,row.payload,aad(row.id)))===text;
   const existing=async()=>db("SELECT "+publicFields+",payload FROM kelvin_workstation_tasks WHERE user_id=? AND intent=?",owner,intent).first();
   let row=await existing();
   if(row){if(!await matches(row))fail(409,'INTENT_CONFLICT');return json({task:await present(row,k)})}
   await owned(device);
+  if(route.protocol===2&&!await db("SELECT id FROM kelvin_workstation_devices WHERE id=? AND user_id=? AND engine_protocol=2",device,owner).first())fail(409,'ENGINE_DEVICE_UNSUPPORTED');
+  if(route.operator===1&&!await db("SELECT id FROM kelvin_workstation_devices WHERE id=? AND user_id=? AND engine_operator=1",device,owner).first())fail(409,'OPERATOR_DEVICE_UNSUPPORTED');
   const id=crypto.randomUUID(), sealed=await seal(k,enc.encode(text),aad(id));
-  await change(db("INSERT INTO kelvin_workstation_tasks(id,user_id,device_id,intent,kind,payload,priority,state,created,updated,execution_mode) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE "+guardSQL+" AND EXISTS(SELECT 1 FROM kelvin_workstation_devices WHERE id=? AND user_id=? AND state='active' AND expires>?) AND (SELECT count(*) FROM kelvin_workstation_tasks WHERE user_id=?)<200 ON CONFLICT(user_id,intent) DO NOTHING",id,owner,device,intent,kind,sealed,priority,(kind==='diagnostic'||mode!=='held')?'queued':'held',t,t,mode,...guardArgs,device,owner,t,owner));
+  await change(db("INSERT INTO kelvin_workstation_tasks(id,user_id,device_id,intent,kind,payload,priority,state,created,updated,execution_mode,engine_protocol,engine_agent,engine_provider,engine_operator) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE "+guardSQL+" AND EXISTS(SELECT 1 FROM kelvin_workstation_devices WHERE id=? AND user_id=? AND state='active' AND expires>?) AND (SELECT count(*) FROM kelvin_workstation_tasks WHERE user_id=?)<200 ON CONFLICT(user_id,intent) DO NOTHING",id,owner,device,intent,kind,sealed,priority,(kind==='diagnostic'||mode!=='held')?'queued':'held',t,t,mode,route.protocol,route.agent,route.provider,route.operator,...guardArgs,device,owner,t,owner));
   row=await existing(); if(!row)fail(409,'TASK_LIMIT_OR_DEVICE_UNAVAILABLE');
   if(!await matches(row))fail(409,'INTENT_CONFLICT');
   return json({task:await present(row,k)});

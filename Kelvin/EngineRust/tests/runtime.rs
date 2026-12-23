@@ -31,3 +31,20 @@ fn outputs_are_verified_and_no_tools(){
  assert_eq!(parse_claude(r#"{"type":"result","subtype":"success","is_error":false,"result":"answer"}"#).unwrap(),"answer");
  assert!(parse_claude(r#"{"type":"result","subtype":"error","is_error":true,"result":"no"}"#).is_err());
 }
+
+#[test]
+fn protocol_2_route_identity_and_receipt_replay(){
+ use kelvin_engine::{parity::RoutedRequest,runtime::run_routed_remote};
+ let d=tempfile::tempdir().unwrap();
+ let path=d.path().join("q.sqlite");
+ let mut store=Store::open(&path).unwrap();
+ let r=RoutedRequest{id:Uuid::new_v4().to_string(),mode:"tool".into(),text:"agents.list".into(),
+   may_execute:true,protocol_version:2,agent:"sales-agency".into(),provider_preference:"auto".into()};
+ let a=run_routed_remote(&mut store,&path,r.clone()).unwrap();
+ assert_eq!(a.provider,"local");assert_eq!(a.outcome,"completed");
+ assert!(a.text.contains("sales-linkedin"));
+ let replay=run_routed_remote(&mut store,&path,RoutedRequest{may_execute:false,..r.clone()}).unwrap();
+ assert_eq!(a.receipt,replay.receipt);
+ assert!(run_routed_remote(&mut store,&path,RoutedRequest{agent:"kelvin".into(),..r.clone()}).is_err());
+ assert!(run_routed_remote(&mut store,&path,RoutedRequest{text:"mac.frontmost".into(),..r}).is_err());
+}
