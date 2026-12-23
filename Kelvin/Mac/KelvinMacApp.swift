@@ -171,7 +171,7 @@ private enum KelvinRustBridge {
 private final class MacExecutionLock {
     private let fd: Int32
     private init(_ fd: Int32) { self.fd = fd }
-    deinit { _ = Darwin.flock(fd, LOCK_UN); _ = Darwin.close(fd) }
+    deinit { _ = flock(fd, LOCK_UN); _ = Darwin.close(fd) }
     static var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Kelvin/Engine/transport-review", isDirectory:true)
@@ -190,7 +190,7 @@ private final class MacExecutionLock {
               info.st_uid == getuid(), (info.st_mode & 0o077) == 0 else {
             _ = Darwin.close(fd); throw WorkspaceConnectionError.invalid
         }
-        if Darwin.flock(fd, LOCK_EX | LOCK_NB) != 0 {
+        if flock(fd, LOCK_EX | LOCK_NB) != 0 {
             let code=errno; _ = Darwin.close(fd)
             if code == EWOULDBLOCK || code == EAGAIN { return nil }
             throw WorkspaceConnectionError.invalid

@@ -130,7 +130,7 @@ enum KelvinZeroRuntime {
             defer{Darwin.close(fd)}
             var info=stat()
             guard Darwin.fstat(fd,&info)==0,(info.st_mode&S_IFMT)==S_IFREG,info.st_uid==getuid(),(info.st_mode&0o077)==0 else{throw SetupError.denied}
-            guard Darwin.flock(fd,LOCK_EX|LOCK_NB)==0 else{throw SetupError.busy}
+            guard flock(fd,LOCK_EX|LOCK_NB)==0 else{throw SetupError.busy}
             let s=SMAppService.agent(plistName:label)
             if s.status != .notRegistered && s.status != .notFound {try s.unregister()}
         } else {
