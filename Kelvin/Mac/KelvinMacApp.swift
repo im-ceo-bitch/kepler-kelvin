@@ -385,7 +385,7 @@ private final class MacExecutionLock {
                 return
             }
             otherExecutorOwnsTransport=false
-        } catch { error="Transport lock unavailable"; return }
+        } catch { self.error="Transport lock unavailable"; return }
         running = true
         Task { await tick() }
     }
@@ -394,7 +394,7 @@ private final class MacExecutionLock {
         do {
             if executionLock == nil { executionLock=try MacExecutionLock.acquire() }
             guard executionLock != nil else { error="Stop the background review service before pairing";return }
-        } catch { error="Transport lock unavailable"; return }
+        } catch { self.error="Transport lock unavailable"; return }
         defer { releasePausedOwner() }
         let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard code.utf8.count == 43, code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
@@ -469,7 +469,7 @@ private final class MacExecutionLock {
         do {
             if executionLock == nil { executionLock=try MacExecutionLock.acquire() }
             guard executionLock != nil else { error="Drain and stop the background review service before disconnecting";return }
-        } catch { error="Transport lock unavailable";return }
+        } catch { self.error="Transport lock unavailable";return }
         busy = true; running = false
         defer { busy = false; releasePausedOwner() }
         do {
