@@ -178,9 +178,16 @@ extension AppState {
         }
         let latest = Array(refs.filter { recentIDs[$0.id] != nil }.sorted { $0.date > $1.date }.prefix(4))
         let latestIDs = Set(latest.map(\.id))
-        let rankedRecords = refs.filter { !latestIDs.contains($0.id) }.map { ($0, score($0.description)) }
-            .sorted { $0.1 == $1.1 ? $0.0.date > $1.0.date : $0.1 > $1.1 }
-        refs = latest + rankedRecords.prefix(20 - latest.count).map { $0.0 }
+        var rankedRecords: [(record: PassOnlineReference, rank: Int)] = []
+        for record in refs where !latestIDs.contains(record.id) {
+            try Task.checkCancellation()
+            rankedRecords.append((record, score(record.description)))
+        }
+        rankedRecords.sort { lhs, rhs in
+            if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
+            return lhs.record.date > rhs.record.date
+        }
+        refs = latest + rankedRecords.prefix(20 - latest.count).map { $0.record }
         // The latest linked item is prioritized for pronouns such as “show it”.
         let turns = try GlobalContextSelection.safeHistory(snapshot.messages).filter { message in
             try Task.checkCancellation()
@@ -204,9 +211,16 @@ extension AppState {
         }
         let existing = records.filter { $0.isCurrent && $0.confirmed && $0.shareWithModels && safe($0.text, limit: 2000) }.map { ($0.text, $0.updatedAt) }
         var seen = Set<String>()
-        let rankedFacts = (historical + existing).map { ($0.0, $0.1, score($0.0)) }
-            .sorted { $0.2 == $1.2 ? $0.1 > $1.1 : $0.2 > $1.2 }
-        let facts = rankedFacts.filter { seen.insert($0.0).inserted }.prefix(16).map { $0.0 }
+        var rankedFacts: [(text: String, date: Date, rank: Int)] = []
+        for (value, date) in historical + existing {
+            try Task.checkCancellation()
+            rankedFacts.append((value, date, score(value)))
+        }
+        rankedFacts.sort { lhs, rhs in
+            if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
+            return lhs.date > rhs.date
+        }
+        let facts = rankedFacts.filter { seen.insert($0.text).inserted }.prefix(16).map { $0.text }
         try Task.checkCancellation()
         return .init(topics: topics, records: refs, recent: recent.map(turn), relevant: related.map(turn), facts: facts)
     }
@@ -219,22 +233,31 @@ extension AppState {
     }
     private func onlinePlan(text: String, model: String, workspace w: UUID, secrets: [String], mode: String, allowContext: Bool) async throws -> (PassOnlinePlan, PassOnlineTopic, [PassOnlineReference], OnlineCandidates) {
         let budget = InfiniteContextBudget.bytes(verifiedContextTokens: PassSIWCAccount.shared.contextTokens(for: model))
-        var c = try await onlineCandidates(text: text, workspace: w, secrets: secrets, allowContext: allowContext)
-        // Model sees arrays in precisely the same order as the local resolver.
-        // Shrink whole entries, never cut a secret-bearing byte string mid-value.
+        let epoch = vaultAuthorizationEpoch
+        let candidates = try await onlineCandidates(text: text, workspace: w, secrets: secrets, allowContext: allowContext)
         let date = localConversationDate()
-        var prompt = ""
-        while true {
-            let input = PassOnlineContract.Input(request: text, localDate: date, topics: c.topics.map(\.title), availableRecords: c.records.map(\.description), recent: c.recent, relevant: c.relevant, rememberedFacts: c.facts, mode: mode)
-            if let value = try? PassOnlineContract.prompt(input, planning: true, budget: budget) { prompt = value; break }
-            if !c.relevant.isEmpty { c.relevant.removeLast() }
-            else if c.recent.count > 2 { c.recent.removeFirst() }
-            else if c.records.count > 1 { c.records.removeLast() }
-            else if !c.facts.isEmpty { c.facts.removeLast() }
-            else if !c.topics.isEmpty { c.topics.removeLast() }
-            else { throw KelvinError.budgetExceeded }
+        let (prompt, c) = try await KelvinBackground.run {
+            var c = candidates
+            // Model sees arrays in precisely the same order as the local resolver.
+            // Shrink whole entries, never cut a secret-bearing byte string mid-value.
+            var prompt = ""
+            while true {
+                try Task.checkCancellation()
+                let input = PassOnlineContract.Input(request: text, localDate: date, topics: c.topics.map(\.title), availableRecords: c.records.map(\.description), recent: c.recent, relevant: c.relevant, rememberedFacts: c.facts, mode: mode)
+                if let value = try? PassOnlineContract.prompt(input, planning: true, budget: budget) { prompt = value; break }
+                if !c.relevant.isEmpty { c.relevant.removeLast() }
+                else if c.recent.count > 2 { c.recent.removeFirst() }
+                else if c.records.count > 1 { c.records.removeLast() }
+                else if !c.facts.isEmpty { c.facts.removeLast() }
+                else if !c.topics.isEmpty { c.topics.removeLast() }
+                else { throw KelvinError.budgetExceeded }
+            }
+            try TrustEngine.rejectSecrets([prompt], protectedValues: secrets)
+            return (prompt, c)
         }
-        try TrustEngine.rejectSecrets([prompt], protectedValues: secrets)
+        try Task.checkCancellation()
+        try checkTransfer(epoch)
+        guard workspace == w else { throw KelvinError.wrongWorkspace }
         let raw = try await directReply(prompt, model: model, workspace: w, requestID: UUID())
         try TrustEngine.rejectSecrets([raw], protectedValues: secrets)
         let plan = try PassOnlineContract.selected(raw, topicCount: c.topics.count, recordCount: c.records.count)
@@ -277,21 +300,27 @@ extension AppState {
             topic = assignment; fact = PassOnlineContract.allowsExplicitMemory(text) ? plan.rememberedFact : nil; selected = references
             // Check the selected IDs against current authorized summaries before
             // grounding the answer. Provider output grants no access itself.
-            let live = try await loadVaultBrowseSnapshot(workspace: w, force: true)
-            let cards = Set(live.items.map(\.id)), docs = Set(live.documents.map(\.id))
-            selected = selected.filter { $0.kind == .card ? cards.contains($0.id) : docs.contains($0.id) }
-            let budget = InfiniteContextBudget.bytes(verifiedContextTokens: PassSIWCAccount.shared.contextTokens(for: model))
-            var recent = candidates.recent, related = candidates.relevant, facts = candidates.facts
-            if let fact { facts.insert(fact, at: 0) }
-            let date = localConversationDate()
-            while true {
-                let input = PassOnlineContract.Input(request: text, localDate: date, topics: [], availableRecords: selected.map(\.description), recent: recent, relevant: related, rememberedFacts: facts, mode: fact == nil ? "chat" : "remember")
-                if let value = try? PassOnlineContract.prompt(input, planning: false, budget: budget) { prompt = value; break }
-                if !related.isEmpty { related.removeLast() }
-                else if !recent.isEmpty { recent.removeFirst() }
-                else if facts.count > (fact == nil ? 0 : 1) { facts.removeLast() }
-                else { throw KelvinError.budgetExceeded }
+            if !selected.isEmpty {
+                let live = try await loadVaultBrowseSnapshot(workspace: w, force: true)
+                let cards = Set(live.items.map(\.id)), docs = Set(live.documents.map(\.id))
+                selected = selected.filter { $0.kind == .card ? cards.contains($0.id) : docs.contains($0.id) }
             }
+            let budget = InfiniteContextBudget.bytes(verifiedContextTokens: PassSIWCAccount.shared.contextTokens(for: model))
+            let date = localConversationDate()
+            prompt = try await KelvinBackground.run { [selected, fact] in
+                var recent = candidates.recent, related = candidates.relevant, facts = candidates.facts
+                if let fact { facts.insert(fact, at: 0) }
+                while true {
+                    try Task.checkCancellation()
+                    let input = PassOnlineContract.Input(request: text, localDate: date, topics: [], availableRecords: selected.map(\.description), recent: recent, relevant: related, rememberedFacts: facts, mode: fact == nil ? "chat" : "remember")
+                    if let value = try? PassOnlineContract.prompt(input, planning: false, budget: budget) { return value }
+                    if !related.isEmpty { related.removeLast() }
+                    else if !recent.isEmpty { recent.removeFirst() }
+                    else if facts.count > (fact == nil ? 0 : 1) { facts.removeLast() }
+                    else { throw KelvinError.budgetExceeded }
+                }
+            }
+            try Task.checkCancellation()
         }
         try TrustEngine.rejectSecrets([prompt], protectedValues: secrets)
         if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }

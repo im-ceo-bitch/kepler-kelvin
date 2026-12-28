@@ -12,7 +12,7 @@ private final class PassSIWCNoRedirect: NSObject, URLSessionTaskDelegate, @unche
 
 /// Apple's browser UI keeps the app's loopback listener available during sign-in.
 /// No embedded credential form, no access to browser cookies, no remote gateway.
-@MainActor final class PassSIWCBrowser: NSObject, SFSafariViewControllerDelegate {
+@MainActor final class PassSIWCBrowser: NSObject, @MainActor SFSafariViewControllerDelegate {
     private var listener: NWListener?
     private var safari: SFSafariViewController?
     private var pending: CheckedContinuation<(URL, PassSIWCConfiguration), Error>?

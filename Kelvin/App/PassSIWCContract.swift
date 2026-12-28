@@ -360,7 +360,8 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
     private var clientID = ""
     private var media = "unknown"
     private var onEvent: (@Sendable (PassResponseEvent) -> Void)?
-    private var lastEmission = Date.distantPast
+    private var nextEmission = DispatchTime(uptimeNanoseconds: 1)
+    private var flushScheduled = false
     private var lastText = ""
     private var sentSearch = false
 
@@ -455,14 +456,37 @@ final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unche
             for byte in data { try parser?.feed(byte) }
             if let parser, let onEvent {
                 if parser.info.searched && !sentSearch { sentSearch = true; onEvent(.webSearch) }
-                if parser.text != lastText && Date().timeIntervalSince(lastEmission) >= 0.08 {
-                    lastText = parser.text; lastEmission = Date(); onEvent(.text(parser.text))
-                }
+                emitLatest(on: session.delegateQueue)
             }
         } catch {
             failure = PassSIWCDiagnostics.local(.inference,error); dataTask.cancel()
         }
     }
+    // A burst may end just inside the throttle interval. Deliver its tail
+    // even if the next packet is seconds away. Only the serial delegate queue
+    // touches parser state. A delayed operation never retains response text.
+    private func emitLatest(on queue: OperationQueue) {
+        guard !flushScheduled, continuation != nil, failure == nil, let onEvent,
+              let text = parser?.text, text != lastText else { return }
+        lock.lock(); let stopped = cancelled; lock.unlock()
+        guard !stopped else { return }
+        let now = DispatchTime.now()
+        if now >= nextEmission {
+            nextEmission = now + .milliseconds(80)
+            lastText = text
+            onEvent(.text(text))
+        } else {
+            flushScheduled = true
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: nextEmission) { [weak self, weak queue] in
+                queue?.addOperation { [weak self, weak queue] in
+                    guard let self, let queue else { return }
+                    self.flushScheduled = false
+                    self.emitLatest(on: queue)
+                }
+            }
+        }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let continuation else { return }
         self.continuation = nil

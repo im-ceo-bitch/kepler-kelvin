@@ -17,6 +17,7 @@ import QuartzCore
     private var proxy: DisplayLinkProxy?
     private var start = 0.0, target = 0.0, startTime = 0.0, duration = 0.0
     private var initialVelocity = 0.0
+    weak var hostView: UIView?
     var dragging = false
 
     func snap(_ open: Bool) {
@@ -47,7 +48,7 @@ import QuartzCore
         let proxy = DisplayLinkProxy(); proxy.owner = self
         let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
         // Native display cadence on 60 Hz and ProMotion devices; no polling when idle.
-        let maximum = Float(UIScreen.main.maximumFramesPerSecond)
+        let maximum = Float(hostView?.window?.windowScene?.screen.maximumFramesPerSecond ?? 60)
         link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maximum), maximum: maximum, preferred: maximum)
         self.proxy = proxy; self.link = link
         link.add(to: .main, forMode: .common)
@@ -58,6 +59,20 @@ import QuartzCore
         if t >= 1 { snap(target == 1); return }
         drag(start + (target - start) * OverlayMotion.settle(t, initialVelocity: initialVelocity))
     }
+}
+
+// Resolve the screen of this scene, including external displays. Reading
+// the weak reference at settle time does not publish state on every frame.
+private struct OverlayScreenReader: UIViewRepresentable {
+    let driver: OverlayDriver
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        driver.hostView = view
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 /// A full-screen, interruptible navigation overlay. Mount once at the app's root.
@@ -185,6 +200,7 @@ import QuartzCore
         // Display-link movement has its own timing. Do not strip animations
         // from search, keyboard or navigation transactions while the menu rests.
         .transaction(value: driver.progress) { $0.animation = nil }
+        .background { OverlayScreenReader(driver: driver).frame(width: 0, height: 0) }
         .onAppear { driver.snap(isPresented) }
         .onDisappear { driver.snap(isPresented) }
         .onChange(of: isPresented) { _, open in
@@ -351,7 +367,7 @@ public extension View {
 // Compatibility for the existing service panel; same motion as the root.
 @MainActor struct KelvinDrawerShell<Sidebar: View, Content: View>: View {
     let isOpen: Bool
-    let onRequest: (Bool) -> Void
+    let onRequest: @MainActor @Sendable (Bool) -> Void
     let sidebar: Sidebar
     let content: Content
     let gestureEnabled: Bool

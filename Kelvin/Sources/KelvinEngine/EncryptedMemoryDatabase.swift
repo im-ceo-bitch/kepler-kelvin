@@ -82,6 +82,11 @@ final class EncryptedMemoryDatabase {
         let candidate = try EncryptedMemoryDatabase(file: temp, cipher: cipher, create: true)
         _ = try candidate.read(); try candidate.close()
         try linkNew(temp, to: file)
+        // Finish publishing before opening the live connection. Removing the
+        // second link after sqlite3_open_v2 changes the vnode under SQLite and
+        // can make the first BEGIN IMMEDIATE fail with SQLITE_IOERR_VNODE.
+        // Only unlink our staging name. The no-replace destination stays intact.
+        try fm.removeItem(at: temp)
         let db = try EncryptedMemoryDatabase(file: file, cipher: cipher, create: false)
         return (db, try db.read())
     }

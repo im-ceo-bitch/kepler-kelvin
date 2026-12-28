@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import CoreGraphics
+#endif
 
 enum ComposerKeyboardGeometry {
   static func isDocked(_ frame: CGRect, in window: CGRect) -> Bool {

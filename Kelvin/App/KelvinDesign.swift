@@ -465,20 +465,27 @@ struct KelvinChatHeader: View {
     var modelName: String? = nil
     let action: () -> Void
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
     private var status: String {
         let connection = KelvinLanguage.text(connected ? "Connected" : "Not connected", locale: locale)
         return connection + ", " + (modelName ?? "ChatGPT")
     }
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 2) {
-                Text(LocalizedStringKey(title)).font(.headline).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+            let compact = typeSize.isAccessibilitySize || heightClass == .compact
+            let layout = compact ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 2))
+            layout {
+                Text(LocalizedStringKey(title)).font(.headline).foregroundStyle(.primary)
+                    .lineLimit(1).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 HStack(spacing: 4) {
                     if !connected { Circle().fill(.orange).frame(width: 6, height: 6) }
-                    Text(modelName ?? "ChatGPT").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                    if !compact {
+                        Text(modelName ?? "ChatGPT").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                 }
-            }.frame(minHeight: 44).contentShape(Rectangle())
+            }.frame(minHeight: KelvinDesign.target).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(Text("ChatGPT connection and model"))
             .accessibilityValue(Text(verbatim: status))
     }
@@ -528,6 +535,9 @@ private struct KelvinCircleGlass: ViewModifier {
 
 // Native UITextField clear control and keyboard behavior, with Apple's public glass material.
 struct KelvinGlassSearch: View {
+    // A UIViewRepresentable in a VStack can absorb the ScrollView's height.
+    // Reserve one scalable text line and keep the capsule a full tap target.
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 30
     let prompt: String
     @Binding var text: String
     var autoFocus = false
@@ -539,7 +549,9 @@ struct KelvinGlassSearch: View {
                 .accessibilityHidden(true)
             KelvinNativeSearchText(prompt: prompt, text: $text, autoFocus: autoFocus,
                                    onBeginEditing: onBeginEditing, onSubmit: onSubmit)
-        }.padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 46).overlayGlassCapsule()
+        }.padding(.horizontal, 14)
+            .frame(height: max(46, lineHeight + 12))
+            .overlayGlassCapsule()
     }
 }
 private struct KelvinNativeSearchText: UIViewRepresentable {

@@ -163,8 +163,8 @@ private struct KelvinFormaThumbnail: View {
     private let expressionLabels = ["Neutral", "Attentive", "Surprised", "Excited", "Happy", "Laughing", "Angry", "Sad", "Afraid", "Suspicious", "Confused", "Curious", "Proud", "Shy", "Bored", "Sleepy"]
     private let colorLabels = ["Ink", "Brown", "Red", "Orange", "Amber", "Green", "Turquoise", "Blue", "Purple", "Pink", "Gray", "Cream"]
     private let animationLabels = ["Idle", "Thinking", "Wink", "Wide", "Alert", "Notify", "Exclaim", "Sleep", "Egg", "Hexagon", "Play", "Orbit", "Burst", "Comet"]
-    private func tap(_ intensity: CGFloat = 0.55) { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: intensity) }
-    private func change(_ action: () -> Void) { tap(); withAnimation(reduced ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { action() } }
+    private func tap() { KelvinHaptics.soft() }
+    private func change(_ action: () -> Void) { tap(); withAnimation(KelvinMotion.selection(reduced)) { action() } }
     private func begin(_ character: KelvinFormaCharacter) { change { draft = character; preview = "idle"; editor = true } }
     private func close() { nameFocused = false; if editor { change { editor = false; preview = "idle" } } else { tap(); dismiss() } }
     private func confirm() {

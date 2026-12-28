@@ -249,11 +249,15 @@ private extension KelvinLocalEvent {
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .accessibilityIdentifier("kelvin.activity.search")
                         if !query.isEmpty {
-                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .frame(width: KelvinDesign.target, height: KelvinDesign.target)
+                                    .contentShape(Rectangle())
+                            }
                                 .buttonStyle(.borderless).accessibilityLabel("Clear")
                         }
                     }
-                    .frame(minHeight: 38)
+                    .frame(minHeight: KelvinDesign.target)
                     .listRowBackground(KelvinDesign.surface)
                 }
                 Section {

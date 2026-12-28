@@ -53,6 +53,11 @@ extension AppState {
         }
     }
     func start() async {
+        // SwiftUI can mount the root before scene activation. resumeHost()
+        // retries on activation or protected-data availability. Neither event
+        // is a storage failure, and neither may bypass the session checks.
+        guard !Task.isCancelled, UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return }
         // A quick action may already have opened the store. A failed selection must
         // be retried using that same handle, rather than silently returning.
         guard bootstrapPhase != .opening, bootstrapPhase != .restoring,
@@ -102,10 +107,12 @@ extension AppState {
             }
         } catch {
             bootstrapPhase = .retryRequired
-            if !Task.isCancelled, !(error is CancellationError) {
-                KelvinDiagnostics.storageOpenFailed()
-                status = KelvinLanguage.text("Unable to open local memory")
-            }
+            guard !Task.isCancelled, !(error is CancellationError),
+                  UIApplication.shared.applicationState == .active,
+                  UIApplication.shared.isProtectedDataAvailable else { return }
+            // Pass and Vault derive their error and Retry action from this
+            // phase. A separate alert can outlive a successful retry.
+            KelvinDiagnostics.storageOpenFailed()
         }
     }
 }

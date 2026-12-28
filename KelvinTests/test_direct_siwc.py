@@ -206,6 +206,9 @@ class MobileSIWC(unittest.TestCase):
                 limit=json.dumps({'error':{'code':'subscription_sharing_usage_limit_exceeded','message':'never-log-this'}}).encode()
                 failed=event({'type':'response.failed','response':{'error':{'code':'subscription_sharing_user_not_eligible','message':'never-log-this'}}})
                 status,media,body= {'/sse':(200,'text/event-stream',delta+end),'/headerless':(200,None,delta+end),'/terminal':(200,'text/event-stream',final),'/empty':(200,None,b''),'/html':(200,'text/html',b'<html>never-log-this</html>'),'/truncated':(200,'text/event-stream',delta),'/limit':(429,'application/json',limit),'/json-error':(200,'application/json',limit),'/redirect':(302,None,b''),'/failed':(200,'text/event-stream',failed),'/slow':(200,'text/event-stream',delta+end),'/live':(200,'text/event-stream',delta+end)}[self.path]
+                if self.path == '/live':
+                    pieces = [event({'type':'response.output_text.delta','delta':s}) for s in ('O','K')]
+                    body = b''.join(pieces) + end
                 self.send_response(status);self.send_header('x-request-id','req_fixture');self.send_header('Content-Length',str(len(body)))
                 if media:self.send_header('Content-Type',media)
                 if self.path=='/redirect':self.send_header('Location','/sse')
@@ -213,7 +216,9 @@ class MobileSIWC(unittest.TestCase):
                 if self.path=='/slow':time.sleep(1)
                 try:
                     if self.path=='/live':
-                        self.wfile.write(delta);self.wfile.flush();time.sleep(0.6);self.wfile.write(end);self.wfile.flush();return
+                        for piece in pieces:
+                            self.wfile.write(piece);self.wfile.flush();time.sleep(0.02)
+                        time.sleep(0.6);self.wfile.write(end);self.wfile.flush();return
                     for i in range(0,len(body),7):self.wfile.write(body[i:i+7]);self.wfile.flush()
                 except (BrokenPipeError,ConnectionResetError):pass
         server=ThreadingHTTPServer(('127.0.0.1',0),Fixture)

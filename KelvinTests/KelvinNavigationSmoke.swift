@@ -22,14 +22,44 @@ final class KelvinNavigationSmoke: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    private func accountRow(_ title: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", "kelvin.id." + title, title)
+        ).firstMatch
+    }
+
+    private func visibleInContent(_ element: XCUIElement) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        // iOS 26 sometimes reports a hit point of (-1,-1) for a visible
+        // SwiftUI row. Restrict the gesture to the actual content viewport.
+        let viewport = app.frame.insetBy(dx: 0, dy: 110)
+        return !frame.isEmpty && viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    // Keep gestures away from code and the leading-edge navigation zone.
+    private func dragPage(down: Bool) {
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.29))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.72))
+        (down ? top : bottom).press(forDuration: 0.08, thenDragTo: down ? bottom : top)
+    }
+
     private func tapVisible(_ element: XCUIElement, label: String, file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<8 {
             if element.exists && element.isHittable { element.tap(); return }
-            app.swipeUp()
+            if visibleInContent(element) {
+                element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                return
+            }
+            dragPage(down: false)
         }
         for _ in 0..<8 {
             if element.exists && element.isHittable { element.tap(); return }
-            app.swipeDown()
+            if visibleInContent(element) {
+                element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                return
+            }
+            dragPage(down: true)
         }
         XCTFail("Could not activate \(label)", file: file, line: line)
     }
@@ -37,7 +67,9 @@ final class KelvinNavigationSmoke: XCTestCase {
     private func tab(_ name: String) {
         let button = app.tabBars.buttons[name]
         XCTAssertTrue(button.waitForExistence(timeout: 15), "Missing tab: \(name)")
-        button.tap()
+        // iOS 26 can resolve a tab to its decorative SF Symbol. Tap the
+        // center of the actual tab frame, independent of screen dimensions.
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertEqual(app.state, .runningForeground)
     }
     private func enterLocal() {
@@ -68,14 +100,15 @@ final class KelvinNavigationSmoke: XCTestCase {
                 XCTAssertTrue(button.waitForExistence(timeout: 4), item)
             }
             if iteration == 0 { capture("Attachment menu") }
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.22)).tap()
-            XCTAssertTrue(find("kelvin.composer.menu.files").waitForNonExistence(timeout: 4))
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.18)).tap()
+            XCTAssertTrue(find("kelvin.composer.menu.files").waitForNonExistence(timeout: 10))
         }
         let sidebar = find("kelvin.sidebar.open")
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
         sidebar.tap()
-        let search = find("kelvin.sidebar.search")
+        let search = app.searchFields["kelvin.sidebar.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertLessThan(search.frame.height, app.frame.height / 5, "Search displaced the discussion list")
         search.tap()
         search.typeText("local synthetic search")
         let cancel = find("kelvin.sidebar.cancelSearch")
@@ -87,6 +120,44 @@ final class KelvinNavigationSmoke: XCTestCase {
         close.tap()
         XCTAssertTrue(attach.waitForExistence(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    }
+
+    func testPassLocalSearchAndDisconnectedDraft() {
+        enterLocal()
+        tab("Kelvin")
+        let editor = app.textViews["kelvin.composer.editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        let actions = find("kelvin.pass.actions")
+        XCTAssertTrue(actions.waitForExistence(timeout: 8))
+        actions.tap()
+        let search = app.buttons["Search Vault"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 6))
+        search.tap()
+        let field = app.searchFields["Search on device"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("unmatched-72d14")
+        XCTAssertTrue(app.staticTexts["No matching records."].waitForExistence(timeout: 8))
+        capture("Vault search with no match")
+        // The active system search bar can replace the confirmation toolbar.
+        // Close by the sheet handle without depending on the keyboard language.
+        let handle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.068))
+        handle.press(forDuration: 0.12, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.90)))
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        editor.tap()
+        let text = "Local unsent text"
+        editor.typeText(text)
+        capture("Draft before submit")
+        XCTAssertEqual(editor.value as? String, text, "The typed draft changed before submit")
+        let send = find("kelvin.composer.send")
+        XCTAssertTrue(send.waitForExistence(timeout: 6))
+        send.tap()
+        let connection = app.navigationBars["ChatGPT"]
+        XCTAssertTrue(connection.waitForExistence(timeout: 8))
+        capture("Disconnected provider sheet")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(connection.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(editor.value as? String, text)
     }
 
     func testMultilineLayoutAndRotation() {
@@ -108,6 +179,10 @@ final class KelvinNavigationSmoke: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 6))
         XCTAssertEqual(editor.value as? String, draft)
         XCTAssertTrue(app.frame.contains(editor.frame))
+        if app.frame.width > app.frame.height {
+            XCTAssertLessThanOrEqual(editor.frame.height, 65, "Editor escaped the compact dock")
+            if keyboard.exists { XCTAssertLessThanOrEqual(editor.frame.maxY, keyboard.frame.minY + 1) }
+        }
         capture("Landscape editor")
         XCUIDevice.shared.orientation = .portrait
         XCTAssertEqual(editor.value as? String, draft)
@@ -124,15 +199,21 @@ final class KelvinNavigationSmoke: XCTestCase {
         vaultReady()
         capture("Vault")
         tab("Kelvin ID")
-        XCTAssertTrue(find("kelvin.id.My profile").waitForExistence(timeout: 10))
+        XCTAssertTrue(accountRow("My profile").waitForExistence(timeout: 10))
         capture("ID")
-        tapVisible(find("kelvin.id.Appearance"), label: "Appearance")
+        tapVisible(accountRow("Appearance"), label: "Appearance")
         XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 6))
         capture("Appearance")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
         start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
-        XCTAssertTrue(find("kelvin.id.My profile").waitForExistence(timeout: 6))
-        XCTAssertFalse(find("overlayDismissArea").exists)
+        XCTAssertTrue(accountRow("My profile").waitForExistence(timeout: 6))
+        // The dismiss target stays mounted when the drawer is closed.
+        // Verify that the edge gesture popped Appearance and the next tab
+        // tap reaches the underlying content without an intervening dismissal.
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForNonExistence(timeout: 6))
+        capture("ID after interactive back")
+        tab("Activity")
+        XCTAssertTrue(find("kelvin.activity.new").waitForExistence(timeout: 10))
     }
 
     func testTranscriptPagingTopicsAndCode() {
@@ -141,42 +222,51 @@ final class KelvinNavigationSmoke: XCTestCase {
         app.launchArguments.append("-KelvinUITestHistory")
         app.launch()
         tab("Kelvin")
-        let scroll = find("kelvin.transcript")
+        XCTAssertTrue(find("kelvin.transcript").waitForExistence(timeout: 15))
         let latest = app.staticTexts["Fixture question 79"]
         XCTAssertTrue(latest.waitForExistence(timeout: 20))
         capture("Transcript at latest turn")
         let menu = find("kelvin.sidebar.open")
         menu.tap()
-        let search = find("kelvin.sidebar.search")
+        let search = app.searchFields["kelvin.sidebar.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("Orchard")
         let topic = find("kelvin.topic.686E45BF-E2FD-4B10-8369-23E41D707AE8")
         XCTAssertTrue(topic.waitForExistence(timeout: 6))
+        XCTAssertTrue(topic.isHittable, "The first match should be visible above the keyboard")
         tapVisible(topic, label: "matching local topic")
         XCTAssertTrue(app.staticTexts["Fixture question 40"].waitForExistence(timeout: 12))
         capture("Topic and long formatted response")
         let older = app.buttons["Load older items"]
-        for _ in 0..<8 where !older.isHittable { scroll.swipeDown() }
-        XCTAssertTrue(older.isHittable)
-        older.tap()
+        for _ in 0..<8 where !visibleInContent(older) { dragPage(down: true) }
+        XCTAssertTrue(visibleInContent(older))
+        capture("Before loading the preceding page")
+        let bounds = app.frame
+        let row = older.frame
+        app.coordinate(withNormalizedOffset: CGVector(dx: row.midX / bounds.width, dy: row.midY / bounds.height)).tap()
         let previous = app.staticTexts["Fixture question 38"]
         // Do not cancel the page load by dragging while the new slice is prepared.
-        XCTAssertTrue(older.waitForNonExistence(timeout: 10) || !older.isHittable)
-        for _ in 0..<5 where !previous.isHittable { scroll.swipeDown() }
-        XCTAssertTrue(previous.isHittable, "The slice preceding question 39 was not loaded")
+        // A further page can expose another identically labelled button.
+        // Verify the actual earlier record rather than the lifetime of a label.
+        _ = older.waitForNonExistence(timeout: 10)
+        capture("After loading the preceding page")
+        for _ in 0..<5 where !visibleInContent(previous) { dragPage(down: true) }
+        XCTAssertTrue(visibleInContent(previous), "The slice preceding question 39 was not loaded")
         let jump = app.buttons["Jump to latest message"]
         XCTAssertTrue(jump.waitForExistence(timeout: 8))
         jump.tap()
         XCTAssertTrue(latest.waitForExistence(timeout: 15))
         let copies = app.buttons.matching(identifier: "markdown.code.copy")
         XCTAssertTrue(copies.firstMatch.waitForExistence(timeout: 8))
-        guard let copy = copies.allElementsBoundByIndex.last(where: { $0.isHittable }) else {
+        capture("Latest turn after paging")
+        guard let copy = copies.allElementsBoundByIndex.last(where: { visibleInContent($0) && $0.isEnabled }) else {
             return XCTFail("No visible code block near the latest turn")
         }
-        copy.tap()
+        let target = copy.frame
+        app.coordinate(withNormalizedOffset: CGVector(dx: target.midX / bounds.width, dy: target.midY / bounds.height)).tap()
         let copied = app.buttons.matching(NSPredicate(format: "label == %@", "Code copied")).firstMatch
-        XCTAssertTrue(copied.waitForExistence(timeout: 5))
+        XCTAssertTrue(copied.exists || copied.waitForExistence(timeout: 5))
         capture("Confirmed local code copy")
     }
 
@@ -192,7 +282,7 @@ final class KelvinNavigationSmoke: XCTestCase {
     func testSettingsScrollMeasurement() {
         enterLocal()
         tab("Kelvin ID")
-        XCTAssertTrue(find("kelvin.id.My profile").waitForExistence(timeout: 10))
+        XCTAssertTrue(accountRow("My profile").waitForExistence(timeout: 10))
         let options = XCTMeasureOptions()
         options.iterationCount = 5
         measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric, XCTMemoryMetric(application: app)],
@@ -264,7 +354,7 @@ final class KelvinNavigationSmoke: XCTestCase {
             tab("Activity")
             vaultReady()
             tab("Kelvin ID")
-            XCTAssertTrue(find("kelvin.id.My profile").waitForExistence(timeout: 15))
+            XCTAssertTrue(accountRow("My profile").waitForExistence(timeout: 15))
             tab("Kelvin")
         }
         vaultReady()

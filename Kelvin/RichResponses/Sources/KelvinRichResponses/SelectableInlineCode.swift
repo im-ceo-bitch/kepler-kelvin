@@ -145,7 +145,7 @@
                 // A horizontal ScrollView proposes nil width. Measure the longest line once,
                 // keeping tabs and indentation instead of wrapping it to the viewport.
                 let bounds = uiView.attributedText.boundingRect(
-                    with: CGSize(width: 8_388_608, height: .greatestFiniteMagnitude),
+                    with: CGSize(width: 8_388_608, height: CGFloat.greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
                 width = ceil(bounds.width) + 2
             } else {

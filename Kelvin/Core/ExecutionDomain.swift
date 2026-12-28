@@ -113,28 +113,45 @@ enum KelvinChatMediaLayout {
 /// as a source-code block during streaming. Respect ordinary fenced code.
 enum KelvinMarkdownStream {
     static func visibleSource(_ source: String) -> String {
-        // Most replies never need the private-card fence scan.
-        guard source.contains("```") || source.contains("~~~") else { return source }
-        var lines: [String] = []
-        var fence: (symbol: Character, length: Int, card: Bool, start: Int)?
-        let chunks = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        for raw in chunks {
-            let line = String(raw)
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let first = trimmed.first, (first == "`" || first == "~") {
-                let count = trimmed.prefix(while: { $0 == first }).count
+        // The input is cumulative. Scan scalars once, without materializing
+        // substrings for every line or normalizing the already visible prefix.
+        guard source.utf8.contains(UInt8(ascii: "`")) || source.utf8.contains(UInt8(ascii: "~")) else { return source }
+        let scalars = source.unicodeScalars
+        var fence: (symbol: Unicode.Scalar, length: Int, hiddenFrom: String.Index?)?
+        var lineStart = scalars.startIndex
+        var prefixEnd = lineStart
+        while lineStart < scalars.endIndex {
+            var end = lineStart
+            while end < scalars.endIndex {
+                switch scalars[end].value {
+                case 10...13, 0x85, 0x2028, 0x2029: break
+                default: scalars.formIndex(after: &end); continue
+                }
+                break
+            }
+            let line = scalars[lineStart..<end]
+            let body = line.drop(while: { $0.properties.isWhitespace })
+            if let first = body.first, first == "`" || first == "~" {
+                let run = body.prefix(while: { $0 == first })
+                let count = run.count
                 if count >= 3 {
-                    let rest = trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces)
+                    let rest = String(body[run.endIndex...]).trimmingCharacters(in: .whitespaces)
                     if let active = fence {
                         if active.symbol == first, count >= active.length, rest.isEmpty { fence = nil }
                     } else {
-                        fence = (first, count, rest == "kelvin-card" || (!rest.isEmpty && "kelvin-card".hasPrefix(rest) && lines.count == chunks.count - 1), lines.count)
+                        let pending = end == scalars.endIndex && !rest.isEmpty && "kelvin-card".hasPrefix(rest)
+                        fence = (first, count, rest == "kelvin-card" || pending ? prefixEnd : nil)
                     }
                 }
             }
-            lines.append(line)
+            guard end < scalars.endIndex else { break }
+            prefixEnd = end
+            lineStart = scalars.index(after: end)
+            if scalars[end] == "\r", lineStart < scalars.endIndex, scalars[lineStart] == "\n" {
+                scalars.formIndex(after: &lineStart)
+            }
         }
-        if let active = fence, active.card { return lines.prefix(active.start).joined(separator: "\n") }
+        if let cutoff = fence?.hiddenFrom { return String(scalars[..<cutoff]) }
         return source
     }
 }

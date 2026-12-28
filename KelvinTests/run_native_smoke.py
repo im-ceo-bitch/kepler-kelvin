@@ -172,7 +172,7 @@ def main():
             cmd = ["xcodebuild", "-project", str(copy / "Kelvin.xcodeproj"), "-scheme", "KelvinSmoke",
                    "-destination", "platform=iOS Simulator,id=" + udid,
                    "-derivedDataPath", str(Path(directory) / "DerivedData"),
-                   "-parallel-testing-enabled", "NO", "CODE_SIGNING_ALLOWED=NO"]
+                   "-parallel-testing-enabled", "NO", "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-", "ONLY_ACTIVE_ARCH=YES"]
             subprocess.run([*cmd, "build-for-testing"], cwd=copy, env=env, check=True)
             skips = []
             if args.functional_only:

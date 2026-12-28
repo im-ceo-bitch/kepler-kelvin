@@ -318,7 +318,14 @@
         .frame(height: layout.height)
       }
       .padding(4)
-      .background { Color.clear.modifier(ComposerGlass(radius: 27, enabled: configuration.useLiquidGlass)) }
+      // Glass can keep the previous appearance when the system theme changes
+      // under a live UITextView. Resolve the surface without recreating the editor.
+      .background(surface, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
+      .overlay {
+        RoundedRectangle(cornerRadius: 27, style: .continuous)
+          .strokeBorder(.primary.opacity(0.10), lineWidth: 0.5)
+          .allowsHitTesting(false)
+      }
       .padding(.horizontal, 12)
       .padding(.vertical, 4)
       // No parent drag/tap recognizers over UITextView: UIKit owns selection and keyboard gestures.

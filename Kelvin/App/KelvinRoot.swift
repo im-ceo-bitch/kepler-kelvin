@@ -477,6 +477,7 @@ import AVFoundation
         // System toolbar provides the glass surround; do not nest another glass circle.
         Button {
             guard !pendingMenuOpen, !menu, draftRoute == nil, !passNavigationBlocked || state.readingDuringReply else { return }
+            KelvinHaptics.selection()
             focused = false
             if systemKeyboard || keyboard {
                 pendingMenuOpen = true
@@ -584,21 +585,23 @@ import AVFoundation
                 KelvinGlassSearch(prompt: KelvinLanguage.text("Search discussions", locale: locale), text: $query, autoFocus: searchPresented, onBeginEditing: { searchPresented = true })
                     .accessibilityIdentifier("kelvin.sidebar.search")
                 if searchPresented {
-                    Button { searchPresented = false; query = "" } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.buttonStyle(.plain)
+                    Button { KelvinHaptics.selection(); searchPresented = false; query = "" } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.buttonStyle(.plain)
                         .accessibilityLabel("Cancel").accessibilityIdentifier("kelvin.sidebar.cancelSearch")
                 }
             }.padding(.horizontal, 18).disabled(!unlocked)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    OverlaySidebarRow("Kelvin", systemImage: "message", style: .primary) { state.jumpToPassLatest(); onHome() }.disabled(blocked)
-                    OverlaySidebarRow("Activity", systemImage: "waveform.path.ecg", style: .primary, action: onActivity).disabled(navigationBlocked)
-                    OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary, action: onVault).disabled(navigationBlocked)
-                    OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary, action: onAccount).disabled(navigationBlocked)
+                    if !filtering {
+                        OverlaySidebarRow("Kelvin", systemImage: "message", style: .primary) { state.jumpToPassLatest(); onHome() }.disabled(blocked)
+                        OverlaySidebarRow("Activity", systemImage: "waveform.path.ecg", style: .primary, action: onActivity).disabled(navigationBlocked)
+                        OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary, action: onVault).disabled(navigationBlocked)
+                        OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary, action: onAccount).disabled(navigationBlocked)
+                    }
                     if unlocked {
                         Text("Discussions").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 18).padding(.bottom, 4)
                         ForEach(Array(matches.prefix(limit))) { topic in
                             Button {
-                                Task { if await state.openPassChat(topic.id) { onOpen() } }
+                                Task { if await state.openPassChat(topic.id) { KelvinHaptics.selection(); onOpen() } }
                             } label: {
                                 HStack(spacing: 10) {
                                     Text(topic.title == "Previous discussions" ? KelvinLanguage.text("Previous discussions", locale: locale) : topic.title).font(.body).lineLimit(2).foregroundStyle(.primary)

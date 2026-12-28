@@ -1369,7 +1369,7 @@ import Vision
                                 .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 48)
                         }.buttonStyle(.plain).padding(.horizontal, 14).disabled(fields.count >= 12)
                     }.background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    PhotosPicker(selection: $photo, matching: .images) {
+                    PhotosPicker(selection: $photo, matching: .images) { [reading] in
                         HStack {
                             Label("Read screenshot privately", systemImage: "photo")
                             Spacer()

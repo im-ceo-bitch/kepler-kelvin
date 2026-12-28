@@ -94,6 +94,9 @@ class CoreArchitecture(unittest.TestCase):
     def test_bootstrap_reuses_store_and_releases_launch_before_cloud(self):
         startup=feature('Lifecycle').split('func start() async {',1)[1]
         self.assertNotIn('guard store == nil',startup)
+        self.assertLess(startup.index("UIApplication.shared.applicationState == .active"),startup.index("beginOperation(.startup)"))
+        self.assertLess(startup.index("UIApplication.shared.isProtectedDataAvailable"),startup.index("beginOperation(.startup)"))
+        self.assertNotIn('status = KelvinLanguage.text("Unable to open local memory")',startup)
         self.assertIn('bootstrapPhase != .opening, bootstrapPhase != .restoring',startup)
         self.assertIn('if let existing = store',startup)
         self.assertIn('loaded = existing',startup)
@@ -258,8 +261,11 @@ class CoreArchitecture(unittest.TestCase):
         self.assertNotIn('await refreshPassHistory',select)
         self.assertIn('applyPassHistorySnapshot',select)
         apply=feature('PassHistory').split('func applyPassHistorySnapshot(',1)[1].split('func refreshPassHistory',1)[0]
-        self.assertIn('guard changedWorkspace || passConversations != snapshot.catalog',apply)
-        self.assertIn('if vaultMessages != snapshot.messages { vaultMessages = snapshot.messages }',apply)
+        self.assertIn('let catalogChanged = passConversations != snapshot.catalog',apply)
+        self.assertIn('let messagesChanged = vaultMessages != snapshot.messages',apply)
+        self.assertEqual(apply.count('vaultMessages != snapshot.messages'), 1)
+        self.assertIn('guard changedWorkspace || catalogChanged || passConversation != snapshot.selected || messagesChanged',apply)
+        self.assertIn('if messagesChanged { vaultMessages = snapshot.messages }',apply)
 
     def test_provider_auth_ui_does_not_require_workspace(self):
         app=(APP/'KelvinState.swift').read_text()

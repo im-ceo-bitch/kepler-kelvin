@@ -604,13 +604,14 @@ enum KelvinSessionStore {
                 .accessibilityValue(Text(verbatim: KelvinLanguage.available().first(where: { $0.id == language })?.nativeName ?? KelvinLanguage.text("System Default", locale: locale)))
             }
             KelvinWordmark().frame(maxWidth: 220)
-            Text("Your protected personal space.").foregroundStyle(.secondary)
+            Text("Your protected personal space.").foregroundStyle(.secondary).multilineTextAlignment(.center)
             Spacer(minLength: 32)
 
             VStack(spacing: 12) {
                 Button { guard identity.legalConsent else { return }; spyderSheet = true } label: {
                 HStack { Image(systemName: "fingerprint"); Text("Continue with Spyder ID").fontWeight(.semibold) }
                     .frame(maxWidth: .infinity).padding(16).foregroundStyle(.white).background(.black, in: Capsule())
+                    .overlay { Capsule().strokeBorder(.secondary.opacity(0.35)) }
             }.buttonStyle(.plain)
             Button { Task { await identity.google() } } label: {
                 HStack { Text("G").font(.headline); Text("Continue with Google").fontWeight(.semibold) }
@@ -619,9 +620,11 @@ enum KelvinSessionStore {
             Button { Task { await identity.apple() } } label: {
                 HStack { Image(systemName: "apple.logo"); Text("Continue with Apple").fontWeight(.semibold) }
                     .foregroundStyle(.white).frame(maxWidth: .infinity).padding(16).background(.black, in: Capsule())
+                    .overlay { Capsule().strokeBorder(.secondary.opacity(0.35)) }
             }.buttonStyle(.plain)
-            }.disabled(!identity.legalConsent || identity.working)
-                .opacity(identity.legalConsent ? 1 : 0.45)
+            }.multilineTextAlignment(.center)
+                .disabled(!identity.legalConsent || identity.working)
+                .opacity(identity.legalConsent ? 1 : 0.60)
             VStack(alignment: .leading, spacing: 12) {
                 Button { identity.legalConsent.toggle() } label: {
                     HStack(alignment: .top, spacing: 12) {
@@ -642,7 +645,10 @@ enum KelvinSessionStore {
             if identity.working { ProgressView() }
             if !identity.error.isEmpty { Text(LocalizedStringKey(identity.error)).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
             if FileManager.default.fileExists(atPath: KelvinAttachments.legacyMemory.path) { Toggle("Import existing local chats into this account", isOn: $identity.importLocal).font(.footnote) }
-            Button("Continue without an account") { identity.startLocal() }.font(.footnote.weight(.medium)).padding(.top, 4).disabled(!identity.legalConsent || identity.working).opacity(identity.legalConsent ? 1 : 0.45)
+            Button("Continue without an account") { identity.startLocal() }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+                .disabled(!identity.legalConsent || identity.working)
             Text("No account or internet required. Your Vault stays on this device.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }.padding(24).frame(maxWidth: 460).frame(maxWidth: .infinity) }.disabled(identity.working)
     }

@@ -48,6 +48,14 @@ struct NativeText: UIViewRepresentable {
     var markedInput: Binding<Bool> = .constant(false)
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+    // The host already measured the text and reserved space for the controls.
+    // A non-scrolling UITextView otherwise insists on its portrait intrinsic
+    // height for the first layout pass after a rotation.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, let height = proposal.height,
+              width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        return CGSize(width: width, height: height)
+    }
     func makeUIView(context: Context) -> UITextView {
         let v = PlaceholderTextView()
         let c = context.coordinator
@@ -59,6 +67,8 @@ struct NativeText: UIViewRepresentable {
         v.textContainerInset = UIEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
         v.textContainer.lineFragmentPadding = 0
         v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        v.clipsToBounds = true
         v.hint.textColor = .placeholderText
         v.hint.font = v.font
         v.hint.adjustsFontForContentSizeCategory = true
@@ -269,13 +279,16 @@ struct NativeText: UIViewRepresentable {
                 guard self.measured != key else { return }
                 let fit = v.sizeThatFits(CGSize(width: key.width, height: .greatestFiniteMagnitude))
                 let metrics = ComposerEditorMetrics(fittingHeight: fit.height, lineHeight: key.lineHeight, limit: key.limit)
+                let resized = self.measured?.width != key.width || self.measured?.limit != key.limit
                 self.measured = key
-                if v.isScrollEnabled != metrics.scrolling && !key.marked {
+                let toggled = v.isScrollEnabled != metrics.scrolling
+                if toggled && !key.marked {
                     v.isScrollEnabled = metrics.scrolling
                     if !metrics.scrolling && v.contentOffset.y != 0 { v.setContentOffset(.zero, animated: false) }
-                    if metrics.scrolling, v.isFirstResponder, v.selectedRange.location != NSNotFound {
-                        v.scrollRangeToVisible(v.selectedRange)
-                    }
+                }
+                if (resized || toggled), metrics.scrolling, !key.marked,
+                   v.isFirstResponder, v.selectedRange.location != NSNotFound {
+                    v.scrollRangeToVisible(v.selectedRange)
                 }
                 let value = metrics.height
                 if abs(value - self.parent.height) > 0.5 { self.parent.height = value }
