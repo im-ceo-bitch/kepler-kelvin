@@ -1233,3 +1233,10 @@
 "Allow Rust execution" = "Rust実行を許可";
 
 "Answers and read-only tools only." = "回答と読み取り専用ツールのみ。";
+"Provider" = "プロバイダ";
+"Agent routing" = "エージェントの振り分け";
+"Enrolled project ID" = "登録済みプロジェクトのID";
+"Agent" = "エージェント";
+"Actions require local approval on Mac. Only workflow status returns to this app." = "操作にはMacでの承認が必要です。このアプリにはワークフローの状態のみが返されます。";
+"Message exceeds the 2,500-byte limit." = "メッセージが上限の2,500バイトを超えています。";
+"Copied" = "コピーしました";

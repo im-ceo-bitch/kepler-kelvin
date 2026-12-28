@@ -21,7 +21,7 @@ public struct NativePrivateField: View {
     public var body: some View {
         NativeText(text: $text, focused: $focused, height: $measured, placeholder: prompt,
                    expansion: 1, maxHeight: maximum, privateInput: true, keyboardType: keyboardType, singleLine: singleLine)
-            .frame(height: min(maximum, max(minimum, measured)))
+            .frame(height: max(minimum, measured))
             .accessibilityLabel(prompt)
     }
 }

@@ -16,35 +16,47 @@ import QuartzCore
     private var link: CADisplayLink?
     private var proxy: DisplayLinkProxy?
     private var start = 0.0, target = 0.0, startTime = 0.0, duration = 0.0
+    private var initialVelocity = 0.0
     var dragging = false
 
-    func snap(_ open: Bool) { cancel(); dragging = false; progress = open ? 1 : 0; active = open }
+    func snap(_ open: Bool) {
+        cancel()
+        dragging = false
+        drag(open ? 1 : 0)
+        if active != open { active = open }
+    }
     func cancel() { link?.invalidate(); link = nil; proxy = nil }
-    func beginDrag() { cancel(); dragging = true; active = true }
-    func drag(_ value: Double) { progress = OverlayMotion.clamp(value) }
-    func animate(to open: Bool, configuration: OverlayConfiguration, reduceMotion: Bool) {
+    func beginDrag() { cancel(); dragging = true; if !active { active = true } }
+    func drag(_ value: Double) {
+        let next = OverlayMotion.clamp(value)
+        if next != progress { progress = next }
+    }
+    func animate(to open: Bool, configuration: OverlayConfiguration, reduceMotion: Bool, velocity: Double = 0) {
         let nextTarget = open ? 1.0 : 0.0
         if link != nil, target == nextTarget, !dragging { return }
         cancel(); dragging = false
         target = nextTarget
         let distance = abs(target - progress)
         guard distance > 0.0001 else { snap(open); return }
-        active = true
+        if !active { active = true }
         start = progress; startTime = CACurrentMediaTime()
         let requested = open ? configuration.openingDuration : configuration.closingDuration
         let base = requested.isFinite ? max(0.08, requested) : 0.34
         duration = reduceMotion ? 0.15 : max(0.10, base * (0.45 + 0.55 * distance))
+        initialVelocity = reduceMotion ? 0 : velocity * duration / (target - start)
         let proxy = DisplayLinkProxy(); proxy.owner = self
         let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
         // Native display cadence on 60 Hz and ProMotion devices; no polling when idle.
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
+        let maximum = Float(UIScreen.main.maximumFramesPerSecond)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maximum), maximum: maximum, preferred: maximum)
         self.proxy = proxy; self.link = link
         link.add(to: .main, forMode: .common)
     }
     func tick(_ link: CADisplayLink) {
+        guard link === self.link else { return }
         let t = OverlayMotion.clamp((link.targetTimestamp - startTime) / duration)
-        progress = start + (target - start) * OverlayMotion.settle(t)
-        if t >= 1 { snap(target == 1) }
+        if t >= 1 { snap(target == 1); return }
+        drag(start + (target - start) * OverlayMotion.settle(t, initialVelocity: initialVelocity))
     }
 }
 
@@ -69,6 +81,7 @@ import QuartzCore
     @State private var dragOrigin: Double? = nil
     @State private var rejected = false
     @GestureState private var gestureActive = false
+    private let dragThreshold: CGFloat = 12
 
     public init(isPresented: Binding<Bool>, configuration: OverlayConfiguration = .reference, onClosed: @escaping () -> Void = {},
                 @ViewBuilder content: () -> Content, @ViewBuilder menu: () -> Menu,
@@ -117,7 +130,7 @@ import QuartzCore
                     }
                     .buttonStyle(.plain)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    .allowsHitTesting(driver.active && p > 0.12)
+                    .allowsHitTesting(isPresented && driver.active && p > 0.12)
                     .accessibilityHidden(!isPresented)
                     .accessibilityLabel("Close navigation menu")
                     .accessibilityIdentifier("overlayDismissArea")
@@ -126,10 +139,15 @@ import QuartzCore
                 // Menu and its scroll state persist across transitions.
                 menu
                     .frame(width: menuWidth, height: geometry.size.height, alignment: .topLeading)
+                    .background {
+                        if configuration.stableSidebar {
+                            KelvinDesign.background.ignoresSafeArea(.container, edges: [.vertical, .leading])
+                        }
+                    }
                     .opacity(menuOpacity)
                     .blur(radius: motion && !reduceTransparency && p > 0 ? max(0, configuration.menuBlur) * (1 - f.menuFocus) : 0)
                     .offset(x: motion ? -sign * max(0, configuration.menuTravel) * (1 - menuPosition) : 0)
-                    .allowsHitTesting(driver.active && p > 0.74)
+                    .allowsHitTesting(isPresented && driver.active && p > 0.74)
                     .accessibilityHidden(!isPresented)
                     .accessibilityFocused($menuFocused)
                     .accessibilityAction(.escape) { isPresented = false }
@@ -156,7 +174,7 @@ import QuartzCore
                     .opacity(f.controls)
                     .blur(radius: motion && !reduceTransparency && p > 0 ? 5 * (1 - f.controls) : 0)
                     .offset(y: motion ? 9 * (1 - f.controls) : 0)
-                    .allowsHitTesting(driver.active && p > 0.74)
+                    .allowsHitTesting(isPresented && driver.active && p > 0.74)
                     .accessibilityHidden(!isPresented)
                     .accessibilityAction(.escape) { isPresented = false }
             }
@@ -164,15 +182,15 @@ import QuartzCore
             .contentShape(Rectangle())
             .simultaneousGesture(dragGesture(width: geometry.size.width, height: geometry.size.height, bottomSafeArea: geometry.safeAreaInsets.bottom, sign: sign), including: .all)
         }
-        .transaction { transaction in
-            // Progress is already animated by the display link. Avoid inherited implicit animations.
-            if driver.active { transaction.animation = nil }
-        }
+        // Display-link movement has its own timing. Do not strip animations
+        // from search, keyboard or navigation transactions while the menu rests.
+        .transaction(value: driver.progress) { $0.animation = nil }
         .onAppear { driver.snap(isPresented) }
         .onDisappear { driver.snap(isPresented) }
         .onChange(of: isPresented) { _, open in
             if open && !configuration.stableSidebar { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-            if !driver.dragging { driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion) }
+            if driver.dragging { dragOrigin = nil; rejected = gestureActive }
+            driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion)
             menuFocused = open
         }
         .onChange(of: driver.active) { _, active in if !active && !isPresented { onClosed() } }
@@ -187,13 +205,18 @@ import QuartzCore
         .onChange(of: direction) { _, _ in
             dragOrigin = nil; rejected = gestureActive; driver.snap(isPresented)
         }
+        .onChange(of: reduceMotion) { _, _ in
+            dragOrigin = nil; rejected = gestureActive; driver.snap(isPresented)
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { dragOrigin = nil; rejected = false; driver.snap(isPresented) }
+            if phase != .active { dragOrigin = nil; rejected = gestureActive; driver.snap(isPresented) }
         }
     }
 
     @ViewBuilder private func backdrop(progress: Double) -> some View {
-        if reduceTransparency {
+        if configuration.stableSidebar {
+            Color.black.opacity((reduceTransparency ? 0.68 : (scheme == .dark ? 0.48 : 0.20)) * progress)
+        } else if reduceTransparency {
             Color(uiColor: .systemBackground).opacity(progress)
         } else {
             let tint = OverlayMotion.clamp(configuration.tintStrength)
@@ -209,10 +232,10 @@ import QuartzCore
     }
 
     private func dragGesture(width: CGFloat, height: CGFloat, bottomSafeArea: CGFloat, sign: Double) -> some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .local)
+        DragGesture(minimumDistance: dragThreshold, coordinateSpace: .local)
             .updating($gestureActive) { _, state, _ in state = true }
             .onChanged { value in
-                guard !rejected else { return }
+                guard !rejected, scenePhase == .active else { return }
                 let x = Double(value.translation.width) * sign
                 if dragOrigin == nil {
                     // A drag that started over the native TabView bar or sidebar footer
@@ -224,7 +247,8 @@ import QuartzCore
                         translationX: Double(value.translation.width), translationY: Double(value.translation.height),
                         active: driver.active, progress: driver.progress, configuration: configuration
                     ) else { rejected = true; return }
-                    dragOrigin = driver.progress
+                    dragOrigin = OverlayMotion.dragOrigin(progress: driver.progress, initialTranslation: x,
+                                                          distance: dragDistance(width), threshold: Double(dragThreshold))
                     driver.beginDrag()
                     if driver.progress == 0 && !configuration.stableSidebar { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
                 }
@@ -237,9 +261,10 @@ import QuartzCore
                 guard let origin = dragOrigin, driver.dragging else { return }
                 let projected = OverlayMotion.dragProgress(origin: origin, translation: Double(value.predictedEndTranslation.width) * sign, distance: dragDistance(width))
                 let open = OverlayMotion.destination(progress: driver.progress, predictedProgress: projected, wasOpen: isPresented)
-                if configuration.hapticsEnabled, open != isPresented { UISelectionFeedbackGenerator().selectionChanged() }
+                if configuration.hapticsEnabled, open != isPresented { KelvinHaptics.selection() }
                 if open != isPresented { isPresented = open }
-                driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion)
+                let velocity = Double(value.velocity.width) * sign / dragDistance(width)
+                driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion, velocity: velocity)
             }
     }
     private func dragDistance(_ width: CGFloat) -> Double {
@@ -267,17 +292,17 @@ public struct OverlaySidebarRow: View {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: style == .primary ? primarySize : secondarySize, weight: .medium))
-                        .frame(width: style == .primary ? 26 : 18)
+                        .frame(minWidth: style == .primary ? 26 : 18)
                         .accessibilityHidden(true)
                 }
-                Text(title)
+                Text(LocalizedStringKey(title))
                     .font(.system(size: style == .primary ? primarySize : secondarySize,
                                   weight: style == .primary ? .semibold : .regular))
                     .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(.primary)
             .padding(.vertical, 7)
-            .frame(minHeight: style == .primary ? 56 : 46, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: style == .primary ? 56 : 46, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -298,15 +323,20 @@ public struct OverlaySidebarHeading: View {
 /// Optional chrome for the overlay's lower controls. Actual Liquid Glass on iOS 26
 /// when compiled with Xcode 26+, native material on earlier OS versions.
 public struct OverlayGlassCapsule: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduced
     public init() {}
     public func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive())
-        } else { fallback(content) }
-        #else
-        fallback(content)
-        #endif
+        if reduced {
+            content.background(KelvinDesign.surface, in: Capsule())
+        } else {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                content.glassEffect(.regular.interactive())
+            } else { fallback(content) }
+            #else
+            fallback(content)
+            #endif
+        }
     }
     private func fallback(_ content: Content) -> some View {
         content.background(.regularMaterial, in: Capsule())
@@ -340,7 +370,7 @@ private struct KelvinPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
-            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.78), value: configuration.isPressed)
+            .animation(KelvinMotion.press(reduceMotion), value: configuration.isPressed)
     }
 }
 
@@ -369,7 +399,7 @@ private struct KelvinPressStyle: ButtonStyle {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 20).padding(.bottom, 5)
-            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: selection)
+            .animation(KelvinMotion.selection(reduceMotion), value: selection)
             .accessibilityIdentifier("kelvinTabBar")
     }
     @ViewBuilder private var chrome: some View {
@@ -417,7 +447,7 @@ private struct KelvinPressStyle: ButtonStyle {
                                              @ViewBuilder background: () -> Indicator) -> some View {
         let selected = selection == item.id
         return Button {
-            if !selected { UISelectionFeedbackGenerator().selectionChanged(); onSelect(item.id) }
+            if !selected { KelvinHaptics.selection(); onSelect(item.id) }
         } label: {
             Image(systemName: selected ? item.selectedSymbol : item.symbol)
                 .font(.system(size: 22, weight: selected ? .semibold : .medium))

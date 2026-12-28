@@ -26,6 +26,28 @@ import Foundation
         precondition(OverlayMotion.destination(progress: 0.1, predictedProgress: 0.1, wasOpen: false) == false)
         precondition(OverlayMotion.destination(progress: 0.5, predictedProgress: 0.5, wasOpen: false))
         precondition(OverlayMotion.destination(progress: 0.2, predictedProgress: 0.2, wasOpen: true) == false)
-        print("PASS 18 portable snapshot/navigation assertions")
+        // The first recognized drag frame must not jump by the threshold.
+        // Reversing a gesture mid-settle continues from the displayed fraction.
+        for direction in [-1.0, 1.0] {
+            for p in [0.0, 0.25, 0.55, 1.0] {
+                let start = OverlayMotion.dragOrigin(progress: p, initialTranslation: 12 * direction, distance: 260, threshold: 12)
+                let first = OverlayMotion.dragProgress(origin: start, translation: 12 * direction, distance: 260)
+                let reversed = OverlayMotion.dragProgress(origin: start, translation: -14 * direction, distance: 260)
+                precondition(abs(first - p) < 1e-10)
+                precondition(abs(reversed - OverlayMotion.clamp(p - direction * 0.1)) < 1e-10)
+            }
+        }
+        precondition(OverlayMotion.settle(0.1, initialVelocity: 2) > OverlayMotion.settle(0.1))
+        for velocity in [-100.0, 0, 1, 4, 6, 500, Double.infinity, Double.nan] {
+            var prior = OverlayMotion.settle(0, initialVelocity: velocity)
+            precondition(prior == 0)
+            for step in 1...120 {
+                let value = OverlayMotion.settle(Double(step) / 120, initialVelocity: velocity)
+                precondition(value.isFinite && value >= prior && value <= 1)
+                prior = value
+            }
+            precondition(prior == 1)
+        }
+        print("PASS portable snapshot/navigation, threshold, reversal and monotone settle assertions")
     }
 }

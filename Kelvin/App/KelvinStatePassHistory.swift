@@ -7,6 +7,7 @@ struct KelvinPassHistorySnapshot {
     let catalog: [PassTopic]
     let selected: UUID?
     let messages: [Message]
+    let index: KelvinTranscriptIndex
 }
 
 extension AppState {
@@ -15,13 +16,18 @@ extension AppState {
     var passChatTitle: String? { "Kelvin Pass" }
     func loadPassHistorySnapshot(_ store: MemoryStore, workspace w: UUID, preferred: UUID? = nil) async throws -> KelvinPassHistorySnapshot {
         let snapshot = try await store.unifiedPass(w)
-        return .init(catalog: snapshot.topics, selected: snapshot.appendSegment, messages: snapshot.messages)
+        let index = try await KelvinBackground.run {
+            KelvinTranscriptIndex(snapshot.messages, topics: snapshot.topicByMessage)
+        }
+        try Task.checkCancellation()
+        return .init(catalog: snapshot.topics, selected: snapshot.appendSegment, messages: snapshot.messages, index: index)
     }
     func applyPassHistorySnapshot(_ snapshot: KelvinPassHistorySnapshot, workspace w: UUID) {
         let changedWorkspace = passCatalogWorkspace != w
         guard changedWorkspace || passConversations != snapshot.catalog || passConversation != snapshot.selected || vaultMessages != snapshot.messages else { return }
         if changedWorkspace { passTopicJump = nil; passNavigationRevision = UUID() }
         passCatalogWorkspace = w
+        passIndex = snapshot.index
         if passConversations != snapshot.catalog { passConversations = snapshot.catalog }
         if passConversation != snapshot.selected { passConversation = snapshot.selected }
         if vaultMessages != snapshot.messages { vaultMessages = snapshot.messages }
@@ -35,21 +41,22 @@ extension AppState {
         applyPassHistorySnapshot(snapshot, workspace: w)
     }
     func findPassChats(_ query: String) async -> [PassTopic] {
-        guard vaultAuthorized, !sessionExpired, UIApplication.shared.isProtectedDataAvailable, let store, let w = workspace else { return [] }
-        let epoch = vaultAuthorizationEpoch
-        guard let snapshot = try? await store.unifiedPass(w) else { return [] }
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matchingIDs = Set(snapshot.messages.compactMap { m -> UUID? in
-            guard m.text.localizedCaseInsensitiveContains(q) else { return nil }
-            return snapshot.topicByMessage[m.id]
-        })
-        let result = snapshot.topics.filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) || matchingIDs.contains($0.id) || GlobalContextSelection.score($0.title, terms: GlobalContextSelection.terms(q)) > 0 }
-        return !Task.isCancelled && epoch == vaultAuthorizationEpoch && vaultAuthorized && !sessionExpired && UIApplication.shared.isProtectedDataAvailable && workspace == w && KelvinSessionStore.read() == session ? result : []
+        guard vaultAuthorized, let w = workspace, w == passCatalogWorkspace,
+              (try? requireInteractiveSession()) != nil else { return [] }
+        let epoch = vaultAuthorizationEpoch, revision = passHistoryRevision
+        let index = passIndex, messages = vaultMessages, catalog = passConversations
+        // The menu searches the same generation as the transcript. A keystroke
+        // must never open and decrypt a second copy of the entire history.
+        guard let result = try? await KelvinBackground.run({
+            try index.search(query, messages: messages, catalog: catalog)
+        }), !Task.isCancelled, revision == passHistoryRevision, epoch == vaultAuthorizationEpoch,
+            vaultAuthorized, workspace == w, (try? requireInteractiveSession()) != nil else { return [] }
+        return result
     }
     func openPassChat(_ id: UUID) async -> Bool {
-        guard !busy, vaultAuthorized, (try? requireInteractiveSession()) != nil,
+        guard !busy || readingDuringReply, vaultAuthorized, (try? requireInteractiveSession()) != nil,
               let topic = passConversations.first(where: { $0.id == id }),
-              vaultMessages.contains(where: { $0.id == topic.latestAnchor }) else { return false }
+              passIndex.messagesByID[topic.latestAnchor] != nil else { return false }
         passTopicJump = topic.latestAnchor
         passNavigationRevision = UUID()
         return true

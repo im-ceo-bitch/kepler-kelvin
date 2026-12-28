@@ -1233,3 +1233,10 @@
 "Allow Rust execution" = "Разрешить исполнение Rust";
 
 "Answers and read-only tools only." = "Только ответы и инструменты для чтения.";
+"Provider" = "Поставщик";
+"Agent routing" = "Маршрутизация агентов";
+"Enrolled project ID" = "ID подключённого проекта";
+"Agent" = "Агент";
+"Actions require local approval on Mac. Only workflow status returns to this app." = "Каждое действие нужно подтвердить на Mac. Приложение получает только статус выполнения.";
+"Message exceeds the 2,500-byte limit." = "Сообщение превышает лимит в 2 500 байт.";
+"Copied" = "Скопировано";

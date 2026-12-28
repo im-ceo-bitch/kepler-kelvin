@@ -1,7 +1,6 @@
 import Foundation
 
-/// Small presentation highlighter for the captured Python example, not a Python
-/// parser. Other language fences remain verbatim and uncolored. No code executes.
+/// Display-only Python syntax highlighting. Other fences stay verbatim. No code runs.
 public enum PythonCodePresentation {
     public enum Kind: Equatable, Sendable { case plain, keyword, string, interpolation, number, comment }
     public struct Token: Equatable, Sendable {
@@ -12,15 +11,27 @@ public enum PythonCodePresentation {
             self.kind = kind
         }
     }
+    private static let expression = try? NSRegularExpression(pattern:
+        #"#[^\n]*|(?:\b[fF])?"(?:\\.|[^"\\])*"|(?:\b[fF])?'(?:\\.|[^'\\])*'|\b(?:def|return|if|else|elif|for|in|while|import|from|as|class|try|except|with|yield|True|False|None|and|or|not|pass)\b|\b\d+(?:\.\d+)?\b"#)
+    private static let interpolation = try? NSRegularExpression(pattern: #"(?<!\{)\{[^{}]*\}(?!\})"#)
+
+    static func shouldHighlight(_ source: String, language: String?) -> Bool {
+        guard !source.isEmpty, source.utf8.count <= 32_768, let language, language.utf8.count <= 128 else {
+            return false
+        }
+        let identifier = language.split(maxSplits: 1, whereSeparator: \.isWhitespace).first?.lowercased()
+        return identifier == "python" || identifier == "py"
+    }
+
     public static func tokens(_ source: String, language: String?) -> [Token] {
-        guard ["python", "py"].contains(language?.lowercased() ?? "") else { return [.init(source, .plain)] }
-        let pattern =
-            #"#[^\n]*|(?:\b[fF])?"(?:\\.|[^"\\])*"|(?:\b[fF])?'(?:\\.|[^'\\])*'|\b(?:def|return|if|else|elif|for|in|while|import|from|as|class|try|except|with|yield|True|False|None|and|or|not|pass)\b|\b\d+(?:\.\d+)?\b"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [.init(source, .plain)] }
+        guard !Task.isCancelled, shouldHighlight(source, language: language), let regex = expression else {
+            return [.init(source, .plain)]
+        }
         let string = source as NSString
         var offset = 0
         var output: [Token] = []
         for match in regex.matches(in: source, range: NSRange(location: 0, length: string.length)) {
+            if Task.isCancelled { return [.init(source, .plain)] }
             if match.range.location > offset {
                 output.append(
                     .init(
@@ -46,7 +57,7 @@ public enum PythonCodePresentation {
         return output
     }
     private static func interpolated(_ source: String) -> [Token] {
-        guard let regex = try? NSRegularExpression(pattern: #"(?<!\{)\{[^{}]*\}(?!\})"#) else {
+        guard let regex = interpolation else {
             return [.init(source, .string)]
         }
         let string = source as NSString

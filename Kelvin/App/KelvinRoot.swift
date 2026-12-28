@@ -45,8 +45,8 @@ import AVFoundation
     private var drawerConfig: OverlayConfiguration {
         var config = OverlayConfiguration.kelvinReference
         config.edgeWidth = 24
-        config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch && !passNavigationBlocked && quickMode == nil && draftRoute == nil
-        config.hapticsEnabled = false
+        config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch && (!passNavigationBlocked || state.readingDuringReply) && quickMode == nil && draftRoute == nil
+        config.hapticsEnabled = true
         config.closingSwipeEnabled = !systemKeyboard && !keyboard
         return config
     }
@@ -200,6 +200,7 @@ import AVFoundation
                 if draftRoute == nil { state.status = KelvinLanguage.text("Finish or close the current entry first.") }
                 return
             }
+            KelvinHaptics.selection()
             page = requested
         })
     }
@@ -219,7 +220,7 @@ import AVFoundation
         }
         .task(id: page) {
             if page == .you, !identityMountReady {
-                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                await Task.yield()
                 guard !Task.isCancelled, page == .you else { return }
                 identityMountReady = true; return
             }
@@ -227,7 +228,7 @@ import AVFoundation
             // First mount only. Returning tabs retain navigation identity;
             // rootActive still hides protected content and tears down local tasks.
             // A quick switch away never installs the protected tree.
-            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            await Task.yield()
             guard !Task.isCancelled, page == .vault else { return }
             vaultMountReady = true
         }
@@ -270,7 +271,11 @@ import AVFoundation
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in systemKeyboard = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in systemKeyboard = false }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-                if pendingMenuOpen { pendingMenuOpen = false; menu = true }
+                guard pendingMenuOpen else { return }
+                pendingMenuOpen = false
+                guard scenePhase == .active, incomingDocument == nil, !focused,
+                      quickMode == nil, (!passNavigationBlocked || state.readingDuringReply), draftRoute == nil else { return }
+                menu = true
             }
     }
 
@@ -307,7 +312,7 @@ import AVFoundation
     @ViewBuilder private var quickOverlay: some View {
         if let mode = quickMode {
             KelvinAmbientExperience(state: state, initialMode: mode, close: { dismissQuickAccess() }, continueChat: { page = .chat; dismissQuickAccess() })
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(reducedMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
                 .zIndex(2)
         }
     }
@@ -320,6 +325,8 @@ import AVFoundation
             .accessibilityHidden(quickMode != nil)
             .allowsHitTesting(quickMode == nil)
             .overlay { quickOverlay }
+            .allowsHitTesting(!launch)
+            .accessibilityHidden(launch)
             .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
     }
 
@@ -343,12 +350,8 @@ import AVFoundation
 
     private func bootstrapHost() async {
         await state.start()
-        if !reducedMotion {
-            do { try await Task.sleep(for: .milliseconds(700)) }
-            catch { return }
-        }
         guard !Task.isCancelled else { return }
-        withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) { launch = false }
+        withAnimation(KelvinMotion.feedback(reducedMotion)) { launch = false }
     }
 
     // A view's long-lived task may capture an old ScenePhase value. Consult
@@ -464,23 +467,28 @@ import AVFoundation
         focused = false; menu = false; pendingMenuOpen = false; sidebarSearch = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if mode == .chat { page = .chat; state.jumpToPassLatest(); return }
-        withAnimation(reducedMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) { quickMode = mode }
+        withAnimation(KelvinMotion.presentation(reducedMotion)) { quickMode = mode }
     }
     private func dismissQuickAccess() {
         guard quickMode != nil else { return }
-        withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.24)) { quickMode = nil }
+        withAnimation(KelvinMotion.dismissal(reducedMotion)) { quickMode = nil }
     }
     private var menuButton: some View {
         // System toolbar provides the glass surround; do not nest another glass circle.
         Button {
+            guard !pendingMenuOpen, !menu, draftRoute == nil, !passNavigationBlocked || state.readingDuringReply else { return }
             focused = false
             if systemKeyboard || keyboard {
                 pendingMenuOpen = true
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                let resigned = UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                // A detached or hardware keyboard may have no responder and no didHide.
+                if !resigned { pendingMenuOpen = false; menu = true }
             } else { menu = true }
         } label: {
             Image(systemName: "line.3.horizontal").font(.system(size: 22, weight: .medium))
         }.accessibilityLabel("Menu")
+            .accessibilityIdentifier("kelvin.sidebar.open")
+            .disabled((passNavigationBlocked && !state.readingDuringReply) || draftRoute != nil)
     }
 }
 
@@ -565,7 +573,7 @@ import AVFoundation
     @State private var limit = ConversationPolicy.pageSize
     @State private var searching = false
     private var unlocked: Bool { state.vaultAuthorized && !state.sessionExpired && phase == .active && UIApplication.shared.isProtectedDataAvailable }
-    private var blocked: Bool { state.busy || navigationBlocked }
+    private var blocked: Bool { (state.busy || navigationBlocked) && !state.readingDuringReply }
     private var filtering: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var matches: [PassTopic] { filtering ? results : state.passConversations }
     private struct SearchKey: Equatable { let query: String; let revision: UUID; let enabled: Bool }
@@ -573,9 +581,11 @@ import AVFoundation
         VStack(alignment: .leading, spacing: 0) {
             KelvinWordmark(width: 112).padding(.horizontal, 22).padding(.vertical, 20)
             HStack(spacing: 8) {
-                KelvinGlassSearch(prompt: KelvinLanguage.text("Search discussions", locale: locale), text: $query, autoFocus: searchPresented)
+                KelvinGlassSearch(prompt: KelvinLanguage.text("Search discussions", locale: locale), text: $query, autoFocus: searchPresented, onBeginEditing: { searchPresented = true })
+                    .accessibilityIdentifier("kelvin.sidebar.search")
                 if searchPresented {
                     Button { searchPresented = false; query = "" } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.buttonStyle(.plain)
+                        .accessibilityLabel("Cancel").accessibilityIdentifier("kelvin.sidebar.cancelSearch")
                 }
             }.padding(.horizontal, 18).disabled(!unlocked)
             ScrollView {
@@ -621,7 +631,10 @@ import AVFoundation
             guard !Task.isCancelled, unlocked, query == requested else { return }
             results = found; searching = false
         }
-        .onChange(of: query) { _, _ in limit = ConversationPolicy.pageSize; results = [] }
+        .onChange(of: query) { _, _ in limit = ConversationPolicy.pageSize; results = []; searching = filtering }
+        .accessibilityAction(.escape) {
+            if searchPresented { searchPresented = false; query = "" } else { onDismiss() }
+        }
         .onChange(of: unlocked) { _, allowed in if !allowed { query = ""; results = []; searchPresented = false } }
         .onChange(of: state.workspace) { _, _ in query = ""; results = []; limit = ConversationPolicy.pageSize }
         .onChange(of: searchPresented) { _, visible in if !visible { query = ""; results = [] } }
@@ -678,7 +691,7 @@ struct KelvinAnswerRender: View {
     var interactive = true
     var checklistState: [String: Bool] = [:]
     var onChecklist: ((String, Bool) -> Void)? = nil
-    var onCopyCode: ((String) -> Void)? = nil
+    var onCopyCode: (@MainActor (String) async -> Bool)? = nil
     @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     @Environment(\.openURL) private var openURL
     @Environment(\.locale) private var locale
@@ -709,10 +722,9 @@ struct KelvinAnswerRender: View {
     var body: some View {
         KelvinRichResponseView(document: document, theme: theme, imageContent: imageContent,
             interactive: interactive, checklistState: checklistState,
-            onChecklist: interactive ? onChecklist : nil) { action in
+            onChecklist: interactive ? onChecklist : nil, allowsLocalChecklistEdits: false, copyCode: interactive ? onCopyCode : nil) { action in
             guard interactive else { return }
             switch action {
-            case .copyCode(let code): onCopyCode?(code)
             case .openLink(let url):
                 if ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, url.user == nil, url.password == nil { openURL(url) }
             case .image(let image): if let url = safeImageURL(image) { openURL(url) }
@@ -734,7 +746,7 @@ struct KelvinAnswer: View {
     var interactive = true
     var checklistState: [String: Bool] = [:]
     var onChecklist: ((String, Bool) -> Void)? = nil
-    var onCopyCode: ((String) -> Void)? = nil
+    var onCopyCode: (@MainActor (String) async -> Bool)? = nil
     @State private var parsed: MarkdownDocumentModel?
     var body: some View {
         Group {
@@ -767,7 +779,15 @@ struct KelvinAnswer: View {
     private var presented = ""
     private var worker: Task<Void, Never>?
     func begin(_ id: UUID) { reset(); token = id }
-    func reset() { worker?.cancel(); worker = nil; token = UUID(); latest = ""; presented = ""; document = nil; phase = "Thinking…" }
+    func reset() {
+        worker?.cancel()
+        worker = nil
+        token = UUID()
+        latest = ""
+        presented = ""
+        if document != nil { document = nil }
+        if phase != "Thinking…" { phase = "Thinking…" }
+    }
     func context(_ id: UUID) { if token == id && latest.isEmpty { phase = "Restoring context…" } }
     func receive(_ event: PassResponseEvent, id: UUID) {
         guard token == id else { return }
@@ -775,8 +795,8 @@ struct KelvinAnswer: View {
         case .text(let snapshot):
             guard !snapshot.isEmpty, snapshot != latest else { return }
             latest = snapshot; schedule(id)
-        case .thinking: if latest.isEmpty { phase = "Thinking…" }
-        case .webSearch: if latest.isEmpty { phase = "Searching the web…" }
+        case .thinking: if latest.isEmpty && phase != "Thinking…" { phase = "Thinking…" }
+        case .webSearch: if latest.isEmpty && phase != "Searching the web…" { phase = "Searching the web…" }
         case .completed: break
         }
     }
@@ -787,18 +807,25 @@ struct KelvinAnswer: View {
             defer { if self.token == id { self.worker = nil } }
             while self.token == id, !Task.isCancelled, self.presented != self.latest {
                 let snapshot = self.latest
-                let parsed = await Task.detached(priority: .userInitiated) {
-                    MarkdownDocumentModel(source: KelvinMarkdownStream.visibleSource(snapshot))
-                }.value
+                let previous = self.document?.source
+                let parsed: MarkdownDocumentModel?
+                do {
+                    parsed = try await KelvinBackground.run {
+                        let visible = KelvinMarkdownStream.visibleSource(snapshot)
+                        try Task.checkCancellation()
+                        guard visible != previous else { return nil }
+                        return MarkdownDocumentModel(source: visible)
+                    }
+                } catch { return }
                 guard !Task.isCancelled, self.token == id else { return }
                 self.presented = snapshot
-                if self.document != parsed {
+                if let parsed {
                     var t = Transaction(); t.disablesAnimations = true
                     withTransaction(t) { self.document = parsed }
                 }
-                // Transport already coalesces snapshots; parsing is additionally
-                // rate-limited and never fills the committed-response cache.
-                do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
+                // Transport already coalesces deltas. Coalesce only if the parser
+                // is falling behind. Never sleep after the last visible snapshot.
+                if self.presented != self.latest { await Task.yield() }
             }
         }
     }
@@ -818,11 +845,17 @@ struct KelvinAnswer: View {
     }
 }
 @MainActor final class KelvinAnswerSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
-    private let synthesizer = AVSpeechSynthesizer()
+    private lazy var synthesizer: AVSpeechSynthesizer = {
+        let value = AVSpeechSynthesizer()
+        value.delegate = self
+        return value
+    }()
     @Published private(set) var speaking: UUID?
     private var utterance: AVSpeechUtterance?
-    override init() { super.init(); synthesizer.delegate = self }
-    func stop() { utterance = nil; speaking = nil; synthesizer.stopSpeaking(at: .immediate) }
+    func stop() {
+        guard utterance != nil else { return }
+        utterance = nil; speaking = nil; synthesizer.stopSpeaking(at: .immediate)
+    }
     @discardableResult func play(_ text: String, id: UUID, language: String) -> Bool {
         stop()
         let voices = AVSpeechSynthesisVoice.speechVoices()
@@ -856,11 +889,13 @@ struct KelvinAnswer: View {
             defer { actionJob = nil }
             do {
                 let raw = message.text
-                let plain = await Task.detached(priority: .userInitiated) { KelvinMarkdownCache.shared.document(raw).plainText }.value
+                let revision = KelvinMarkdownCache.shared.revision()
+                let plain = try await KelvinBackground.run { KelvinMarkdownCache.shared.document(raw, expected: revision).plainText }
+                try Task.checkCancellation()
                 let text = try await state.answerTextForExport(message, plainText: plain)
                 try Task.checkCancellation()
                 switch operation {
-                case .copy: UIPasteboard.general.setItems([[UTType.plainText.identifier: text]], options: [.localOnly: true]); copied = true
+                case .copy: UIPasteboard.general.setItems([[UTType.plainText.identifier: text]], options: [.localOnly: true]); copied = true; KelvinHaptics.soft()
                 case .speech: if !speech.play(text, id: message.id, language: locale.identifier) { state.status = KelvinLanguage.text("Read-aloud voice unavailable for this language.", locale: locale) }
                 case .share: share = SharePayload(text: text)
                 }
@@ -868,13 +903,15 @@ struct KelvinAnswer: View {
         }
     }
     private func icon(_ symbol: String, _ label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(width: 34, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(Text(label))
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(Text(label))
     }
-    var body: some View {
-        HStack(spacing: 1) {
-            icon(copied ? "checkmark" : "doc.on.doc", "Copy message") { export(.copy) }
+    private var controls: some View {
+        HStack(spacing: 0) {
+            icon(copied ? "checkmark" : "doc.on.doc", copied ? "Copied" : "Copy message") { export(.copy) }
             icon(message.feedback == 1 ? "hand.thumbsup.fill" : "hand.thumbsup", "Good answer") { Task { await state.setAnswerState(message.id, feedback: message.feedback == 1 ? 0 : 1) } }.disabled(state.busy)
+                .accessibilityAddTraits(message.feedback == 1 ? .isSelected : [])
             icon(message.feedback == -1 ? "hand.thumbsdown.fill" : "hand.thumbsdown", "Bad answer") { Task { await state.setAnswerState(message.id, feedback: message.feedback == -1 ? 0 : -1) } }.disabled(state.busy)
+                .accessibilityAddTraits(message.feedback == -1 ? .isSelected : [])
             icon(speech.speaking == message.id ? "stop.fill" : "speaker.wave.2", speech.speaking == message.id ? "Stop" : "Read aloud") { export(.speech) }
             icon("square.and.arrow.up", "Share message") { export(.share) }
             Menu {
@@ -886,11 +923,22 @@ struct KelvinAnswer: View {
                         Button { retry(true) } label: { Label("Search the web", systemImage: "globe") }.disabled(state.busy)
                     } else { Text(message.responseModel ?? KelvinLanguage.text("Model not reported")) }
                 } header: { Text(message.responseModel ?? KelvinLanguage.text("Model not reported")) }
-            } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium)).frame(width: 34, height: 44) }.accessibilityLabel("More actions")
-            if !(message.answerSources ?? []).isEmpty {
-                Button { sources = true } label: { Label("Sources", systemImage: "globe").font(.caption.weight(.medium)).lineLimit(2).minimumScaleFactor(0.8).frame(minHeight: 44) }.buttonStyle(.plain)
-            }
-            Spacer(minLength: 0)
+            } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel("More actions")
+        }.fixedSize(horizontal: true, vertical: false)
+    }
+    @ViewBuilder private var sourceButton: some View {
+        if !(message.answerSources ?? []).isEmpty {
+            Button { sources = true } label: {
+                Label("Sources", systemImage: "globe").font(.caption.weight(.medium)).frame(minHeight: 44)
+            }.buttonStyle(.plain)
+        }
+    }
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { controls; sourceButton }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 0) { controls; sourceButton }
+                .fixedSize(horizontal: true, vertical: false)
+            ScrollView(.horizontal) { HStack(spacing: 4) { controls; sourceButton } }
         }.foregroundStyle(.secondary)
             .sheet(item: $share) { KelvinChatShareSheet(text: $0.text) }
             .sheet(isPresented: $sources) {
@@ -912,6 +960,9 @@ struct KelvinAnswer: View {
             }
             .task(id: copied) { if copied { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { copied = false } } }
             .onChange(of: locale.identifier) { _, _ in actionJob?.cancel(); speech.stop() }
+            .onChange(of: state.vaultAuthorizationEpoch) { _, _ in
+                actionJob?.cancel(); share = nil; sources = false; copied = false; speech.stop()
+            }
             .onDisappear { actionJob?.cancel() }
     }
 }
@@ -924,12 +975,20 @@ struct KelvinAnswer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if message.alternativeOfID != nil { Text("Alternative answer").font(.caption).foregroundStyle(.secondary) }
-            KelvinAnswer(text: message.text, interactive: !state.busy, checklistState: message.checklistState ?? [:], onChecklist: { key, checked in
+            KelvinAnswer(text: message.text, interactive: state.vaultAuthorized && !state.retired && !state.sessionExpired,
+                         checklistState: message.checklistState ?? [:], onChecklist: state.busy ? nil : { key, checked in
                 Task { await state.setAnswerState(message.id, checklistKey: key, checked: checked) }
             }, onCopyCode: { code in
-                Task { @MainActor in
-                    do { let safe = try await state.answerTextForExport(message, plainText: code); UIPasteboard.general.setItems([[UTType.plainText.identifier: safe]], options: [.localOnly: true]) }
-                    catch { state.status = KelvinLanguage.text("Protected content cannot be exported.") }
+                do {
+                    let safe = try await state.answerTextForExport(message, plainText: code)
+                    try Task.checkCancellation()
+                    UIPasteboard.general.setItems([[UTType.plainText.identifier: safe]], options: [.localOnly: true])
+                    KelvinHaptics.soft()
+                    return true
+                } catch is CancellationError { return false }
+                catch {
+                    if !Task.isCancelled { state.status = KelvinLanguage.text("Protected content cannot be exported.") }
+                    return false
                 }
             })
             KelvinAnswerActions(state: state, message: message, speech: speech, branch: branch, retry: retry)
@@ -2042,7 +2101,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if token != nil {
-                    Button(LocalizedStringKey(editing ? "Done" : "Edit")) { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { editing.toggle() } }
+                    Button(LocalizedStringKey(editing ? "Done" : "Edit")) { withAnimation(KelvinMotion.selection(reduceMotion)) { editing.toggle() } }
                         .disabled(loading || otherRows.isEmpty)
                 }
             }

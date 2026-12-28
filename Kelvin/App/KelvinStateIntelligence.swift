@@ -118,7 +118,7 @@ extension AppState {
     // commit, navigation or account operation cannot enter between them.
     // Provider-only planning. Storage IDs never leave the device. The model receives
     // user-approved descriptions, never secret field values, bytes, usernames or OCR.
-    private struct OnlineCandidates {
+    private struct OnlineCandidates: Sendable {
         var topics: [PassTopic]
         var records: [PassOnlineReference]
         var recent: [PassOnlineContract.Turn]
@@ -127,29 +127,50 @@ extension AppState {
     }
     private func onlineCandidates(text: String, workspace w: UUID, secrets: [String], allowContext: Bool) async throws -> OnlineCandidates {
         guard allowContext, let store else { return .init(topics: [], records: [], recent: [], relevant: [], facts: []) }
+        let epoch = vaultAuthorizationEpoch
+        try checkTransfer(epoch)
         let snapshot = try await store.unifiedPass(w)
         let browse = try await loadVaultBrowseSnapshot(workspace: w)
+        let records = try await store.records(w)
+        try checkTransfer(epoch)
+        let result = try await KelvinBackground.run {
+            try Self.rankCandidates(text, secrets: secrets, snapshot: snapshot, browse: browse, records: records)
+        }
+        try checkTransfer(epoch)
+        guard workspace == w else { throw KelvinError.wrongWorkspace }
+        return result
+    }
+
+    // Run privacy filtering, language tokenization and ranking away from the UI.
+    // Never persist a second copy of history, secret values or the composed prompt.
+    nonisolated private static func rankCandidates(_ text: String, secrets: [String],
+        snapshot: PassUnifiedSnapshot, browse: KelvinVaultBrowseSnapshot, records: [MemoryRecord]) throws -> OnlineCandidates {
         func safe(_ text: String, limit: Int = 700) -> Bool {
             PassCloudPrivacy.permits(text, secrets: secrets, maxBytes: limit) &&
             (try? TrustEngine.rejectSecrets([text], protectedValues: secrets)) != nil
         }
         let terms = GlobalContextSelection.terms(text)
         func score(_ value: String) -> Int { GlobalContextSelection.score(value, terms: terms) }
-        let topics = Array(snapshot.topics.filter { safe($0.title, limit: 320) }.sorted {
-            let a = score($0.title), b = score($1.title)
-            return a == b ? $0.lastActivity > $1.lastActivity : a > b
-        }.prefix(22))
+        let rankedTopics = try snapshot.topics.compactMap { topic -> (PassTopic, Int)? in
+            try Task.checkCancellation()
+            guard safe(topic.title, limit: 320) else { return nil }
+            return (topic, score(topic.title))
+        }.sorted { $0.1 == $1.1 ? $0.0.lastActivity > $1.0.lastActivity : $0.1 > $1.1 }
+        let topics = rankedTopics.prefix(22).map { $0.0 }
         var recentIDs: [UUID: Date] = [:]
         for message in snapshot.messages {
+            try Task.checkCancellation()
             for id in (message.vaultDocumentIDs ?? []) + (message.vaultCardIDs ?? []) { recentIDs[id] = message.date }
         }
         var refs: [PassOnlineReference] = []
         for item in browse.items {
+            try Task.checkCancellation()
             // Field values, labels, usernames, storage keys and IDs are not encoded.
             let description = ([item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? ""].filter { safe($0, limit: 400) }).joined(separator: " · ")
             if safe(description) { refs.append(.init(id: item.id, kind: .card, description: item.kind.rawValue + ": " + description, date: recentIDs[item.id] ?? item.lastRevealedAt ?? .distantPast)) }
         }
         for item in browse.documents {
+            try Task.checkCancellation()
             let description = ([item.cardTitle ?? "", item.caption ?? ""].filter { safe($0, limit: 400) }).joined(separator: " · ")
             // User-supplied description preferred; only a safe filename is a fallback.
             let label = description.isEmpty ? item.title : description
@@ -157,31 +178,35 @@ extension AppState {
         }
         let latest = Array(refs.filter { recentIDs[$0.id] != nil }.sorted { $0.date > $1.date }.prefix(4))
         let latestIDs = Set(latest.map(\.id))
-        refs = latest + Array(refs.filter { !latestIDs.contains($0.id) }.sorted {
-            let a = score($0.description), b = score($1.description)
-            return a == b ? $0.date > $1.date : a > b
-        }.prefix(20 - latest.count))
+        let rankedRecords = refs.filter { !latestIDs.contains($0.id) }.map { ($0, score($0.description)) }
+            .sorted { $0.1 == $1.1 ? $0.0.date > $1.0.date : $0.1 > $1.1 }
+        refs = latest + rankedRecords.prefix(20 - latest.count).map { $0.0 }
         // The latest linked item is prioritized for pronouns such as “show it”.
-        let turns = GlobalContextSelection.safeHistory(snapshot.messages).filter { $0.passContextApproved == true && safe($0.text, limit: 3000) }
+        let turns = try GlobalContextSelection.safeHistory(snapshot.messages).filter { message in
+            try Task.checkCancellation()
+            return message.passContextApproved == true && safe(message.text, limit: 3000)
+        }
         func turn(_ m: Message) -> PassOnlineContract.Turn { .init(role: m.role.rawValue, text: m.text) }
         let recent = Array(turns.suffix(12))
         let recentSet = Set(recent.map(\.id))
-        let related = Array(turns.filter { !recentSet.contains($0.id) && score($0.text) > 0 }.sorted {
-            let a = score($0.text), b = score($1.text)
-            return a == b ? $0.date > $1.date : a > b
-        }.prefix(10)).sorted { $0.date < $1.date }
+        let rankedTurns = try turns.compactMap { message -> (Message, Int)? in
+            try Task.checkCancellation()
+            guard !recentSet.contains(message.id) else { return nil }
+            let rank = score(message.text)
+            return rank > 0 ? (message, rank) : nil
+        }.sorted { $0.1 == $1.1 ? $0.0.date > $1.0.date : $0.1 > $1.1 }
+        let related = rankedTurns.prefix(10).map { $0.0 }.sorted { $0.date < $1.date }
         // Explicit memories are committed on the same encrypted assistant row.
         // Also honor manually approved existing memory entries; never share private notes.
         let historical = snapshot.messages.compactMap { m -> (String, Date)? in
             guard let fact = m.passRememberedFact, safe(fact, limit: 2000) else { return nil }
             return (fact, m.date)
         }
-        let existing = try await store.records(w).filter { $0.isCurrent && $0.confirmed && $0.shareWithModels && safe($0.text, limit: 2000) }.map { ($0.text, $0.updatedAt) }
+        let existing = records.filter { $0.isCurrent && $0.confirmed && $0.shareWithModels && safe($0.text, limit: 2000) }.map { ($0.text, $0.updatedAt) }
         var seen = Set<String>()
-        let facts = (historical + existing).sorted {
-            let a = score($0.0), b = score($1.0)
-            return a == b ? $0.1 > $1.1 : a > b
-        }.filter { seen.insert($0.0).inserted }.prefix(16).map { $0.0 }
+        let rankedFacts = (historical + existing).map { ($0.0, $0.1, score($0.0)) }
+            .sorted { $0.2 == $1.2 ? $0.1 > $1.1 : $0.2 > $1.2 }
+        let facts = rankedFacts.filter { seen.insert($0.0).inserted }.prefix(16).map { $0.0 }
         try Task.checkCancellation()
         return .init(topics: topics, records: refs, recent: recent.map(turn), relevant: related.map(turn), facts: facts)
     }
@@ -237,6 +262,9 @@ extension AppState {
         guard let operation = beginOperation(.intelligence) else { throw KelvinError.busy }; defer { endOperation(operation) }
         let epoch = vaultAuthorizationEpoch
         if let quickPermit { try quickPermit.check(self) } else { try checkTransfer(epoch) }
+        let reader = quickPermit == nil && onEvent != nil
+        if reader { replyReadEpoch = epoch }
+        defer { if reader { replyReadEpoch = nil } }
         let secrets = try await vault.protectedValues()
         guard PassCloudPrivacy.permits(text, secrets: secrets) else { throw KelvinError.denied }
         var prompt = text

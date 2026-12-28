@@ -3,6 +3,78 @@ import XCTest
 @testable import NativeComposerKit
 
 final class MotionTests: XCTestCase {
+  func testPassDockHasStableInsetsAndClearsLongDraftImmediately() {
+    func layout(_ width: CGFloat, portrait: Bool, empty: Bool, line: CGFloat = 21) -> ComposerDockLayout {
+      ComposerDockLayout(width: width, compactHeight: !portrait, expanded: true, secure: false,
+        menu: true, microphone: true, limit: 120, measuredHeight: 120,
+        lineHeight: line, empty: empty, thumbnail: 120)
+    }
+    for width: CGFloat in [320, 375, 390, 430, 768] {
+      let long = layout(width, portrait: true, empty: false)
+      let sent = layout(width, portrait: true, empty: true)
+      XCTAssertEqual(long.height, 168)
+      XCTAssertEqual(sent.height, 84)
+      XCTAssertEqual(sent.leading, long.leading)
+      XCTAssertEqual(sent.trailing, long.trailing)
+      XCTAssertEqual(layout(width, portrait: true, empty: true, line: 53.2).editorHeight, 62)
+    }
+    for width: CGFloat in [440, 568, 667, 844] {
+      let landscape = layout(width, portrait: false, empty: false)
+      XCTAssertEqual(landscape.height, 64)
+      XCTAssertEqual(landscape.stripSize, 48)
+      XCTAssertEqual(landscape.trailing, 96)
+      XCTAssertGreaterThanOrEqual(width - 32 - landscape.leading - landscape.trailing, 260)
+      XCTAssertEqual(layout(width, portrait: false, empty: true).trailing, landscape.trailing)
+    }
+  }
+
+  func testDockedKeyboardIgnoresFloatingUndockedAndSafeAreaFrames() {
+    let window = CGRect(x: 0, y: 0, width: 390, height: 844)
+    XCTAssertTrue(ComposerKeyboardGeometry.isDocked(CGRect(x: 0, y: 506, width: 390, height: 338), in: window))
+    XCTAssertTrue(ComposerKeyboardGeometry.isDocked(CGRect(x: 0, y: 780, width: 390, height: 338), in: window))
+    XCTAssertFalse(ComposerKeyboardGeometry.isDocked(CGRect(x: 0, y: 810, width: 390, height: 34), in: window))
+    XCTAssertFalse(ComposerKeyboardGeometry.isDocked(CGRect(x: 0, y: 250, width: 390, height: 300), in: window))
+    XCTAssertFalse(ComposerKeyboardGeometry.isDocked(CGRect(x: 120, y: 506, width: 240, height: 338), in: window))
+    XCTAssertFalse(ComposerKeyboardGeometry.isDocked(CGRect(x: 0, y: 844, width: 390, height: 338), in: window))
+  }
+
+  func testEditorNeverClipsAccessibleLine() {
+    let measure = ComposerEditorMetrics(fittingHeight: 38, lineHeight: 53.5, limit: 40)
+    XCTAssertEqual(measure.height, 62)
+    XCTAssertFalse(measure.scrolling)
+    let long = ComposerEditorMetrics(fittingHeight: 190, lineHeight: 53.5, limit: 40)
+    XCTAssertEqual(long.height, measure.height)
+    XCTAssertTrue(long.scrolling)
+  }
+
+  func testEditorScrollThresholdAndShrink() {
+    let sequence: [CGFloat] = [0, 32, 51.2, 119.9, 120, 120.2, 148, 300, 54, 0]
+    let measurements = sequence.map { ComposerEditorMetrics(fittingHeight: $0, lineHeight: 21, limit: 120) }
+    XCTAssertEqual(measurements.map(\.height), [32, 32, 52, 120, 120, 120, 120, 120, 54, 32])
+    XCTAssertEqual(measurements.map(\.scrolling), [false, false, false, false, false, false, true, true, false, false])
+    XCTAssertEqual(ComposerEditorMetrics(fittingHeight: .infinity, lineHeight: .nan, limit: .nan).height, 32)
+  }
+
+  func testDismissedPickerAndDuplicateResultsCannotAttach() {
+    var session = ComposerPickerSession()
+    session.begin(.files)
+    let first = session.id
+    session.invalidate()
+    XCTAssertFalse(session.consume(.files, id: first))
+    session.begin(.files)
+    let second = session.id
+    XCTAssertFalse(session.consume(.files, id: first))
+    XCTAssertFalse(session.consume(.photos, id: second))
+    XCTAssertTrue(session.consume(.files, id: second))
+    XCTAssertFalse(session.consume(.files, id: second))
+    session.begin(.camera)
+    let camera = session.id
+    session.begin(.photos)
+    XCTAssertFalse(session.consume(.camera, id: camera))
+    let photos = session.id
+    XCTAssertTrue(session.consume(.photos, id: photos))
+  }
+
   func testClamp() {
     XCTAssertEqual(ComposerMotion.clamp(-1), 0)
     XCTAssertEqual(ComposerMotion.clamp(2), 1)

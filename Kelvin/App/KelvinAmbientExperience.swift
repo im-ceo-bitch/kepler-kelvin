@@ -16,6 +16,8 @@ import NativeComposerKit
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.locale) private var locale
     @AppStorage("kelvin.ui.accent") private var accentName = KelvinDesign.defaultAccent
     @State private var character = KelvinFormaCatalog.presets[0]
@@ -25,6 +27,7 @@ import NativeComposerKit
     @State private var draft = ""
     @State private var review: String?
     @State private var answer = ""
+    @State private var stream: KelvinLiveReply?
     @State private var title = ""
     @State private var login = ""
     @State private var secret = ""
@@ -37,9 +40,14 @@ import NativeComposerKit
     @State private var composerFocused = false
     @FocusState private var entryFocus: EntryField?
     @State private var listening = false
-    @State private var voiceLevel: Double = 0
+    @State private var levels = CurrentValueSubject<Double, Never>(0)
+    @State private var discardPresented = false
+    @State private var continueAfterDiscard = false
     @StateObject private var speech = KelvinAnswerSpeech()
     private enum EntryField: Hashable { case title, login, secret }
+    private static let speechLocales = SFSpeechRecognizer.supportedLocales().map(\.identifier)
+    private var scrollControls: Bool { heightClass == .compact || dynamicType.isAccessibilitySize }
+    private var hasDraft: Bool { !secret.isEmpty || !title.isEmpty || !login.isEmpty || !draft.isEmpty || review != nil }
     private var accent: Color { KelvinDesign.accent(accentName) }
     private var formaState: KelvinFormaState {
         if !notice.isEmpty { return .alert }
@@ -68,36 +76,49 @@ import NativeComposerKit
     }
     var body: some View {
         ZStack(alignment: .top) {
-            Rectangle().fill(.black.opacity(reduceTransparency ? 0.85 : 0.22)).ignoresSafeArea()
-                .background { if reduceTransparency { KelvinDesign.background.ignoresSafeArea() } else { Rectangle().fill(.ultraThinMaterial).ignoresSafeArea() } }.accessibilityHidden(true)
-            KelvinAmbientEdge(accent: accent, level: voiceLevel, active: presented, reduceMotion: reduceMotion)
+            KelvinDesign.background.ignoresSafeArea().accessibilityHidden(true)
+            KelvinAmbientEdge(accent: accent, levels: levels,
+                              active: presented && scenePhase == .active && (listening || job != nil || speech.speaking != nil),
+                              reduceMotion: reduceMotion)
                 .ignoresSafeArea(.container).allowsHitTesting(false).accessibilityHidden(true)
             VStack(spacing: 12) {
-                header
+                if !scrollControls { header }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        if scrollControls { header }
                         if !authenticated { authenticationPanel }
                         else if mode == .chat { chatPanel }
                         else { capturePanel }
-                        if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
-                    }.padding(16).frame(maxWidth: 540)
-                }.scrollBounceBehavior(.basedOnSize)
+                        if !notice.isEmpty {
+                            Label(LocalizedStringKey(notice), systemImage: "exclamationmark.circle")
+                                .font(.footnote).foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if authenticated && scrollControls { footer }
+                    }.padding(.vertical, 8).padding(.horizontal, 6).frame(maxWidth: 540)
+                }.scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
                 if available && mode == .chat && review == nil { composer.padding(.horizontal, 10) }
-                if authenticated { footer }
+                if authenticated && !scrollControls { footer }
             }.padding(.horizontal, 12).padding(.bottom, 8)
             .frame(maxWidth: 560)
-            .opacity(presented ? 1 : 0)
-            .offset(y: presented ? 0 : -26)
         }
         .privacySensitive().accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { requestExit() }
+        .confirmationDialog("Discard changes?", isPresented: $discardPresented) {
+            Button("Discard changes", role: .destructive) { finish(continueInChat: continueAfterDiscard) }
+            Button("Cancel", role: .cancel) {}
+        }
         .task {
             mode = initialMode
             character = KelvinFormaCollection.load(account: state.session.account.id).selected
-            withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.84)) { presented = true }
+            // The host owns the interruptible presentation. Avoid a second
+            // offset and width animation while authentication starts.
+            presented = true
             unlock()
         }
         .onChange(of: scenePhase) { _, phase in if phase == .background { exit() } }
         .onChange(of: state.workspace) { old, new in if old != new { exit() } }
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in if authenticated { exit() } }
         .onChange(of: state.passNavigationRevision) { _, _ in exit() }
         .onChange(of: state.sessionExpired) { _, expired in if expired { exit() } }
         .onChange(of: state.vaultAuthorized) { _, allowed in if !allowed && authenticated { exit() } }
@@ -106,22 +127,21 @@ import NativeComposerKit
     }
     private var header: some View {
         HStack(spacing: 12) {
-            KelvinFormaAvatar(state: formaState, size: 54, active: presented, character: character)
+            KelvinFormaAvatar(state: formaState, size: 54, active: presented, character: character, frozen: reduceMotion)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(character.name).font(.headline).lineLimit(1)
-                Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                Text(character.name).font(.headline).lineLimit(dynamicType.isAccessibilitySize ? nil : 1)
+                Text(status).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
-            Button(action: exit) { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44) }
+            Button { requestExit() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .buttonStyle(.plain).accessibilityLabel("Close")
         }.padding(12).background {
             if reduceTransparency { RoundedRectangle(cornerRadius: 32).fill(KelvinDesign.surface) }
             else { RoundedRectangle(cornerRadius: 32).fill(.regularMaterial) }
         }
             .overlay { RoundedRectangle(cornerRadius: 32).strokeBorder(accent.opacity(0.25), lineWidth: 1) }
-            .frame(maxWidth: presented || reduceMotion ? 480 : 132)
-        .clipped()
+            .frame(maxWidth: 480)
     }
     private var authenticationPanel: some View {
         VStack(spacing: 14) {
@@ -129,7 +149,7 @@ import NativeComposerKit
             Text("Unlock Kelvin Pass").font(.title3.bold())
             if job != nil { ProgressView() }
             else { Button("Unlock", action: unlock).buttonStyle(.borderedProminent).tint(accent) }
-        }.frame(maxWidth: .infinity).padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28))
+        }.frame(maxWidth: .infinity).padding(20).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius))
     }
     private var chatPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -137,22 +157,31 @@ import NativeComposerKit
                 Text("Review message").font(.headline)
                 Text("Only the reviewed text below will be sent to OpenAI. Do not include passwords, recovery phrases, personal information or access tokens. Vault items and previous messages are not shared automatically.").font(.footnote).foregroundStyle(.secondary)
                 Text(verbatim: review).textSelection(.enabled)
-                HStack {
+                let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout())
+                layout {
                     Button("Cancel") { self.review = nil; composerFocused = true }.buttonStyle(.bordered)
-                    Spacer()
+                    if !dynamicType.isAccessibilitySize { Spacer() }
                     Button("Send") { send(review) }.buttonStyle(.borderedProminent).tint(accent).disabled(!available || model == nil || state.busy || job != nil)
                 }
+            } else if let stream {
+                KelvinLiveReplyRow(live: stream)
             } else if !answer.isEmpty {
-                Text(verbatim: answer).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                Button { if speech.speaking != nil { speech.stop() } else { _ = speech.play(answer, id: UUID(), language: locale.identifier) } } label: {
-                    Label(LocalizedStringKey(speech.speaking == nil ? "Read aloud" : "Stop"), systemImage: speech.speaking == nil ? "speaker.wave.2" : "stop.fill")
-                }.buttonStyle(.bordered)
+                if let message = state.vaultMessages.last(where: { $0.role == .assistant && $0.replyToID == generation && $0.text == answer }) {
+                    KelvinCompletedAnswer(state: state, message: message, speech: speech)
+                } else {
+                    // The write may have succeeded while the presentation
+                    // refresh is pending. Do not invent a persisted message ID.
+                    Text(verbatim: answer).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    Button { if speech.speaking != nil { speech.stop() } else { _ = speech.play(answer, id: UUID(), language: locale.identifier) } } label: {
+                        Label(LocalizedStringKey(speech.speaking == nil ? "Read aloud" : "Stop"), systemImage: speech.speaking == nil ? "speaker.wave.2" : "stop.fill")
+                    }.buttonStyle(.bordered)
+                }
             } else {
                 Text("How can I help?").font(.title2.bold())
                 if model == nil { Text("Connect ChatGPT to send messages.").font(.footnote).foregroundStyle(.secondary) }
                 Text("Saved passwords and documents remain in Vault.").font(.footnote).foregroundStyle(.secondary)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28))
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius))
     }
     private var capturePanel: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -175,7 +204,7 @@ import NativeComposerKit
                 Button(action: save) { if job != nil { ProgressView().frame(maxWidth: .infinity) } else { Text("Save securely").frame(maxWidth: .infinity) } }
                     .buttonStyle(.borderedProminent).tint(accent).disabled(!canSave)
             }
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28))
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius))
     }
     private var configuration: ComposerConfiguration {
         var c = ComposerConfiguration()
@@ -184,14 +213,19 @@ import NativeComposerKit
         c.accent = KelvinDesign.accentFill(accentName)
         c.accentInk = accent
         c.sendForeground = KelvinDesign.accentLabel(accentName)
+        c.onSoftImpact = { KelvinHaptics.soft() }
         c.useLiquidGlass = true; c.useStableChatDock = true
         c.showCamera = false; c.showPhotos = false; c.showFiles = false; c.showPlugins = false; c.showPassword = false; c.showModel = false
         c.privateInput = true; c.allowPrivateOnDeviceDictation = true; c.allowPrivateTextSuggestions = false
         c.builtInDictation = true; c.allowsNetworkDictation = false
-        c.dictationLocale = Locale(identifier: KelvinLanguage.supportedSpeechLocale(locale.identifier, supported: SFSpeechRecognizer.supportedLocales().map(\.identifier)) ?? KelvinLanguage.descriptor(locale.identifier).speechLocale)
+        c.dictationLocale = Locale(identifier: KelvinLanguage.supportedSpeechLocale(locale.identifier, supported: Self.speechLocales) ?? KelvinLanguage.descriptor(locale.identifier).speechLocale)
         c.dictationContextID = generation.uuidString; c.clearOnSend = false
         c.inputLocked = !available || state.busy || job != nil || state.passChatAtLimit
-        c.onDictationActivity = { active, level in listening = active; voiceLevel = level }
+        c.onDictationActivity = { active, level in
+            if listening != active { listening = active }
+            // Amplitude changes affect only the edge, never the composer tree.
+            levels.send(active && !reduceMotion && level.isFinite ? min(1, max(0, level)) : 0)
+        }
         return c
     }
     private var composer: some View {
@@ -200,26 +234,35 @@ import NativeComposerKit
     }
     private var footer: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 7) {
+            let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 7)) : AnyLayout(HStackLayout(spacing: 7))
+            layout {
                 modeButton(.chat, "Quick chat", "bubble.left")
                 modeButton(.password, "Password", "lock")
                 modeButton(.note, "Secure note", "note.text")
             }
-            Button("Continue in Kelvin") { reset(); continueChat() }.font(.footnote.weight(.medium)).disabled(job != nil)
-        }.padding(9).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 23))
+            Button { requestExit(continueInChat: true) } label: {
+                Text("Continue in Kelvin").font(.footnote.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: KelvinDesign.target).contentShape(Rectangle())
+            }.disabled(job != nil)
+        }.padding(9).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 23))
     }
     private func modeButton(_ value: KelvinQuickMode, _ label: LocalizedStringKey, _ symbol: String) -> some View {
         Button { switchMode(value) } label: {
-            VStack(spacing: 4) { Image(systemName: symbol); Text(label).font(.caption2).lineLimit(2) }
+            VStack(spacing: 4) {
+                Image(systemName: symbol).accessibilityHidden(true)
+                Text(label).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
                 .frame(maxWidth: .infinity).frame(minHeight: 44)
                 .foregroundStyle(mode == value ? accent : Color.primary)
+                .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(job != nil || review != nil)
         .accessibilityAddTraits(mode == value ? .isSelected : [])
     }
     private func switchMode(_ newMode: KelvinQuickMode) {
         guard job == nil, mode != newMode else { return }
         // Do not silently discard an unsaved credential or question on a mode switch.
-        guard secret.isEmpty, title.isEmpty, login.isEmpty, draft.isEmpty else { notice = "Finish or close the current entry first."; return }
+        guard !hasDraft else { notice = "Finish or close the current entry first."; return }
+        KelvinHaptics.selection()
         speech.stop(); answer = ""; receipt = false; notice = ""; composerFocused = false; entryFocus = nil
         if newMode == .chat { reset(); continueChat(); return }
         mode = newMode; entryFocus = .title
@@ -242,7 +285,7 @@ import NativeComposerKit
                 guard generation == token, state.vaultAuthorized, scenePhase == .active else { return }
                 authenticated = true
                 if mode == .chat { composerFocused = true } else { entryFocus = .title }
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                KelvinHaptics.soft()
             } catch { if generation == token && !Task.isCancelled { notice = "Authentication was not completed." } }
         }
     }
@@ -271,15 +314,19 @@ import NativeComposerKit
     private func send(_ text: String) {
         guard available, review == text, let workspace = state.workspace, let model, job == nil, !state.busy, !state.passChatAtLimit else { return }
         let token = UUID(); generation = token; notice = ""; answer = ""; review = nil; composerFocused = false
+        let live = KelvinLiveReply()
+        live.begin(token)
+        stream = live
         job = Task { @MainActor in
-            defer { if generation == token { job = nil } }
+            defer { if generation == token { live.reset(); stream = nil; job = nil } }
             do {
-                let result = try await state.vaultChatReply(text, model: model, workspace: workspace, requestID: token)
+                let result = try await state.vaultChatReply(text, model: model, workspace: workspace, requestID: token,
+                    onEvent: { event in Task { @MainActor in live.receive(event, id: token) } })
                 try Task.checkCancellation(); try state.requireInteractiveSession()
                 guard generation == token, state.workspace == workspace else { return }
                 guard generation == token, scenePhase == .active else { return }
                 draft = ""; answer = result
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                KelvinHaptics.success()
             } catch { if generation == token && !Task.isCancelled { notice = "Request blocked or failed. Check your text and connection." } }
         }
     }
@@ -298,31 +345,48 @@ import NativeComposerKit
                 _ = try await state.saveVaultCard(workspace: workspace, metadata: metadata, fields: fields, description: "", privateChat: true)
                 guard generation == token, state.workspace == workspace, scenePhase == .active else { return }
                 secret = ""; login = ""; title = ""; receipt = true
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                KelvinHaptics.success()
             } catch { if generation == token && !Task.isCancelled { notice = "Unable to save protected attachment. Retry." } }
         }
     }
-    private func cancelWork() { generation = UUID(); job?.cancel(); job = nil; listening = false; voiceLevel = 0 }
+    private func cancelWork() {
+        generation = UUID()
+        job?.cancel(); job = nil
+        stream?.reset(); stream = nil
+        listening = false; levels.send(0)
+    }
     private func reset() {
         cancelWork(); speech.stop(); authenticated = false; draft = ""; review = nil; answer = ""; title = ""; login = ""; secret = ""; attachments = []; notice = ""; receipt = false; entryFocus = nil; composerFocused = false
     }
-    private func exit() { reset(); close() }
+    private func requestExit(continueInChat: Bool = false) {
+        guard authenticated, hasDraft else { finish(continueInChat: continueInChat); return }
+        continueAfterDiscard = continueInChat
+        discardPresented = true
+    }
+    private func finish(continueInChat: Bool) {
+        discardPresented = false
+        reset()
+        if continueInChat { continueChat() } else { close() }
+    }
+    // Security revocation bypasses the user-initiated discard confirmation.
+    private func exit() { finish(continueInChat: false) }
 }
 
 private struct KelvinAmbientEdge: View {
     let accent: Color
-    let level: Double
+    let levels: CurrentValueSubject<Double, Never>
     let active: Bool
     let reduceMotion: Bool
+    @State private var voiceLevel: Double = 0
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { context in
-            let angle = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4) * 90
+            let angle = !active || reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4) * 90
             let gradient = AngularGradient(colors: [accent.opacity(0.22), accent, .white.opacity(0.85), accent.opacity(0.4), accent.opacity(0.22)], center: .center, angle: .degrees(angle))
-            let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
-            ZStack {
-                shape.strokeBorder(gradient, lineWidth: 9 + CGFloat(level * 7)).blur(radius: 10).opacity(0.76)
-                shape.strokeBorder(gradient, lineWidth: 2 + CGFloat(level * 3))
-            }.padding(2).opacity(active ? 1 : 0)
+            RoundedRectangle(cornerRadius: 34, style: .continuous)
+                .strokeBorder(gradient, lineWidth: reduceMotion ? 2 : 2 + CGFloat(voiceLevel * 3))
+                .padding(2).opacity(active ? 1 : 0.25)
+        }.onReceive(levels.removeDuplicates()) { level in
+            if voiceLevel != level { voiceLevel = level }
         }
     }
 }

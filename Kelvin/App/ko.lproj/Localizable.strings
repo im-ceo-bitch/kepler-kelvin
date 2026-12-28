@@ -1233,3 +1233,10 @@
 "Allow Rust execution" = "Rust 실행 허용";
 
 "Answers and read-only tools only." = "답변 및 읽기 전용 도구만.";
+"Provider" = "제공업체";
+"Agent routing" = "에이전트 라우팅";
+"Enrolled project ID" = "등록된 프로젝트 ID";
+"Agent" = "에이전트";
+"Actions require local approval on Mac. Only workflow status returns to this app." = "작업을 실행하려면 Mac에서 직접 승인해야 합니다. 이 앱에는 워크플로 상태만 전송됩니다.";
+"Message exceeds the 2,500-byte limit." = "메시지가 2,500바이트 제한을 초과합니다.";
+"Copied" = "복사됨";

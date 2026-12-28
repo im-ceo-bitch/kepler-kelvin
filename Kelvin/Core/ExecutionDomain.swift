@@ -40,6 +40,65 @@ enum KelvinChatRowIdentity {
         return "message-" + message.id.uuidString
     }
 }
+/// Immutable, in-memory index paired with one authorized history snapshot.
+/// The render path no longer rebuilds every ID and document relationship per edit.
+struct KelvinTranscriptIndex: Sendable {
+    let rowIDs: [String]
+    let position: [String: Int]
+    let messagesByID: [UUID: Int]
+    let documentsByParent: [UUID: [UUID]]
+    let topicByMessage: [UUID: UUID]
+
+    init(_ messages: [Message] = [], topics: [UUID: UUID] = [:]) {
+        var ids: [String] = [], positions: [String: Int] = [:]
+        var offsets: [UUID: Int] = [:], links: [UUID: [UUID]] = [:]
+        ids.reserveCapacity(messages.count)
+        positions.reserveCapacity(messages.count)
+        offsets.reserveCapacity(messages.count)
+        for (offset, message) in messages.enumerated() {
+            // PassUnifiedIndex deduplicates by message UUID. Legacy transcripts
+            // can still have two different replies to the same user turn.
+            let preferred = KelvinChatRowIdentity.message(message)
+            let key = positions[preferred] == nil ? preferred : "message-" + message.id.uuidString
+            ids.append(key)
+            positions[key] = offset
+            offsets[message.id] = offset
+            if message.passOperation == .savedDocuments, let parent = message.replyToID,
+               let documents = message.vaultDocumentIDs, links[parent] == nil {
+                links[parent] = documents
+            }
+        }
+        rowIDs = ids
+        position = positions
+        messagesByID = offsets
+        documentsByParent = links
+        topicByMessage = topics
+    }
+
+    func start(count: Int, visible: Int, keeping first: String?) -> Int {
+        let lastPage = max(0, count - max(1, visible))
+        guard let first, let pinned = position[first] else { return lastPage }
+        return min(pinned, lastPage)
+    }
+
+    func search(_ query: String, messages: [Message], catalog: [PassTopic]) throws -> [PassTopic] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return catalog }
+        let terms = GlobalContextSelection.terms(q)
+        var matching = Set<UUID>()
+        for message in messages {
+            try Task.checkCancellation()
+            guard let topic = topicByMessage[message.id], !matching.contains(topic) else { continue }
+            if message.text.localizedCaseInsensitiveContains(q) { matching.insert(topic) }
+        }
+        return try catalog.filter { topic in
+            try Task.checkCancellation()
+            return matching.contains(topic.id) || topic.title.localizedCaseInsensitiveContains(q)
+                || GlobalContextSelection.score(topic.title, terms: terms) > 0
+        }
+    }
+}
+
 enum KelvinChatMediaLayout {
     static func size(aspect: Double?, compact: Bool) -> (width: CGFloat, height: CGFloat) {
         if compact { return (138, 138) }
@@ -54,9 +113,11 @@ enum KelvinChatMediaLayout {
 /// as a source-code block during streaming. Respect ordinary fenced code.
 enum KelvinMarkdownStream {
     static func visibleSource(_ source: String) -> String {
+        // Most replies never need the private-card fence scan.
+        guard source.contains("```") || source.contains("~~~") else { return source }
         var lines: [String] = []
         var fence: (symbol: Character, length: Int, card: Bool, start: Int)?
-        let chunks = source.split(separator: "\n", omittingEmptySubsequences: false)
+        let chunks = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         for raw in chunks {
             let line = String(raw)
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -524,7 +585,7 @@ struct PassOnlineTopic: Sendable {
     var recordTitle: String? = nil
 }
 enum PassOnlineContract {
-    struct Turn: Encodable {
+    struct Turn: Encodable, Sendable {
         let role: String
         let text: String
     }

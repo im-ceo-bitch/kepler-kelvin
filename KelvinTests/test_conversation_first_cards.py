@@ -30,7 +30,7 @@ class ConversationFirstCards(unittest.TestCase):
         self.assertIn('protectedAttachmentCount: secure.fields.count',save)
         self.assertIn('requestID: id',save)
         self.assertLess(save.index('state.saveVaultCard('),save.index('secure.clearDraft()'))
-        self.assertLess(save.index('state.saveVaultCard('),save.index('notificationOccurred(.success)'))
+        self.assertLess(save.index('state.saveVaultCard('),save.index('KelvinHaptics.success()'))
         self.assertIn('generation == id, state.workspace == w',save)
     def test_consent_and_context_isolation(self):
         self.assertIn('if directHistorySince == nil',CHAT)

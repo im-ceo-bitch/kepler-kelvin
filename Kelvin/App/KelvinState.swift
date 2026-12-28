@@ -22,6 +22,13 @@ enum KelvinBootstrapPhase: Equatable {
     @Published var workspace: UUID? { didSet { if oldValue != workspace { invalidateVaultBrowseSnapshot(); operationLedger.resetActivityScope() } } }
     @Published var bootstrapPhase: KelvinBootstrapPhase = .idle
     @Published var conversations: [ConversationSummary] = []
+    var passIndex = KelvinTranscriptIndex()
+    // Access to already visible history only. This never releases the write lease.
+    @Published var replyReadEpoch: UUID?
+    var readingDuringReply: Bool {
+        replyReadEpoch == vaultAuthorizationEpoch && vaultAuthorized && !retired
+            && !sessionExpired && operationLedger.activeKind == .intelligence
+    }
     @Published var vaultMessages: [Message] = []
     @Published var passConversations: [PassTopic] = []
     @Published var passTopicJump: UUID?

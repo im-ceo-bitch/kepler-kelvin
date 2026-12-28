@@ -1233,3 +1233,10 @@
 "Allow Rust execution" = "Rust निष्पादन की अनुमति";
 
 "Answers and read-only tools only." = "केवल उत्तर और पढ़ने के टूल।";
+"Provider" = "प्रदाता";
+"Agent routing" = "एजेंट रूटिंग";
+"Enrolled project ID" = "पंजीकृत प्रोजेक्ट आईडी";
+"Agent" = "एजेंट";
+"Actions require local approval on Mac. Only workflow status returns to this app." = "हर कार्रवाई के लिए Mac पर मंज़ूरी ज़रूरी है। इस ऐप को केवल वर्कफ़्लो की स्थिति मिलती है।";
+"Message exceeds the 2,500-byte limit." = "संदेश 2,500 बाइट की सीमा से बड़ा है।";
+"Copied" = "कॉपी किया गया";

@@ -7,8 +7,51 @@ import KelvinPassKit
 // Revision changes invalidate in-flight reads; ordinary tab changes do not.
 struct KelvinVaultBrowseSnapshot: Sendable {
     let key: KelvinVaultBrowseKey
+    let revision = UUID()
     let items: [VaultItemSummary]
     let documents: [VaultDocumentSummary]
+    let documentsByID: [UUID: VaultDocumentSummary]
+    let ids: Set<UUID>
+    let itemCounts: [VaultItem.Kind: Int]
+    let recentCount: Int
+    let fileCounts: [KelvinFileIdentity.Kind: Int]
+    let fileIdentities: [UUID: KelvinFileIdentity]
+
+    // Built on the existing background loader. Counters, names of file formats
+    // and identifiers share the lifetime of the authorized browse snapshot.
+    init(key: KelvinVaultBrowseKey, items: [VaultItemSummary], documents: [VaultDocumentSummary]) throws {
+        self.key = key
+        self.items = items
+        self.documents = documents
+        var all = Set<UUID>()
+        var counts = [VaultItem.Kind: Int]()
+        var recent = documents.count
+        for item in items {
+            try Task.checkCancellation()
+            all.insert(item.id)
+            counts[item.kind, default: 0] += 1
+            if item.lastRevealedAt != nil { recent += 1 }
+        }
+        var formats = [UUID: KelvinFileIdentity]()
+        var lookup = [UUID: VaultDocumentSummary]()
+        var types = [KelvinFileIdentity.Kind: Int]()
+        formats.reserveCapacity(documents.count)
+        lookup.reserveCapacity(documents.count)
+        for file in documents {
+            try Task.checkCancellation()
+            all.insert(file.id)
+            lookup[file.id] = file
+            let identity = KelvinFileIdentity(name: file.title, mediaType: file.mediaType)
+            formats[file.id] = identity
+            types[identity.kind, default: 0] += 1
+        }
+        ids = all
+        itemCounts = counts
+        recentCount = recent
+        fileCounts = types
+        fileIdentities = formats
+        documentsByID = lookup
+    }
 }
 
 struct KelvinVaultBrowseFlight {
@@ -99,8 +142,12 @@ extension AppState {
         guard let operation = beginOperation(.vault) else { throw KelvinError.busy }; defer { endOperation(operation) }
         try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
         guard workspace == w else { throw KelvinError.wrongWorkspace }
+        let searchKey = vaultBrowseKey(workspace: w)
         let items = try await listVaultItems(workspace: w)
-        let result: [VaultItemSummary] = LocalVaultSearch.cards(items, query: query)
+        let result = try await KelvinBackground.run { LocalVaultSearch.cards(items, query: query) }
+        try Task.checkCancellation()
+        try checkTransfer(searchKey.epoch)
+        guard workspace == w, vaultBrowseKey(workspace: w) == searchKey else { throw KelvinError.denied }
         if persist {
             let reply = result.isEmpty ? KelvinLanguage.text("No matching records.") : KelvinLanguage.format("Matching records: %lld. Choose the relevant card.", Int64(result.count))
             let cardIDs: [UUID]? = result.isEmpty ? nil : result.map { $0.id }
@@ -250,7 +297,7 @@ extension AppState {
                     guard Set(items.map(\.id)).count == items.count,
                           items.allSatisfy({ $0.workspaceID == w && Set($0.fields.map(\.id)).count == $0.fields.count }),
                           Set(documents.map(\.id)).count == documents.count else { throw KelvinError.invalidInput }
-                    return KelvinVaultBrowseSnapshot(key: key, items: items, documents: documents)
+                    return try KelvinVaultBrowseSnapshot(key: key, items: items, documents: documents)
                 }
                 guard let self else { throw CancellationError() }
                 try self.checkTransfer(key.epoch)

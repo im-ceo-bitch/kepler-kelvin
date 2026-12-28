@@ -44,7 +44,18 @@ enum KelvinLanguage {
         return catalog.first { $0.id.lowercased().split(separator: "-").first.map(String.init) == modern }?.id
     }
 
+    // The signed app bundle is immutable until process restart. Cache only
+    // released tables, never user content or the selected/active locale.
+    private static let mainTables: [String: Bundle] = {
+        var tables: [String: Bundle] = [:]
+        for code in releasedCodes { tables[code] = findTable(code, in: .main) }
+        return tables
+    }()
     static func resourceBundle(_ code: String, in bundle: Bundle) -> Bundle? {
+        if bundle === Bundle.main { return mainTables[code] }
+        return findTable(code, in: bundle)
+    }
+    private static func findTable(_ code: String, in bundle: Bundle) -> Bundle? {
         // Exact filesystem lookup prevents Bundle's own language fallback from making a
         // missing translation look installed. Xcode copies lproj directories here.
         guard let root = bundle.resourceURL else { return nil }

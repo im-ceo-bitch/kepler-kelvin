@@ -4,6 +4,14 @@ import SwiftUI
 import UIKit
 @testable import NativeComposerKit
 
+private final class MeasuringTextView: UITextView {
+    private(set) var fittingCalls = 0
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        fittingCalls += 1
+        return CGSize(width: size.width, height: 50)
+    }
+}
+
 /// UIKit regression tests; require an iOS test destination, not Linux SwiftPM.
 @MainActor final class NativeTextTests: XCTestCase {
     private func editor(_ value: Binding<String>) -> NativeText {
@@ -62,6 +70,62 @@ import UIKit
         XCTAssertEqual(view.autocorrectionType, .no)
         XCTAssertEqual(view.spellCheckingType, .no)
         XCTAssertEqual(view.inlinePredictionType, .no)
+    }
+    func testRapidMenuActionsRunOnceAndIgnoreStaleMenu() {
+        let presentation = ComposerPresentation()
+        presentation.animation = nil
+        var count = 0
+        let old = ComposerMenuAction(id: "photos", icon: "photo", title: "Photos", run: { count += 1 })
+        presentation.menuActions = [old]
+        presentation.panel = .menu
+        presentation.activate(old)
+        presentation.activate(old)
+        XCTAssertEqual(count, 1)
+        XCTAssertTrue(presentation.menuActions.isEmpty)
+        let new = ComposerMenuAction(id: "photos", icon: "photo", title: "Photos", run: { count += 1 })
+        presentation.menuActions = [new]
+        presentation.panel = .menu
+        presentation.activate(old)
+        XCTAssertEqual(count, 1)
+        presentation.activate(new)
+        XCTAssertEqual(count, 2)
+    }
+    func testDetachedEditorCannotRewriteNextDraft() {
+        var draft = "old"
+        let coordinator = editor(Binding(get: { draft }, set: { draft = $0 })).makeCoordinator()
+        let view = UITextView()
+        view.text = "stale callback"
+        coordinator.invalidate()
+        draft = "new conversation"
+        coordinator.textViewDidChange(view)
+        XCTAssertEqual(draft, "new conversation")
+    }
+    func testLayoutOnlyPassesReuseMeasurementUntilInputOrWidthChanges() async {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 640))
+        let view = MeasuringTextView(frame: CGRect(x: 0, y: 0, width: 290, height: 44), textContainer: nil)
+        window.addSubview(view)
+        let coordinator = editor(.constant("")).makeCoordinator()
+        coordinator.scheduleMeasure(view)
+        await nextMainTurn()
+        let initial = view.fittingCalls
+        XCTAssertGreaterThan(initial, 0)
+        for _ in 0..<100 { coordinator.scheduleMeasure(view) }
+        await nextMainTurn()
+        XCTAssertEqual(view.fittingCalls, initial)
+        view.bounds.size.width = 262
+        coordinator.scheduleMeasure(view)
+        await nextMainTurn()
+        XCTAssertEqual(view.fittingCalls, initial + 1)
+        coordinator.textViewDidChange(view)
+        await nextMainTurn()
+        XCTAssertEqual(view.fittingCalls, initial + 2)
+        XCTAssertTrue(view.window === window)
+    }
+
+    private func nextMainTurn() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 }
 #endif

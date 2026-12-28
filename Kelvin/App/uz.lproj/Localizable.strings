@@ -1233,3 +1233,10 @@
 "Allow Rust execution" = "Rust ijrosiga ruxsat";
 
 "Answers and read-only tools only." = "Faqat javob va o‘qish vositalari.";
+"Provider" = "Provayder";
+"Agent routing" = "Agentlarga yo‘naltirish";
+"Enrolled project ID" = "Ulangan loyiha ID raqami";
+"Agent" = "Agent";
+"Actions require local approval on Mac. Only workflow status returns to this app." = "Amallarni Mac qurilmasida tasdiqlash kerak. Ilovaga faqat jarayon holati qaytariladi.";
+"Message exceeds the 2,500-byte limit." = "Xabar 2 500 baytlik chegaradan oshdi.";
+"Copied" = "Nusxalandi";

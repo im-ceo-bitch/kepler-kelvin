@@ -8,6 +8,13 @@ final class RichResponseChecks: XCTestCase {
         XCTAssertTrue(model.blocks.contains { if case .table = $0 { return true }; return false })
         XCTAssertTrue(model.blocks.contains { if case .paragraph(let values) = $0 { return values.contains { if case .image = $0 { return true }; return false } }; return false })
     }
+    func testChecklistRetainsSavedValueWhileWritesArePaused() throws {
+        let item = try XCTUnwrap(KelvinResponseCard.parse(#"{"version":1,"kind":"checklist","title":"Trip","items":[{"label":"Tickets","checked":true}]}"#)?.items.first)
+        XCTAssertFalse(item.displayedCheck(saved: false, local: nil))
+        XCTAssertTrue(item.displayedCheck(saved: true, local: false))
+        XCTAssertFalse(item.displayedCheck(saved: nil, local: false))
+        XCTAssertTrue(item.displayedCheck(saved: nil, local: nil))
+    }
     func testCardsRejectCommandsAndBadValues() {
         let valid = #"{"version":1,"kind":"checklist","title":"Trip","items":[{"label":"Tickets","checked":false}]}"#
         XCTAssertNotNil(KelvinResponseCard.parse(valid))
@@ -16,3 +23,79 @@ final class RichResponseChecks: XCTestCase {
         XCTAssertNil(KelvinResponseCard.parse(#"{"version":1,"kind":"line","title":"One","items":[{"label":"X","value":1}]}"#))
     }
 }
+
+extension RichResponseChecks {
+    func testFencedSourceIsPreservedIncludingIndentationAndUnicode() throws {
+        let source = "def привет(name):\n\treturn f'👋 {name}'  # مرحبًا\n"
+        let doc = MarkdownDocumentModel(source: "~~~python\n" + source + "~~~")
+        guard case .code(let language, let content) = try XCTUnwrap(doc.blocks.first) else {
+            return XCTFail("Expected a fenced Python block")
+        }
+        XCTAssertEqual(content, source)
+        let tokens = PythonCodePresentation.tokens(content, language: language)
+        XCTAssertEqual(tokens.map(\.text).joined(), source)
+        XCTAssertEqual(tokens.reduce(0) { $0 + $1.text.utf16.count }, source.utf16.count)
+        XCTAssertTrue(tokens.contains(.init("{name}", .interpolation)))
+        XCTAssertTrue(tokens.contains(.init("return", .keyword)))
+        XCTAssertTrue(tokens.contains(.init("# مرحبًا", .comment)))
+    }
+
+    func testOnlySupportedBoundedFencesStartHighlighting() {
+        XCTAssertTrue(PythonCodePresentation.shouldHighlight("return 12", language: "PY"))
+        XCTAssertTrue(PythonCodePresentation.shouldHighlight("return 12", language: "python filename=test.py"))
+        XCTAssertFalse(PythonCodePresentation.shouldHighlight("return 12", language: "swift"))
+        XCTAssertFalse(PythonCodePresentation.shouldHighlight("", language: "python"))
+        let source = String(repeating: "🟣", count: 8192)
+        XCTAssertTrue(PythonCodePresentation.shouldHighlight(source, language: "python"))
+        XCTAssertEqual(PythonCodePresentation.tokens(source + "!", language: "python"), [.init(source + "!", .plain)])
+        XCTAssertEqual(PythonCodePresentation.tokens("let age = 1", language: "swift"), [.init("let age = 1", .plain)])
+    }
+
+    func testTableWidthsAreBoundedWithRaggedRowsAndNestedRuns() {
+        let header: [[MarkdownInline]] = [[.text("Name")], [.text("Count")], [.text("A")]]
+        let rows: [[[MarkdownInline]]] = [
+            [[.strong([.text(String(repeating: "A", count: 100_000))])]],
+            [[], [.emphasis([.code("12345"), .text("67890")])], [], [.text("extra")]]
+        ]
+        XCTAssertEqual(MarkdownTableLayout.widths(header: header, rows: rows, columnWidth: 150, scale: 1), [255, 94, 72])
+        XCTAssertEqual(MarkdownTableLayout.widths(header: header, rows: rows, columnWidth: 150, scale: 2), [510, 188, 144])
+        XCTAssertTrue(MarkdownTableLayout.widths(header: [], rows: rows, columnWidth: 150, scale: 1).isEmpty)
+    }
+
+    func testStructuredMarkdownDoesNotLeakPresentationURLsIntoCopy() {
+        let model = MarkdownDocumentModel(source: "Read **A** [link](https://example.org) and `let x`.\n\n- [x] One\n- [ ] Two")
+        XCTAssertEqual(model.plainText, "Read A link and let x.\n\n☑ One\n☐ Two")
+        let image = MarkdownImage(source: "https://example.invalid/a?a=1&b=2", title: "Title 🟣", alt: "Текст")
+        let action = MarkdownAction.image(image)
+        XCTAssertEqual(action.presentationURL.flatMap(MarkdownAction.decodePresentationURL), action)
+    }
+}
+
+#if canImport(UIKit)
+import UIKit
+import Testing
+
+@MainActor @Test func selectionUsesHostAuthorizationAndHonorsCancellation() async {
+    let view = ResponseTextView(frame: CGRect(x: 0, y: 0, width: 280, height: 100), textContainer: nil)
+    view.isEditable = false
+    view.isSelectable = true
+    let selection = "👋 Привет"
+    view.text = "A " + selection + " B"
+    let range = NSRange(location: 2, length: selection.utf16.count)
+    var attempted: [String] = []
+    view.authorizeCopy = { value in attempted.append(value); return false }
+    view.selectedRange = range
+    view.copy(nil)
+    await view.export?.value
+    #expect(attempted == [selection])
+    view.selectedRange = range
+    view.copy(nil)
+    let cancelled = view.export
+    view.cancelExport()
+    await cancelled?.value
+    #expect(attempted == [selection])
+    view.isSelectable = false
+    view.copy(nil)
+    #expect(view.export == nil)
+}
+#endif

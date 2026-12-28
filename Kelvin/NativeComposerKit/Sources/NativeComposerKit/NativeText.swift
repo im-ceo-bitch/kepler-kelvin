@@ -11,17 +11,22 @@ private final class PlaceholderTextView: UITextView {
     var didLayout: (() -> Void)?
     override func layoutSubviews() {
         super.layoutSubviews()
+        defer { didLayout?() }
+        guard !hint.isHidden else { return }
         let line = font?.lineHeight ?? 22
         // Never change the text container insets while the user is editing.
-        let top = centeredSingleLine && !isFirstResponder && (text ?? "").isEmpty
+        let top = centeredSingleLine && !isFirstResponder && !hasText
             ? max(4, (bounds.height - line) / 2) : 4
         let width = min(bounds.width, max(0, hint.intrinsicContentSize.width))
         let travel = (bounds.width - width) / 2 * (1 - expansion)
         hint.frame = CGRect(x: rightToLeft ? bounds.width - width - travel : travel,
                             y: top, width: width, height: line)
-        didLayout?()
     }
-    func refreshHint() { hint.isHidden = !(text ?? "").isEmpty }
+    func refreshHint() {
+        guard hint.isHidden != hasText else { return }
+        hint.isHidden = hasText
+        if !hasText { setNeedsLayout() }
+    }
 }
 
 struct NativeText: UIViewRepresentable {
@@ -38,6 +43,9 @@ struct NativeText: UIViewRepresentable {
     var keyboardType: UIKeyboardType = .default
     var singleLine = false
     var locked = false
+    // The binding holds committed text only. The host must not submit a stale
+    // prefix midway through an IME candidate selection.
+    var markedInput: Binding<Bool> = .constant(false)
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
@@ -82,13 +90,18 @@ struct NativeText: UIViewRepresentable {
         c.applyExternalTextIfNeeded(v)
         c.configureTraits(v)
         if let v = v as? PlaceholderTextView {
-            v.hint.text = placeholder
-            v.expansion = CGFloat(ComposerMotion.clamp(expansion))
-            v.centeredSingleLine = centeredSingleLine
-            v.rightToLeft = direction == .rightToLeft
-            v.hint.textAlignment = v.rightToLeft ? .right : .left
+            let progress = CGFloat(ComposerMotion.clamp(expansion))
+            let rtl = direction == .rightToLeft
+            if v.hint.text != placeholder || v.expansion != progress ||
+                v.centeredSingleLine != centeredSingleLine || v.rightToLeft != rtl {
+                v.hint.text = placeholder
+                v.expansion = progress
+                v.centeredSingleLine = centeredSingleLine
+                v.rightToLeft = rtl
+                v.hint.textAlignment = v.rightToLeft ? .right : .left
+                v.setNeedsLayout()
+            }
             v.refreshHint()
-            v.setNeedsLayout()
         }
         if v.accessibilityLabel != placeholder { v.accessibilityLabel = placeholder }
         if v.isEditable == locked { v.isEditable = !locked }
@@ -99,7 +112,7 @@ struct NativeText: UIViewRepresentable {
         coordinator.invalidate()
         (v as? PlaceholderTextView)?.didLayout = nil
         v.delegate = nil
-        if coordinator.parent.secureEntry { v.text = "" }
+        v.text = ""
         v.resignFirstResponder()
     }
 
@@ -111,6 +124,22 @@ struct NativeText: UIViewRepresentable {
         private var applyingExternal = false
         private var composing = false
         private var measureQueued = false
+        // UIKit can lay out the same view many times during keyboard movement,
+        // caret blinking, dictation and scrolling. Do not lay out its text again.
+        private struct MeasurementKey: Equatable {
+            let width: CGFloat
+            let limit: CGFloat
+            let lineHeight: CGFloat
+            let pointSize: CGFloat
+            let fontName: String
+            let marked: Bool
+        }
+        private var measured: MeasurementKey?
+        private func measurementKey(_ v: UITextView) -> MeasurementKey {
+            MeasurementKey(width: v.bounds.width, limit: parent.maxHeight,
+                lineHeight: v.font?.lineHeight ?? 22, pointSize: v.font?.pointSize ?? 17,
+                fontName: v.font?.fontName ?? "", marked: v.markedTextRange != nil)
+        }
         private var focusQueued = false
         private var invalidated = false
         private var traitKey: String?
@@ -145,7 +174,9 @@ struct NativeText: UIViewRepresentable {
             applyingExternal = true
             let oldLength = (old as NSString).length
             let previous = v.selectedRange
+            measured = nil
             v.text = incoming
+            if incoming.isEmpty, v.contentOffset.y != 0 { v.setContentOffset(.zero, animated: false) }
             let length = (incoming as NSString).length
             if previous.location == NSNotFound || previous.location >= oldLength || incoming.hasPrefix(old) {
                 // A clear, draft restore or appended dictation puts the insertion point at the end.
@@ -174,15 +205,28 @@ struct NativeText: UIViewRepresentable {
             return !parent.locked
         }
         func textViewDidBeginEditing(_ v: UITextView) {
+            guard !invalidated, !parent.locked else { return }
             if !parent.focused { parent.focused = true }
             scheduleMeasure(v)
         }
         func textViewDidEndEditing(_ v: UITextView) {
+            guard !invalidated else { return }
+            if parent.locked {
+                // Setting isEditable can synchronously notify the delegate from
+                // updateUIView. Publish the focus change on the next main turn.
+                DispatchQueue.main.async { [weak self, weak v] in
+                    guard let self, let v, !self.invalidated, !v.isFirstResponder else { return }
+                    if self.composing { self.commitIfPossible(v) }
+                    if self.parent.locked && self.parent.focused { self.parent.focused = false }
+                }
+                return
+            }
             if composing { commitIfPossible(v) }
             if parent.focused { parent.focused = false }
         }
         func textViewDidChange(_ v: UITextView) {
-            guard !applyingExternal, !invalidated else { return }
+            guard !applyingExternal, !invalidated, !parent.locked else { return }
+            measured = nil
             commitIfPossible(v)
             (v as? PlaceholderTextView)?.refreshHint()
             scheduleMeasure(v)
@@ -193,13 +237,19 @@ struct NativeText: UIViewRepresentable {
             DispatchQueue.main.async { [weak self, weak v] in
                 guard let self, let v, !self.invalidated, self.composing else { return }
                 self.commitIfPossible(v)
+                self.scheduleMeasure(v)
             }
         }
         private func commitIfPossible(_ v: UITextView) {
             guard !applyingExternal, !invalidated else { return }
-            if v.markedTextRange != nil { composing = true; return }
+            if v.markedTextRange != nil {
+                if !composing { parent.markedInput.wrappedValue = true }
+                composing = true
+                return
+            }
             let wasComposing = composing
             composing = false
+            if wasComposing { parent.markedInput.wrappedValue = false }
             // A host reset during marked text wins once composition finishes.
             if wasComposing && parent.text != synchronizedText {
                 applyExternalTextIfNeeded(v); return
@@ -209,22 +259,25 @@ struct NativeText: UIViewRepresentable {
             if parent.text != value { parent.text = value }
         }
         func scheduleMeasure(_ v: UITextView) {
-            guard !measureQueued, !invalidated else { return }
+            guard !measureQueued, !invalidated, v.bounds.width > 1, measured != measurementKey(v) else { return }
             measureQueued = true
             DispatchQueue.main.async { [weak self, weak v] in
                 guard let self else { return }
                 defer { self.measureQueued = false }
                 guard !self.invalidated, let v, v.window != nil, v.bounds.width > 1 else { return }
-                let limit = max(32, self.parent.maxHeight)
-                let fit = max(32, ceil(v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude)).height))
-                let scroll = fit > limit + 1
-                if v.isScrollEnabled != scroll && v.markedTextRange == nil {
-                    v.isScrollEnabled = scroll
-                    if scroll, v.isFirstResponder, v.selectedRange.location != NSNotFound {
+                let key = self.measurementKey(v)
+                guard self.measured != key else { return }
+                let fit = v.sizeThatFits(CGSize(width: key.width, height: .greatestFiniteMagnitude))
+                let metrics = ComposerEditorMetrics(fittingHeight: fit.height, lineHeight: key.lineHeight, limit: key.limit)
+                self.measured = key
+                if v.isScrollEnabled != metrics.scrolling && !key.marked {
+                    v.isScrollEnabled = metrics.scrolling
+                    if !metrics.scrolling && v.contentOffset.y != 0 { v.setContentOffset(.zero, animated: false) }
+                    if metrics.scrolling, v.isFirstResponder, v.selectedRange.location != NSNotFound {
                         v.scrollRangeToVisible(v.selectedRange)
                     }
                 }
-                let value = min(limit, fit)
+                let value = metrics.height
                 if abs(value - self.parent.height) > 0.5 { self.parent.height = value }
             }
         }

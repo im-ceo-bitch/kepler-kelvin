@@ -5,7 +5,17 @@ struct KelvinSession { let account = KelvinAccount(); let token = "fixture"; let
 struct FixtureCipher: DataCipher { func seal(_ data: Data) throws -> Data { data }; func open(_ data: Data) throws -> Data { data } }
 struct AppleVault { func memoryCipher(existingStore: Bool) throws -> FixtureCipher { FixtureCipher() } }
 enum KelvinAttachments { static let legacyMemory = URL(fileURLWithPath:"/nonexistent-fixture") }
-final class KelvinMarkdownCache { static let shared = KelvinMarkdownCache(); func clear() {} }
+// The portable sync harness records invalidation of both UI-only caches.
+final class KelvinMarkdownCache {
+    static let shared = KelvinMarkdownCache()
+    private(set) var resets = 0
+    func clear() { resets += 1 }
+}
+final class KelvinThumbnailCache {
+    static let shared = KelvinThumbnailCache()
+    private(set) var resets = 0
+    func clear() { resets += 1 }
+}
 enum KelvinDiagnostics { static func operationFailed() {} }
 enum KelvinBootstrapPhase { case idle, opening, restoring, retryRequired, ready }
 @MainActor enum KelvinCloudAPI {
@@ -128,6 +138,7 @@ struct FixtureResponse: Encodable { let revision:String; var snapshot:KelvinClou
         await state.syncCloud()
         let afterMissing=await store.cloudState()
         precondition(state.cloudConflict && state.marker?.revision==caughtUpRevision && afterMissing==localConflict && KelvinCloudAPI.responses.isEmpty)
+        precondition(KelvinThumbnailCache.shared.resets == KelvinMarkdownCache.shared.resets)
         print("Cloud sync flow: restore, encrypted-base reuse, independent merge, lost response, old backend fallback, foreground upload race, stale commit rejection, overlapping edits passed")
     }
 }

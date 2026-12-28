@@ -165,3 +165,41 @@ extension MarkdownInline {
         return nil
     }
 }
+
+/// Column estimates only need enough content to reach the cap. Avoid rejoining all runs
+/// in every cell, copying rows for every column, or measuring model-supplied megabyte strings.
+enum MarkdownTableLayout {
+    static func widths(header: [[MarkdownInline]], rows: [[[MarkdownInline]]],
+                       columnWidth: CGFloat, scale: CGFloat) -> [CGFloat] {
+        let factor = min(2.5, max(1, scale))
+        let cap = min(4096, max(72, columnWidth * 1.7))
+        let limit = Int(ceil((cap - 24) / 7))
+        var lengths = Array(repeating: 5, count: header.count)
+        func measure(_ row: [[MarkdownInline]]) {
+            for index in row.indices where index < lengths.count && lengths[index] < limit {
+                lengths[index] = max(lengths[index], length(row[index], limit: limit))
+            }
+        }
+        measure(header)
+        for row in rows { measure(row) }
+        return lengths.map { factor * max(72, min(cap, 24 + CGFloat($0) * 7)) }
+    }
+
+    private static func length(_ values: [MarkdownInline], limit: Int) -> Int {
+        var count = 0
+        for value in values {
+            let remaining = limit - count
+            switch value {
+            case .text(let text), .code(let text), .unsupported(_, let text):
+                count += text.utf8.count <= remaining ? text.count : text.prefix(remaining).count
+            case .image(let image):
+                count += image.alt.utf8.count <= remaining ? image.alt.count : image.alt.prefix(remaining).count
+            case .softBreak, .hardBreak: count += 1
+            case .emphasis(let nested), .strong(let nested), .strikethrough(let nested), .link(_, let nested):
+                count += length(nested, limit: remaining)
+            }
+            if count >= limit { break }
+        }
+        return count
+    }
+}

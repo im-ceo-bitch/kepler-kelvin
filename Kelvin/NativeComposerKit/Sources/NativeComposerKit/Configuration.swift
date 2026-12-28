@@ -55,6 +55,8 @@
     public var clearOnSend = true
     public var dismissKeyboardOnSend = true
     public var haptics = true
+    /// Let the host coordinate its feedback generators across the whole app.
+    public var onSoftImpact: (() -> Void)?
     public var reportsTransitionFrames = false
     public var privateInput = false
     /// Explicit host opt-in for ordinary chat text only. Never enable for secret values.
@@ -72,8 +74,8 @@
     public var useSystemModelMenu = false
     public var sendForeground = Color.white
     public var importLimits = ComposerImportLimits()
-    public var response: Double = 0.36
-    public var damping: Double = 0.86
+    public var response: Double = 0.38
+    public var damping: Double = 0.90
     public var thumbnailSize: CGFloat = 120
     public var maxTextHeight: CGFloat = 120
     public var cameraTitle = "Камера"

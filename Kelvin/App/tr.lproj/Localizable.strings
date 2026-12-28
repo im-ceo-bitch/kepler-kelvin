@@ -1233,3 +1233,10 @@
 "Allow Rust execution" = "Rust yürütmesine izin ver";
 
 "Answers and read-only tools only." = "Yalnızca yanıtlar ve salt okunur araçlar.";
+"Provider" = "Sağlayıcı";
+"Agent routing" = "Aracı yönlendirme";
+"Enrolled project ID" = "Kayıtlı proje kimliği";
+"Agent" = "Aracı";
+"Actions require local approval on Mac. Only workflow status returns to this app." = "İşlemler Mac üzerinde yerel onay gerektirir. Bu uygulamaya yalnızca iş akışı durumu iletilir.";
+"Message exceeds the 2,500-byte limit." = "İleti 2.500 bayt sınırını aşıyor.";
+"Copied" = "Kopyalandı";

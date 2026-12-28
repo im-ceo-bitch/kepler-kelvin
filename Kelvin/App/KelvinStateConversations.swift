@@ -104,12 +104,33 @@ extension AppState {
     func answerTextForExport(_ message: Message, plainText: String) async throws -> String {
         guard message.role == .assistant, !plainText.isEmpty, let w = workspace else { throw KelvinError.denied }
         let epoch = vaultAuthorizationEpoch
-        let privateAnswer = vaultMessages.contains { $0.id == message.id && $0.role == .assistant }
-        guard privateAnswer || messages.contains(where: { $0.id == message.id && $0.role == .assistant }) else { throw KelvinError.denied }
-        if privateAnswer { try checkTransfer(epoch) } else { try requireInteractiveSession() }
-        try TrustEngine.rejectSecrets([plainText], protectedValues: try await vault.protectedValues())
-        guard workspace == w else { throw KelvinError.denied }
-        if privateAnswer { try checkTransfer(epoch) } else { try requireInteractiveSession() }
+        let privateAnswer = passIndex.messagesByID[message.id] != nil
+        @MainActor func validateOrigin() throws {
+            guard workspace == w else { throw KelvinError.denied }
+            let original: Message?
+            if privateAnswer {
+                try checkTransfer(epoch)
+                guard passCatalogWorkspace == w, let offset = passIndex.messagesByID[message.id],
+                      vaultMessages.indices.contains(offset) else { throw KelvinError.denied }
+                original = vaultMessages[offset]
+            } else {
+                try requireInteractiveSession()
+                original = messages.first { $0.id == message.id }
+            }
+            guard let original, original.id == message.id, original.role == .assistant,
+                  original.text == message.text, original.passOperation == nil else { throw KelvinError.denied }
+        }
+        try validateOrigin()
+        let values = try await vault.protectedValues()
+        try validateOrigin()
+        let revision = KelvinMarkdownCache.shared.revision()
+        try await KelvinBackground.run {
+            let rendered = KelvinMarkdownCache.shared.document(message.text, expected: revision).plainText
+            try Task.checkCancellation()
+            // A selection or code block alone must not bypass full-answer checks.
+            try TrustEngine.rejectSecrets([message.text, rendered, plainText], protectedValues: values)
+        }
+        try validateOrigin()
         return plainText
     }
     func setAnswerState(_ id: UUID, feedback: Int? = nil, checklistKey: String? = nil, checked: Bool = false) async {

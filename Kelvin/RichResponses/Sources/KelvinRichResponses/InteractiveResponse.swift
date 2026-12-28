@@ -9,6 +9,11 @@ public struct KelvinResponseCard: Equatable, Sendable, Decodable {
         public let value: Double?
         public let unit: String?
         public let checked: Bool?
+
+        // A temporarily unavailable write callback must not reset a saved tick.
+        func displayedCheck(saved: Bool?, local: Bool?) -> Bool {
+            saved ?? local ?? checked ?? false
+        }
     }
     public let version: Int
     public let kind: Kind
@@ -45,22 +50,25 @@ struct KelvinInteractiveResponseCard: View {
     var path: String = ""
     var persisted: [String: Bool] = [:]
     var onChecklist: ((String, Bool) -> Void)? = nil
+    var localize: (String) -> String = { $0 }
+    @ScaledMetric(relativeTo: .body) private var metricWidth: CGFloat = 115
     @State private var selections: [String: Bool] = [:]
     @State private var selectedLabel: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(card.title).font(.headline)
+            Text(card.title).font(.headline).accessibilityAddTraits(.isHeader)
             switch card.kind {
             case .checklist:
-                ForEach(Array(card.items.enumerated()), id: \.offset) { index, item in
+                ForEach(card.items.indices, id: \.self) { index in
+                    let item = card.items[index]
                     let key = path + String(index)
-                    let checked = onChecklist != nil ? (persisted[key] ?? item.checked ?? false) : (selections[item.label] ?? item.checked ?? false)
+                    let checked = item.displayedCheck(saved: persisted[key], local: selections[item.label])
                     Button { if let onChecklist { onChecklist(key, !checked) } else { selections[item.label] = !checked } } label: {
-                        HStack(spacing: 10) { Image(systemName: checked ? "checkmark.circle.fill" : "circle").foregroundStyle(.primary); Text(item.label).strikethrough(checked); Spacer(minLength: 0) }.frame(minHeight: 40)
-                    }.buttonStyle(.plain).accessibilityValue(checked ? "Checked" : "Not checked")
+                        HStack(spacing: 10) { Image(systemName: checked ? "checkmark.circle.fill" : "circle").foregroundStyle(.primary); Text(item.label).strikethrough(checked); Spacer(minLength: 0) }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityValue(localize(checked ? "Checked" : "Not checked"))
                 }
             case .metrics:
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 115))], alignment: .leading, spacing: 14) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: metricWidth))], alignment: .leading, spacing: 14) {
                     ForEach(card.items, id: \.label) { item in VStack(alignment: .leading, spacing: 5) { Text(item.label).font(.caption).foregroundStyle(.secondary); Text(display(item)).font(.title2.weight(.semibold)).monospacedDigit().fixedSize(horizontal: false, vertical: true) }.frame(maxWidth: .infinity, alignment: .leading) }
                 }
             case .bar, .line:
@@ -75,7 +83,7 @@ struct KelvinInteractiveResponseCard: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                DisclosureGroup("Values") { ForEach(card.items, id: \.label) { item in HStack { Text(item.label); Spacer(); Text(display(item)).monospacedDigit() }.font(.caption) } }
+                DisclosureGroup(localize("Values")) { ForEach(card.items, id: \.label) { item in HStack { Text(item.label); Spacer(); Text(display(item)).monospacedDigit() }.font(.caption) } }
             }
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 28))
             .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5).allowsHitTesting(false) }

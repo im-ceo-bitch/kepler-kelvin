@@ -1233,3 +1233,10 @@
 "Allow Rust execution" = "Izinkan eksekusi Rust";
 
 "Answers and read-only tools only." = "Hanya jawaban dan alat baca saja.";
+"Provider" = "Penyedia";
+"Agent routing" = "Perutean agen";
+"Enrolled project ID" = "ID proyek terdaftar";
+"Agent" = "Agen";
+"Actions require local approval on Mac. Only workflow status returns to this app." = "Tindakan memerlukan persetujuan lokal di Mac. Aplikasi ini hanya menerima status alur kerja.";
+"Message exceeds the 2,500-byte limit." = "Pesan melebihi batas 2.500 bita.";
+"Copied" = "Disalin";

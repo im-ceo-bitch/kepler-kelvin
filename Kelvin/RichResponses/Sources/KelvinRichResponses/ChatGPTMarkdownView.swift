@@ -1,7 +1,8 @@
 #if canImport(UIKit)
     import SwiftUI
+    import UIKit
 
-    /// SF typography for captured ChatGPT rich text; parser and host actions remain independent.
+    /// Semantic type styles let the host provide Kelvin colors and localized actions.
     public struct KelvinRichResponseTheme {
         public var localize: (String) -> String = { $0 }
         public var bodyFont: Font
@@ -28,9 +29,13 @@
         public let document: MarkdownDocumentModel
         public var theme: KelvinRichResponseTheme
         private let interactive: Bool
+        private let allowsLocalChecklistEdits: Bool
         private let checklistState: [String: Bool]
         private let onChecklist: ((String, Bool) -> Void)?
         private let onAction: (MarkdownAction) -> Void
+        private let copyCode: (@MainActor (String) async -> Bool)?
+        @ScaledMetric(relativeTo: .body) private var columnScale: CGFloat = 1
+        @State private var cellCopyTask: Task<Void, Never>?
         private let imageContent: ((MarkdownImage) -> AnyView)?
         private let unsupportedContent: ((MarkdownUnsupportedKind, String) -> AnyView)?
         public init(
@@ -38,6 +43,8 @@
             imageContent: ((MarkdownImage) -> AnyView)? = nil,
             unsupportedContent: ((MarkdownUnsupportedKind, String) -> AnyView)? = nil,
             interactive: Bool = true, checklistState: [String: Bool] = [:], onChecklist: ((String, Bool) -> Void)? = nil,
+            allowsLocalChecklistEdits: Bool = true,
+            copyCode: (@MainActor (String) async -> Bool)? = nil,
             onAction: @escaping (MarkdownAction) -> Void = { _ in }
         ) {
             self.document = document
@@ -46,6 +53,8 @@
             self.imageContent = imageContent
             self.unsupportedContent = unsupportedContent
             self.onAction = onAction
+            self.allowsLocalChecklistEdits = allowsLocalChecklistEdits
+            self.copyCode = copyCode
             self.checklistState = checklistState; self.onChecklist = onChecklist
         }
         public init(
@@ -65,22 +74,22 @@
                         }
                         return .handled
                     })
+                .onDisappear { cancelCellCopy() }
+                .onChange(of: interactive) { _, enabled in if !enabled { cancelCellCopy() } }
+                .onChange(of: document.source) { _, _ in cancelCellCopy() }
         }
         private func blocks(_ blocks: [MarkdownBlock], path: String = "") -> some View {
             VStack(alignment: .leading, spacing: theme.blockSpacing) {
-                ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in render(block, path: path + String(index) + ".") }
+                ForEach(blocks.indices, id: \.self) { index in
+                    render(blocks[index], path: path + String(index) + ".")
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
-        @ViewBuilder private func inline(_ content: [MarkdownInline], font: Font? = nil) -> some View {
-            if content.contains(where: \.containsInlineCode) {
-                SelectableInlineCode(content: content, font: font ?? theme.bodyFont, theme: theme, onAction: onAction)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                selectableText(attributed(content, font: font ?? theme.bodyFont)).lineSpacing(theme.lineSpacing).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        @ViewBuilder private func selectableText(_ value: AttributedString) -> some View {
-            if interactive { Text(value).textSelection(.enabled) } else { Text(value) }
+        private func inline(_ content: [MarkdownInline], font: Font? = nil,
+                            alignment: NSTextAlignment = .natural) -> some View {
+            SelectableInlineCode(content: .inline(content), font: font ?? theme.bodyFont, theme: theme,
+                interactive: interactive, copyCode: copyCode, onAction: onAction, alignment: alignment)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         private func paragraphParts(_ content: [MarkdownInline]) -> [[MarkdownInline]] {
             var parts: [[MarkdownInline]] = [], run: [MarkdownInline] = []
@@ -99,7 +108,8 @@
                 if let imageContent, content.contains(where: { if case .image = $0 { return true }; return false }) {
                     let parts = paragraphParts(content)
                     return AnyView(VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                        ForEach(parts.indices, id: \.self) { index in
+                            let part = parts[index]
                             if part.count == 1, case .image(let image) = part[0] { imageContent(image) }
                             else { inline(part) }
                         }
@@ -124,31 +134,46 @@
             case .list(let start, let items):
                 return AnyView(
                     VStack(alignment: .leading, spacing: theme.listSpacing) {
-                        ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        ForEach(items.indices, id: \.self) { index in
+                            let item = items[index]
+                            HStack(alignment: .top, spacing: item.checked == nil ? 10 : 2) {
                                 if let initial = item.checked {
                                     let key = path + String(index) + ".99999"
                                     let checked = checklistState[key] ?? initial
-                                    Button { onChecklist?(key, !checked) } label: { Image(systemName: checked ? "checkmark.circle.fill" : "circle").frame(minWidth: 24, minHeight: 28) }.buttonStyle(.plain).disabled(!interactive || onChecklist == nil).accessibilityValue(theme.localize(checked ? "Checked" : "Not checked"))
+                                    Button { onChecklist?(key, !checked) } label: {
+                                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(!interactive || onChecklist == nil)
+                                    .accessibilityLabel(Text(verbatim: item.blocks.first?.plainText ?? ""))
+                                    .accessibilityValue(theme.localize(checked ? "Checked" : "Not checked"))
                                 } else {
-                                    Text(item.checked.map { $0 ? "☑" : "☐" } ?? start.map { "\($0 + index)." } ?? "•").font(theme.bodyFont).frame(minWidth: 18, alignment: .trailing)
+                                    Text(start.map { "\($0 + index)." } ?? "•").font(theme.bodyFont).frame(minWidth: 18, alignment: .trailing)
                                 }
                                 blocks(item.blocks, path: path + String(index) + ".")
+                                    .frame(minHeight: item.checked == nil ? 0 : 44, alignment: .leading)
                             }
                         }
                     }.accessibilityIdentifier("markdown.list"))
             case .code(let language, let content):
                 if language == "kelvin-card" {
                     if let card = KelvinResponseCard.parse(content) {
-                        return AnyView(KelvinInteractiveResponseCard(card: card, path: path, persisted: checklistState, onChecklist: onChecklist).id(path))
+                        return AnyView(KelvinInteractiveResponseCard(card: card, path: path, persisted: checklistState,
+                            onChecklist: onChecklist, localize: theme.localize)
+                            .disabled(!interactive || (card.kind == .checklist && !allowsLocalChecklistEdits && onChecklist == nil))
+                            .id(path))
                     }
                     return AnyView(DisclosureGroup(theme.localize("Open content")) {
-                        Text(verbatim: content).font(theme.codeFont).textSelection(.enabled)
+                        inline([.text(content)], font: theme.codeFont)
                     }.disabled(!interactive))
                 }
-                return AnyView(KelvinResponseCodeCard(language: language, content: content, theme: theme, interactive: interactive, onAction: onAction))
+                return AnyView(KelvinResponseCodeCard(language: language, content: content, theme: theme,
+                    interactive: interactive, copyCode: copyCode, onAction: onAction))
             case .table(let header, let rows, let alignments):
-                let widths = tableWidths(header: header, rows: rows)
+                let widths = MarkdownTableLayout.widths(header: header, rows: rows,
+                    columnWidth: theme.tableColumnWidth, scale: columnScale)
                 return AnyView(
                     ScrollView(.horizontal) {
                         VStack(spacing: 0) {
@@ -156,9 +181,9 @@
                                 header, widths: widths, alignments: alignments,
                                 header: true)
                             Rectangle().fill(theme.rule).frame(height: 1)
-                            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                            ForEach(rows.indices, id: \.self) { index in
                                 tableRow(
-                                    row, widths: widths, alignments: alignments,
+                                    rows[index], widths: widths, alignments: alignments,
                                     header: false)
                                 Rectangle().fill(theme.rule).frame(height: 0.5)
                             }
@@ -167,157 +192,151 @@
             case .unsupported(let kind, let source):
                 if let unsupportedContent { return unsupportedContent(kind, source) }
                 return AnyView(
-                    Text(verbatim: source).font(theme.codeFont).textSelection(.enabled).contextMenu {
-                        Button(theme.localize("Open content")) { onAction(.unsupported(kind: kind, source: source)) }
+                    inline([.text(source)], font: theme.codeFont).contextMenu {
+                        if interactive {
+                            Button(theme.localize("Open content")) { onAction(.unsupported(kind: kind, source: source)) }
+                        }
                     })
             }
-        }
-        private func tableWidths(header: [[MarkdownInline]], rows: [[[MarkdownInline]]]) -> [CGFloat] {
-            let weights = header.indices.map { index in
-                CGFloat(
-                    max(
-                        5,
-                        ([header] + rows).map { index < $0.count ? $0[index].map(\.plainText).joined().count : 0 }.max()
-                            ?? 5))
-            }
-            // Content-derived widths do not feed geometry measurements back into
-            // the vertical layout. The table scrolls horizontally on small screens.
-            return weights.map { max(72, min(theme.tableColumnWidth * 1.7, 24 + $0 * 7)) }
         }
         private func tableRow(
             _ cells: [[MarkdownInline]], widths: [CGFloat], alignments: [MarkdownColumnAlignment], header: Bool
         ) -> some View {
             HStack(alignment: .top, spacing: 0) {
-                ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
+                ForEach(cells.indices, id: \.self) { index in
                     let alignment = index < alignments.count ? alignments[index] : .left
-                    Group {
-                        if cell.contains(where: \.containsInlineCode) {
-                            SelectableInlineCode(
-                                content: cell, font: header ? theme.bodyFont.bold() : theme.bodyFont, theme: theme,
-                                onAction: onAction,
-                                alignment: alignment == .right ? .right : alignment == .center ? .center : .left)
-                        } else {
-                            Text(attributed(cell, font: header ? theme.bodyFont.bold() : theme.bodyFont)).textSelection(
-                                .enabled
-                            ).lineSpacing(theme.lineSpacing)
-                        }
-                    }.frame(
-                        width: index < widths.count ? widths[index] : theme.tableColumnWidth,
-                        alignment: alignment == .right ? .trailing : alignment == .center ? .center : .leading
-                    ).padding(.vertical, 10)
+                    let width = index < widths.count ? widths[index] : theme.tableColumnWidth
+                    tableCell(cells[index], font: header ? theme.bodyFont.bold() : theme.bodyFont,
+                        alignment: alignment)
+                        .padding(.horizontal, 8)
+                        .frame(width: width, alignment: alignment == .right ? .trailing : alignment == .center ? .center : .leading)
+                        .padding(.vertical, 10)
+                        .accessibilityAddTraits(header ? .isHeader : [])
                 }
             }
         }
-        private func attributed(
-            _ children: [MarkdownInline], font: Font, bold: Bool = false, italic: Bool = false, strike: Bool = false
-        ) -> AttributedString {
-            var result = AttributedString()
-            for child in children {
-                var run = AttributedString()
-                switch child {
-                case .strong(let children):
-                    run = attributed(children, font: font, bold: true, italic: italic, strike: strike)
-                case .emphasis(let children):
-                    run = attributed(children, font: font, bold: bold, italic: true, strike: strike)
-                case .strikethrough(let children):
-                    run = attributed(children, font: font, bold: bold, italic: italic, strike: true)
-                case .link(let destination, let children):
-                    run = attributed(children, font: font, bold: bold, italic: italic, strike: strike)
-                    run.link = URL(string: destination)
-                    run.foregroundColor = theme.link
-                    run.underlineStyle = .single
-                default:
-                    let value: String
-                    switch child {
-                    case .image(let image): value = "▧ " + (image.alt.isEmpty ? "Image" : image.alt)
-                    default: value = child.plainText
+        // Keep short data cells lightweight, including when a table has hundreds of rows.
+        // Full prose, code and links retain the native partial-selection view.
+        @ViewBuilder private func tableCell(_ cell: [MarkdownInline], font: Font,
+                                            alignment: MarkdownColumnAlignment) -> some View {
+            if cell.isEmpty {
+                Color.clear.frame(height: 1).accessibilityHidden(true)
+            } else if cell.count == 1, case .text(let value) = cell[0], value.utf8.count <= 96 {
+                let label = Text(verbatim: value).font(font)
+                    .multilineTextAlignment(alignment == .right ? .trailing : alignment == .center ? .center : .leading)
+                    .lineSpacing(theme.lineSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !interactive { label }
+                else if let copyCode {
+                    label.contextMenu {
+                        Button(theme.localize("Copy")) {
+                            cancelCellCopy()
+                            cellCopyTask = Task { @MainActor in
+                                guard !Task.isCancelled else { return }
+                                _ = await copyCode(value)
+                            }
+                        }
                     }
-                    run = AttributedString(value)
-                    var face = font
-                    if case .code = child {
-                        face = theme.codeFont
-                        run.backgroundColor = theme.codeBackground
-                    }
-                    if bold { face = face.bold() }
-                    if italic { face = face.italic() }
-                    run.font = face
-                    run.strikethroughStyle = strike ? .single : nil
-                    if case .image(let image) = child {
-                        run.link = MarkdownAction.image(image).presentationURL
-                        run.foregroundColor = theme.link
-                    }
-                    if case .unsupported(let kind, let source) = child {
-                        run.link = MarkdownAction.unsupported(kind: kind, source: source).presentationURL
-                    }
-                }
-                result.append(run)
+                } else { label.textSelection(.enabled) }
+            } else {
+                inline(cell, font: font,
+                    alignment: alignment == .right ? .right : alignment == .center ? .center : .left)
             }
-            return result
+        }
+
+        private func cancelCellCopy() {
+            cellCopyTask?.cancel()
+            cellCopyTask = nil
         }
     }
+
     private struct KelvinResponseCodeCard: View {
         let language: String?
         let content: String
         let theme: KelvinRichResponseTheme
         let interactive: Bool
+        let copyCode: (@MainActor (String) async -> Bool)?
         let onAction: (MarkdownAction) -> Void
         @State private var copied = false
+        @State private var copying = false
+        @State private var request: UUID?
         @State private var colorTokens: [PythonCodePresentation.Token] = []
         @State private var coloredSource: String?
+
+        private var highlightSource: String? {
+            guard interactive, PythonCodePresentation.shouldHighlight(content, language: language) else { return nil }
+            return content
+        }
+
         var body: some View {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(language?.capitalized ?? "").font(.system(size: 14))
-                    Spacer()
+                    Text(verbatim: language ?? "").font(.subheadline.weight(.medium))
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 4)
                     Button {
-                        onAction(.copyCode(content))
-                        copied = true
+                        guard !copying else { return }
+                        copying = true
+                        request = UUID()
                     } label: {
-                        Group { if copied { Image(systemName: "checkmark") } else { Image(systemName: "doc.on.doc") } }.font(
-                            .system(size: 18)
-                        ).frame(width: 26, height: 26)
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.body.weight(.medium))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .disabled(!interactive)
-                    .accessibilityIdentifier("markdown.code.copy").accessibilityLabel(
-                        theme.localize(copied ? "Code copied" : "Copy code"))
+                    .buttonStyle(.plain)
+                    .disabled(!interactive || copying)
+                    .accessibilityIdentifier("markdown.code.copy")
+                    .accessibilityLabel(theme.localize(copied ? "Code copied" : "Copy code"))
                 }
                 ScrollView(.horizontal) {
-                    Text(highlighted).font(theme.codeFont).textSelection(.enabled).fixedSize(
-                        horizontal: true, vertical: false
-                    ).accessibilityIdentifier("markdown.code.content")
-                }.scrollIndicators(.hidden).environment(\.layoutDirection, .leftToRight)
-            }.padding(16).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
-                .overlay { RoundedRectangle(cornerRadius: 24).stroke(.secondary.opacity(0.1), lineWidth: 1) }
-                .task(id: interactive ? content : "") {
-                    guard interactive, content.utf8.count <= 32_768 else { colorTokens = []; coloredSource = nil; return }
-                    let source = content, lang = language
-                    let worker = Task.detached(priority: .utility) { PythonCodePresentation.tokens(source, language: lang) }
-                    let tokens = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
-                    if !Task.isCancelled { colorTokens = tokens; coloredSource = source }
+                    SelectableInlineCode(content: .fence(content, highlightSource == coloredSource ? colorTokens : []),
+                        font: theme.codeFont, theme: theme, interactive: interactive, copyCode: copyCode,
+                        onAction: onAction)
                 }
-                .task(id: copied) {
-                    guard copied else { return }
-                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                    copied = false
-                }
-        }
-        private var highlighted: AttributedString {
-            let tokens = coloredSource == content ? colorTokens : [.init(content, .plain)]
-            var result = AttributedString()
-            for token in tokens {
-                var run = AttributedString(token.text)
-                run.font = theme.codeFont
-                switch token.kind {
-                case .plain: run.foregroundColor = .secondary
-                case .keyword: run.foregroundColor = Color(red: 0.74, green: 0.44, blue: 0.8)
-                case .string: run.foregroundColor = Color(red: 0.58, green: 0.71, blue: 0.4)
-                case .interpolation: run.foregroundColor = Color(red: 0.9, green: 0.4, blue: 0.48)
-                case .number: run.foregroundColor = .orange
-                case .comment: run.foregroundColor = .gray
-                }
-                result.append(run)
+                .environment(\.layoutDirection, .leftToRight)
             }
-            return result
+            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
+            .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(theme.rule, lineWidth: 0.5).allowsHitTesting(false)
+            }
+            .task(id: highlightSource) {
+                guard let source = highlightSource else {
+                    if coloredSource != nil { colorTokens = []; coloredSource = nil }
+                    return
+                }
+                let lang = language
+                let worker = Task.detached(priority: .utility) {
+                    PythonCodePresentation.tokens(source, language: lang)
+                }
+                let tokens = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+                if !Task.isCancelled { colorTokens = tokens; coloredSource = source }
+            }
+            .task(id: request) {
+                guard let token = request, interactive, !Task.isCancelled else { return }
+                let success: Bool
+                if let copyCode { success = await copyCode(content) }
+                else { onAction(.copyCode(content)); success = true }
+                guard !Task.isCancelled, request == token else { return }
+                copying = false
+                copied = success
+                if success {
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                }
+                guard !Task.isCancelled, request == token else { return }
+                resetCopy()
+            }
+            .onChange(of: content) { _, _ in resetCopy() }
+            .onChange(of: interactive) { _, enabled in if !enabled { resetCopy() } }
+            .onDisappear { resetCopy() }
+        }
+
+        private func resetCopy() {
+            request = nil
+            copying = false
+            copied = false
         }
     }
 #endif

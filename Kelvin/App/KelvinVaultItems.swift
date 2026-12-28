@@ -4,8 +4,110 @@ import PDFKit
 import UIKit
 import KelvinPassKit
 
+/// Local matching produces only identifiers. Results are usable solely with
+/// the same authorized snapshot and query, including after a forced refresh.
+private struct KelvinVaultMatches: Sendable {
+    struct Request: Equatable, Sendable {
+        let revision: UUID
+        let query: String
+    }
+    let request: Request
+    let items: Set<UUID>
+    let documents: Set<UUID>
+    static func kindLabel(_ kind: VaultItem.Kind) -> String {
+        switch kind {
+        case .password: return "Passwords"
+        case .secureNote: return "Secure notes"
+        case .apiKey: return "Access keys"
+        }
+    }
+    init(request: Request, snapshot: KelvinVaultBrowseSnapshot) throws {
+        self.request = request
+        var cards = Set<UUID>()
+        var files = Set<UUID>()
+        for item in snapshot.items {
+            try Task.checkCancellation()
+            let fields = [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "",
+                          Self.kindLabel(item.kind)] + item.fields.map(\.label)
+            if LocalVaultIntelligence.score(request.query, fields) > 0 { cards.insert(item.id) }
+        }
+        for file in snapshot.documents {
+            try Task.checkCancellation()
+            if file.matches(request.query) { files.insert(file.id) }
+        }
+        items = cards
+        documents = files
+    }
+}
+
+/// The view retains only a permutation of one authorized snapshot. A new
+/// snapshot, even at the same Cloud revision, cannot reuse those offsets.
+private struct KelvinVaultOrder: Sendable {
+    struct Request: Equatable, Sendable {
+        let revision: UUID
+        let sort: String
+        let reverse: Bool
+        let pins: Set<UUID>
+        let locale: String
+    }
+    let request: Request
+    let indices: [Int]
+
+    init(request: Request, snapshot: KelvinVaultBrowseSnapshot) throws {
+        self.request = request
+        let files = snapshot.documents
+        // Repeated extensions should incur one collation per distinct type,
+        // not another localized string comparison at each sort step.
+        var ranks = [String: Int]()
+        if request.sort == "type" {
+            let types = Set(snapshot.fileIdentities.values.map(\.format))
+            let sorted = try types.sorted {
+                try Task.checkCancellation()
+                return $0.localizedStandardCompare($1) == .orderedAscending
+            }
+            var previous: String?
+            var rank = 0
+            for format in sorted {
+                if let previous, previous.localizedStandardCompare(format) != .orderedSame { rank += 1 }
+                ranks[format] = rank
+                previous = format
+            }
+        }
+        let keys = try files.map { file -> (pin: Bool, rank: Int, tie: String) in
+            try Task.checkCancellation()
+            let format = snapshot.fileIdentities[file.id]?.format ?? ""
+            return (request.pins.contains(file.id), ranks[format] ?? 0, file.id.uuidString)
+        }
+        indices = try files.indices.sorted { a, b in
+            try Task.checkCancellation()
+            let left = keys[a], right = keys[b]
+            if left.pin != right.pin { return left.pin }
+            let order: ComparisonResult
+            switch request.sort {
+            case "name": order = files[a].title.localizedStandardCompare(files[b].title)
+            case "size":
+                let lhs = files[a].byteCount, rhs = files[b].byteCount
+                order = lhs == rhs ? .orderedSame : lhs < rhs ? .orderedAscending : .orderedDescending
+            case "type":
+                order = left.rank == right.rank ? .orderedSame : left.rank < right.rank ? .orderedAscending : .orderedDescending
+            default:
+                let lhs = files[a].createdAt, rhs = files[b].createdAt
+                order = lhs == rhs ? .orderedSame : lhs > rhs ? .orderedAscending : .orderedDescending
+            }
+            if order == .orderedSame { return left.tie < right.tie }
+            return request.reverse ? order == .orderedDescending : order == .orderedAscending
+        }
+    }
+}
+
 @MainActor struct VaultItemSections: View {
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @AppStorage("kelvin.ui.accent") private var accentName = KelvinDesign.defaultAccent
+    private var largeText: Bool { dynamicType.isAccessibilitySize }
+    private var categoryColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: dynamicType >= .xxLarge ? 1 : 2)
+    }
     @ObservedObject var state: AppState
     let workspace: UUID
     @Binding var search: String
@@ -83,7 +185,7 @@ import KelvinPassKit
     private func toggleFileSelection(_ id: UUID) {
         guard unlocked, !busy, !state.busy else { return }
         if !selectedFiles.insert(id).inserted { selectedFiles.remove(id) }
-        UISelectionFeedbackGenerator().selectionChanged()
+        KelvinHaptics.selection()
     }
     private func mutateFiles(_ ids: [UUID], action: AppState.VaultFileMutation) {
         guard unlocked, !busy, !state.busy, !ids.isEmpty, Set(ids).isSubset(of: Set(documents.map(\.id))) else { return }
@@ -119,6 +221,9 @@ import KelvinPassKit
     @State private var semanticIDs: Set<UUID>?
     @State private var semanticNotice = ""
     @State private var semanticJob: Task<Void, Never>?
+    @State private var matches: KelvinVaultMatches?
+    @State private var order: KelvinVaultOrder?
+    @State private var searchCategoriesExpanded = false
     @State private var documentFilter = false
     @State private var documentCategory: VaultDocumentCategory?
     @State private var fileType: KelvinFileIdentity.Kind?
@@ -130,39 +235,48 @@ import KelvinPassKit
     private var gridLayout: Bool { (fileType == .photos ? photoLayout : fileLayout) == "grid" }
     private let semanticCategories: [VaultDocumentCategory] = [.work, .personal, .travel, .finance, .identity, .recovery]
     private func identity(_ document: VaultDocumentSummary) -> KelvinFileIdentity {
-        .init(name: document.title, mediaType: document.mediaType)
+        snapshot?.fileIdentities[document.id] ?? .init(name: document.title, mediaType: document.mediaType)
     }
-    private func physicalType(_ document: VaultDocumentSummary) -> KelvinFileIdentity.Kind { isPass(document) ? .documents : identity(document).kind }
-    private func sortedFiles(_ documents: [VaultDocumentSummary]) -> [VaultDocumentSummary] {
-        documents.sorted { lhs, rhs in
-            if pinnedIDs.contains(lhs.id) != pinnedIDs.contains(rhs.id) { return pinnedIDs.contains(lhs.id) }
-            let order: ComparisonResult
-            switch fileSort {
-            case "name": order = lhs.title.localizedStandardCompare(rhs.title)
-            case "size": order = lhs.byteCount == rhs.byteCount ? .orderedSame : lhs.byteCount < rhs.byteCount ? .orderedAscending : .orderedDescending
-            case "type": order = identity(lhs).format.localizedStandardCompare(identity(rhs).format)
-            default: order = lhs.createdAt == rhs.createdAt ? .orderedSame : lhs.createdAt > rhs.createdAt ? .orderedAscending : .orderedDescending
-            }
-            if order == .orderedSame { return lhs.id.uuidString < rhs.id.uuidString }
-            return reverseSort ? order == .orderedDescending : order == .orderedAscending
+    private var orderRequest: KelvinVaultOrder.Request? {
+        guard unlocked, let snapshot, snapshot.documents.count > 1 else { return nil }
+        return .init(revision: snapshot.revision, sort: fileSort, reverse: reverseSort, pins: pinnedIDs, locale: locale.identifier)
+    }
+    private func sortLocally() async {
+        guard let request = orderRequest, let snapshot else { order = nil; return }
+        guard order?.request != request else { return }
+        do {
+            let result = try await KelvinBackground.run { try KelvinVaultOrder(request: request, snapshot: snapshot) }
+            guard !Task.isCancelled, orderRequest == request else { return }
+            order = result
+        } catch {
+            if !Task.isCancelled, orderRequest == request { order = nil }
         }
     }
+    private func sortedFiles(_ snapshot: KelvinVaultBrowseSnapshot) -> [VaultDocumentSummary] {
+        // Keep the displayed order during a sort change. A new snapshot is
+        // already newest-first from the store and has its own safe row IDs.
+        guard let order, order.request.revision == snapshot.revision else { return snapshot.documents }
+        return order.indices.map { snapshot.documents[$0] }
+    }
     private func chooseType(_ type: KelvinFileIdentity.Kind?) {
+        guard type != fileType else { return }
         clearFileSelection()
-        UISelectionFeedbackGenerator().selectionChanged()
-        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { fileType = type }
+        KelvinHaptics.selection()
+        fileType = type
     }
     private func chooseCategory(_ category: VaultDocumentCategory?) {
+        guard category != documentCategory else { return }
         clearFileSelection()
-        UISelectionFeedbackGenerator().selectionChanged()
-        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { documentCategory = category }
+        KelvinHaptics.selection()
+        documentCategory = category
     }
     private func capsule(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(LocalizedStringKey(title)).font(.subheadline.weight(.medium)).fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 16).frame(minHeight: 40)
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .background(selected ? Color(red: 121/255, green: 72/255, blue: 197/255) : KelvinDesign.surface, in: Capsule())
+                .padding(.horizontal, 16).padding(.vertical, 6).frame(minHeight: KelvinDesign.target)
+                .foregroundStyle(selected ? KelvinDesign.accentLabel(accentName) : Color.primary)
+                .background(selected ? KelvinDesign.accentFill(accentName) : KelvinDesign.surface, in: Capsule())
+                .animation(KelvinMotion.feedback(reduceMotion), value: selected)
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
     private var fileFilters: some View {
@@ -191,14 +305,12 @@ import KelvinPassKit
                         Text("Name").tag("name"); Text("Date").tag("date"); Text("Size").tag("size"); Text("Type").tag("type")
                     }
                     Toggle("Reverse order", isOn: $reverseSort)
-                } label: { Label("Sort by", systemImage: "arrow.up.arrow.down").font(.subheadline) }
+                } label: { Label("Sort by", systemImage: "arrow.up.arrow.down").font(.subheadline).frame(minHeight: KelvinDesign.target) }
                 Spacer()
                 Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) {
-                        let value = gridLayout ? "list" : "grid"
-                        if fileType == .photos { photoLayout = value } else { fileLayout = value }
-                    }
+                    KelvinHaptics.selection()
+                    let value = gridLayout ? "list" : "grid"
+                    if fileType == .photos { photoLayout = value } else { fileLayout = value }
                 } label: { Image(systemName: gridLayout ? "list.bullet" : "square.grid.2x2").frame(width: 44, height: 44) }
                     .accessibilityLabel(Text(LocalizedStringKey(gridLayout ? "List view" : "Grid view")))
             }.foregroundStyle(.primary)
@@ -220,16 +332,18 @@ import KelvinPassKit
             HStack(spacing: 6) {
                 Image(systemName: "square.stack"); Text(state.workspaces.first { $0.id == workspace }?.name ?? "").lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").font(.caption2)
-            }.font(.subheadline.weight(.medium)).foregroundStyle(.primary).padding(.horizontal, 12).frame(minHeight: 40)
+            }.font(.subheadline.weight(.medium)).foregroundStyle(.primary).padding(.horizontal, 12).frame(minHeight: KelvinDesign.target)
                 .background(KelvinDesign.surface, in: Capsule())
         }.disabled(state.busy || busy).accessibilityLabel("Workspace")
+            .accessibilityValue(Text(verbatim: state.workspaces.first { $0.id == workspace }?.name ?? ""))
     }
     private func fileMetadata(_ document: VaultDocumentSummary) -> some View {
-        HStack(spacing: 4) {
+        let layout = largeText ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
             Text(verbatim: identity(document).format)
-            Text(verbatim: "·")
+            if !largeText { Text(verbatim: "·").accessibilityHidden(true) }
             KelvinLocalizedByteCount(bytes: Int64(document.byteCount))
-        }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }.font(.caption).foregroundStyle(.secondary).lineLimit(largeText ? nil : 1)
     }
     @ViewBuilder private func moveMenu(_ ids: [UUID]) -> some View {
         Menu {
@@ -270,6 +384,7 @@ import KelvinPassKit
     private func fileSelectionIndicator(_ id: UUID) -> some View {
         Image(systemName: selectedFiles.contains(id) ? "checkmark.circle.fill" : "circle")
             .font(.title2).foregroundStyle(selectedFiles.contains(id) ? Color.accentColor : .secondary)
+            .accessibilityHidden(true)
     }
     private func fileCard(_ document: VaultDocumentSummary, grid: Bool) -> some View {
         Group {
@@ -278,34 +393,43 @@ import KelvinPassKit
                     Button { fileTap(document) } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             KelvinFilePreview(state: state, workspace: workspace, document: document, size: 104, previewPixels: 320, thumbnailRequested: documentFilter && (fileType == .photos || fileType == .videos)).frame(maxWidth: .infinity)
-                            Text(document.cardTitle ?? document.title).font(.subheadline.weight(.semibold)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(document.cardTitle ?? document.title).font(.subheadline.weight(.semibold)).lineLimit(largeText ? nil : 2).frame(maxWidth: .infinity, alignment: .leading)
                             fileMetadata(document)
-                        }
+                        }.contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(busy || state.busy)
+                        .accessibilityAddTraits(selectingFiles && selectedFiles.contains(document.id) ? .isSelected : [])
                     HStack {
                         Image(systemName: "lock").font(.caption)
                         if pinnedIDs.contains(document.id) { Image(systemName: "pin.fill").font(.caption) }
                         Spacer()
-                        if selectingFiles { Button { toggleFileSelection(document.id) } label: { fileSelectionIndicator(document.id) }.buttonStyle(.plain) }
+                        if selectingFiles {
+                            Button { toggleFileSelection(document.id) } label: {
+                                fileSelectionIndicator(document.id).frame(width: 44, height: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityLabel("Select")
+                                .accessibilityAddTraits(selectedFiles.contains(document.id) ? .isSelected : [])
+                                .disabled(busy || state.busy)
+                        }
                         else { fileActionMenu(document) }
                     }
                 }
             } else {
                 HStack(spacing: 4) {
                     Button { fileTap(document) } label: {
-                        HStack(spacing: 12) {
+                        let row = largeText ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+                        row {
                             if selectingFiles { fileSelectionIndicator(document.id) }
                             KelvinFilePreview(state: state, workspace: workspace, document: document, thumbnailRequested: documentFilter && (fileType == .photos || fileType == .videos))
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(document.cardTitle ?? document.title).font(.headline).lineLimit(2)
-                                if document.cardTitle != nil { Text(document.title).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                Text(document.cardTitle ?? document.title).font(.headline).lineLimit(largeText ? nil : 2)
+                                if document.cardTitle != nil { Text(document.title).font(.caption).foregroundStyle(.secondary).lineLimit(largeText ? nil : 1) }
                                 fileMetadata(document)
                             }
-                            Spacer(minLength: 0)
+                            if !largeText { Spacer(minLength: 0) }
                             if pinnedIDs.contains(document.id) { Image(systemName: "pin.fill").font(.caption) }
-                            Image(systemName: "lock").font(.caption)
-                        }.contentShape(Rectangle())
+                            if !largeText { Image(systemName: "lock").font(.caption) }
+                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(busy || state.busy)
+                        .accessibilityAddTraits(selectingFiles && selectedFiles.contains(document.id) ? .isSelected : [])
                     if !selectingFiles { fileActionMenu(document) }
                 }
             }
@@ -360,15 +484,31 @@ import KelvinPassKit
         hide(); passCreation = .init(ids: ids)
     }
     private func togglePassRecord(_ id: UUID) {
+        guard unlocked, !busy, !state.busy else { return }
         if !selectedPassRecords.insert(id).inserted { selectedPassRecords.remove(id) }
+        KelvinHaptics.selection()
     }
-    private func label(_ k: VaultItem.Kind) -> String { switch k { case .password: return "Passwords"; case .secureNote: return "Secure notes"; case .apiKey: return "Access keys" } }
+    private func label(_ k: VaultItem.Kind) -> String { KelvinVaultMatches.kindLabel(k) }
     private func symbol(_ k: VaultItem.Kind) -> String { switch k { case .password: return "lock"; case .secureNote: return "note.text"; case .apiKey: return "key" } }
     private var searchQuery: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private func localMatch(_ item: VaultItemSummary) -> Bool {
-        if searchQuery.isEmpty { return true }
-        let metadata = [item.title, item.serviceName ?? "", item.projectName ?? "", item.purpose ?? "", label(item.kind)] + item.fields.map(\.label)
-        return LocalVaultIntelligence.score(searchQuery, metadata) > 0
+    private var matchingRequest: KelvinVaultMatches.Request? {
+        guard unlocked, !searchQuery.isEmpty, let snapshot else { return nil }
+        return .init(revision: snapshot.revision, query: searchQuery)
+    }
+    private func matchLocally() async {
+        guard let request = matchingRequest, let snapshot else { matches = nil; return }
+        guard matches?.request != request else { return }
+        do {
+            let result = try await KelvinBackground.run {
+                try KelvinVaultMatches(request: request, snapshot: snapshot)
+            }
+            guard !Task.isCancelled, matchingRequest == request else { return }
+            matches = result
+        } catch {
+            // Matching is in memory. Cancellation belongs to a newer query,
+            // an authorization change, or a disappearing view.
+            if !Task.isCancelled, matchingRequest == request { matches = nil }
+        }
     }
     private var addMenu: some View {
         Menu {
@@ -387,34 +527,30 @@ import KelvinPassKit
         title = ""; username = ""; secret = ""; kind = selected; adding = true
     }
     private func categoryTile(_ category: KelvinVaultCategory, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Image(systemName: category.symbol).font(.title2.weight(.medium)).foregroundStyle(category.color)
-                    Spacer()
-                    KelvinLocalizedNumber(number: count).font(.headline).monospacedDigit()
-                }
-                Text(LocalizedStringKey(category.title)).font(.subheadline.weight(.medium))
-                    .lineLimit(2).frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
-            }.foregroundStyle(.primary)
-                .padding(16).frame(maxWidth: .infinity, minHeight: 106, alignment: .topLeading)
-                .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: 32, style: .continuous).strokeBorder(selected ? Color.primary.opacity(0.5) : Color.clear, lineWidth: 1) }
-                .contentShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("kelvin.vault." + category.title)
+        extraTile(category.title, symbol: category.symbol, color: category.color, count: count, selected: selected, action: action)
     }
-    private func extraTile(_ title: String, symbol: String, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func extraTile(_ title: String, symbol: String, color: Color = .accentColor, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous)
+        return Button {
+            if !selected { KelvinHaptics.selection() }
+            action()
+            searchCategoriesExpanded = false
+        } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Image(systemName: symbol).font(.title2.weight(.medium)).foregroundStyle(Color.accentColor)
+                    Image(systemName: symbol).font(.title2.weight(.medium)).foregroundStyle(color).accessibilityHidden(true)
                     Spacer()
                     KelvinLocalizedNumber(number: count).font(.headline).monospacedDigit()
                 }
-                Text(LocalizedStringKey(title)).font(.subheadline.weight(.medium)).lineLimit(2).frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
+                Text(LocalizedStringKey(title)).font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
             }.foregroundStyle(.primary).padding(16).frame(maxWidth: .infinity, minHeight: 106, alignment: .topLeading)
-                .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: 32, style: .continuous).strokeBorder(selected ? Color.primary.opacity(0.5) : Color.clear, lineWidth: 1) }
+                .background(KelvinDesign.surface, in: shape)
+                .overlay {
+                    shape.strokeBorder(selected ? KelvinDesign.accent(accentName) : Color.clear, lineWidth: 2)
+                        .animation(KelvinMotion.feedback(reduceMotion), value: selected)
+                }.contentShape(shape)
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("kelvin.vault." + title)
     }
     @ViewBuilder private var vaultDashboardRows: some View {
@@ -426,7 +562,7 @@ import KelvinPassKit
             }
         }
         if !rootDashboard {
-            KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault", locale: locale), text: $search) { semanticSearch() }
+            KelvinGlassSearch(prompt: KelvinLanguage.text("Search Vault", locale: locale), text: $search, onSubmit: { semanticSearch() })
         }
         if !searchQuery.isEmpty && !documentFilter && semanticJob == nil {
             Text("Search runs on your device, without ChatGPT.").font(.caption).foregroundStyle(.secondary)
@@ -440,45 +576,63 @@ import KelvinPassKit
                 if semanticJob != nil { Button("Cancel") { semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }.font(.caption) }
             }
         }
-        HStack {
-            Text("Vault").font(.title2.weight(.semibold))
-            Spacer()
+        let headerLayout = largeText ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
+        headerLayout {
+            Text("Vault").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if !largeText { Spacer() }
             if isRefreshing { ProgressView().controlSize(.small) }
             if rootDashboard { workspaceMenu }
             else { Label(LocalizedStringKey(state.vaultCloudEnabled ? "Encrypted Vault" : "On device"), systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary) }
         }
         if rootDashboard { Label(LocalizedStringKey(state.vaultCloudEnabled ? "Encrypted Vault" : "On device"), systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary) }
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            categoryTile(.passwords, count: items.filter { $0.kind == .password }.count, selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .password) { resetCategory(); filter = .password }
-            categoryTile(.accessKeys, count: items.filter { $0.kind == .apiKey }.count, selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .apiKey) { resetCategory(); filter = .apiKey }
-            categoryTile(.documents, count: documents.filter { physicalType($0) == .documents }.count, selected: documentFilter && fileType == .documents) { resetCategory(); documentFilter = true; fileType = .documents }
-            categoryTile(.notes, count: items.filter { $0.kind == .secureNote }.count, selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .secureNote) { resetCategory(); filter = .secureNote }
-            extraTile("Photos", symbol: "photo", count: documents.filter { physicalType($0) == .photos }.count, selected: documentFilter && fileType == .photos) { resetCategory(); documentFilter = true; fileType = .photos }
-            extraTile("All files", symbol: "folder", count: documents.count, selected: documentFilter && fileType == nil && documentCategory == nil) { resetCategory(); documentFilter = true }
-            extraTile("Favorites", symbol: "star", count: favoriteIDs.intersection(Set(items.map(\.id) + documents.map(\.id))).count, selected: favoritesOnly) { resetCategory(); favoritesOnly = true }
-            extraTile("Recent items", symbol: "clock", count: items.filter { $0.lastRevealedAt != nil }.count + documents.count, selected: recentOnly) { resetCategory(); recentOnly = true }
+        if let snapshot {
+            if searchQuery.isEmpty { categoryGrid(snapshot) }
+            else {
+                DisclosureGroup("Category", isExpanded: $searchCategoriesExpanded) { categoryGrid(snapshot) }
+            }
         }
-        HStack {
+        headerLayout {
             Text(LocalizedStringKey(favoritesOnly ? "Favorites" : recentOnly ? "Recent items" : documentFilter ? (fileType?.label ?? "All files") : filter.map(label) ?? "All")).font(.title3.weight(.semibold))
-            Spacer()
-            if favoritesOnly || recentOnly || documentFilter || filter != nil { Button("All") { resetCategory() }.font(.subheadline) }
+                .accessibilityAddTraits(.isHeader)
+            if !largeText { Spacer() }
+            if favoritesOnly || recentOnly || documentFilter || filter != nil { Button("All") { resetCategory() }.font(.subheadline).frame(minHeight: KelvinDesign.target) }
             if !rootDashboard { addMenu }
             if !selectingFiles && (selectingPassRecords || (!documentFilter && !items.isEmpty)) {
                 Button(LocalizedStringKey(selectingPassRecords ? "Cancel" : "Select")) {
                     clearFileSelection(); selectingPassRecords.toggle(); selectedPassRecords = []; hide()
-                }.font(.subheadline).disabled(busy || state.busy)
+                }.font(.subheadline).frame(minHeight: KelvinDesign.target).disabled(busy || state.busy)
             }
+        }.buttonStyle(.borderless)
+    }
+    private func categoryGrid(_ snapshot: KelvinVaultBrowseSnapshot) -> some View {
+        LazyVGrid(columns: categoryColumns, spacing: 12) {
+            categoryTile(.passwords, count: snapshot.itemCounts[.password, default: 0], selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .password) { resetCategory(); filter = .password }
+            categoryTile(.accessKeys, count: snapshot.itemCounts[.apiKey, default: 0], selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .apiKey) { resetCategory(); filter = .apiKey }
+            categoryTile(.documents, count: snapshot.fileCounts[.documents, default: 0], selected: documentFilter && fileType == .documents) { resetCategory(); documentFilter = true; fileType = .documents }
+            categoryTile(.notes, count: snapshot.itemCounts[.secureNote, default: 0], selected: !favoritesOnly && !recentOnly && !documentFilter && filter == .secureNote) { resetCategory(); filter = .secureNote }
+            extraTile("Photos", symbol: "photo", count: snapshot.fileCounts[.photos, default: 0], selected: documentFilter && fileType == .photos) { resetCategory(); documentFilter = true; fileType = .photos }
+            extraTile("All files", symbol: "folder", count: snapshot.documents.count, selected: documentFilter && fileType == nil && documentCategory == nil) { resetCategory(); documentFilter = true }
+            extraTile("Favorites", symbol: "star", count: favoriteIDs.intersection(snapshot.ids).count, selected: favoritesOnly) { resetCategory(); favoritesOnly = true }
+            extraTile("Recent items", symbol: "clock", count: snapshot.recentCount, selected: recentOnly) { resetCategory(); recentOnly = true }
         }
     }
     @ViewBuilder private var vaultResultsRows: some View {
-        let matched = items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (!favoritesOnly || favoriteIDs.contains($0.id)) && (!recentOnly || $0.lastRevealedAt != nil) && (semanticIDs?.contains($0.id) ?? localMatch($0)) }
+        if let request = matchingRequest, matches?.request != request {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+        } else if let snapshot {
+            results(snapshot, matching: searchQuery.isEmpty ? nil : matches)
+        }
+    }
+    @ViewBuilder private func results(_ snapshot: KelvinVaultBrowseSnapshot, matching: KelvinVaultMatches?) -> some View {
+        let cardIDs = semanticIDs ?? matching?.items
+        let matched = snapshot.items.filter { !documentFilter && (filter == nil || $0.kind == filter) && (!favoritesOnly || favoriteIDs.contains($0.id)) && (!recentOnly || $0.lastRevealedAt != nil) && (cardIDs?.contains($0.id) ?? true) }
         let visible = recentOnly ? matched.sorted { ($0.lastRevealedAt ?? .distantPast) > ($1.lastRevealedAt ?? .distantPast) } : matched
         if documentFilter { fileFilters }
-        let visibleDocuments = sortedFiles(documents.filter { document in
-            (documentFilter || filter == nil) && document.matches(searchQuery) &&
-            (!documentFilter || KelvinFileIdentity.matches(kind: physicalType(document), category: document.category?.rawValue, typeFilter: fileType, categoryFilter: documentCategory?.rawValue)) &&
+        let visibleDocuments = sortedFiles(snapshot).filter { document in
+            (documentFilter || filter == nil) && (matching?.documents.contains(document.id) ?? true) &&
+            (!documentFilter || KelvinFileIdentity.matches(kind: snapshot.fileIdentities[document.id]?.kind ?? .other, category: document.category?.rawValue, typeFilter: fileType, categoryFilter: documentCategory?.rawValue)) &&
             (!favoritesOnly || favoriteIDs.contains(document.id))
-        })
+        }
         if visible.isEmpty && visibleDocuments.isEmpty && semanticJob == nil && !isRefreshing && !loadFailed {
             VStack(spacing: 8) {
                 Image(systemName: searchQuery.isEmpty ? "lock.shield" : "magnifyingglass").font(.title2).foregroundStyle(.tertiary)
@@ -535,14 +689,17 @@ import KelvinPassKit
     }
     @ViewBuilder private func documentRows(_ visibleDocuments: [VaultDocumentSummary]) -> some View {
         if (documentFilter || filter == nil) && !selectingPassRecords {
-            if (!visibleDocuments.filter(isPass).isEmpty || (searchQuery.isEmpty && !favoritesOnly && !recentOnly && fileType == nil && documentCategory == nil)) {
+            let containsPass = visibleDocuments.contains(where: isPass)
+            if containsPass || (searchQuery.isEmpty && !favoritesOnly && !recentOnly && fileType == nil && documentCategory == nil) {
                 HStack {
                     Text("Kelvin Documents").font(.title3.weight(.semibold)); Spacer()
                     Button { beginPass(Set(items.map(\.id))) } label: { Image(systemName: "plus.circle").font(.title2) }.accessibilityLabel("Create Kelvin Pass").disabled(items.isEmpty || busy || state.busy)
                 }
-                if visibleDocuments.filter(isPass).isEmpty { Text("Create a protected interactive document from your Vault records.").font(.subheadline).foregroundStyle(.secondary).kelvinCard() }
+                if !containsPass { Text("Create a protected interactive document from your Vault records.").font(.subheadline).foregroundStyle(.secondary).kelvinCard() }
             }
-            if gridLayout && documentFilter {
+            if gridLayout && documentFilter && dynamicType >= .xxLarge {
+                ForEach(visibleDocuments) { document in fileCard(document, grid: true) }
+            } else if gridLayout && documentFilter {
                 // Keep each pair an independent native list row instead of measuring an unbounded nested grid.
                 ForEach(documentPairs(visibleDocuments)) { pair in
                     HStack(alignment: .top, spacing: 12) {
@@ -571,7 +728,7 @@ import KelvinPassKit
                     KelvinPrimaryButton(title: "Unlock Vault") { unlockEntry() }.disabled(unlocking)
                     if unlocking { ProgressView().frame(maxWidth: .infinity) }
                 }.kelvinCard()
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: categoryColumns, spacing: 12) {
                     ForEach(KelvinVaultCategory.allCases, id: \.self) { category in
                         KelvinVaultCategoryTile(category: category) { unlockCategory(category) }.disabled(unlocking)
                     }
@@ -591,7 +748,7 @@ import KelvinPassKit
             if !notice.isEmpty { Text(LocalizedStringKey(notice)).font(.footnote).foregroundStyle(.secondary) }
             }.listRowSeparator(.hidden).listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))
-        }.listStyle(.plain).scrollContentBackground(.hidden)
+        }.listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 4) { if selectingFiles && unlocked { selectionBar.padding(.bottom, 6) } })
     }
     private var vaultPresentation: AnyView {
@@ -606,6 +763,8 @@ import KelvinPassKit
             guard browseLoadKey != nil else { return }
             await reload()
         }
+        .task(id: matchingRequest) { await matchLocally() }
+        .task(id: orderRequest) { await sortLocally() }
         .refreshable {
             if unlocked { await reload(force: true) }
             else { unlockEntry() }
@@ -728,7 +887,11 @@ import KelvinPassKit
             if !allowed && state.vaultFaceIDEnabled { lockVault() }
             else if allowed { activateVaultView() }
         }
-        .onChange(of: search) { _, _ in clearFileSelection(); semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
+        .onChange(of: search) { _, _ in
+            searchCategoriesExpanded = false
+            clearFileSelection()
+            semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""
+        }
         .onChange(of: documentFilter) { _, _ in semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
         .onChange(of: filter) { _, _ in semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = "" }
         .onChange(of: state.vaultCloudGeneration) { _, _ in if unlocked { hide() } }
@@ -833,19 +996,32 @@ import KelvinPassKit
         guard !query.isEmpty else { return }
         semanticIDs = nil; semanticNotice = KelvinLanguage.text("Searching Vault by meaning…")
         semanticJob = Task { @MainActor in
+            defer { if !Task.isCancelled { semanticJob = nil } }
             do {
                 let result = try await state.searchVaultCards(query, workspace: workspace, model: nil, persist: false)
                 try Task.checkCancellation()
                 guard unlocked, scenePhase == .active, search.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
                 semanticIDs = Set(result.map(\.id)); semanticNotice = result.isEmpty ? KelvinLanguage.text("No precise match. Describe the credential more specifically.") : ""
-                semanticJob = nil
             } catch {
-                if !Task.isCancelled { semanticNotice = KelvinLanguage.text("Request blocked or failed. Check your text and connection."); semanticJob = nil }
+                if !Task.isCancelled && unlocked { semanticNotice = KelvinLanguage.text("Request blocked or failed. Check your text and connection.") }
             }
         }
     }
     // Local view teardown only. Account-level cache is revoked by real security boundaries.
-    private func lockVault() { entryGeneration = UUID(); entryTask?.cancel(); entryTask = nil; reloadGeneration = UUID(); isRefreshing = false; loadFailed = false; notice = ""; clearFileSelection(); batchDelete = []; moveChoices = []; moreFile = nil; moveRequest = nil; fileInfo = nil; workspaceEditor = nil; exportRequest = nil; clearFileExport(); secret = ""; username = ""; title = ""; adding = false; importingDocument = false; deleting = nil; deletingDocument = nil; passCreation = nil; passPreview = nil; passRename = nil; renameText = ""; selectingPassRecords = false; selectedPassRecords = []; semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""; editingMetadata = nil; authorizedEpoch = nil; unlocking = false; previewDocument = nil; if !rootDashboard && !search.isEmpty { search = "" }; hide() }
+    private func lockVault() {
+        entryGeneration = UUID(); entryTask?.cancel(); entryTask = nil
+        reloadGeneration = UUID(); isRefreshing = false; loadFailed = false; notice = ""
+        clearFileSelection(); batchDelete = []; moveChoices = []; moreFile = nil; moveRequest = nil
+        fileInfo = nil; workspaceEditor = nil; exportRequest = nil; clearFileExport()
+        secret = ""; username = ""; title = ""; adding = false; importingDocument = false
+        deleting = nil; deletingDocument = nil; passCreation = nil; passPreview = nil
+        passRename = nil; renameText = ""; selectingPassRecords = false; selectedPassRecords = []
+        matches = nil; order = nil; searchCategoriesExpanded = false
+        semanticJob?.cancel(); semanticJob = nil; semanticIDs = nil; semanticNotice = ""
+        editingMetadata = nil; authorizedEpoch = nil; unlocking = false; previewDocument = nil
+        if !rootDashboard && !search.isEmpty { search = "" }
+        hide()
+    }
     private func hide() { generation = UUID(); timer?.cancel(); timer = nil; revealed = nil; revealID = nil }
     private func perform(refresh: Bool = true, _ operation: @escaping @MainActor () async throws -> Void) {
         guard unlocked, !busy else { return }
@@ -1012,6 +1188,7 @@ import Vision
     var compact = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var owner = UUID()
     @State private var window = VaultRevealWindow()
     @State private var value: String?
@@ -1053,30 +1230,7 @@ import Vision
                     }
                     if let purpose = item.purpose, !purpose.isEmpty { Text(purpose).font(.caption).foregroundStyle(.secondary) }
                     if !item.username.isEmpty { Text(item.username).font(.subheadline).textSelection(.disabled) }
-                    ForEach(item.fields) { field in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(LocalizedStringKey(field.label)).font(.caption).foregroundStyle(.secondary)
-                            HStack(spacing: 0) {
-                                Button { toggle(field) } label: {
-                                    Text(revealed(field.id) ? (value ?? "") : "••••••••••••")
-                                        .font(.system(.subheadline, design: .monospaced))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                        .padding(.leading, 10).contentShape(Rectangle()).privacySensitive()
-                                }.accessibilityLabel(revealed(field.id) ? Text("Hide protected value") : Text("Reveal securely"))
-                                    .accessibilityValue(Text(LocalizedStringKey(field.label)))
-                                Button { toggle(field) } label: {
-                                    Image(systemName: revealed(field.id) ? "eye.slash" : "eye").frame(width: 44, height: 44)
-                                }.accessibilityLabel(revealed(field.id) ? Text("Hide protected value") : Text("Reveal securely"))
-                                Button { copy(field) } label: {
-                                    Image(systemName: copied && revealed(field.id) ? "checkmark" : "doc.on.doc")
-                                        .foregroundStyle(revealed(field.id) ? accent : Color.secondary)
-                                        .frame(width: 44, height: 44)
-                                }.accessibilityLabel(Text("Copy securely")).disabled(!revealed(field.id))
-                            }.buttonStyle(.plain).disabled(task != nil)
-                                .background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                    }
+                    ForEach(item.fields) { field in protectedField(field) }
                     if task != nil { ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .leading) }
                     if notice { Text("Operation not authorized or unavailable").font(.caption).foregroundStyle(.secondary) }
                     if copied { Label("Protected value copied", systemImage: "checkmark").font(.caption).foregroundStyle(accent) }
@@ -1087,6 +1241,37 @@ import Vision
             .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: compact ? 18 : 22, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: compact ? 18 : 22, style: .continuous).strokeBorder(KelvinDesign.line, lineWidth: 0.5).allowsHitTesting(false) }
             .privacySensitive()
+    }
+    private func protectedField(_ field: VaultFieldSummary) -> some View {
+        let visible = revealed(field.id)
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 0))
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(LocalizedStringKey(field.label)).font(.caption).foregroundStyle(.secondary)
+            layout {
+                Button { toggle(field) } label: {
+                    HStack(spacing: 0) {
+                        Text(verbatim: visible ? (value ?? "") : "••••••••••••")
+                            .font(.system(.subheadline, design: .monospaced))
+                            .lineLimit(visible ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.leading, 10).privacySensitive().accessibilityHidden(true)
+                        Image(systemName: visible ? "eye.slash" : "eye")
+                            .frame(width: 44, height: 44).accessibilityHidden(true)
+                    }.contentShape(Rectangle())
+                }.accessibilityLabel(visible ? Text("Hide protected value") : Text("Reveal securely"))
+                    .accessibilityValue(Text(LocalizedStringKey(field.label)))
+                Button { copy(field) } label: {
+                    Image(systemName: copied && visible ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(visible ? accent : Color.secondary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(Text("Copy securely")).accessibilityValue(Text(LocalizedStringKey(field.label)))
+                    .disabled(!revealed(field.id))
+            }.buttonStyle(.plain).disabled(task != nil)
+                .background(KelvinDesign.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
     }
     private var cardLifecycle: some View {
         cardContent
@@ -1118,7 +1303,7 @@ import Vision
                 let secret = try await state.revealVaultField(item.id, field: field.id, workspace: item.workspaceID)
                 guard !Task.isCancelled, accessible, state.vaultRevealOwner == owner, UIApplication.shared.applicationState == .active, window.complete(token) else { return }
                 value = secret
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                KelvinHaptics.soft()
                 timeout = Task { @MainActor in
                     do { try await Task.sleep(for: .seconds(VaultRevealWindow.duration)) } catch { return }
                     if window.token == token { hide() }
@@ -1131,9 +1316,9 @@ import Vision
         // Recheck live record existence and session before exposing an already revealed value.
         guard state.vaultCardSummary(item.id, workspace: item.workspaceID)?.fields.contains(where: { $0.id == field.id }) == true else { hide(); return }
         UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: value]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        KelvinHaptics.success()
         let token = window.token
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { copied = true }
+        withAnimation(KelvinMotion.feedback(reduceMotion)) { copied = true }
         copyFeedback?.cancel(); copyFeedback = Task { @MainActor in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             if window.token == token { copied = false }

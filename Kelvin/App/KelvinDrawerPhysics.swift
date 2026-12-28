@@ -92,10 +92,19 @@ public enum OverlayMotion {
     public static func smooth(_ x: Double) -> Double {
         let t = clamp(x); return t * t * (3 - 2 * t)
     }
-    /// Monotonic critically damped response, normalized to reach the endpoint exactly.
-    public static func settle(_ time: Double) -> Double {
+    /// Match a forward release velocity without overshoot. The velocity is
+    /// measured in fractions of the remaining distance per animation duration.
+    public static func settle(_ time: Double, initialVelocity: Double = 0) -> Double {
         let t = clamp(time), k = 6.0
-        return clamp((1 - (1 + k * t) * exp(-k * t)) / (1 - (1 + k) * exp(-k)))
+        let v = initialVelocity.isFinite ? min(k, max(0, initialVelocity)) : 0
+        let coefficient = k - v
+        return clamp((1 - (1 + coefficient * t) * exp(-k * t)) / (1 - (1 + coefficient) * exp(-k)))
+    }
+    /// Consume the recognition threshold once. A reversal then tracks the
+    /// finger continuously, including when it interrupts an existing settle.
+    public static func dragOrigin(progress: Double, initialTranslation: Double, distance: Double, threshold: Double) -> Double {
+        let consumed = min(max(0, threshold), abs(initialTranslation))
+        return clamp(progress) - (initialTranslation < 0 ? -consumed : consumed) / max(1, distance)
     }
     public static func dragProgress(origin: Double, translation: Double, distance: Double) -> Double {
         clamp(origin + translation / max(1, distance))
@@ -169,7 +178,9 @@ public extension OverlayConfiguration {
         value.minimumDismissWidth = 44
         value.stableSidebar = true
         value.menuBlur = 0
-        value.backgroundBlur = 12
+        // The solid sidebar and trailing scrim separate the layers without
+        // re-blurring the live timeline on each interactive display frame.
+        value.backgroundBlur = 0
         value.menuTravel = 36
         value.reservedBottomGestureHeight = 112
         return value

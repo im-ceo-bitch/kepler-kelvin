@@ -1,6 +1,49 @@
 import SwiftUI
 import UIKit
 
+/// Only animate the state change that provides feedback. Native navigation,
+/// interactive keyboard dismissal and direct drags keep their system timing.
+enum KelvinMotion {
+    static func press(_ reduced: Bool) -> Animation? {
+        reduced ? nil : .spring(response: 0.22, dampingFraction: 0.90, blendDuration: 0.06)
+    }
+    static func selection(_ reduced: Bool) -> Animation? {
+        reduced ? nil : .spring(response: 0.30, dampingFraction: 0.87, blendDuration: 0.08)
+    }
+    static func presentation(_ reduced: Bool) -> Animation? {
+        reduced ? nil : .spring(response: 0.38, dampingFraction: 0.90, blendDuration: 0.10)
+    }
+    static func dismissal(_ reduced: Bool) -> Animation? {
+        reduced ? nil : .easeInOut(duration: 0.22)
+    }
+    static func feedback(_ reduced: Bool) -> Animation? {
+        reduced ? nil : .easeOut(duration: 0.15)
+    }
+    static func scroll(_ reduced: Bool) -> Animation? {
+        reduced ? nil : .easeOut(duration: 0.22)
+    }
+}
+
+/// A rapid series of events may change state on every tap. Only tactile
+/// feedback is coalesced, never the user's action.
+@MainActor enum KelvinHaptics {
+    private static let picker = UISelectionFeedbackGenerator()
+    private static let impact = UIImpactFeedbackGenerator(style: .soft)
+    private static let notification = UINotificationFeedbackGenerator()
+    private static var lastFeedback = -Double.infinity
+
+    private static func accept() -> Bool {
+        guard UIApplication.shared.applicationState == .active else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastFeedback >= 0.075 else { return false }
+        lastFeedback = now
+        return true
+    }
+    static func selection() { if accept() { picker.selectionChanged() } }
+    static func soft() { if accept() { impact.impactOccurred(intensity: 0.45) } }
+    static func success() { if accept() { notification.notificationOccurred(.success) } }
+}
+
 // Design-only primitives. No provider, credential or persistence access.
 enum KelvinDesign {
     static let pageInset: CGFloat = 20
@@ -66,10 +109,14 @@ extension EnvironmentValues {
 struct KelvinCapsuleAction: ButtonStyle {
     @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduced
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.horizontal, 16).frame(minHeight: 52)
+        configuration.label.font(.headline).multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 8).frame(minHeight: 52)
             .foregroundStyle(KelvinDesign.accentLabel(accent)).background(KelvinDesign.accentFill(accent), in: Capsule())
             .contentShape(Capsule()).opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.45)
+            .animation(KelvinMotion.press(reduced), value: configuration.isPressed)
     }
 }
 struct KelvinWalletCardSurface: ViewModifier {
@@ -171,7 +218,7 @@ struct KelvinIconButton: View {
     @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     let action: () -> Void
     var body: some View {
-        Button { if haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45) }; action() } label: {
+        Button { if haptics { KelvinHaptics.soft() }; action() } label: {
             Image(systemName: symbol).font(.system(size: 22, weight: .medium))
                 .frame(width: KelvinDesign.target, height: KelvinDesign.target)
                 .foregroundStyle(prominent ? KelvinDesign.accentLabel(accent) : (neutral ? Color.primary : KelvinDesign.accent(accent)))
@@ -236,9 +283,11 @@ struct KelvinRow: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) { HStack(spacing: 13) {
-            Image(systemName: symbol).font(.title3).frame(width: 42, height: 42).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 13))
+            Image(systemName: symbol).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: 42, height: 42).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 13))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) { Text(LocalizedStringKey(title)).font(.body.weight(.medium)); Text(LocalizedStringKey(subtitle)).font(.caption).foregroundStyle(.secondary) }
-            Spacer(minLength: 6); Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Spacer(minLength: 6); Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
         }.frame(minHeight: 56).contentShape(Rectangle()) }.buttonStyle(.plain)
     }
 }
@@ -273,18 +322,17 @@ struct KelvinSettingsRow: View {
         HStack(spacing: 14) {
             KelvinSettingsIcon(symbol: symbol, color: color)
             if let value {
-                ViewThatFits(in: .horizontal) {
-                    if !dynamicTypeSize.isAccessibilitySize {
+                if dynamicTypeSize.isAccessibilitySize {
+                    stacked(value)
+                } else {
+                    ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
                             Text(LocalizedStringKey(title)).font(.body).fixedSize()
                             Spacer(minLength: 6)
                             Text(value).font(.subheadline).foregroundStyle(.secondary).fixedSize()
                         }
+                        stacked(value)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(LocalizedStringKey(title)).font(.body)
-                        Text(value).font(.subheadline).foregroundStyle(.secondary)
-                    }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
                 Text(LocalizedStringKey(title)).font(.body).fixedSize(horizontal: false, vertical: true)
@@ -293,6 +341,12 @@ struct KelvinSettingsRow: View {
         }.frame(minHeight: 52).padding(.vertical, 4).contentShape(Rectangle())
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .alignmentGuide(.listRowSeparatorLeading) { _ in 44 }
+    }
+    private func stacked(_ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(LocalizedStringKey(title)).font(.body)
+            Text(value).font(.subheadline).foregroundStyle(.secondary)
+        }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 struct KelvinSettingsGroup<Content: View>: View {
@@ -308,6 +362,7 @@ struct KelvinSettingsHeader: View {
         VStack(spacing: 6) {
             KelvinSettingsIcon(symbol: symbol, color: color, size: 48)
             Text(LocalizedStringKey(title)).font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
             Text(LocalizedStringKey(detail)).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }.frame(maxWidth: .infinity).padding(.vertical, 8)
             .listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -349,7 +404,8 @@ struct KelvinChoiceField<Value: Hashable>: View {
                 List {
                     ForEach(options, id: \.0) { option in
                         Button {
-                            selection = option.0; presented = false
+                            if selection != option.0 { KelvinHaptics.selection(); selection = option.0 }
+                            presented = false
                         } label: {
                             HStack {
                                 Text(LocalizedStringKey(option.1)).foregroundStyle(.primary)
@@ -368,6 +424,7 @@ struct KelvinChoiceField<Value: Hashable>: View {
 struct KelvinAccentField: View {
     @Binding var selection: String
     @State private var presented = false
+    @ScaledMetric(relativeTo: .caption) private var swatchWidth: CGFloat = 82
     var body: some View {
         Button { presented = true } label: {
             HStack {
@@ -375,17 +432,22 @@ struct KelvinAccentField: View {
                 Circle().fill(KelvinDesign.accentFill(selection)).frame(width: 24, height: 24)
                 Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityValue(Text(LocalizedStringKey(selection)))
         .sheet(isPresented: $presented) {
             NavigationStack {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 16)], spacing: 20) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: min(200, swatchWidth)), spacing: 16)], spacing: 20) {
                         ForEach(KelvinDesign.accents, id: \.0) { item in
-                            Button { selection = item.0 } label: {
+                            Button {
+                                guard selection != item.0 else { return }
+                                KelvinHaptics.selection()
+                                selection = item.0
+                            } label: {
                                 VStack(spacing: 8) {
                                     Circle().fill(KelvinDesign.accentFill(item.0)).frame(width: 48, height: 48)
                                         .overlay { if selection == item.0 { Image(systemName: "checkmark").font(.headline).foregroundStyle(KelvinDesign.accentLabel(item.0)) } }
                                     Text(LocalizedStringKey(item.0)).font(.caption).foregroundStyle(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }.frame(maxWidth: .infinity, minHeight: 76)
                             }.buttonStyle(.plain).accessibilityAddTraits(selection == item.0 ? .isSelected : [])
                         }
@@ -402,6 +464,11 @@ struct KelvinChatHeader: View {
     let connected: Bool
     var modelName: String? = nil
     let action: () -> Void
+    @Environment(\.locale) private var locale
+    private var status: String {
+        let connection = KelvinLanguage.text(connected ? "Connected" : "Not connected", locale: locale)
+        return connection + ", " + (modelName ?? "ChatGPT")
+    }
     var body: some View {
         Button(action: action) {
             VStack(spacing: 2) {
@@ -413,6 +480,7 @@ struct KelvinChatHeader: View {
                 }
             }.frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(Text("ChatGPT connection and model"))
+            .accessibilityValue(Text(verbatim: status))
     }
 }
 
@@ -463,19 +531,24 @@ struct KelvinGlassSearch: View {
     let prompt: String
     @Binding var text: String
     var autoFocus = false
+    var onBeginEditing: () -> Void = {}
     var onSubmit: () -> Void = {}
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(.secondary)
-            KelvinNativeSearchText(prompt: prompt, text: $text, autoFocus: autoFocus, onSubmit: onSubmit)
-        }.padding(.horizontal, 14).frame(height: 46).overlayGlassCapsule()
+            Image(systemName: "magnifyingglass").font(.body.weight(.medium)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            KelvinNativeSearchText(prompt: prompt, text: $text, autoFocus: autoFocus,
+                                   onBeginEditing: onBeginEditing, onSubmit: onSubmit)
+        }.padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 46).overlayGlassCapsule()
     }
 }
 private struct KelvinNativeSearchText: UIViewRepresentable {
     let prompt: String
     @Binding var text: String
     let autoFocus: Bool
+    let onBeginEditing: () -> Void
     let onSubmit: () -> Void
+    @Environment(\.isEnabled) private var enabled
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextField {
         let field = SearchTextField()
@@ -484,7 +557,12 @@ private struct KelvinNativeSearchText: UIViewRepresentable {
         field.adjustsFontForContentSizeCategory = true
         field.clearButtonMode = .whileEditing
         field.returnKeyType = .search
+        field.autocapitalizationType = .none
         field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.smartDashesType = .no
+        field.smartQuotesType = .no
+        field.accessibilityTraits.insert(.searchField)
         field.delegate = context.coordinator
         field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -493,25 +571,59 @@ private struct KelvinNativeSearchText: UIViewRepresentable {
     }
     func updateUIView(_ field: UITextField, context: Context) {
         context.coordinator.parent = self
-        field.placeholder = prompt; field.accessibilityLabel = prompt
-        if field.text != text { field.text = text }
+        if field.placeholder != prompt { field.placeholder = prompt; field.accessibilityLabel = prompt }
+        if let search = field as? SearchTextField { search.setFocusRequest(enabled && autoFocus) }
+        if field.isEnabled != enabled { field.isEnabled = enabled }
+        if !enabled, field.isFirstResponder { field.resignFirstResponder() }
+        // Never replace marked IME text during unrelated parent updates.
+        if field.text != text, field.markedTextRange == nil || !enabled || !field.isFirstResponder {
+            field.text = text
+        }
+    }
+    static func dismantleUIView(_ field: UITextField, coordinator: Coordinator) {
+        field.delegate = nil
+        field.removeTarget(coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        field.resignFirstResponder()
+        field.text = nil
     }
     final class SearchTextField: UITextField {
         var autoFocus = false
         private var didFocus = false
+        func setFocusRequest(_ requested: Bool) {
+            guard autoFocus != requested else { return }
+            autoFocus = requested
+            didFocus = false
+            if requested { focusIfNeeded() }
+            else if isFirstResponder { resignFirstResponder() }
+        }
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if autoFocus && !didFocus && window != nil {
-                didFocus = true
-                DispatchQueue.main.async { [weak self] in guard let self, self.window != nil else { return }; self.becomeFirstResponder() }
+            focusIfNeeded()
+        }
+        private func focusIfNeeded() {
+            guard autoFocus, !didFocus, window != nil else { return }
+            didFocus = true
+            guard !isFirstResponder else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.autoFocus, self.window != nil, self.isEnabled else { return }
+                self.becomeFirstResponder()
             }
         }
     }
     final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: KelvinNativeSearchText
         init(_ parent: KelvinNativeSearchText) { self.parent = parent }
-        @objc func changed(_ field: UITextField) { parent.text = field.text ?? "" }
+        func textFieldDidBeginEditing(_ textField: UITextField) { parent.onBeginEditing() }
+        @objc func changed(_ field: UITextField) {
+            if field.markedTextRange == nil, parent.text != field.text { parent.text = field.text ?? "" }
+        }
         func textFieldShouldClear(_ textField: UITextField) -> Bool { parent.text = ""; return true }
-        func textFieldShouldReturn(_ textField: UITextField) -> Bool { parent.onSubmit(); textField.resignFirstResponder(); return true }
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            guard textField.markedTextRange == nil else { return false }
+            changed(textField)
+            parent.onSubmit()
+            textField.resignFirstResponder()
+            return true
+        }
     }
 }

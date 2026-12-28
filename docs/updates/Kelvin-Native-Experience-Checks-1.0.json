@@ -1,0 +1,120 @@
+{
+  "base": "21139879c298e4a4ff1b2dd019ddd4b5fb172b62",
+  "platform": "Swift version 6.2.3 (swift-6.2.3-RELEASE)\nTarget: x86_64-unknown-linux-gnu",
+  "ios_build": "not run",
+  "ios_simulator": "not run",
+  "instruments": "not run",
+  "physical_device": "not run",
+  "ios_ui_tests_run": 0,
+  "strict_before": {
+    "tests": 203,
+    "seconds": 151.806,
+    "result": "FAILED (failures=1, errors=1)"
+  },
+  "strict_after": [
+    {
+      "tests": 206,
+      "seconds": 148.817,
+      "result": "OK"
+    },
+    {
+      "tests": 206,
+      "seconds": 177.817,
+      "result": "OK"
+    }
+  ],
+  "portable_driver_exit_codes": {
+    "CoreChecks": 0,
+    "ActivityLedgerChecks": 0,
+    "ActivityDraftChecks": 0,
+    "VaultChecks": 0,
+    "PassDocumentChecks": 0,
+    "PassSecureCardChecks": 0,
+    "KelvinIDTransferChecks": 0,
+    "PassOfflineStoreChecks": 0,
+    "CloudMemoryChecks": 0,
+    "ConversationFoundationChecks": 0,
+    "NativeChatChecks": 0,
+    "MemoryCloudImportChecks": 0,
+    "CleanMemoryChecks": 0,
+    "MemoryIntelligenceChecks": 0,
+    "InfiniteContextChecks": 0,
+    "NativeUI7Checks": 0,
+    "KelvinMailOAuthChecks": 0,
+    "LocalizationEngineChecks": 0,
+    "FormaChecks": 0,
+    "PassIntelligentNavigationChecks": 0
+  },
+  "package_pass_counts": {
+    "KelvinPassKit debug": 73,
+    "KelvinPassKit release": 73,
+    "NativeComposerKit debug": 28,
+    "SpyderIdentityKit debug": 14,
+    "KelvinRichResponses debug": 8,
+    "KelvinRichResponses release": 8
+  },
+  "transfer_checks": {
+    "debug": "Native transfer checks passed: encrypted round-trip, recovery, exact metadata, relocation, selective import, repeat, legacy projection, conflict, tombstone, unsupported, empty backup, stale preview, injected rollback, malformed metadata, duplicate IDs",
+    "release": "Native transfer checks passed: encrypted round-trip, recovery, exact metadata, relocation, selective import, repeat, legacy projection, conflict, tombstone, unsupported, empty backup, stale preview, injected rollback, malformed metadata, duplicate IDs"
+  },
+  "local_scenarios": [
+    "PASS 12 HTTP transport integration scenarios (local HTTP fixture)",
+    "14 LocalVaultSearch checks passed",
+    "PASS 179 mobile SIWC contract scenarios"
+  ],
+  "portable_syntax": [
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 41 App",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 5 Core",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 1 Shared",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 4 KelvinEngine",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 1 QuickWidgets",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 11 NativeComposerKit",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 3 NativeComposerKitTests",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 5 KelvinRichResponses",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 2 KelvinRichResponsesTests",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 9 SpyderIdentityKit",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 17 KelvinPassKit",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 1 KelvinTests",
+    "swiftc -frontend -parse arm64-apple-ios26.0 OK: 1 App",
+    "Synthetic history injection isolated",
+    "Fixture typecheck OK with KelvinEngine"
+  ],
+  "xcode_preparation_only": {
+    "mode": "preparation",
+    "steps": {
+      "release-project-lint": 0,
+      "light": 0,
+      "dark": 0
+    }
+  },
+  "benchmarks_only_not_frame_times": {
+    "transcript": [
+      "rows=400 trials=31 median_ms baseline=0.34581 index_build=0.31977 indexed=0.011287",
+      "rows=4000 trials=31 median_ms baseline=3.689553 index_build=2.891474 indexed=0.154953",
+      "rows=10000 trials=31 median_ms baseline=8.941263 index_build=7.752217 indexed=0.463687"
+    ],
+    "vault": [
+      "PASS sort parity, counts, lookups, query results and refresh identity",
+      "files=1600, baseline identity constructions=60596, snapshot constructions=1600",
+      "Median of 7 runs in ms, one warm-up, Swift -O",
+      "baseline sort 174.426",
+      "snapshot build 4.049",
+      "indexed sort 1.847",
+      "build + indexed sort 5.927"
+    ],
+    "table": [
+      "Column estimation, 400 rows × 6 cells, 31 runs, median ms. Legacy 0.75228, current 0.316005"
+    ]
+  },
+  "opaque_color_pairs": [
+    "light background foreground 18.883",
+    "light background Amethyst 5.922",
+    "light surface foreground 17.342",
+    "light surface Amethyst 5.439",
+    "dark background foreground 17.453",
+    "dark background Amethyst 8.019",
+    "dark surface foreground 14.416",
+    "dark surface Amethyst 6.624",
+    "52 opaque pairs, minimum ratio (4.658571129804867, 'Green', 'light', 'surface')"
+  ]
+}

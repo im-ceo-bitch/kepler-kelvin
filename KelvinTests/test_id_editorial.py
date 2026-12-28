@@ -67,5 +67,7 @@ class EditorialTests(unittest.TestCase):
     def test_session_failure_disables_stale_actions(self):
         source=ROOT_SOURCE.split('@MainActor private struct KelvinAccountSessionsPage:',1)[1].split('private enum KelvinWalletMode',1)[0]
         self.assertIn('loading = false; loaded = false; rows = []; selected = nil; editing = false', source)
-        self.assertIn('withAnimation(reduceMotion ? nil :',source)
+        self.assertIn('withAnimation(KelvinMotion.selection(reduceMotion))',source)
+        motion=(ROOT/'Kelvin/App/KelvinDesign.swift').read_text().split('static func selection(_ reduced: Bool)',1)[1].split('static func presentation',1)[0]
+        self.assertIn('reduced ? nil :',motion)
 if __name__ == '__main__': unittest.main()

@@ -39,7 +39,10 @@ class ProductionQuality(unittest.TestCase):
     def test_pass_transcript_and_document_refresh_ownership(self):
         chat = (ROOT/'Kelvin/App/KelvinDirectSIWC.swift').read_text()
         timeline = chat.split('private var timeline:', 1)[1].split('private func scrollLatest', 1)[0]
-        self.assertIn('!state.vaultMessages.contains(where: { $0.id == stagedTurn.id })', timeline)
+        self.assertIn('index.messagesByID[stagedTurn.id] == nil', timeline)
+        self.assertIn('index.position[KelvinChatRowIdentity.reply(stagedTurn.id)] == nil', timeline)
+        self.assertNotIn('state.vaultMessages.map', timeline)
+        self.assertNotIn('state.vaultMessages.contains', timeline)
         send = chat.split('private func send(_ text: String)', 1)[1].split('\n}', 1)[0]
         self.assertIn('stagedTurn = Message(id: id', send)
         self.assertIn('if generation == id { stagedTurn = nil', send)
