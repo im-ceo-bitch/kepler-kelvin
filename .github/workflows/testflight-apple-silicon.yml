@@ -31,6 +31,7 @@ jobs:
     env:
       BUNDLE_ID: com.kelvin.ac
       EXTENSION_BUNDLE_ID: com.kelvin.ac.QuickWidgets
+      AUTOFILL_BUNDLE_ID: com.kelvin.ac.AutoFill
       APP_STORE_DIST: ${{ inputs.app_store_distribution }}
       EXPECTED_PROFILE: Kelvin iOS App Store
       EXPECTED_TEAM: HVT4U96286
@@ -57,12 +58,12 @@ jobs:
                   if not re.fullmatch(r'26(?:\.[0-9]+){0,2}',version):
                       continue
                   path = pathlib.Path(app)/'Contents/Developer'
-                  if (path/'usr/bin/xcodebuild').is_file():
+                  if tuple(map(int, version.split('.')[:2])) >= (26,2) and (path/'usr/bin/xcodebuild').is_file():
                       candidates.append((tuple(map(int,version.split('.'))),str(path)))
               except (OSError, KeyError, ValueError):
                   continue
           if not candidates:
-              sys.exit('No supported installed Xcode 26.x found on Apple Silicon runner')
+              sys.exit('No supported installed Xcode 26.2+ (26.x) found on Apple Silicon runner')
           # Retain the originally configured Xcode 26.6 when installed.
           preferred = [item for item in candidates if item[0][:2] == (26,6)]
           version, path = max(preferred or candidates)
@@ -71,6 +72,18 @@ jobs:
           print('Selected Xcode', '.'.join(map(str,version)), path)
           PY
 
+      - name: Verify Kelvin iOS integration before signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f KelvinTests/test_provider_configuration.py
+          test -f KelvinTests/test_provider_accessibility.py
+          test -f KelvinTests/test_localization_resources.py
+          python3 -m unittest discover -s KelvinTests -p 'test_provider_configuration.py'
+          python3 -m unittest discover -s KelvinTests -p 'test_provider_accessibility.py'
+          python3 -m unittest discover -s KelvinTests -p 'test_localization_resources.py'
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios26.0 -swift-version 5 -application-extension -D KELVIN_PROVIDER -typecheck Kelvin/AutoFill/*.swift
+
       - name: Check release secrets
         shell: bash
         env:
@@ -78,12 +91,13 @@ jobs:
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
           BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
           KELVIN_WIDGET_PROVISION_PROFILE_BASE64: ${{ secrets.KELVIN_WIDGET_PROVISION_PROFILE_BASE64 }}
+          KELVIN_AUTOFILL_PROVISION_PROFILE_BASE64: ${{ secrets.KELVIN_AUTOFILL_PROVISION_PROFILE_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
         run: |
           set -euo pipefail
-          for var in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 KELVIN_WIDGET_PROVISION_PROFILE_BASE64 ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64; do
+          for var in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 KELVIN_WIDGET_PROVISION_PROFILE_BASE64 KELVIN_AUTOFILL_PROVISION_PROFILE_BASE64 ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64; do
             test -n "${!var:-}" || { echo "Missing GitHub secret: $var"; exit 1; }
           done
 
@@ -126,9 +140,13 @@ jobs:
           ios_ids = [i for i in root['targets'] if objects[i].get('name') != 'KelvinMac']
           apps = [(i, objects[i]) for i in ios_ids if objects[i].get('productType') == 'com.apple.product-type.application']
           extensions = [objects[i] for i in ios_ids if objects[i].get('productType') == 'com.apple.product-type.app-extension']
-          if len(apps) != 1 or len(extensions) != 1 or len(ios_ids) != 2:
-              sys.exit('Expected Kelvin app and exactly one QuickWidgets extension')
-          ext = extensions[0]
+          if len(apps) != 1 or len(extensions) != 2 or len(ios_ids) != 3:
+              sys.exit('Expected Kelvin, QuickWidgets and AutoFill')
+          extensions.sort(key=lambda obj:obj.get('name',''))
+          provider, ext = extensions
+          configs = [objects[i]['buildSettings'] for i in objects[provider['buildConfigurationList']]['buildConfigurations']]
+          if provider.get('name') != 'KelvinAutoFill' or len(configs)!=2 or any(c.get('PRODUCT_BUNDLE_IDENTIFIER')!=os.environ['AUTOFILL_BUNDLE_ID'] or c.get('DEVELOPMENT_TEAM')!=os.environ['EXPECTED_TEAM'] or c.get('CODE_SIGN_ENTITLEMENTS')!='Kelvin/AutoFill/Provider.entitlements' for c in configs):
+              sys.exit('Unexpected provider identity')
           ext_configs = [objects[i] for i in objects[ext['buildConfigurationList']]['buildConfigurations']]
           if ext.get('name') != 'KelvinQuickWidgets' or any(c['buildSettings'].get('PRODUCT_BUNDLE_IDENTIFIER') != os.environ['EXTENSION_BUNDLE_ID'] or c['buildSettings'].get('DEVELOPMENT_TEAM') != os.environ['EXPECTED_TEAM'] for c in ext_configs):
               sys.exit('Unexpected widget extension identity')
@@ -301,6 +319,43 @@ jobs:
           for profile_dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
             mkdir -p "$profile_dir"
             cp "$dir/widget.mobileprovision" "$profile_dir/$uuid.mobileprovision"
+          done
+
+      - name: Install and validate AutoFill distribution profile
+        shell: bash
+        env:
+          KELVIN_AUTOFILL_PROVISION_PROFILE_BASE64: ${{ secrets.KELVIN_AUTOFILL_PROVISION_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/kelvin-signing"
+          python3 - "$dir/autofill.mobileprovision" <<'PY'
+          import base64, os, pathlib, sys
+          pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(''.join(os.environ['KELVIN_AUTOFILL_PROVISION_PROFILE_BASE64'].split()), validate=True))
+          PY
+          security cms -D -i "$dir/autofill.mobileprovision" > "$dir/autofill.plist"
+          python3 - "$dir/autofill.plist" <<'PY'
+          import datetime, hashlib, os, plistlib, re, sys
+          p = plistlib.load(open(sys.argv[1], 'rb')); e = p['Entitlements']; team = os.environ['EXPECTED_TEAM']
+          if p.get('TeamIdentifier') != [team] or e.get('application-identifier') != team+'.'+os.environ['AUTOFILL_BUNDLE_ID'] or e.get('com.apple.developer.team-identifier') != team:
+              sys.exit('AutoFill profile identity mismatch')
+          if 'iOS' not in p.get('Platform', []) or p.get('ProvisionedDevices') or p.get('ProvisionsAllDevices') or e.get('get-task-allow') is not False:
+              sys.exit('Expected AutoFill App Store distribution profile')
+          if p['ExpirationDate'] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None): sys.exit('Expired autofill profile')
+          for k,v in plistlib.load(open('Kelvin/AutoFill/Provider.entitlements','rb')).items():
+              if k == 'com.apple.developer.icloud-services' and v == ['CloudKit'] and '*' in e.get(k, []):
+                  continue
+              if e.get(k)!=v: sys.exit('Profile missing '+k)
+          uuid = p['UUID']
+          if not re.fullmatch(r'[A-Fa-f0-9-]{36}', uuid): sys.exit('Invalid autofill profile UUID')
+          if os.environ['SIGNING_SHA'] not in {hashlib.sha1(c).hexdigest().upper() for c in p.get('DeveloperCertificates', [])}: sys.exit('AutoFill profile does not authorize existing distribution certificate')
+          with open(os.environ['GITHUB_ENV'], 'a') as out: out.write('AUTOFILL_PROFILE_UUID='+uuid+'\n')
+          print('AutoFill signing identity and validity checked.')
+          PY
+          uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$dir/autofill.plist")"
+          for profile_dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            mkdir -p "$profile_dir"
+            cp "$dir/autofill.mobileprovision" "$profile_dir/$uuid.mobileprovision"
           done
 
       - name: Reserve next iOS build number
@@ -549,7 +604,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Configure only the two reviewed native targets; never alter package signing.
+          # Configure only the three reviewed native targets; never alter package signing.
           python3 - <<'PY'
           import copy, json, os, pathlib, re, subprocess, sys
           path = pathlib.Path(os.environ['PROJECT']) / 'project.pbxproj'
@@ -558,8 +613,9 @@ jobs:
           before = load_project(); objects = before['objects']; project = objects[before['rootObject']]
           targets = [objects[i] for i in project['targets'] if objects[i].get('name') != 'KelvinMac']
           expected_ids = {os.environ['BUNDLE_ID']: ('Kelvin', 'com.apple.product-type.application', os.environ['PROFILE_UUID']),
-                          os.environ['EXTENSION_BUNDLE_ID']: ('KelvinQuickWidgets', 'com.apple.product-type.app-extension', os.environ['EXTENSION_PROFILE_UUID'])}
-          if len(targets) != 2: sys.exit('Expected exactly two native targets')
+                          os.environ['EXTENSION_BUNDLE_ID']: ('KelvinQuickWidgets', 'com.apple.product-type.app-extension', os.environ['EXTENSION_PROFILE_UUID']),
+                          os.environ['AUTOFILL_BUNDLE_ID']: ('KelvinAutoFill', 'com.apple.product-type.app-extension', os.environ['AUTOFILL_PROFILE_UUID'])}
+          if len(targets) != 3: sys.exit('Expected exactly three iOS targets')
           original = path.read_text(); updated = original; expected = copy.deepcopy(before); seen = set()
           for target in targets:
               configs = objects[target['buildConfigurationList']]['buildConfigurations']
@@ -593,7 +649,7 @@ jobs:
               if load_project() != expected: raise ValueError('Unexpected project changes outside native Release settings')
           except BaseException:
               path.write_text(original); raise
-          print('App and WidgetKit target signing configured; packages untouched.')
+          print('App, WidgetKit and AutoFill target signing configured; packages untouched.')
           PY
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Kelvin.xcarchive" \
@@ -616,16 +672,26 @@ jobs:
           if not (app/'PrivacyInfo.xcprivacy').is_file(): sys.exit('Privacy manifest not embedded in app resources')
           if not (app/'embedded.mobileprovision').is_file(): sys.exit('Archive has no embedded profile')
           extensions=list((app/'PlugIns').glob('*.appex'))
-          if len(extensions)!=1 or extensions[0].name!='KelvinQuickWidgets.appex': sys.exit('Unexpected embedded extensions')
-          ext=extensions[0]; ext_info=plistlib.load((ext/'Info.plist').open('rb'))
+          if sorted(x.name for x in extensions)!=['KelvinAutoFill.appex','KelvinQuickWidgets.appex']: sys.exit('Unexpected embedded extensions')
+          ext=app/'PlugIns'/'KelvinQuickWidgets.appex'; ext_info=plistlib.load((ext/'Info.plist').open('rb'))
           for key, expected in [('CFBundleIdentifier',os.environ['EXTENSION_BUNDLE_ID']),('CFBundleShortVersionString',os.environ['RELEASE_VERSION']),('CFBundleVersion',os.environ['RELEASE_BUILD'])]:
               if ext_info.get(key)!=expected: sys.exit('Unexpected extension '+key)
           if not (ext/'PrivacyInfo.xcprivacy').is_file() or not (ext/'embedded.mobileprovision').is_file(): sys.exit('Missing widget privacy manifest or profile')
           (root/'kelvin-widget-path.txt').write_text(str(ext))
+          ext=app/'PlugIns'/'KelvinAutoFill.appex'; ext_info=plistlib.load((ext/'Info.plist').open('rb'))
+          for key, expected in [('CFBundleIdentifier',os.environ['AUTOFILL_BUNDLE_ID']),('CFBundleShortVersionString',os.environ['RELEASE_VERSION']),('CFBundleVersion',os.environ['RELEASE_BUILD'])]:
+              if ext_info.get(key)!=expected: sys.exit('Unexpected extension '+key)
+          if not (ext/'PrivacyInfo.xcprivacy').is_file() or not (ext/'embedded.mobileprovision').is_file(): sys.exit('Missing autofill privacy manifest or profile')
+          if info.get('ASCredentialProviderExtensionCapabilities',{}).get('ProvidesPasskeys') is not True:
+              sys.exit('Missing Kelvin registration capability')
+          caps = ext_info['NSExtension']['NSExtensionAttributes']['ASCredentialProviderExtensionCapabilities']
+          for capability in ('ProvidesPasskeys','ProvidesPasswords','SupportsSavePasswordCredentials','SupportsCredentialExchange'):
+              if caps.get(capability) is not True: sys.exit('Missing AutoFill capability: '+capability)
+          (root/'kelvin-autofill-path.txt').write_text(str(ext))
           (root/'kelvin-app-path.txt').write_text(str(app))
           options={'method':'app-store-connect','destination':'upload','signingStyle':'manual',
                    'teamID':os.environ['EXPECTED_TEAM'],'signingCertificate':os.environ['SIGNING_SHA'],
-                   'provisioningProfiles':{os.environ['BUNDLE_ID']:os.environ['PROFILE_UUID'], os.environ['EXTENSION_BUNDLE_ID']:os.environ['EXTENSION_PROFILE_UUID']},
+                   'provisioningProfiles':{os.environ['BUNDLE_ID']:os.environ['PROFILE_UUID'], os.environ['EXTENSION_BUNDLE_ID']:os.environ['EXTENSION_PROFILE_UUID'], os.environ['AUTOFILL_BUNDLE_ID']:os.environ['AUTOFILL_PROFILE_UUID']},
                    'manageAppVersionAndBuildNumber':False,'uploadSymbols':True,
                    'testFlightInternalTestingOnly':os.environ.get('APP_STORE_DIST')!='true','iCloudContainerEnvironment':'Production'}
           with (root/'KelvinExportOptions.plist').open('wb') as f: plistlib.dump(options,f)
@@ -666,7 +732,22 @@ jobs:
           for key in ('com.apple.security.application-groups','com.apple.developer.icloud-services','com.apple.developer.applesignin'):
               if signed.get(key): sys.exit('Unexpected privileged widget entitlement: '+key)
           PY
-          echo 'Signed app and widget archive validated locally.' 
+          ext="$(cat "$RUNNER_TEMP/kelvin-autofill-path.txt")"
+          codesign --verify --strict --verbose=2 "$ext"
+          security cms -D -i "$ext/embedded.mobileprovision" > "$RUNNER_TEMP/kelvin-autofill-embedded.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/kelvin-autofill-embedded.plist")" = "$AUTOFILL_PROFILE_UUID"
+          codesign -d --entitlements :- "$ext" > "$RUNNER_TEMP/kelvin-autofill-entitlements.plist"
+          python3 - "$RUNNER_TEMP/kelvin-autofill-entitlements.plist" <<'PY'
+          import os, plistlib, sys
+          signed=plistlib.load(open(sys.argv[1], 'rb')); team=os.environ['EXPECTED_TEAM']
+          if signed.get('application-identifier') != team+'.'+os.environ['AUTOFILL_BUNDLE_ID'] or signed.get('com.apple.developer.team-identifier') != team or signed.get('get-task-allow', False): sys.exit('Invalid signed autofill identity')
+          if signed.get('com.apple.developer.applesignin'): sys.exit('Unexpected Sign in with Apple entitlement for AutoFill')
+          if signed.get('com.apple.developer.icloud-services') != ['CloudKit'] or signed.get('com.apple.developer.icloud-container-identifiers') != ['iCloud.com.kelvin.ac']:
+              sys.exit('Invalid AutoFill passkey backup container')
+          for k,v in plistlib.load(open('Kelvin/AutoFill/Provider.entitlements','rb')).items():
+              if signed.get(k)!=v: sys.exit('Signed provider missing '+k)
+          PY
+          echo 'Signed app, widget and AutoFill archive validated locally.'
 
       - name: Upload TestFlight build (internal-only unless app_store_distribution)
         shell: bash
@@ -700,6 +781,9 @@ jobs:
           set -u
           if [[ -n "${EXTENSION_PROFILE_UUID:-}" ]]; then
             rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$EXTENSION_PROFILE_UUID.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$EXTENSION_PROFILE_UUID.mobileprovision"
+          fi
+          if [[ -n "${AUTOFILL_PROFILE_UUID:-}" ]]; then
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$AUTOFILL_PROFILE_UUID.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$AUTOFILL_PROFILE_UUID.mobileprovision"
           fi
           if [[ -n "${PROFILE_UUID:-}" ]]; then
             rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision" \
