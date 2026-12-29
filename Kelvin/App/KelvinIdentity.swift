@@ -1,4 +1,5 @@
 import SwiftUI
+import NativeComposerKit
 import KelvinPassKit
 import AuthenticationServices
 import CryptoKit
@@ -99,10 +100,31 @@ enum KelvinSessionStore {
     private static let query: [String: Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.kelvin.ac.identity.v1",kSecAttrAccount as String:"session"]
     private static let migrationKey = "kelvin.identity.installation.v2"
     static let pendingSignoutKey = "kelvin.identity.pendingSignout.v1"
+    // A session may expire during a background sync when there is no mounted
+    // settings view. Invalidate the host immediately and persist a retry before
+    // touching the shared grant. An old worker must not sign out a new account.
+    static func recordExpiry(_ expired: KelvinSession) {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: "kelvin.identity.scope") == expired.account.id else { return }
+        if let current = read(), current != expired { return }
+        defaults.set(expired.account.id, forKey: pendingSignoutKey)
+        defaults.removeObject(forKey: "kelvin.identity.scope")
+        do { try completePendingSignout() }
+        catch {
+            // Keep the marker. The identity gate retries when the app unlocks.
+        }
+    }
+    static func prepareAutoFill(for session: KelvinSession?) throws {
+        // Only a valid, restored installation may retain its existing grant.
+        if let session, let lease = try? DeviceLogins.active(),
+           (try? DeviceLogins.owner(lease)) == DeviceLogins.scope(session.account.id),
+           lease.last == (session.isLocal ? 0 : 1) { return }
+        guard DeviceLogins.disable() else { throw KelvinError.denied }
+    }
     static func completePendingSignout() throws {
         let defaults = UserDefaults.standard
         guard let account = defaults.string(forKey: pendingSignoutKey) else { return }
-        guard UUID(uuidString: account) != nil else { throw KelvinError.denied }
+        guard UUID(uuidString: account) != nil, DeviceLogins.disable() else { throw KelvinError.denied }
         try clearProviderCredentials(account: account)
         try clear()
         defaults.removeObject(forKey: pendingSignoutKey)
@@ -112,6 +134,7 @@ enum KelvinSessionStore {
         let defaults = UserDefaults.standard
         guard let account = defaults.string(forKey: pendingDeletionKey) else { return }
         guard UUID(uuidString: account) != nil else { throw KelvinError.denied }
+        try DeviceLogins.purge(account)
         for service in ["com.kelvin.ac.vault.v1." + account, "com.kelvin.ac.siwc.v1." + account, "com.kelvin.ac.mail.v1." + account] {
             let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
             let result = SecItemDelete(q as CFDictionary)
@@ -119,7 +142,13 @@ enum KelvinSessionStore {
         }
         let folder = KelvinAttachments.accountFolder(account)
         if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("kelvin.") && key.hasSuffix("." + account) { defaults.removeObject(forKey: key) }
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("kelvin.") {
+            if key.hasSuffix("." + account) || key.hasPrefix("kelvin.vault.favorites." + account + ".") ||
+                key.hasPrefix("kelvin.vault.pinned." + account + ".") {
+                defaults.removeObject(forKey: key)
+            }
+        }
+        defaults.removeObject(forKey: KelvinPersonalContext.preferenceKey(account: account))
         if defaults.string(forKey: "kelvin.identity.local.id") == account { defaults.removeObject(forKey: "kelvin.identity.local.id") }
         try clear()
         defaults.removeObject(forKey: pendingDeletionKey)
@@ -196,7 +225,9 @@ enum KelvinSessionStore {
     // Read-only guard used by the protected document/export paths.
     static func read() -> KelvinSession? {
         do {
-            guard let id = try marker(), let data = try raw(),
+            guard UserDefaults.standard.string(forKey: pendingSignoutKey) == nil,
+                  UserDefaults.standard.string(forKey: pendingDeletionKey) == nil,
+                  let id = try marker(), let data = try raw(),
                   let bound = try? JSONDecoder().decode(BoundSession.self, from: data),
                   id == bound.installation, valid(bound.session),
                   UserDefaults.standard.string(forKey: "kelvin.identity.scope") == bound.session.account.id else { return nil }
@@ -204,7 +235,10 @@ enum KelvinSessionStore {
         } catch { return nil }
     }
     static func save(_ session: KelvinSession) throws {
-        guard valid(session), let id = try marker() else { throw KelvinError.denied }
+        guard UserDefaults.standard.string(forKey: pendingSignoutKey) == nil,
+              UserDefaults.standard.string(forKey: pendingDeletionKey) == nil,
+              valid(session), let id = try marker() else { throw KelvinError.denied }
+        try prepareAutoFill(for: nil)
         let data = try kelvinCanonical(BoundSession(installation: id, session: session))
         let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String:data,kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly] as CFDictionary)
         if status == errSecItemNotFound { var q = query; q[kSecValueData as String] = data; q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly; guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw KelvinError.denied } }
@@ -228,6 +262,7 @@ enum KelvinSessionStore {
             try KelvinSessionStore.completePendingSignout()
             try KelvinSessionStore.completePendingDeletion()
             let existing = try KelvinSessionStore.prepare()
+            try KelvinSessionStore.prepareAutoFill(for: existing)
             installationReady = true; error = ""
             if let existing { activate(existing) }
             else { PassSIWCAccount.shared.resetForKelvinIdentity() }
@@ -261,7 +296,7 @@ enum KelvinSessionStore {
         PassSIWCAccount.shared.resetForKelvinIdentity()
         session = value
     }
-    private func accept(_ value: KelvinSession) throws { guard installationReady, session == nil, legalConsent else { throw KelvinError.denied }; try KelvinSessionStore.save(value); KelvinLegalDocument.recordAcceptance(account: value.account.id); legalConsent = false; if importLocal { UserDefaults.standard.set(true, forKey: "kelvin.import." + value.account.id) }; activate(value) }
+    private func accept(_ value: KelvinSession) throws { guard installationReady, session == nil, legalConsent else { throw KelvinError.denied }; try KelvinSessionStore.save(value); KelvinLegalDocument.recordAcceptance(account: value.account.id); legalConsent = false; if importLocal && !value.isLocal { UserDefaults.standard.set(true, forKey: "kelvin.import." + value.account.id) }; activate(value) }
     func startLocal() {
         guard installationReady, session == nil, !working, legalConsent else { return }
         do {
@@ -271,7 +306,7 @@ enum KelvinSessionStore {
             let id = (stored ?? UUID()).uuidString.lowercased()
             UserDefaults.standard.set(id, forKey: key)
             try accept(KelvinSession(token: "", account: KelvinAccount(id: id, email: nil, provider: "local")))
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = KelvinLanguage.text("Unable to prepare secure storage. Unlock your device and retry.") }
     }
     func acceptSpyder(_ value: KelvinSession) throws { guard session == nil else { throw KelvinError.denied }; try accept(value) }
     private func googleSession(reauthToken: String? = nil) async throws -> KelvinSession {
@@ -289,15 +324,24 @@ enum KelvinSessionStore {
         let value: KelvinSession = try await KelvinCloudAPI.post("apple", KelvinCloudAPI.AppleExchange(id: c.id, token: credential.token), token: reauthToken)
         return (value, credential.code)
     }
+    // OAuth cancellation is voluntary. Never surface raw transport or server errors in the login UI.
+    private func loginFailure(_ failure: Error) -> String {
+        if failure is CancellationError ||
+            (failure as? ASAuthorizationError)?.code == .canceled ||
+            (failure as? ASWebAuthenticationSessionError)?.code == .canceledLogin ||
+            (failure as? URLError)?.code == .cancelled { return "" }
+        if failure is URLError { return KelvinLanguage.text("Check connection") }
+        return KelvinLanguage.text("Authentication was not completed.")
+    }
     func google() async {
         guard installationReady, session == nil, !working, legalConsent else { return }
         working = true; error = ""; defer { working = false }
-        do { let value = try await googleSession(); try accept(value) } catch { self.error = error.localizedDescription }
+        do { let value = try await googleSession(); try accept(value) } catch { self.error = loginFailure(error) }
     }
     func apple() async {
         guard installationReady, session == nil, !working, legalConsent else { return }
         working = true; error = ""; defer { working = false }
-        do { let value = try await appleSession(); try accept(value.session) } catch { self.error = error.localizedDescription }
+        do { let value = try await appleSession(); try accept(value.session) } catch { self.error = loginFailure(error) }
     }
     private func revoke(_ token: String) async throws {
         do {
@@ -487,6 +531,14 @@ enum KelvinSessionStore {
     @State private var spyderSheet = false
     @State private var legalDocument: KelvinLegalDocument?
     @State private var languageSheet = false
+    private enum EntryMethod { case apple, google, local }
+    // The network definition ships in the signed bundle. Evaluate once per launch.
+    private static let supportsSpyderEntry = KelvinSpyderConfiguration.issue == nil
+    @State private var lastEntry: EntryMethod?
+    @State private var startingEntry = false
+    @State private var canImportLocal = false
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @AccessibilityFocusState private var errorFocused: Bool
     @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.system
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
@@ -497,26 +549,37 @@ enum KelvinSessionStore {
     @State private var incomingDocument: KelvinExternalPass?
     @State private var incomingJob: Task<Void, Never>?
     @State private var incomingGeneration = UUID()
+    @State private var loginTicket: KelvinImportTicket?
     @State private var incomingError = false
     var body: some View {
         Group {
             if !identity.installationReady {
-                VStack(spacing: 18) { KelvinWordmark(width: 145); Text(LocalizedStringKey(identity.error)).multilineTextAlignment(.center).foregroundStyle(.secondary); KelvinPrimaryButton(title: "Retry") { identity.prepareInstallation() } }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(KelvinDesign.background)
+                gatePanel {
+                    KelvinWordmark(width: 145)
+                    loginNotice
+                    KelvinPrimaryButton(title: "Retry") { identity.prepareInstallation() }
+                }
             } else if let session = identity.session {
                 if authorizedAccount == session.account.id || !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) {
                     KelvinInterfaceHost(session: session, identity: identity, incomingDocument: $incomingDocument).id(session.account.id)
+                        .sheet(item: $loginTicket) { ticket in
+                            KelvinLogins(state: KelvinQuickRuntime.shared.state(for: session), ticket: ticket)
+                        }
                         .onAppear { if !UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + session.account.id) { authorizedAccount = session.account.id; try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("KelvinPassPreview", isDirectory: true)) } }
 
                 } else {
-                    VStack(spacing: 18) {
-                        KelvinWordmark(width: 145)
-                        Image(systemName: "faceid").font(.system(size: 42, weight: .light))
-                        Text("Unlock Kelvin Pass").font(.title2.weight(.semibold))
-                        if authorizing { ProgressView() }
-                        else { KelvinPrimaryButton(title: "Unlock") { unlock() } }
-                        if unlockFailed { Text("Authentication was not completed.").font(.footnote).foregroundStyle(.secondary) }
-                    }.padding(30).frame(maxWidth: .infinity, maxHeight: .infinity).background(KelvinDesign.background)
-                    .onAppear { unlock() }
+                    gatePanel {
+                        Image(systemName: "faceid").font(.largeTitle).accessibilityHidden(true)
+                        Text("Unlock Kelvin Pass").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        if unlockFailed {
+                            Text("Authentication was not completed.").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        if authorizing {
+                            ProgressView().frame(minHeight: 52).accessibilityLabel(Text("Unlock"))
+                        } else {
+                            KelvinPrimaryButton(title: "Unlock") { unlock() }
+                        }
+                    }.onAppear { unlock() }
                 }
             } else {
                 loginContent.sheet(isPresented: $spyderSheet) { KelvinSpyderSheet(identity: identity, linking: false) }
@@ -526,9 +589,17 @@ enum KelvinSessionStore {
                     .sheet(isPresented: $languageSheet) { loginLanguagePage }
             }
         }
+        .onContinueUserActivity(ASCredentialExchangeActivity) { activity in
+            guard loginTicket == nil, let token = activity.userInfo?[ASCredentialImportToken] as? UUID else { return }
+            loginTicket = KelvinImportTicket(id: token)
+        }
+        .onChange(of: identity.session?.account.id) { old, new in
+            lastEntry = nil
+            if old != nil && old != new { loginTicket = nil }
+        }
         .onOpenURL { url in receiveExternalDocument(url) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
-            clearIncomingDocument(); attempt = UUID(); authorizing = false; unlockFailed = false
+            loginTicket = nil; clearIncomingDocument(); attempt = UUID(); authorizing = false; unlockFailed = false
             if let id = identity.session?.account.id, UserDefaults.standard.bool(forKey: "kelvin.vault.faceID." + id) { authorizedAccount = nil }
             KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
         }
@@ -588,70 +659,186 @@ enum KelvinSessionStore {
             } catch { if attempt == token { unlockFailed = true } }
         }
     }
-    private var loginContent: some View {
-        ScrollView { VStack(spacing: 18) {
-            HStack {
-                Spacer(minLength: 0)
-                Button { languageSheet = true } label: {
-                    Image(systemName: "globe")
-                        .font(.system(size: 23, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Language"))
-                .accessibilityValue(Text(verbatim: KelvinLanguage.available().first(where: { $0.id == language })?.nativeName ?? KelvinLanguage.text("System Default", locale: locale)))
-            }
-            KelvinWordmark().frame(maxWidth: 220)
-            Text("Your protected personal space.").foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Spacer(minLength: 32)
-
-            VStack(spacing: 12) {
-                Button { guard identity.legalConsent else { return }; spyderSheet = true } label: {
-                HStack { Image(systemName: "fingerprint"); Text("Continue with Spyder ID").fontWeight(.semibold) }
-                    .frame(maxWidth: .infinity).padding(16).foregroundStyle(.white).background(.black, in: Capsule())
-                    .overlay { Capsule().strokeBorder(.secondary.opacity(0.35)) }
-            }.buttonStyle(.plain)
-            Button { Task { await identity.google() } } label: {
-                HStack { Text("G").font(.headline); Text("Continue with Google").fontWeight(.semibold) }
-                    .frame(maxWidth: .infinity).padding(16).background(.regularMaterial, in: Capsule()).overlay { Capsule().strokeBorder(.secondary.opacity(0.25)) }
-            }.buttonStyle(.plain)
-            Button { Task { await identity.apple() } } label: {
-                HStack { Image(systemName: "apple.logo"); Text("Continue with Apple").fontWeight(.semibold) }
-                    .foregroundStyle(.white).frame(maxWidth: .infinity).padding(16).background(.black, in: Capsule())
-                    .overlay { Capsule().strokeBorder(.secondary.opacity(0.35)) }
-            }.buttonStyle(.plain)
-            }.multilineTextAlignment(.center)
-                .disabled(!identity.legalConsent || identity.working)
-                .opacity(identity.legalConsent ? 1 : 0.60)
-            VStack(alignment: .leading, spacing: 12) {
-                Button { identity.legalConsent.toggle() } label: {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: identity.legalConsent ? "checkmark.square.fill" : "square")
-                            .font(.title2).foregroundStyle(identity.legalConsent ? Color.accentColor : Color.secondary)
-                        Text("I accept the Privacy Policy and Terms of Use").font(.subheadline).foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(identity.legalConsent ? .isSelected : [])
-                ForEach(KelvinLegalDocument.allCases) { document in
-                    Button { legalDocument = document } label: {
-                        HStack { Text(LocalizedStringKey(document.title)); Spacer(); Image(systemName: "chevron.forward").font(.caption) }
-                            .font(.footnote.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
-                }
-            }
-            if identity.working { ProgressView() }
-            if !identity.error.isEmpty { Text(LocalizedStringKey(identity.error)).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
-            if FileManager.default.fileExists(atPath: KelvinAttachments.legacyMemory.path) { Toggle("Import existing local chats into this account", isOn: $identity.importLocal).font(.footnote) }
-            Button("Continue without an account") { identity.startLocal() }
-                .font(.subheadline.weight(.semibold))
-                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
-                .disabled(!identity.legalConsent || identity.working)
-            Text("No account or internet required. Your Vault stays on this device.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }.padding(24).frame(maxWidth: 460).frame(maxWidth: .infinity) }.disabled(identity.working)
+    private func gatePanel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(spacing: 18, content: content)
+                .multilineTextAlignment(.center)
+                .padding(KelvinDesign.pageInset)
+                .frame(maxWidth: KelvinDesign.Layout.readableWidth)
+                .frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .background(KelvinDesign.background)
     }
+
+    private var loginContent: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer(minLength: 0)
+                    Button { languageSheet = true } label: {
+                        Image(systemName: "globe")
+                            .font(.title2)
+                            .frame(minWidth: KelvinDesign.target, minHeight: KelvinDesign.target)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KelvinPressStyle())
+                    .accessibilityLabel(Text("Language"))
+                    .accessibilityValue(Text(verbatim: KelvinLanguage.available().first(where: { $0.id == language })?.nativeName ?? KelvinLanguage.text("System Default", locale: locale)))
+                }
+                VStack(spacing: 10) {
+                    KelvinWordmark(width: verticalSize == .compact ? 108 : 140)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Your protected personal space.").font(KelvinDesign.TypeScale.row)
+                        .foregroundStyle(KelvinDesign.secondaryLabel).multilineTextAlignment(.center)
+                }
+                .padding(.top, verticalSize == .compact ? 0 : 18)
+                .padding(.bottom, verticalSize == .compact ? 16 : 32)
+                if lastEntry == nil && !identity.error.isEmpty { loginNotice.padding(.bottom, 12) }
+                consentSection
+                if canImportLocal {
+                    Toggle("Import existing local chats into an empty Kelvin Cloud account", isOn: $identity.importLocal)
+                        .font(KelvinDesign.TypeScale.detail).padding(.bottom, 12)
+                }
+                VStack(spacing: 10) {
+                    entryButton(.apple, title: "Continue with Apple")
+                    entryButton(.google, title: "Continue with Google")
+                    if Self.supportsSpyderEntry {
+                        Button {
+                            guard identity.legalConsent, !startingEntry, !identity.working else { return }
+                            lastEntry = nil
+                            identity.error = ""
+                            spyderSheet = true
+                        } label: {
+                            Label("Continue with Spyder ID", systemImage: "fingerprint")
+                                .modifier(EntrySurface(primary: false))
+                        }.buttonStyle(KelvinPressStyle(scales: false))
+                    }
+                    VStack(spacing: 2) {
+                        Button {
+                            guard identity.legalConsent, !startingEntry, !identity.working else { return }
+                            lastEntry = .local
+                            identity.error = ""
+                            identity.startLocal()
+                        } label: {
+                            Text("Continue without an account")
+                                .font(KelvinDesign.TypeScale.action)
+                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: KelvinDesign.target)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(KelvinPressStyle(scales: false))
+                        .accessibilityIdentifier("kelvin.entry.local")
+                        if lastEntry == .local && !identity.error.isEmpty { loginNotice }
+                    }
+                }.disabled(!identity.legalConsent || identity.working)
+                Text("No account or internet required. Your Vault stays on this device.")
+                    .font(.footnote).foregroundStyle(KelvinDesign.secondaryLabel).multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, KelvinDesign.pageInset)
+            .padding(.vertical, 12)
+            .frame(maxWidth: KelvinDesign.Layout.readableWidth).frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .background(KelvinDesign.background)
+        .disabled(identity.working || startingEntry)
+        .onChange(of: identity.error) { _, error in errorFocused = !error.isEmpty }
+        .task {
+            let available = await Task.detached(priority: .utility) {
+                FileManager.default.fileExists(atPath: KelvinAttachments.legacyMemory.path)
+            }.value
+            guard !Task.isCancelled else { return }
+            canImportLocal = available && UserDefaults.standard.string(forKey: "kelvin.legacy.importedBy") == nil
+            if !canImportLocal { identity.importLocal = false }
+        }
+    }
+
+    private var consentSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { identity.legalConsent.toggle() } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: identity.legalConsent ? "checkmark.square.fill" : "square")
+                        .font(.title3).foregroundStyle(identity.legalConsent ? Color.accentColor : Color.secondary)
+                        .accessibilityHidden(true)
+                    Text("I accept the Privacy Policy and Terms of Use")
+                        .font(KelvinDesign.TypeScale.detail).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }.frame(minHeight: KelvinDesign.target).contentShape(Rectangle())
+            }.buttonStyle(KelvinPressStyle(scales: false))
+                .accessibilityAddTraits(identity.legalConsent ? .isSelected : [])
+                .accessibilityIdentifier("kelvin.entry.consent")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 20) { legalButtons }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 0) { legalButtons }
+            }
+        }.padding(.bottom, 12)
+    }
+
+    private var legalButtons: some View {
+        ForEach(KelvinLegalDocument.allCases) { document in
+            Button { legalDocument = document } label: {
+                Text(LocalizedStringKey(document.title))
+                    .font(.footnote.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: KelvinDesign.target)
+                    .contentShape(Rectangle())
+            }
+        }
+    }
+
+    private struct EntrySurface: ViewModifier {
+        let primary: Bool
+        @Environment(\.dynamicTypeSize) private var dynamicType
+        @Environment(\.isEnabled) private var enabled
+        func body(content: Content) -> some View {
+            let shape = RoundedRectangle(cornerRadius: dynamicType.isAccessibilitySize ? KelvinDesign.smallRadius : KelvinDesign.Layout.rowHeight / 2, style: .continuous)
+            content.font(KelvinDesign.TypeScale.action).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, KelvinDesign.Layout.gutter).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: KelvinDesign.Layout.rowHeight)
+                .foregroundStyle(enabled ? (primary ? KelvinDesign.background : KelvinDesign.foreground) : KelvinDesign.secondaryLabel)
+                .background(enabled && primary ? KelvinDesign.foreground : KelvinDesign.surface, in: shape)
+                .contentShape(shape)
+        }
+    }
+
+    @ViewBuilder private func entryButton(_ method: EntryMethod, title: LocalizedStringKey) -> some View {
+        let loading = lastEntry == method && (startingEntry || identity.working)
+        Button {
+            guard !startingEntry, !identity.working, identity.legalConsent else { return }
+            lastEntry = method
+            startingEntry = true
+            identity.error = ""
+            Task { @MainActor in
+                defer { startingEntry = false }
+                if method == .apple { await identity.apple() }
+                else { await identity.google() }
+            }
+        } label: {
+            HStack(spacing: 9) {
+                Group {
+                    if loading { ProgressView().tint(KelvinDesign.foreground) }
+                    else if method == .apple { Image(systemName: "apple.logo") }
+                    else { Text(verbatim: "G").bold() }
+                }.accessibilityHidden(true)
+                Text(title)
+            }.modifier(EntrySurface(primary: method == .apple))
+        }
+        .buttonStyle(KelvinPressStyle(scales: false, dimsDisabled: false))
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(loading ? Text("Connecting securely…") : Text(verbatim: ""))
+        if lastEntry == method && !loading && !identity.error.isEmpty { loginNotice }
+    }
+
+    private var loginNotice: some View {
+        Text(verbatim: identity.error)
+            .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .multilineTextAlignment(.center).accessibilityFocused($errorFocused)
+    }
+
     private var loginLanguagePage: some View {
         NavigationStack {
             List {
@@ -683,7 +870,7 @@ enum KelvinSessionStore {
                 Spacer(minLength: 0)
                 if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
             }.frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(KelvinPressStyle(scales: false, dimsDisabled: false)).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

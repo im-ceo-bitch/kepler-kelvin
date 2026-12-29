@@ -13,7 +13,9 @@ extension AppState {
         guard let lease = beginOperation(.startup) else { throw KelvinError.busy }
         defer { endOperation(lease) }
         let path = KelvinAttachments.accountFolder(session.account.id).appendingPathComponent("memory-v1.enc")
-        guard FileManager.default.fileExists(atPath: path.path) else { throw KelvinError.denied }
+        let exists = try await KelvinBackground.run { FileManager.default.fileExists(atPath: path.path) }
+        try requireVaultSession()
+        guard exists else { throw KelvinError.denied }
         let loaded = try await dependencies.openStore(session.account.id, vault)
         let spaces = await loaded.workspaces()
         try requireVaultSession()
@@ -53,11 +55,6 @@ extension AppState {
         }
     }
     func start() async {
-        // SwiftUI can mount the root before scene activation. resumeHost()
-        // retries on activation or protected-data availability. Neither event
-        // is a storage failure, and neither may bypass the session checks.
-        guard !Task.isCancelled, UIApplication.shared.applicationState == .active,
-              UIApplication.shared.isProtectedDataAvailable else { return }
         // A quick action may already have opened the store. A failed selection must
         // be retried using that same handle, rather than silently returning.
         guard bootstrapPhase != .opening, bootstrapPhase != .restoring,
@@ -76,7 +73,10 @@ extension AppState {
             } else {
                 // Clear abandoned user-confirmed exports, not the Vault.
                 let exportRoot = FileManager.default.temporaryDirectory.appendingPathComponent("KelvinUserFileExports", isDirectory: true)
-                try? FileManager.default.removeItem(at: exportRoot)
+                try await KelvinBackground.run {
+                    try? FileManager.default.removeItem(at: exportRoot)
+                }
+                try requireInteractiveSession()
                 let vault = self.vault; let account = session.account.id
                 loaded = try await dependencies.openStore(account, vault)
                 try requireInteractiveSession()
@@ -84,7 +84,10 @@ extension AppState {
             }
             // Quick Access can have opened the same store before the root appears.
             // Initialize these preferences for either path.
-            privateFileSyncHasKey = (try? vault.privateFileSyncKey()) != nil
+            let activeVault = vault
+            let hasSyncKey = try await KelvinBackground.run { (try? activeVault.privateFileSyncKey()) != nil }
+            try requireInteractiveSession()
+            privateFileSyncHasKey = hasSyncKey
             privateFileSyncEnabled = UserDefaults.standard.bool(forKey: privateFilePreference) && privateFileSyncHasKey
             if privateFileSyncEnabled { privateFileSyncStatus = "Ready to sync" }
             privateFileSyncLast = UserDefaults.standard.object(forKey: "kelvin.icloud.privateFiles.last." + session.account.id) as? Date
@@ -107,12 +110,10 @@ extension AppState {
             }
         } catch {
             bootstrapPhase = .retryRequired
-            guard !Task.isCancelled, !(error is CancellationError),
-                  UIApplication.shared.applicationState == .active,
-                  UIApplication.shared.isProtectedDataAvailable else { return }
-            // Pass and Vault derive their error and Retry action from this
-            // phase. A separate alert can outlive a successful retry.
-            KelvinDiagnostics.storageOpenFailed()
+            if !Task.isCancelled, !(error is CancellationError) {
+                KelvinDiagnostics.storageOpenFailed()
+                status = KelvinLanguage.text("Unable to open local memory")
+            }
         }
     }
 }

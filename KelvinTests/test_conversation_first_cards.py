@@ -33,8 +33,8 @@ class ConversationFirstCards(unittest.TestCase):
         self.assertLess(save.index('state.saveVaultCard('),save.index('KelvinHaptics.success()'))
         self.assertIn('generation == id, state.workspace == w',save)
     def test_consent_and_context_isolation(self):
-        self.assertIn('if directHistorySince == nil',CHAT)
-        self.assertIn('if let submission { submitOnline(submission) }',CHAT)
+        self.assertIn('if directHistorySince == nil && !once',CHAT)
+        self.assertIn('submitOnline(submission, once: once)',CHAT)
         self.assertIn('kelvin.pass.directConsent.v2.',CHAT)
         self.assertIn('disableDirectChat()',CHAT)
         context=CORE.split('enum PassDirectContext {',1)[1].split('enum ProtectedDescriptionInference',1)[0]

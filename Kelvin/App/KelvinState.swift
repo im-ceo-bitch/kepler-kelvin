@@ -47,11 +47,25 @@ enum KelvinBootstrapPhase: Equatable {
     let session: KelvinSession
     let vault: AppleVault
     @Published var cloudStatus = "Restoring Kelvin Cloud…"
-    @Published var sessionExpired = false { didSet { if sessionExpired && !oldValue { lockVaultAccess(); suspendScheduledSync(clearBaseline: true) } } }
+    @Published var sessionExpired = false {
+        willSet {
+            if newValue && !sessionExpired && !retired {
+                KelvinSessionStore.recordExpiry(session)
+            }
+        }
+        didSet { if sessionExpired && !oldValue { lockVaultAccess(); suspendScheduledSync(clearBaseline: true) } }
+    }
     @Published var cloudConflict = false
     @Published var vaultCloudEnabled = false
     @Published var vaultCloudStatus = "Vault cloud is not enabled"
-    @Published var vaultCloudGeneration = 0 { didSet { if oldValue != vaultCloudGeneration { cancelVaultBrowseFlight() } } }
+    @Published var vaultCloudGeneration = 0 {
+        didSet {
+            if oldValue != vaultCloudGeneration {
+                cancelVaultBrowseFlight()
+                vaultSummaryLoad.reset()
+            }
+        }
+    }
     @Published var vaultFaceIDEnabled = false
     @Published var vaultAuthorized = true
     @Published var vaultRevealOwner: UUID?
@@ -67,6 +81,7 @@ enum KelvinBootstrapPhase: Equatable {
     // Account-scoped, RAM-only summaries. No secrets, document bytes or persisted cache.
     @Published var vaultBrowseSnapshot: KelvinVaultBrowseSnapshot?
     var vaultBrowseFlight: KelvinVaultBrowseFlight?
+    var vaultSummaryLoad = KelvinVaultSummaryLoad()
     @Published var privateFileSyncEnabled = false
     @Published var privateFileSyncStatus = "Not synced"
     @Published var privateFileSyncLast: Date?
@@ -77,6 +92,7 @@ enum KelvinBootstrapPhase: Equatable {
 
     @Published var documentIntelligenceEnabled = false
     var passOfflineMode: Bool { false } // compatibility for sync gates; no offline assistant mode
+    let vaultRecent = KelvinVaultRecency()
     @Published var vaultAuthorizationEpoch = UUID() { didSet { operationLedger.resetActivityScope() } }
     var vaultUnlockFlight: Task<Void, Error>?
     var vaultUnlockID: UUID?

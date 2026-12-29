@@ -44,7 +44,7 @@ class SystemIntegration(unittest.TestCase):
         self.assertNotIn('importWallet(',gate); self.assertNotIn('URLSession',gate)
     def test_handoff_reuses_locked_viewer(self):
         root=(APP/'KelvinRoot.swift').read_text(); sheet=root.split('struct KelvinExternalDocumentSheet: View {',1)[1].split('// Sidebar owns paging',1)[0]
-        self.assertIn('.fullScreenCover(item: $incomingDocument)',root)
+        self.assertIn('.fullScreenCover(item: availableDocument)',root)
         self.assertIn('KelvinVaultProtectedPassViewer(state: state, document: viewer)',sheet)
         self.assertLess(sheet.index('try await state.authorizeVaultAccess()'),sheet.index('viewer = try VaultDocument'))
         for token in ('state.workspace == workspace','state.kelvinDocumentAuthorizationToken','phase == .active','Task.checkCancellation()','protectedDataWillBecomeUnavailableNotification','state.sessionExpired'):

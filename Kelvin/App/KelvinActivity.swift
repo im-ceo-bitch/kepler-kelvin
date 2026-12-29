@@ -22,7 +22,7 @@ private struct KelvinActivityScope: Hashable {
 @MainActor struct KelvinActivityHome: View {
     @ObservedObject var state: AppState
     let active: Bool
-    @Binding var route: KelvinActivityDraftRoute?
+    @State private var route: KelvinActivityDraftRoute?
     @Environment(\.scenePhase) private var phase
     @State private var unlocking = false
 
@@ -55,6 +55,9 @@ private struct KelvinActivityScope: Hashable {
         .opacity(phase == .active ? 1 : 0)
         .accessibilityHidden(phase != .active)
         .onChange(of: state.sessionExpired) { _, expired in if expired { route = nil } }
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in route = nil }
+        .onChange(of: state.workspace) { _, _ in route = nil }
+        .onChange(of: phase) { _, next in if next == .background { route = nil } }
         .onDisappear { unlocking = false }
     }
 
@@ -65,6 +68,26 @@ private struct KelvinActivityScope: Hashable {
             defer { unlocking = false }
             // A cancelled system prompt leaves the locked view available for a manual retry.
             do { try await state.authorizeVaultAccess() } catch { return }
+        }
+    }
+}
+
+/// Pass can create a draft without mounting the Activity board or reading other drafts.
+@MainActor struct KelvinNewTaskSheet: View {
+    @ObservedObject var state: AppState
+    let request: KelvinActivityDraftRoute
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if let store = state.store, state.workspace == request.workspace,
+           state.vaultAuthorizationEpoch == request.epoch, state.vaultAuthorized,
+           !state.sessionExpired, !state.retired, request.existingID == nil,
+           UIApplication.shared.isProtectedDataAvailable {
+            KelvinDraftEditor(state: state, store: store,
+                              scope: KelvinActivityScope(workspace: request.workspace, epoch: request.epoch),
+                              original: nil) { dismiss() }
+        } else {
+            KelvinStatePanel(title: "Drafts unavailable", symbol: "lock", actionTitle: "Close") { dismiss() }
         }
     }
 }
@@ -147,6 +170,7 @@ private extension KelvinLocalEvent {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showWorkspace = true } label: { Label("Workstations", systemImage: "laptopcomputer") }
+                    .accessibilityIdentifier("kelvin.activity.workstations")
                     .disabled(!current || phase != .active || route != nil)
                 Button { presentDraft() } label: { Label("New task draft", systemImage: "plus") }
                     .accessibilityIdentifier("kelvin.activity.new")
@@ -249,15 +273,11 @@ private extension KelvinLocalEvent {
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .accessibilityIdentifier("kelvin.activity.search")
                         if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .frame(width: KelvinDesign.target, height: KelvinDesign.target)
-                                    .contentShape(Rectangle())
-                            }
+                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                                 .buttonStyle(.borderless).accessibilityLabel("Clear")
                         }
                     }
-                    .frame(minHeight: KelvinDesign.target)
+                    .frame(minHeight: 38)
                     .listRowBackground(KelvinDesign.surface)
                 }
                 Section {
@@ -427,6 +447,7 @@ private struct KelvinLocalEventRow: View {
     @State private var mutation: Mutation?
     @State private var failure: String?
     @FocusState private var typing: Bool
+    @State private var wasTyping = false
 
     init(state: AppState, store: MemoryStore, scope: KelvinActivityScope,
          original: KelvinTaskDraft?, close: @escaping () -> Void) {
@@ -466,7 +487,11 @@ private struct KelvinLocalEventRow: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        if changed { decision = .discard } else { dismiss() }
+                        if changed {
+                            wasTyping = typing
+                            typing = false
+                            decision = .discard
+                        } else { dismiss() }
                     }.disabled(mutation != nil)
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -493,13 +518,17 @@ private struct KelvinLocalEventRow: View {
             case .discard:
                 return Alert(title: Text("Discard changes?"),
                              primaryButton: .destructive(Text("Discard changes")) { dismiss() },
-                             secondaryButton: .cancel(Text("Keep editing")))
+                             secondaryButton: .cancel(Text("Keep editing")) {
+                                if wasTyping && authorized && phase == .active && mutation == nil { typing = true }
+                                wasTyping = false
+                             })
             }
         }
         .task(id: mutation) {
             if let operation = mutation { await commit(operation) }
         }
-        .onDisappear { typing = false }
+        .onChange(of: phase) { _, new in if new == .background { wasTyping = false; typing = false } }
+        .onDisappear { wasTyping = false; typing = false }
     }
 
     private var form: some View {
@@ -562,9 +591,11 @@ private struct KelvinLocalEventRow: View {
             }
             // A successful store commit is final even when presentation has since changed.
             guard !Task.isCancelled, authorized else { return }
+            if phase == .active { KelvinHaptics.success() }
             close()
         } catch {
             guard !Task.isCancelled, authorized else { return }
+            if phase == .active { KelvinHaptics.error() }
             if let reason = error as? KelvinError, reason == .busy {
                 failure = "Draft changed. Reopen it to continue."
             } else if let reason = error as? KelvinError, reason == .budgetExceeded {

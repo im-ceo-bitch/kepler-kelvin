@@ -9,7 +9,19 @@ class SecurePolish(unittest.TestCase):
     def test_reveal_copy_boundary(self):
         card = (APP/'KelvinVaultItems.swift').read_text().split('struct SecureVaultNativeCard: View {',1)[1].split('struct SecureVaultCapture:',1)[0]
         self.assertIn('guard revealed(field.id)', card)
-        self.assertIn('.disabled(!revealed(field.id))', card)
+        self.assertIn('.disabled(!accessible || task != nil)', card)
+        self.assertIn('toggle(field, copyOnly: true)', card)
+        self.assertLess(card.index('window.complete(token)'), card.index('if copyOnly { await writeAuthorized(secret, field: field.id); return }'))
+        write = card.split('private func writeAuthorized(', 1)[1]
+        recheck = write.index('forCopy: true')
+        paste = write.index('UIPasteboard.general.setItems')
+        self.assertLess(recheck, paste)
+        for guard in ('guard !Task.isCancelled, accessible', 'state.vaultRevealOwner == owner',
+                      'window.permits(field)', 'current.username == value'):
+            self.assertIn(guard, write[recheck:paste])
+        self.assertLess(card.index('if copyOnly'), card.index('value = secret'))
+        self.assertIn('state.vaultRevealOwner == owner, window.permits(field)', card)
+        self.assertIn('current.username == value', card)
         self.assertIn('state.vaultRevealOwner == owner', card)
         self.assertIn('.localOnly: true, .expirationDate:', card)
         self.assertEqual(card.count('UIPasteboard.general.setItems'),1)
@@ -38,7 +50,9 @@ class SecurePolish(unittest.TestCase):
         self.assertIn('guard isUserScrolling else { return }',follow)
         self.assertIn('Chat follow policy:',(ROOT/'KelvinTests/CoreChecks.swift').read_text())
         self.assertIn('cancelSavingFiles(); previewTask?.cancel()',chat)
-        self.assertIn('savingGeneration = UUID(); savingTask?.cancel()',chat)
+        cancel=chat.split('private func cancelSavingFiles()',1)[1].split('private func releaseHiddenChat()',1)[0]
+        self.assertLess(cancel.index('savingGeneration = UUID()'), cancel.index('savingTask?.cancel()'))
+        self.assertIn('localTurn = nil',cancel)
         self.assertIn('scenePhase == .active, state.workspace == w, state.vaultAuthorized',chat)
         self.assertIn('c.allowsNetworkDictation = false',chat)
     def test_retry_refresh_scope(self):

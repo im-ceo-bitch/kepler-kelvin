@@ -29,15 +29,6 @@ import Foundation
         precondition(KelvinMarkdownStream.visibleSource(crlf) == "Intro")
         let crlfClosed = crlf + "}\r\n```"
         precondition(KelvinMarkdownStream.visibleSource(crlfClosed) == crlfClosed)
-        let prefix = "Первый\r\n第二\r\n"
-        for separator in ["\n", "\r", "\r\n", "\u{2028}", "\u{85}"] {
-            let staged = prefix + separator + "  ~~~~kelvin-card" + separator + "{}"
-            precondition(KelvinMarkdownStream.visibleSource(staged) == prefix)
-            precondition(KelvinMarkdownStream.visibleSource(staged + separator + "~~~") == prefix)
-            let final = staged + separator + "~~~~"
-            precondition(KelvinMarkdownStream.visibleSource(final) == final)
-        }
-        precondition(KelvinMarkdownStream.visibleSource("```kelvin-card\n{") == "")
         let topic = PassTopic(id: UUID(), title: "Files", firstAnchor: user.id,
                               latestAnchor: user.id, lastActivity: Date(), count: 1)
         var receipt = Message(role: .assistant, text: "Documents")

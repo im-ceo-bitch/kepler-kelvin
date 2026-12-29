@@ -9,7 +9,11 @@ class MobileSIWC(unittest.TestCase):
         # the consumer view, not the account connection card. Parse-only missed it.
         source=(B/'KelvinDirectSIWC.swift').read_text()
         connection, vault=source.split('@MainActor struct KelvinVaultChat: View {',1)
-        for declaration in ('@StateObject private var live = KelvinLiveReply()',
+        session = connection.split('final class KelvinPassSession:',1)[1]
+        self.assertEqual(session.count('let live = KelvinLiveReply()'),1)
+        self.assertIn('let receive = live.receiver(for: token)',session)
+        self.assertIn('@StateObject private var passSession = KelvinPassSession()', (B/'KelvinRoot.swift').read_text())
+        for declaration in ('private var live: KelvinLiveReply { session.live }',
                             '@State private var speech = KelvinAnswerSpeech()'):
             self.assertNotIn(declaration, connection)
             self.assertEqual(vault.count(declaration), 1)
@@ -42,10 +46,12 @@ class MobileSIWC(unittest.TestCase):
         self.assertNotIn('.onChange(of: job != nil)',presentation)
         self.assertIn('.onChange(of: jumpRequest)',presentation)
         self.assertIn('guard !transcriptInitialized || transcriptWorkspace != workspace',presentation)
-        send=vault.split('private func send(_ text: String)',1)[1].split('\n}',1)[0]
-        self.assertIn('requestLatest(); live.begin(id)',send)
+        send=vault.split('private func send(_ text: String,',1)[1].split('\n}',1)[0]
+        self.assertIn('requestLatest()',send)
+        self.assertIn('session.start(text',send)
+        self.assertIn('live.begin(token)',vault)
         root=(B/'KelvinRoot.swift').read_text()
-        self.assertIn('!snapshot.isEmpty, snapshot != latest',root); self.assertIn('guard worker == nil else { return }',root)
+        self.assertIn('!snapshot.isEmpty, !snapshot.utf8.elementsEqual(latest.utf8)',root); self.assertIn('guard worker == nil else { return }',root)
     def test_main_chat_provider_status_does_not_read_keychain_during_render(self):
         chat=(B/'KelvinDirectSIWC.swift').read_text().split('struct KelvinVaultChat: View {',1)[1].split('// Local-only attachment cards.',1)[0]
         self.assertEqual(chat.count('account.status()'),1)
@@ -53,7 +59,14 @@ class MobileSIWC(unittest.TestCase):
         self.assertIn('if connectionModel != model { connectionModel = model }',chat)
         self.assertIn('.onChange(of: account.connectionRevision)',chat)
         self.assertIn('state.sessionExpired ? nil : connectionModel',chat)
-        self.assertIn('!state.canManageProvider || job != nil || pending != nil',chat)
+        # Both entry points share the actual presentation gate, including all
+        # former job / confirmation checks and the new protected-data conditions.
+        self.assertEqual(chat.count('.disabled(!state.canManageProvider || !toolsAvailable)'), 2)
+        gate=chat.split('private var toolsAvailable: Bool {',1)[1].split('private func presentTool(',1)[0]
+        for required in ('job == nil', 'pending == nil', '!savingFiles', 'state.vaultAuthorized',
+                         'state.workspace != nil', 'scenePhase == .active', 'isProtectedDataAvailable'):
+            self.assertIn(required, gate)
+        self.assertNotIn('account.status()', gate)
     def test_provider_account_scope_and_registration_reuse(self):
         source=(B/'PassSIWC.swift').read_text()
         keychain=source.split('private enum PassSIWCKeychain {',1)[1].split('@MainActor final class PassSIWCAccount',1)[0]
@@ -151,9 +164,12 @@ class MobileSIWC(unittest.TestCase):
         self.assertIn('onlinePlan(text:', reply)
         self.assertIn('selected = selected.filter', reply)
         view=(B/'KelvinDirectSIWC.swift').read_text()
-        send=view.split('    private func send(_ text: String)',1)[1].split('\n}',1)[0]
+        send=view.split('    private func send(_ text: String,',1)[1].split('\n}',1)[0]
         self.assertNotIn('vaultRoute(',send)
-        self.assertIn('state.vaultChatReply(text',send)
+        self.assertIn('session.start(text',send)
+        session=view.split('final class KelvinPassSession:',1)[1].split('struct KelvinVaultChat:',1)[0]
+        self.assertIn('state.vaultChatReply(text',session)
+        self.assertNotIn('vaultRoute(',session)
         self.assertIn('Button("Allow and continue")',view)
         self.assertNotIn('saveOfflineNote(',view)
         core=(ROOT/'Kelvin/Core/ExecutionDomain.swift').read_text()
@@ -206,9 +222,6 @@ class MobileSIWC(unittest.TestCase):
                 limit=json.dumps({'error':{'code':'subscription_sharing_usage_limit_exceeded','message':'never-log-this'}}).encode()
                 failed=event({'type':'response.failed','response':{'error':{'code':'subscription_sharing_user_not_eligible','message':'never-log-this'}}})
                 status,media,body= {'/sse':(200,'text/event-stream',delta+end),'/headerless':(200,None,delta+end),'/terminal':(200,'text/event-stream',final),'/empty':(200,None,b''),'/html':(200,'text/html',b'<html>never-log-this</html>'),'/truncated':(200,'text/event-stream',delta),'/limit':(429,'application/json',limit),'/json-error':(200,'application/json',limit),'/redirect':(302,None,b''),'/failed':(200,'text/event-stream',failed),'/slow':(200,'text/event-stream',delta+end),'/live':(200,'text/event-stream',delta+end)}[self.path]
-                if self.path == '/live':
-                    pieces = [event({'type':'response.output_text.delta','delta':s}) for s in ('O','K')]
-                    body = b''.join(pieces) + end
                 self.send_response(status);self.send_header('x-request-id','req_fixture');self.send_header('Content-Length',str(len(body)))
                 if media:self.send_header('Content-Type',media)
                 if self.path=='/redirect':self.send_header('Location','/sse')
@@ -216,9 +229,7 @@ class MobileSIWC(unittest.TestCase):
                 if self.path=='/slow':time.sleep(1)
                 try:
                     if self.path=='/live':
-                        for piece in pieces:
-                            self.wfile.write(piece);self.wfile.flush();time.sleep(0.02)
-                        time.sleep(0.6);self.wfile.write(end);self.wfile.flush();return
+                        self.wfile.write(delta);self.wfile.flush();time.sleep(0.6);self.wfile.write(end);self.wfile.flush();return
                     for i in range(0,len(body),7):self.wfile.write(body[i:i+7]);self.wfile.flush()
                 except (BrokenPipeError,ConnectionResetError):pass
         server=ThreadingHTTPServer(('127.0.0.1',0),Fixture)

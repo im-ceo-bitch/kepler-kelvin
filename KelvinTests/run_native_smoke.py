@@ -21,10 +21,15 @@ PREFIX = "A762000000000000000000"
 def ident(n):
     return PREFIX + f"{n:02X}"
 
-def prepare(copy):
+def prepare(copy, comparison=None):
     """Create a UI-test-only target in a private copy, not the release project."""
-    for name in ("Kelvin", "Kelvin.xcodeproj", "KelvinTests"):
-        shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns(".build", "DerivedData", "xcuserdata", "__pycache__"))
+    source_root = comparison or ROOT
+    for name in ("Kelvin", "Kelvin.xcodeproj"):
+        shutil.copytree(source_root / name, copy / name,
+                        ignore=shutil.ignore_patterns(".build", "DerivedData", "xcuserdata", "__pycache__", ".swiftpm"))
+    (copy / "KelvinTests").mkdir()
+    driver = "KelvinVisualReview.swift" if comparison else "KelvinNavigationSmoke.swift"
+    shutil.copyfile(ROOT / "KelvinTests" / driver, copy / "KelvinTests/KelvinNavigationSmoke.swift")
     lifecycle = copy / "Kelvin/App/KelvinStateLifecycle.swift"
     text = lifecycle.read_text()
     marker = '                initialRestoreComplete = true; cloudStatus = "Stored on this device"'
@@ -53,7 +58,8 @@ def prepare(copy):
                 }
                 #endif
 '''
-    lifecycle.write_text(text.replace(marker, fixture + marker, 1))
+    if comparison is None:
+        lifecycle.write_text(text.replace(marker, fixture + marker, 1))
     project = copy / "Kelvin.xcodeproj/project.pbxproj"
     src = project.read_text()
     target, source, buildfile, product, sources, frameworks, resources, configs, debug, release, proxy, dependency = [ident(i) for i in range(1, 13)]
@@ -103,16 +109,33 @@ def prepare(copy):
     reference(ET.SubElement(ET.SubElement(testing, "Testables"), "TestableReference", skipped="NO", parallelizable="NO"))
     scheme.write(copy / "Kelvin.xcodeproj/xcshareddata/xcschemes/KelvinSmoke.xcscheme", encoding="UTF-8", xml_declaration=True)
 
+def compatible_pair(available, types, preferred):
+    versions = sorted(available, key=lambda r: tuple(map(int, r["version"].split("."))), reverse=True)
+    for name in preferred:
+        for runtime in versions:
+            supported = {entry.get("identifier") if isinstance(entry, dict) else entry
+                         for entry in runtime.get("supportedDeviceTypes", [])}
+            for phone in types:
+                if (name.startswith("iPhone ") and phone["name"] == name and
+                        (not supported or phone["identifier"] in supported)):
+                    return runtime, phone
+    raise SystemExit("No compatible iOS 26+ runtime for " + ", ".join(preferred))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare-only", action="store_true", help="Verify isolated project injection without launching Xcode")
     parser.add_argument("--result", type=Path, default=Path.cwd() / "KelvinNavigationSmoke.xcresult")
+    parser.add_argument("--device", help="Exact installed iPhone model. Reject unavailable models instead of substituting.")
     parser.add_argument("--appearance", choices=("light", "dark"), default="light")
     parser.add_argument("--content-size", choices=("large", "accessibility-extra-large"), default="large")
     parser.add_argument("--video", type=Path, help="Optional new MP4 of the disposable simulator. Keep off during performance tests.")
     parser.add_argument("--functional-only", action="store_true", help="Exclude launch and scroll benchmarks")
     parser.add_argument("--package-results", type=Path, help="Also run the editor and renderer package tests in this simulator")
+    parser.add_argument("--comparison-source", type=Path, help="Isolated local review of a trusted Kelvin source tree")
     args = parser.parse_args()
+    if args.comparison_source and (args.package_results or args.video):
+        parser.error("Comparison captures run separately from package and video tests")
     packages = ("NativeComposerKit", "KelvinRichResponses")
     if args.package_results:
         args.package_results = args.package_results.resolve()
@@ -131,13 +154,17 @@ def main():
         parser.error("Choose a fresh result path; existing results will not be overwritten")
     with tempfile.TemporaryDirectory(prefix="kelvin-ui-smoke-") as directory:
         copy = Path(directory) / "project"; copy.mkdir()
-        prepare(copy)
+        prepare(copy, args.comparison_source)
         checked = ET.parse(copy / "Kelvin.xcodeproj/xcshareddata/xcschemes/KelvinSmoke.xcscheme")
         entry = checked.find("TestAction/Testables/TestableReference/BuildableReference")
         if entry is None or entry.get("BlueprintName") != "KelvinNavigationSmoke":
             raise RuntimeError("No runnable smoke test target in generated scheme")
         if shutil.which("plutil") or not args.prepare_only:
             subprocess.run(["plutil", "-lint", "--", str(copy / "Kelvin.xcodeproj/project.pbxproj")], check=True)
+        if shutil.which("swiftc"):
+            subprocess.run(["swiftc", "-frontend", "-parse", "-target", "arm64-apple-ios26.0",
+                            str(copy / "KelvinTests/KelvinNavigationSmoke.swift"),
+                            str(copy / "Kelvin/App/KelvinStateLifecycle.swift")], check=True)
         if args.prepare_only:
             print("Isolated smoke target and scheme prepared; NO native tests executed.")
             return
@@ -145,11 +172,11 @@ def main():
         available = [r for r in runtimes if r.get("isAvailable") and r["identifier"].split(".")[-1].startswith("iOS-") and int(r["version"].split(".")[0]) >= 26]
         if not available:
             raise SystemExit("No available iOS 26+ simulator runtime")
-        runtime = max(available, key=lambda r: tuple(map(int, r["version"].split("."))))
         types = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devicetypes", "-j"]))["devicetypes"]
-        phones = [d for d in types if d["name"] == "iPhone 17"] or [d for d in types if d["name"].startswith("iPhone 16")]
-        if not phones:
-            raise SystemExit("No compatible iPhone device type installed")
+        preferred = [args.device] if args.device else ["iPhone 17", "iPhone 16", "iPhone 16 Pro"]
+        runtime, phone = compatible_pair(available, types, preferred)
+        phones = [phone]
+        print("Selected", phones[0]["name"], runtime["identifier"], args.appearance, args.content_size, flush=True)
         udid = subprocess.check_output(["xcrun", "simctl", "create", "Kelvin isolated smoke", phones[0]["identifier"], runtime["identifier"]], text=True).strip()
         try:
             subprocess.run(["xcrun", "simctl", "boot", udid], check=True)
@@ -172,7 +199,7 @@ def main():
             cmd = ["xcodebuild", "-project", str(copy / "Kelvin.xcodeproj"), "-scheme", "KelvinSmoke",
                    "-destination", "platform=iOS Simulator,id=" + udid,
                    "-derivedDataPath", str(Path(directory) / "DerivedData"),
-                   "-parallel-testing-enabled", "NO", "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-", "ONLY_ACTIVE_ARCH=YES"]
+                   "-parallel-testing-enabled", "NO", "CODE_SIGNING_ALLOWED=NO"]
             subprocess.run([*cmd, "build-for-testing"], cwd=copy, env=env, check=True)
             skips = []
             if args.functional_only:
@@ -194,6 +221,14 @@ def main():
                         recorder.kill()
                         recorder.wait()
                         raise
+            summary = json.loads(subprocess.check_output(
+                ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
+            required = 1 if args.comparison_source else len(re.findall(r"func test\w+\(",
+                (copy / "KelvinTests/KelvinNavigationSmoke.swift").read_text())) - len(skips)
+            if (required < 1 or summary.get("passedTests", 0) < required or
+                    summary.get("failedTests", 0) or summary.get("skippedTests", 0)):
+                raise RuntimeError(f'Incomplete XCTest run. Expected {required} successful tests.')
+            print("Verified successful UI tests:", summary["passedTests"])
             if args.video and (not args.video.is_file() or not args.video.stat().st_size):
                 raise RuntimeError("Simulator video missing")
             if package_failures:

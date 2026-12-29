@@ -24,15 +24,13 @@ extension AppState {
     }
     func applyPassHistorySnapshot(_ snapshot: KelvinPassHistorySnapshot, workspace w: UUID) {
         let changedWorkspace = passCatalogWorkspace != w
-        let catalogChanged = passConversations != snapshot.catalog
-        let messagesChanged = vaultMessages != snapshot.messages
-        guard changedWorkspace || catalogChanged || passConversation != snapshot.selected || messagesChanged else { return }
+        guard changedWorkspace || passConversations != snapshot.catalog || passConversation != snapshot.selected || vaultMessages != snapshot.messages else { return }
         if changedWorkspace { passTopicJump = nil; passNavigationRevision = UUID() }
         passCatalogWorkspace = w
         passIndex = snapshot.index
-        if catalogChanged { passConversations = snapshot.catalog }
+        if passConversations != snapshot.catalog { passConversations = snapshot.catalog }
         if passConversation != snapshot.selected { passConversation = snapshot.selected }
-        if messagesChanged { vaultMessages = snapshot.messages }
+        if vaultMessages != snapshot.messages { vaultMessages = snapshot.messages }
         passHistoryRevision = UUID()
     }
     func refreshPassHistory(_ store: MemoryStore, workspace w: UUID, preferred: UUID? = nil) async throws {
@@ -55,7 +53,7 @@ extension AppState {
             vaultAuthorized, workspace == w, (try? requireInteractiveSession()) != nil else { return [] }
         return result
     }
-    func openPassChat(_ id: UUID) async -> Bool {
+    func openPassChat(_ id: UUID) -> Bool {
         guard !busy || readingDuringReply, vaultAuthorized, (try? requireInteractiveSession()) != nil,
               let topic = passConversations.first(where: { $0.id == id }),
               passIndex.messagesByID[topic.latestAnchor] != nil else { return false }

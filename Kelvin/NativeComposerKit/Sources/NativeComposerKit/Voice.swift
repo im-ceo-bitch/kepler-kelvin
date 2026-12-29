@@ -151,7 +151,15 @@
   }
   struct ComposerWave: View {
     let levels: [Float]
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
+      if reduced {
+        Image(systemName: "waveform").font(.title3)
+          .frame(maxWidth: .infinity, minHeight: 27)
+          .accessibilityHidden(true)
+      } else { waveform }
+    }
+    private var waveform: some View {
       Canvas { context, size in
         let spacing = size.width / CGFloat(max(1, levels.count))
         for (i, level) in levels.enumerated() {
@@ -314,26 +322,27 @@
     let completion: (Data?) -> Void
     @StateObject private var capture = ComposerCaptureSession()
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceTransparency) private var reduced
     var body: some View {
       ZStack(alignment: .bottom) {
         Color.black.ignoresSafeArea()
         ComposerCameraPreview(session: capture.session).ignoresSafeArea()
         if capture.failed {
-          Text("Camera unavailable").foregroundStyle(.white).padding().background(.black.opacity(0.65), in: Capsule()).frame(maxHeight: .infinity)
+          Text("Camera unavailable").foregroundStyle(.white).padding().background(.black.opacity(reduced ? 1 : 0.65), in: Capsule()).frame(maxHeight: .infinity)
         } else if !capture.ready {
           ProgressView().tint(.white).frame(maxHeight: .infinity)
         }
         HStack {
-          Button { capture.stop(); completion(nil) } label: { Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 48, height: 48).background(.black.opacity(0.45), in: Circle()) }
+          Button { capture.stop(); completion(nil) } label: { Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 48, height: 48).background(.black.opacity(reduced ? 1 : 0.55), in: Circle()) }
             .accessibilityLabel("Close camera")
           Spacer()
           Button { capture.take(completion) } label: {
             ZStack { Circle().strokeBorder(.white, lineWidth: 3).frame(width: 66, height: 66); Circle().fill(.white).frame(width: 54, height: 54) }
           }.accessibilityLabel("Take photo").disabled(!capture.ready || capture.capturing)
           Spacer()
-          Button { capture.flip() } label: { Image(systemName: "camera.rotate").font(.system(size: 20, weight: .medium)).frame(width: 48, height: 48).background(.black.opacity(0.45), in: Circle()) }
+          Button { capture.flip() } label: { Image(systemName: "camera.rotate").font(.system(size: 20, weight: .medium)).frame(width: 48, height: 48).background(.black.opacity(reduced ? 1 : 0.55), in: Circle()) }
             .accessibilityLabel("Switch camera").disabled(!capture.ready || capture.capturing)
-        }.buttonStyle(.plain).foregroundStyle(.white).padding(.horizontal, 24).padding(.bottom, 16)
+        }.buttonStyle(KelvinPressStyle()).foregroundStyle(.white).padding(.horizontal, 24).padding(.bottom, 16)
       }.onAppear { capture.start() }.onDisappear { capture.stop() }
         .onChange(of: phase) { _, next in if next == .background { capture.stop(); completion(nil) } }
     }

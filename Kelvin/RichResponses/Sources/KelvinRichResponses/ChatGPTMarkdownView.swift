@@ -174,6 +174,9 @@
             case .table(let header, let rows, let alignments):
                 let widths = MarkdownTableLayout.widths(header: header, rows: rows,
                     columnWidth: theme.tableColumnWidth, scale: columnScale)
+                // Supply column context to short data cells without changing what
+                // is selected or copied. Compute headings once for the table.
+                let columnNames = header.map { $0.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines) }
                 return AnyView(
                     ScrollView(.horizontal) {
                         VStack(spacing: 0) {
@@ -184,11 +187,13 @@
                             ForEach(rows.indices, id: \.self) { index in
                                 tableRow(
                                     rows[index], widths: widths, alignments: alignments,
-                                    header: false)
+                                    header: false, columnNames: columnNames)
                                 Rectangle().fill(theme.rule).frame(height: 0.5)
                             }
                         }
-                    }.accessibilityIdentifier("markdown.table"))
+                    }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .accessibilityIdentifier("markdown.table"))
             case .unsupported(let kind, let source):
                 if let unsupportedContent { return unsupportedContent(kind, source) }
                 return AnyView(
@@ -200,14 +205,15 @@
             }
         }
         private func tableRow(
-            _ cells: [[MarkdownInline]], widths: [CGFloat], alignments: [MarkdownColumnAlignment], header: Bool
+            _ cells: [[MarkdownInline]], widths: [CGFloat], alignments: [MarkdownColumnAlignment],
+            header: Bool, columnNames: [String] = []
         ) -> some View {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(cells.indices, id: \.self) { index in
                     let alignment = index < alignments.count ? alignments[index] : .left
                     let width = index < widths.count ? widths[index] : theme.tableColumnWidth
                     tableCell(cells[index], font: header ? theme.bodyFont.bold() : theme.bodyFont,
-                        alignment: alignment)
+                        alignment: alignment, column: columnNames.indices.contains(index) ? columnNames[index] : "")
                         .padding(.horizontal, 8)
                         .frame(width: width, alignment: alignment == .right ? .trailing : alignment == .center ? .center : .leading)
                         .padding(.vertical, 10)
@@ -218,29 +224,35 @@
         // Keep short data cells lightweight, including when a table has hundreds of rows.
         // Full prose, code and links retain the native partial-selection view.
         @ViewBuilder private func tableCell(_ cell: [MarkdownInline], font: Font,
-                                            alignment: MarkdownColumnAlignment) -> some View {
+                                            alignment: MarkdownColumnAlignment, column: String) -> some View {
             if cell.isEmpty {
                 Color.clear.frame(height: 1).accessibilityHidden(true)
             } else if cell.count == 1, case .text(let value) = cell[0], value.utf8.count <= 96 {
+                let spoken = column.isEmpty || column == value ? value : column + ", " + value
                 let label = Text(verbatim: value).font(font)
+                    .accessibilityLabel(Text(verbatim: spoken))
                     .multilineTextAlignment(alignment == .right ? .trailing : alignment == .center ? .center : .leading)
                     .lineSpacing(theme.lineSpacing)
                     .fixedSize(horizontal: false, vertical: true)
                 if !interactive { label }
                 else if let copyCode {
                     label.contextMenu {
-                        Button(theme.localize("Copy")) {
-                            cancelCellCopy()
-                            cellCopyTask = Task { @MainActor in
-                                guard !Task.isCancelled else { return }
-                                _ = await copyCode(value)
-                            }
-                        }
+                        Button(theme.localize("Copy")) { copyCell(value, using: copyCode) }
+                    }.accessibilityAction(named: Text(theme.localize("Copy"))) {
+                        copyCell(value, using: copyCode)
                     }
                 } else { label.textSelection(.enabled) }
             } else {
                 inline(cell, font: font,
                     alignment: alignment == .right ? .right : alignment == .center ? .center : .left)
+            }
+        }
+
+        private func copyCell(_ value: String, using copy: @escaping @MainActor (String) async -> Bool) {
+            cancelCellCopy()
+            cellCopyTask = Task { @MainActor in
+                guard !Task.isCancelled else { return }
+                _ = await copy(value)
             }
         }
 
@@ -273,6 +285,8 @@
                 HStack {
                     Text(verbatim: language ?? "").font(.subheadline.weight(.medium))
                         .lineLimit(1).truncationMode(.tail)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityHidden(language?.isEmpty != false)
                     Spacer(minLength: 4)
                     Button {
                         guard !copying else { return }
@@ -294,6 +308,7 @@
                         font: theme.codeFont, theme: theme, interactive: interactive, copyCode: copyCode,
                         onAction: onAction)
                 }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 .environment(\.layoutDirection, .leftToRight)
             }
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
@@ -318,7 +333,11 @@
                 guard let token = request, interactive, !Task.isCancelled else { return }
                 let success: Bool
                 if let copyCode { success = await copyCode(content) }
-                else { onAction(.copyCode(content)); success = true }
+                else {
+                    // A legacy handler has no acknowledgement channel.
+                    onAction(.copyCode(content))
+                    success = false
+                }
                 guard !Task.isCancelled, request == token else { return }
                 copying = false
                 copied = success

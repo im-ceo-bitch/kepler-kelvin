@@ -56,6 +56,7 @@ public struct VaultItem: Codable, Equatable, Sendable, Identifiable {
         id = source.id; workspaceID = workspace; kind = source.kind; title = source.title
         username = source.username; secret = source.secret; fields = source.fields
         serviceName = source.serviceName; projectName = source.projectName; purpose = source.purpose
+        excludesOnlineContext = source.excludesOnlineContext
         metadataRevision = source.metadataRevision; createdAt = source.createdAt; lastRevealedAt = nil
     }
     // Explicit initializer for validated portable records; never used to bypass the import validator.
@@ -64,7 +65,10 @@ public struct VaultItem: Codable, Equatable, Sendable, Identifiable {
         self.fields = fields; serviceName = service; projectName = project; self.purpose = purpose; metadataRevision = revision; createdAt = created; lastRevealedAt = nil
     }
     public var protectedValues: [String] { fields?.map(\.value) ?? [secret] }
-    public var summary: VaultItemSummary { .init(id:id,workspaceID:workspaceID,kind:kind,title:title,username:username,lastRevealedAt:lastRevealedAt,serviceName:serviceName,projectName:projectName,purpose:purpose,fields:fields?.map { .init(id:$0.id,label:$0.label) } ?? [.init(id:id,label:kind == .password ? "Password" : kind == .apiKey ? "Access key" : "Secure note")]) }
+    public var summary: VaultItemSummary { .init(id:id,workspaceID:workspaceID,kind:kind,title:title,username:username,lastRevealedAt:lastRevealedAt,serviceName:serviceName,projectName:projectName,purpose:purpose,fields:fields?.map { .init(id:$0.id,label:$0.label) } ?? [.init(id:id,label:kind == .password ? "Password" : kind == .apiKey ? "Access key" : "Secure note")], excludesOnlineContext: excludesOnlineContext) }
+    /// Pass receipts may be organized once without sharing metadata on later turns.
+    /// Optional for decoding previously encrypted records.
+    public var excludesOnlineContext: Bool? = nil
 }
 public struct VaultItemSummary: Equatable, Sendable, Identifiable {
     public let id: UUID, workspaceID: UUID
@@ -75,6 +79,9 @@ public struct VaultItemSummary: Equatable, Sendable, Identifiable {
     public let serviceName: String?, projectName: String?
     public let purpose: String?
     public let fields: [VaultFieldSummary]
+    /// Pass receipts may be organized once without sharing metadata on later turns.
+    /// Optional for decoding previously encrypted records.
+    public var excludesOnlineContext: Bool? = nil
 }
 public struct VaultSecretField: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
@@ -142,11 +149,15 @@ public struct VaultDocument: Codable, Sendable, Equatable, Identifiable {
     /// A copy has a new identity; its bytes and user metadata remain unchanged.
     func copied(to workspace: UUID) throws -> Self {
         var result = try Self(workspace: workspace, title: title, mediaType: mediaType, bytes: bytes, cardTitle: cardTitle, caption: caption)
+        result.excludesOnlineContext = excludesOnlineContext
         result.category = category; result.imageGeometry = imageGeometry ?? result.imageGeometry
         return result
     }
-    public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt, cardTitle: cardTitle, caption: caption, category: category, imageGeometry: imageGeometry) }
+    public var summary: VaultDocumentSummary { .init(id: id, title: title, mediaType: mediaType, byteCount: bytes.count, createdAt: createdAt, cardTitle: cardTitle, caption: caption, category: category, imageGeometry: imageGeometry, excludesOnlineContext: excludesOnlineContext) }
     public var category: VaultDocumentCategory? = nil
+    /// Pass receipts may be organized once without sharing metadata on later turns.
+    /// Optional for decoding previously encrypted records.
+    public var excludesOnlineContext: Bool? = nil
 }
 public enum VaultDocumentCategory: String, Codable, Sendable, CaseIterable {
     case photos, documents, archives, other, work, personal, travel, finance, identity, recovery
@@ -181,6 +192,9 @@ public struct VaultDocumentSummary: Codable, Sendable, Equatable, Identifiable {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return q.isEmpty || LocalVaultIntelligence.score(q, [title, cardTitle ?? "", caption ?? "", resolvedCategory.rawValue]) > 0
     }
+    /// Pass receipts may be organized once without sharing metadata on later turns.
+    /// Optional for decoding previously encrypted records.
+    public var excludesOnlineContext: Bool? = nil
 }
 
 /// UI actions, selected explicitly or by the model, never by keyword matching.
@@ -227,8 +241,16 @@ public struct VaultCloudSnapshot: Codable, Equatable, Sendable {
         let left = try validated(), right = try other.validated()
         let tombstones = Set(left.deleted).union(right.deleted)
         var result: [VaultCloudID: VaultItem] = [:]
-        for item in left.items + right.items where !tombstones.contains(item.cloudID) {
-            if let existing = result[item.cloudID], existing != item {
+        for var item in left.items + right.items where !tombstones.contains(item.cloudID) {
+            if var existing = result[item.cloudID], existing != item {
+                // An older client can edit metadata while dropping unknown keys.
+                // An exclusion survives regardless of revision or merge order.
+                if existing.excludesOnlineContext == true || item.excludesOnlineContext == true {
+                    existing.excludesOnlineContext = true
+                    item.excludesOnlineContext = true
+                    result[item.cloudID] = existing
+                    if existing == item { continue }
+                }
                 // Revisions may change descriptive metadata only; secret material stays immutable.
                 guard existing.kind == item.kind, existing.username == item.username, existing.secret == item.secret,
                       existing.fields == item.fields, existing.createdAt == item.createdAt,
@@ -374,6 +396,7 @@ enum KelvinNativeTransfer {
         let purpose: String?
         let revision: Int?
         let fieldIDs: [UUID]?
+        let excludesOnlineContext: Bool?
     }
     static func projection(_ item: VaultItem) throws -> KelvinRecord {
         let kind: KelvinVaultProjection.SourceKind
@@ -385,7 +408,8 @@ enum KelvinNativeTransfer {
         _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
         let p = try projection(item)
         let metadata = Metadata(version: 1, workspace: item.workspaceID, created: item.createdAt, username: item.username,
-            service: item.serviceName, project: item.projectName, purpose: item.purpose, revision: item.metadataRevision, fieldIDs: item.fields?.map(\.id))
+            service: item.serviceName, project: item.projectName, purpose: item.purpose, revision: item.metadataRevision, fieldIDs: item.fields?.map(\.id),
+            excludesOnlineContext: item.excludesOnlineContext)
         let encoded = try JSONEncoder().encode(metadata).base64EncodedString()
         return KelvinRecord(id: p.id, categoryID: nil, kind: p.kind, title: p.title, createdAtMilliseconds: p.createdAtMilliseconds,
             updatedAtMilliseconds: p.updatedAtMilliseconds, fields: p.fields + [.init(kind: .customText, label: metadataLabel, value: encoded)])
@@ -424,9 +448,10 @@ enum KelvinNativeTransfer {
         } else {
             guard fs.count == 1, first.kind == base, meta?.fieldIDs == nil else { throw KelvinError.invalidInput }; custom = nil
         }
-        let item = VaultItem(portableID: r.id, workspace: meta?.workspace ?? fallback, kind: kind, title: r.title, username: meta?.username ?? username,
+        var item = VaultItem(portableID: r.id, workspace: meta?.workspace ?? fallback, kind: kind, title: r.title, username: meta?.username ?? username,
             secret: first.value, fields: custom, service: meta == nil ? service : meta?.service, project: meta == nil ? project : meta?.project,
             purpose: meta == nil ? purpose : meta?.purpose, revision: meta?.revision, created: meta?.created ?? Date(timeIntervalSince1970: Double(r.createdAtMilliseconds) / 1000))
+        item.excludesOnlineContext = meta?.excludesOnlineContext
         _ = try VaultCloudSnapshot(items: [item], deleted: []).validated()
         let projected = try projection(item)
         // Float round-tripping of old millisecond timestamps can differ by one millisecond.

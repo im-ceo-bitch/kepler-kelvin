@@ -4,6 +4,14 @@ import SwiftUI
 import UIKit
 @testable import NativeComposerKit
 
+private final class FocusProbeTextView: UITextView {
+    private(set) var requests = 0
+    override func becomeFirstResponder() -> Bool {
+        requests += 1
+        return false
+    }
+}
+
 private final class MeasuringTextView: UITextView {
     private(set) var fittingCalls = 0
     override func sizeThatFits(_ size: CGSize) -> CGSize {
@@ -120,6 +128,116 @@ private final class MeasuringTextView: UITextView {
         await nextMainTurn()
         XCTAssertEqual(view.fittingCalls, initial + 2)
         XCTAssertTrue(view.window === window)
+    }
+
+    func testQueuedFocusReadsLatestIntentAndRejectsDetachedEditor() async {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 640))
+        let view = FocusProbeTextView()
+        window.addSubview(view)
+        var intent = true
+        let native = NativeText(text: .constant(""), focused: Binding(get: { intent }, set: { intent = $0 }),
+                            height: .constant(32), placeholder: "Message", expansion: 1, maxHeight: 120)
+        let coordinator = native.makeCoordinator()
+        coordinator.synchronizeFocus(view)
+        intent = false
+        await nextMainTurn()
+        XCTAssertEqual(view.requests, 0)
+        intent = true
+        coordinator.synchronizeFocus(view)
+        coordinator.synchronizeFocus(view)
+        await nextMainTurn()
+        XCTAssertEqual(view.requests, 1)
+        coordinator.synchronizeFocus(view)
+        coordinator.invalidate()
+        await nextMainTurn()
+        XCTAssertEqual(view.requests, 1)
+        XCTAssertTrue(view.window === window)
+    }
+
+    func testStaleDismissalDoesNotCloseReplacementPanel() {
+        let presentation = ComposerPresentation()
+        presentation.animation = nil
+        presentation.present(.model, using: nil)
+        let first = presentation.generation
+        presentation.dismiss()
+        presentation.present(.menu, using: nil)
+        presentation.dismiss(ifCurrent: first)
+        XCTAssertEqual(presentation.panel, .menu)
+        presentation.dismiss(ifCurrent: presentation.generation)
+        XCTAssertEqual(presentation.panel, .none)
+    }
+
+    func testSwiftUIMapperRespectsReduceMotion() {
+        for role in KelvinInteractionMotion.allCases {
+            XCTAssertNil(role.animation(reduced: true))
+            XCTAssertNotNil(role.animation(reduced: false))
+        }
+    }
+
+    func testHostSelectionFeedbackHookIsOptional() {
+        var config = ComposerConfiguration()
+        var activations = 0
+        XCTAssertNil(config.onSelectionChanged)
+        config.onSelectionChanged = { activations += 1 }
+        config.onSelectionChanged?()
+        XCTAssertEqual(activations, 1)
+    }
+
+    func testShortcutOnlySubmitsFocusedEditableMultilineDraft() {
+        var count = 0
+        var editor = NativeText(text: .constant("draft"), focused: .constant(true),
+                                height: .constant(36), placeholder: "Message", expansion: 1,
+                                maxHeight: 120, onSubmitShortcut: { count += 1 })
+        let coordinator = editor.makeCoordinator()
+        coordinator.submitIfPossible()
+        XCTAssertEqual(count, 1)
+        editor.locked = true
+        coordinator.parent = editor
+        coordinator.submitIfPossible()
+        editor.locked = false
+        editor.secureEntry = true
+        coordinator.parent = editor
+        coordinator.submitIfPossible()
+        editor.secureEntry = false
+        editor.singleLine = true
+        coordinator.parent = editor
+        coordinator.submitIfPossible()
+        editor.singleLine = false
+        coordinator.parent = editor
+        coordinator.invalidate()
+        coordinator.submitIfPossible()
+        XCTAssertEqual(count, 1)
+    }
+
+    func testOrdinaryReturnAndSecureRangeValidation() {
+        var native = editor(.constant("draft"))
+        let view = UITextView()
+        view.text = "draft"
+        let coordinator = native.makeCoordinator()
+        XCTAssertTrue(coordinator.textView(view, shouldChangeTextIn: NSRange(location: 5, length: 0), replacementText: "\n"))
+        native.secureEntry = true
+        native.singleLine = true
+        coordinator.parent = native
+        for range in [NSRange(location: NSNotFound, length: 0), NSRange(location: 1, length: .max)] {
+            XCTAssertFalse(coordinator.textView(view, shouldChangeTextIn: range, replacementText: "x"))
+        }
+        XCTAssertFalse(coordinator.textView(view, shouldChangeTextIn: NSRange(location: 5, length: 0), replacementText: "\n"))
+        XCTAssertFalse(coordinator.textView(view, shouldChangeTextIn: NSRange(location: 5, length: 0),
+                                             replacementText: String(repeating: "🚲", count: 2048)))
+    }
+
+    func testDictationAppendPreservesActiveSelection() {
+        var draft = "hello there"
+        let coordinator = editor(Binding(get: { draft }, set: { draft = $0 })).makeCoordinator()
+        let view = UITextView()
+        view.text = draft
+        coordinator.synchronizedText = draft
+        let selected = NSRange(location: 0, length: 5)
+        view.selectedRange = selected
+        draft += " 👋"
+        coordinator.applyExternalTextIfNeeded(view)
+        XCTAssertEqual(view.selectedRange, selected)
+        XCTAssertEqual(view.text, draft)
     }
 
     private func nextMainTurn() async {

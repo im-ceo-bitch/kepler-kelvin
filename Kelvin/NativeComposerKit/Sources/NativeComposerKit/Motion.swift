@@ -1,7 +1,4 @@
 import Foundation
-#if os(macOS)
-import CoreGraphics
-#endif
 
 enum ComposerKeyboardGeometry {
   static func isDocked(_ frame: CGRect, in window: CGRect) -> Bool {
@@ -20,11 +17,13 @@ struct ComposerDockLayout {
        lineHeight: CGFloat, empty: Bool, thumbnail: CGFloat) {
     let inline = compactHeight && width >= 440 && !secure
     let stacked = expanded && !inline
-    editorLimit = min(compactHeight ? 64 : 240, max(32, limit))
-    let line = lineHeight.rounded(.up) + 8
+    // During a Dynamic Type change the previous measurement can survive for
+    // one frame. Reserve at least one complete line even in that frame.
+    let line = max(32, (lineHeight.isFinite ? lineHeight.rounded(.up) : 22) + 8)
+    editorLimit = max(line, min(compactHeight ? 64 : 240, limit.isFinite ? limit : 120))
     // Clear a tall draft in the sending transaction. The next UIKit measurement
     // is intentionally asynchronous and can arrive a frame later.
-    let field = empty ? line : min(measuredHeight, max(line, editorLimit))
+    let field = empty || !measuredHeight.isFinite ? line : max(line, min(measuredHeight, editorLimit))
     editorHeight = max(stacked ? 36 : 44, field)
     height = editorHeight + (stacked ? 48 : 0)
     leading = (stacked || !menu) ? 12 : 48
@@ -142,4 +141,89 @@ public struct ComposerImportLimits: Equatable, Sendable {
       && itemBytes <= maxItemBytes && existingBytes <= maxTotalBytes
       && itemBytes <= maxTotalBytes - existingBytes
   }
+}
+
+/// Drag positions track the finger, measured from the leading end of the track.
+struct ComposerTrackGeometry {
+  let travel: CGFloat
+  let rightToLeft: Bool
+  private let origin: CGFloat = 33 // 10pt outer inset + 3pt edge + 20pt thumb radius
+
+  init(width: CGFloat, rightToLeft: Bool) {
+    travel = max(1, (width.isFinite ? width : 0) - 2 * 33)
+    self.rightToLeft = rightToLeft
+  }
+
+  func position(at x: CGFloat) -> CGFloat {
+    guard x.isFinite else { return 0 }
+    let raw = min(1, max(0, (x - origin) / travel))
+    return rightToLeft ? 1 - raw : raw
+  }
+
+  func offset(fraction: CGFloat) -> CGFloat {
+    let value = 3 + travel * min(1, max(0, fraction.isFinite ? fraction : 0))
+    return rightToLeft ? -value : value
+  }
+}
+
+/// A permission callback can arrive under the system prompt, before the
+/// scene becomes active again. The view consumes each effect in its *current*
+/// editor and only after the preceding presentation has finished.
+struct ComposerCameraRequest<Context: Equatable>: Equatable {
+  enum Step: Equatable {
+    case requesting, granted, failed(String), presenting, dismissing, returning, complete
+  }
+  enum Effect: Equatable { case wait, present, alert(String), refocus, discard }
+
+  let id: UUID
+  let context: Context
+  let restoreFocus: Bool
+  private(set) var step: Step = .requesting
+
+  init(id: UUID, context: Context, restoreFocus: Bool) {
+    self.id = id
+    self.context = context
+    self.restoreFocus = restoreFocus
+  }
+
+  mutating func resolve(id: UUID, failure: String?) {
+    guard self.id == id, step == .requesting else { return }
+    if let failure { step = .failed(failure) } else { step = .granted }
+  }
+
+  mutating func end(id: UUID) {
+    if self.id == id, step == .presenting { step = .dismissing }
+  }
+
+  mutating func didDismiss(id: UUID) {
+    if self.id == id, step == .dismissing { step = .returning }
+  }
+
+  mutating func advance(context: Context, allowed: Bool, active: Bool, obstructed: Bool) -> Effect {
+    guard context == self.context, allowed else { step = .complete; return .discard }
+    guard active, !obstructed else { return .wait }
+    switch step {
+    case .granted:
+      step = .presenting
+      return .present
+    case .failed(let message):
+      step = .returning
+      return .alert(message)
+    case .returning:
+      step = .complete
+      return restoreFocus ? .refocus : .discard
+    case .requesting, .presenting, .dismissing, .complete:
+      return .wait
+    }
+  }
+}
+
+/// A hide completion from a previous presentation can follow willShow for
+/// a replacement keyboard. In that interval even the guide may still be at rest.
+struct ComposerKeyboardTransition {
+  private var showingDocked = false
+  mutating func willShow(docked: Bool) { showingDocked = docked }
+  mutating func didShow() { showingDocked = false }
+  mutating func willHide() { showingDocked = false }
+  var mayReconcileHiddenFrame: Bool { !showingDocked }
 }

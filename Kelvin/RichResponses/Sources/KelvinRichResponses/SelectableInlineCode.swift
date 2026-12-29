@@ -14,6 +14,32 @@
             export = nil
         }
 
+        /// Keep TextKit's previous layout for append-only snapshots, but never
+        /// infer a stable prefix from the text alone. A closing Markdown marker
+        /// can restyle the whole paragraph, even when the string is unchanged.
+        func install(_ value: NSAttributedString, streaming: Bool) {
+            let previousLength = textStorage.length
+            let selection = selectedRange
+            let same = previousLength == value.length &&
+                textStorage.string.utf16.elementsEqual(value.string.utf16)
+            if !same { cancelExport() }
+            if streaming, !isSelectable, previousLength > 0, previousLength < value.length,
+               value.string.utf16.starts(with: textStorage.string.utf16),
+               value.attributedSubstring(from: NSRange(location: 0, length: previousLength)).isEqual(to: textStorage) {
+                let tail = NSRange(location: previousLength, length: value.length - previousLength)
+                textStorage.append(value.attributedSubstring(from: tail))
+                invalidateIntrinsicContentSize()
+                return
+            }
+            attributedText = value
+            if same, isSelectable, selection.location != NSNotFound, selection.location <= value.length,
+               selection.length > 0, selection.length <= value.length - selection.location {
+                selectedRange = selection
+            } else if !same, isSelectable {
+                selectedRange = NSRange(location: 0, length: 0)
+            }
+        }
+
         override func copy(_ sender: Any?) {
             guard isSelectable else { return }
             guard let authorizeCopy else { super.copy(sender); return }
@@ -26,6 +52,7 @@
         }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            guard isSelectable else { return false }
             if authorizeCopy != nil,
                 action != #selector(UIResponderStandardEditActions.copy(_:)),
                 action != #selector(UIResponderStandardEditActions.selectAll(_:)),
@@ -123,19 +150,17 @@
                 view.accessibilityIdentifier = "markdown.code.content"
                 value = highlighted(source, tokens: tokens, context: context)
             }
-            // Do not clear the selected range when highlighting or Dynamic Type resolves.
-            let selection = view.selectedRange
-            let sameText = view.textStorage.string == value.string
-            if !sameText { view.cancelExport() }
-            view.attributedText = value
-            if sameText, selection.location != NSNotFound, NSMaxRange(selection) <= value.length,
-                selection.length > 0 { view.selectedRange = selection }
+            view.install(value, streaming: !interactive)
         }
         static func dismantleUIView(_ view: ResponseTextView, coordinator: Coordinator) {
             view.cancelExport()
             view.isSelectable = false
             view.authorizeCopy = nil
             view.delegate = nil
+            view.textStorage.setAttributedString(NSAttributedString(string: ""))
+            coordinator.content = nil
+            coordinator.measurement = nil
+            coordinator.onAction = { _ in }
         }
         func sizeThatFits(_ proposal: ProposedViewSize, uiView: ResponseTextView, context: Context) -> CGSize? {
             let coordinator = context.coordinator
@@ -145,7 +170,7 @@
                 // A horizontal ScrollView proposes nil width. Measure the longest line once,
                 // keeping tabs and indentation instead of wrapping it to the viewport.
                 let bounds = uiView.attributedText.boundingRect(
-                    with: CGSize(width: 8_388_608, height: CGFloat.greatestFiniteMagnitude),
+                    with: CGSize(width: 8_388_608, height: .greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
                 width = ceil(bounds.width) + 2
             } else {
@@ -210,7 +235,7 @@
                     case .link(let destination, let nested):
                         let start = result.length
                         append(nested, bold: bold, italic: italic, strike: strike)
-                        if let url = URL(string: destination), result.length > start {
+                        if let url = MarkdownAction.externalURL(destination), result.length > start {
                             result.addAttribute(.link, value: url, range: NSRange(location: start, length: result.length - start))
                         }
                     default:

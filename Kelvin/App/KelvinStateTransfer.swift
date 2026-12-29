@@ -129,22 +129,24 @@ extension AppState {
         try Task.checkCancellation(); try checkTransfer(epoch)
         return presentation
     }
-    func exportWallet(password: String, recoveryKey: String? = nil) async throws -> Data {
+    // The review count must come from exactly the snapshot we seal. Do not
+    // estimate it from the selected space or read the Keychain twice.
+    func exportWallet(password: String, recoveryKey: String? = nil) async throws -> (bytes: Data, count: Int, epoch: UUID) {
         guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
         let epoch = try await authorizeTransfer()
         guard !busy, !vaultCloudBusy, !privateFileSyncBusy else { throw KelvinError.busy }
         try checkTransfer(epoch)
         guard let operation = beginOperation(.transfer) else { throw KelvinError.busy }; defer { endOperation(operation) }
         let localVault = vault
-        let data = try await Task.detached(priority: .userInitiated) {
+        let result = try await Task.detached(priority: .userInitiated) {
             let snapshot = try localVault.cloudSnapshot()
             let document = try KelvinNativeTransfer.document(title: "Kelvin Wallet", items: snapshot.items)
             let sealed = try KelvinPassSecurityEngine.seal(document, password: password, recoveryKey: recoveryKey, kdf: .pbkdf2SHA256)
             guard sealed.count <= VaultDocument.maximumBytes else { throw KelvinError.budgetExceeded }
-            return sealed
+            return (sealed, snapshot.items.count)
         }.value
         try Task.checkCancellation(); try checkTransfer(epoch)
-        return data
+        return (result.0, result.1, epoch)
     }
     // Preview and commit use the authorization epoch of an already authenticated document.
     // No second biometric prompt while the decrypted renderer is visible.

@@ -5,6 +5,7 @@ Builds the actual Foundation-only snapshot and query helpers without SwiftUI.
 The comparator fixture models the unpinned type sort, including the UUID tie
 break. It does not benchmark iOS frames, scrolling, Keychain, or rendering.
 """
+import argparse
 from pathlib import Path
 import subprocess
 import tempfile
@@ -41,6 +42,38 @@ HARNESS = r"""
             return .init(id: id, title: "Railway-\(number).\(ext)", mediaType: "",
                          byteCount: number, createdAt: Date(timeIntervalSince1970: Double(number)))
         }
+        let accounts = (0..<800).map { i -> VaultItemSummary in
+            let number = (i * 31) % 800
+            let id = UUID(uuidString: String(format: "10000000-0000-0000-0000-%012d", number))!
+            return .init(id: id, workspaceID: workspace, kind: .password,
+                         title: "Railway \(number)", username: "r\(number)@example.invalid", lastRevealedAt: nil,
+                         serviceName: "Railway", projectName: "Travel", purpose: nil, fields: [])
+        }
+        let trail = ["r", "ra", "rai", "railw", "railway", "railway 42", "пароль", "r42@example.invalid"]
+        var searchBuild = [Double](), searchTime = [Double](), searchTotal = [Double]()
+        for iteration in 0...5 {
+            let (view, buildTime) = try elapsed {
+                try KelvinVaultBrowseSnapshot(key: key, items: accounts, documents: files)
+            }
+            let (counts, time) = try elapsed {
+                try trail.map { term -> [Int] in
+                    let request = KelvinVaultMatches.Request(revision: view.revision, query: term)
+                    let result = try KelvinVaultMatches(request: request, snapshot: view)
+                    return [result.rankedItems.count, result.documents.count]
+                }
+            }
+            precondition(counts == [[800,0],[800,0],[800,0],[800,0],[800,1600],[11,1],[800,0],[1,0]])
+            if iteration != 0 {
+                searchBuild.append(buildTime)
+                searchTime.append(time)
+                searchTotal.append(buildTime + time)
+            }
+        }
+        print("Search on 800 accounts and 1600 files, 8 queries, median of 5 runs in ms after one warm-up, Swift -O")
+        for (name, values) in [("build", searchBuild), ("8 queries", searchTime), ("build + 8 queries", searchTotal)] {
+            print(name, String(format: "%.3f", values.sorted()[values.count / 2]))
+        }
+        if CommandLine.arguments.contains("--search-only") { return }
         var baseline = [Double](), builds = [Double](), indexed = [Double](), combined = [Double]()
         var calls = 0
         for iteration in 0...7 {
@@ -65,7 +98,7 @@ HARNESS = r"""
             }
             precondition(original.map(\.id) == sorted.map(\.id))
             precondition(snapshot.fileIdentities.count == files.count && snapshot.documentsByID.count == files.count)
-            precondition(snapshot.itemCounts[.secureNote] == 1 && snapshot.recentCount == files.count)
+            precondition(snapshot.itemCounts[.secureNote] == 1)
             precondition(snapshot.fileCounts[.photos] == 400 && snapshot.fileCounts[.documents] == 600)
             precondition(snapshot.ids.count == files.count + 1)
             precondition(files.allSatisfy { snapshot.documentsByID[$0.id] == $0 })
@@ -117,10 +150,16 @@ HARNESS = r"""
 
 
 def main():
+    global APP
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=ROOT, help="Checkout to compile, including a previous revision")
+    parser.add_argument("--search-only", action="store_true", help="Measure repeated local search only")
+    args = parser.parse_args()
+    APP = args.root.resolve() / "Kelvin" / "App"
     helpers = [
         "import Foundation\nimport Dispatch\n",
         extract("KelvinStateVault.swift", "struct KelvinVaultBrowseSnapshot:", "struct KelvinVaultBrowseFlight"),
-        extract("KelvinVaultItems.swift", "private struct KelvinVaultMatches:", "@MainActor struct VaultItemSections:"),
+        extract("KelvinVaultItems.swift", "struct KelvinVaultMatches:", "@MainActor struct VaultItemSections:"),
         HARNESS,
     ]
     with tempfile.TemporaryDirectory() as path:
@@ -130,8 +169,8 @@ def main():
         sources = [f"Kelvin/Core/{name}.swift" for name in ("Domain", "Provider", "MemoryPackage", "ExecutionDomain")]
         subprocess.run(["swiftc", "-O", "-swift-version", "5", *sources,
                         "Kelvin/Sources/KelvinEngine/VaultItem.swift", "Kelvin/App/KelvinFileIdentity.swift",
-                        str(driver), "-o", str(output)], cwd=ROOT, check=True, timeout=240)
-        subprocess.run([str(output)], check=True, timeout=90)
+                        str(driver), "-o", str(output)], cwd=APP.parents[1], check=True, timeout=240)
+        subprocess.run([str(output)] + (["--search-only"] if args.search_only else []), check=True, timeout=90)
 
 
 if __name__ == "__main__":

@@ -125,7 +125,9 @@
     @StateObject private var dictation = ComposerDictation()
     @State private var revealDictation = false
     @State private var pendingDictationSend = false
-    @State private var pendingDictationContext: String?
+    @State private var pendingDictationContext: InputIdentity?
+    @State private var activeDictationContext: InputIdentity?
+    @State private var pendingRemoval: UUID?
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @Environment(\.accessibilityReduceTransparency) private var reducedTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -139,20 +141,25 @@
     @State private var filePicker = false
     @State private var cameraPicker = false
     @State private var importing = false
+    @State private var importFailure: String?
+    @State private var activation = ComposerActivationGate()
     @State private var importTask: Task<Void, Never>?
     @State private var importGeneration = UUID()
     @State private var cameraPermissionGeneration = UUID()
+    @State private var cameraPermissionTask: Task<Void, Never>?
+    @State private var cameraRequest: ComposerCameraRequest<EditorIdentity>?
     @State private var attached = false
     @State private var markedInput = false
     @State private var textHeight: CGFloat = 32
     @State private var error: String?
     @State private var focusBeforeVoice = false
-    @State private var restorePickerFocus = false
+    @State private var pickerReturn = ComposerPickerReturn<EditorIdentity>()
     @State private var restoreSheetFocus = false
     @State private var availableWidth: CGFloat = 375
     @State private var attachmentSheet = false
     @State private var sheetActions: [ComposerMenuAction] = []
-    @State private var pendingSheetAction: (() -> Void)?
+    @State private var pendingSheetAction: String?
+    @State private var actionGeneration = UUID()
     private struct EditorIdentity: Hashable {
       let context: String?
       let secure: Bool
@@ -164,8 +171,40 @@
       EditorIdentity(context: configuration.dictationContextID, secure: configuration.secureEntry,
                      background: configuration.privateInput && scenePhase == .background)
     }
-    private var ready: Bool {
-      !configuration.inputLocked && !markedInput && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || configuration.hasProtectedAttachment)
+    // Replacing the actual text buffer resets the native undo stack and IME,
+    // but must not tear down the picker session, camera or subsequent transfers.
+    private struct InputIdentity: Hashable {
+      let editor: EditorIdentity
+      let buffer: ComposerDraftContent.Buffer
+    }
+    private var inputIdentity: InputIdentity {
+      InputIdentity(editor: editorIdentity, buffer: content.buffer)
+    }
+    private var holdsEditor: Bool { content.buffer.holdsEditor(attachmentActive: attachmentActivity) }
+    private var blocksPickerFocus: Bool { returningFromPicker || holdsEditor }
+    private var editorLocked: Bool { configuration.inputLocked || holdsEditor }
+    private var returningFromPicker: Bool {
+      photoPicker || filePicker || pickerSession.source == .files
+    }
+    private var attachmentActivity: Bool {
+      importing || returningFromPicker || !photos.isEmpty || cameraRequest != nil
+    }
+    private var content: ComposerDraftContent {
+      ComposerDraftContent(text: text, hasFiles: !attachments.isEmpty,
+                           hasProtectedCard: configuration.hasProtectedAttachment)
+    }
+    private var hasSubmission: Bool { content.hasSubmission }
+    private var validatedSubmission: ComposerSubmission? {
+      let available = attached && scenePhase == .active && !configuration.inputLocked && !markedInput && !isGenerating &&
+        !attachmentActivity && !voicePanelVisible && !recorder.active && !recorder.pending &&
+        !attachmentSheet && pendingSheetAction == nil && pendingRemoval == nil && portal.panel == .none && error == nil
+      return content.validated(when: available, make: { raw in
+        ComposerSubmission(text: raw, attachments: attachments, model: currentModel)
+      }, canSubmit: canSubmit)
+    }
+    private var ready: Bool { validatedSubmission != nil }
+    private var primaryEnabled: Bool {
+      ComposerActivationGate.primaryEnabled(generating: isGenerating, stopping: configuration.isStopping, ready: ready)
     }
     private var expanded: Bool { focused || !attachments.isEmpty || !text.isEmpty }
     private var editorPrivate: Bool { configuration.privateInput && !configuration.allowPrivateTextSuggestions || configuration.hasProtectedAttachment }
@@ -174,12 +213,20 @@
         (!configuration.privateInput || configuration.allowPrivateOnDeviceDictation)
     }
     private var stableDockEnabled: Bool { configuration.useStableChatDock && !configuration.showModel }
+    private func animation(_ role: KelvinInteractionMotion) -> Animation? {
+      role.animation(reduced: reducedMotion)
+    }
     private var motion: Animation? {
-      reducedMotion
-        ? nil
-        : .spring(
-          response: max(0.1, configuration.response),
-          dampingFraction: min(1, max(0.1, configuration.damping)), blendDuration: 0.10)
+      guard !reducedMotion else { return nil }
+      // Older hosts may customize the morph spring. Validate their input and
+      // use the common presentation curve for the defaults.
+      let response = configuration.response
+      let damping = configuration.damping
+      guard response.isFinite, damping.isFinite, response != 0.38 || damping != 0.90 else {
+        return animation(.presentation)
+      }
+      return KelvinInteractionMotion.Timing.spring(response: max(0.1, response),
+        damping: min(1, max(0.1, damping)), blend: 0.10).animation
     }
     private var surface: Color {
       scheme == .dark ? configuration.darkSurface : configuration.lightSurface
@@ -191,10 +238,20 @@
     private var local: Bool { portal.panel == .model || portal.panel == .attachments }
     private var thumb: CGFloat { min(180, max(48, configuration.thumbnailSize)) }
     private var attachmentHeight: Double { attachments.isEmpty ? 0 : Double(thumb + 16) }
-    private var remaining: Int { max(0, configuration.importLimits.maxCount - attachments.count) }
+    private var remaining: Int {
+      max(0, max(0, configuration.importLimits.maxCount) - attachments.count)
+    }
+    private var readableBytes: Int {
+      configuration.importLimits.bytesAvailable(after: attachments.lazy.map { $0.data.count },
+                                                 absoluteLimit: ComposerFileRead.absoluteItemLimit)
+    }
+    private var allowsLocalActions: Bool {
+      !configuration.hasProtectedAttachment && !configuration.secureEntry && attachments.isEmpty
+    }
     private var menuAvailable: Bool {
       configuration.showCamera || configuration.showPhotos || configuration.showFiles
         || configuration.showPlugins || configuration.showPassword || !configuration.extraActions.isEmpty
+        || (allowsLocalActions && (configuration.onDocuments != nil || configuration.onNewTaskDraft != nil))
     }
     var body: some View {
       lifecycleSurface
@@ -204,7 +261,7 @@
     private var morphSurface: some View {
       ComposerMorph(
         width: Double(availableWidth), expansion: expanded ? 1 : 0, textHeight: Double(textHeight),
-        attachmentHeight: attachmentHeight, sendVisibility: ready || isGenerating ? 1 : 0,
+        attachmentHeight: attachmentHeight, sendVisibility: hasSubmission || isGenerating ? 1 : 0,
         showMicrophone: configuration.showMicrophone, recordingVisibility: recorder.active ? 1 : 0
       ) { g, progress, sendProgress in
         morphLayers(g, progress: progress, sendProgress: sendProgress)
@@ -214,7 +271,12 @@
       ZStack(alignment: .topLeading) {
         baseLayer(g, progress: progress, sendProgress: sendProgress)
         if local {
-          localBackdrop(g)
+          if reducedTransparency {
+            RoundedRectangle(cornerRadius: CGFloat(g.radius))
+              .fill(Color(uiColor: .secondarySystemBackground))
+              .padding(.horizontal, CGFloat(g.inset))
+              .allowsHitTesting(false)
+          } else { localBackdrop(g) }
           if portal.panel == .model { positionedModel(g) }
           if portal.panel == .attachments { positionedAttachments(g) }
         }
@@ -244,7 +306,7 @@
       return RoundedRectangle(cornerRadius: CGFloat(g.radius))
         .fill(.regularMaterial)
         .mask(gradient)
-        .opacity(reducedTransparency ? 0 : 0.8)
+        .opacity(0.8)
         .frame(width: width, height: CGFloat(g.height))
         .position(x: availableWidth / 2, y: CGFloat(g.height / 2))
         .allowsHitTesting(false)
@@ -252,7 +314,7 @@
     private func positionedModel(_ g: ComposerGeometry) -> some View {
       let width: CGFloat = max(1, availableWidth - 48)
       let y: CGFloat = max(46, CGFloat(g.height) - 43)
-      let transition: AnyTransition = .scale(scale: 0.92, anchor: .bottom).combined(with: .opacity)
+      let transition: AnyTransition = reducedMotion ? .identity : .scale(scale: 0.92, anchor: .bottom).combined(with: .opacity)
       return modelSelector.frame(width: width)
         .position(x: availableWidth / 2, y: y)
         .transition(transition)
@@ -260,7 +322,7 @@
     private func positionedAttachments(_ g: ComposerGeometry) -> some View {
       let width: CGFloat = max(1, availableWidth - 32)
       let y: CGFloat = max(48, CGFloat(g.height) - 51)
-      let transition: AnyTransition = .scale(scale: 0.95, anchor: .bottom).combined(with: .opacity)
+      let transition: AnyTransition = reducedMotion ? .identity : .scale(scale: 0.95, anchor: .bottom).combined(with: .opacity)
       return attachmentPanel.frame(width: width)
         .position(x: availableWidth / 2, y: y)
         .transition(transition)
@@ -281,8 +343,9 @@
       let h: CGFloat = CGFloat(portal.menuActions.count) * 58 + 16
       let x: CGFloat = min(CGFloat(g.inset) + w / 2, availableWidth - w / 2)
       let y: CGFloat = CGFloat(g.plus.midY) - h / 2 + 14
-      let transition: AnyTransition = reducedMotion ? .opacity : .scale(scale: 0.94, anchor: .bottomLeading).combined(with: .opacity)
+      let transition: AnyTransition = reducedMotion ? .identity : .scale(scale: 0.94, anchor: .bottomLeading).combined(with: .opacity)
       return ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: w, activate: portal.activate)
+        .accessibilityAction(.escape) { portal.dismiss() }
         .position(x: x, y: y)
         .transition(transition)
         .zIndex(10)
@@ -305,9 +368,9 @@
                      placeholder: configuration.placeholder, expansion: 1,
                      maxHeight: layout.editorLimit,
                      privateInput: editorPrivate, secureEntry: configuration.secureEntry,
-                     centeredSingleLine: !stableExpanded, singleLine: configuration.secureEntry, locked: configuration.inputLocked,
-                     markedInput: $markedInput)
-            .id(editorIdentity)
+                     centeredSingleLine: !stableExpanded, singleLine: configuration.secureEntry, locked: editorLocked,
+                     markedInput: $markedInput, onSubmitShortcut: submitFromKeyboard)
+            .id(inputIdentity)
             .frame(height: layout.editorHeight)
             .padding(.leading, layout.leading)
             .padding(.trailing, layout.trailing)
@@ -318,14 +381,7 @@
         .frame(height: layout.height)
       }
       .padding(4)
-      // Glass can keep the previous appearance when the system theme changes
-      // under a live UITextView. Resolve the surface without recreating the editor.
-      .background(surface, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
-      .overlay {
-        RoundedRectangle(cornerRadius: 27, style: .continuous)
-          .strokeBorder(.primary.opacity(0.10), lineWidth: 0.5)
-          .allowsHitTesting(false)
-      }
+      .background { Color.clear.modifier(ComposerGlass(radius: 27, enabled: configuration.useLiquidGlass)) }
       .padding(.horizontal, 12)
       .padding(.vertical, 4)
       // No parent drag/tap recognizers over UITextView: UIKit owns selection and keyboard gestures.
@@ -334,8 +390,10 @@
         pendingSheetAction = nil; sheetActions = []
         defer { restoreSheetFocus = false }
         guard attached, scenePhase == .active, !configuration.inputLocked, !isGenerating else { return }
-        if let action { action() }
-        else if restoreSheetFocus { focused = true }
+        if let action, let current = menuItems().first(where: { $0.id == action }) {
+          if restoreSheetFocus && (action == "documents" || action == "newDraft" || action == "password") { focused = true }
+          current.run()
+        } else if restoreSheetFocus { focused = true }
       }) {
         attachmentSheetContent
       }
@@ -346,27 +404,32 @@
             VStack(spacing: 0) {
               ForEach(sheetActions) { item in
                 Button {
-                  guard attachmentSheet, pendingSheetAction == nil else { return }
-                  pendingSheetAction = item.run
+                  guard attachmentSheet, pendingSheetAction == nil,
+                        sheetActions.contains(where: { $0.instance == item.instance }) else { return }
+                  pendingSheetAction = item.id
                   attachmentSheet = false
                 } label: {
                   HStack(spacing: 14) {
                     Image(systemName: item.icon).font(.title3).frame(width: 32)
-                    Text(item.title).font(.body)
-                    Spacer()
+                    Text(verbatim: item.title).font(.body)
+                      .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                     Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
-                  }.padding(.horizontal, 20).frame(minHeight: 56).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityIdentifier("kelvin.composer.menu." + item.id)
+                      .accessibilityHidden(true)
+                  }.padding(.horizontal, 20).padding(.vertical, 8).frame(minHeight: 56).contentShape(Rectangle())
+                }.buttonStyle(KelvinPressStyle(scales: false)).accessibilityLabel(item.title)
+                  .accessibilityIdentifier("kelvin.composer.menu." + item.id)
                 if item.id != sheetActions.last?.id { Divider().padding(.leading, 66) }
               }
             }.padding(.vertical, 8)
           }.navigationTitle(configuration.attachmentTitle).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(configuration.closeTitle) { attachmentSheet = false } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(configuration.closeTitle) { attachmentSheet = false }.accessibilityIdentifier("kelvin.composer.menu.close") } }
         }.presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
           .presentationDragIndicator(.visible)
     }
     private var stableControls: some View {
-          HStack(alignment: .center, spacing: 4) {
+      let enabled = primaryEnabled
+      return HStack(alignment: .center, spacing: 4) {
           if menuAvailable {
             if importing {
               Button {
@@ -377,25 +440,24 @@
                   ProgressView().controlSize(.regular)
                   Image(systemName: "stop.fill").font(.system(size: 7))
                 }.frame(width: 44, height: 44).contentShape(Rectangle())
-              }.accessibilityLabel(configuration.localize("Cancel") + ", " + configuration.attachmentTitle)
+              }.buttonStyle(KelvinPressStyle()).accessibilityLabel(configuration.localize("Cancel") + ", " + configuration.attachmentTitle)
                 .accessibilityIdentifier("kelvin.composer.cancelImport")
             } else if configuration.compactAttachmentMenu && hosted {
-              Button { softImpact(0.4); toggleMenu() } label: {
+              Button { toggleMenu() } label: {
                 Image(systemName: "plus").font(.system(size: 24, weight: .medium)).foregroundStyle(Color.primary)
                   .frame(width: 44, height: 44).contentShape(Rectangle())
-              }.buttonStyle(.plain).accessibilityLabel(configuration.attachmentTitle)
+              }.buttonStyle(KelvinPressStyle()).accessibilityLabel(configuration.attachmentTitle)
                 .accessibilityIdentifier("kelvin.composer.attach")
                 .anchorPreference(key: PlusAnchor.self, value: .bounds) { $0 }
-                .disabled(configuration.inputLocked || importing || isGenerating)
+                .disabled(configuration.inputLocked || markedInput || attachmentActivity || isGenerating)
             } else if configuration.inlineAttachmentMenu {
               Menu {
                 ForEach(menuItems()) { item in Button(action: item.run) { Label(item.title, systemImage: item.icon) } }
               } label: { Image(systemName: "plus").font(.system(size: 24, weight: .medium)).foregroundStyle(Color.primary).frame(width: 44, height: 44).contentShape(Rectangle()) }
-              .simultaneousGesture(TapGesture().onEnded { softImpact(0.4) })
-              .accessibilityLabel(configuration.attachmentTitle).disabled(configuration.inputLocked || importing || isGenerating)
+              .accessibilityLabel(configuration.attachmentTitle).disabled(configuration.inputLocked || markedInput || attachmentActivity || isGenerating)
             } else {
               action("plus", title: configuration.attachmentTitle) { toggleMenu() }
-                .frame(width: 44, height: 44).disabled(configuration.inputLocked || importing || isGenerating)
+                .frame(width: 44, height: 44).disabled(configuration.inputLocked || markedInput || attachmentActivity || isGenerating)
             }
           }
             if configuration.secureEntry {
@@ -407,23 +469,24 @@
             action(configuration.microphoneSymbol, title: configuration.voiceTitle) { beginVoice() }
               .frame(width: 44, height: 44)
               .accessibilityIdentifier("kelvin.composer.dictate")
-              .disabled(configuration.inputLocked || markedInput || importing || dictation.pending || recorder.pending)
+              .disabled(configuration.inputLocked || markedInput || attachmentActivity || dictation.pending || recorder.pending)
           }
-          if !configuration.showMicrophone || !voiceAllowed || markedInput || ready || isGenerating {
+          if !configuration.showMicrophone || !voiceAllowed || markedInput || hasSubmission || isGenerating {
           Button(action: submitOrStop) {
-            Image(systemName: isGenerating ? "stop.fill" : "arrow.up")
+            Image(systemName: isGenerating ? "stop.fill" : configuration.sendSymbol)
               .font(.system(size: 18, weight: .semibold))
               .foregroundStyle(configuration.sendForeground)
               .frame(width: 34, height: 34)
               .background(configuration.accent, in: Circle())
-              .opacity(isGenerating || ready ? 1 : 0.30)
+              .opacity(enabled ? 1 : 0.30)
               .frame(width: 44, height: 44)
               .contentShape(Rectangle())
-          }.buttonStyle(.plain)
+          }.buttonStyle(KelvinPressStyle(dimsDisabled: false))
             .id(isGenerating)
             .accessibilityIdentifier(isGenerating ? "kelvin.composer.stop" : "kelvin.composer.send")
             .accessibilityLabel(isGenerating ? configuration.stopTitle : configuration.sendTitle)
-            .disabled(!isGenerating && (!ready || importing || !canSubmit(.init(text: text, attachments: attachments, model: currentModel))))
+            .accessibilityHint(Text(verbatim: isGenerating || enabled ? "" : configuration.submissionHint ?? ""))
+            .disabled(!enabled)
           }
           }
           .frame(height: 44)
@@ -441,7 +504,7 @@
           .accessibilityHidden(voicePanelVisible)
           .frame(height: voicePanelVisible ? 0 : nil)
         if dictation.active || dictation.pending {
-          dictationPanel.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+          dictationPanel.transition(reducedMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
         } else if stableDockEnabled && recorder.active {
           voiceBar.padding(4)
             .background { Color.clear.modifier(ComposerGlass(radius: 27, enabled: configuration.useLiquidGlass)) }
@@ -453,12 +516,13 @@
           Color.clear.onAppear { availableWidth = proxy.size.width }.onChange(of: proxy.size.width) { _, w in availableWidth = w }
         }
       }
-      .animation(stableDockEnabled ? nil : motion, value: expanded).animation(motion, value: attachments.count)
-      .animation(stableDockEnabled ? nil : motion, value: textHeight).animation(motion, value: portal.panel)
-      .animation(stableDockEnabled ? nil : motion, value: ready)
-      .animation(stableDockEnabled ? nil : motion, value: isGenerating)
-      .animation(motion, value: recorder.active).animation(motion, value: voicePanelVisible)
-      .animation(motion, value: revealDictation)
+      .animation(stableDockEnabled ? nil : motion, value: expanded)
+      .animation(stableDockEnabled ? nil : animation(.resize), value: textHeight)
+      .animation(stableDockEnabled ? nil : animation(.feedback), value: hasSubmission)
+      .animation(stableDockEnabled ? nil : animation(.status), value: isGenerating)
+      .animation(animation(.disclosure), value: recorder.active)
+      .animation(animation(voicePanelVisible ? .presentation : .dismissal), value: voicePanelVisible)
+      .animation(animation(.disclosure), value: revealDictation)
     }
     private var photoPickerSurface: some View {
       let request = pickerSession.id
@@ -471,10 +535,13 @@
         isPresented: $photoPicker, selection: selection, maxSelectionCount: max(1, remaining),
         matching: .images
       )
-      .onChange(of: photoPicker || filePicker || cameraPicker) { _, open in
-        guard !open, restorePickerFocus else { return }
-        restorePickerFocus = false
-        if attached && scenePhase == .active && !configuration.inputLocked { focused = true }
+      .onChange(of: attachmentActivity) { _, active in
+        configuration.onAttachmentActivityChanged?(active)
+      }
+      .onChange(of: blocksPickerFocus) { _, covered in
+        // The first accepted file selects the caption. Avoid opening the
+        // keyboard on the previous chat during a slow first download.
+        if !covered { restoreFocusAfterPicker() }
       }
       .onChange(of: photos) { _, items in if !items.isEmpty { importPhotos(items) } }
     }
@@ -486,23 +553,46 @@
         onCompletion: { result in
           guard pickerSession.consume(.files, id: request) else { return }
           importFiles(result)
-        }
+        },
+        onCancellation: { _ = pickerSession.consume(.files, id: request) }
       )
     }
     private var pickerSurface: some View {
-      let request = pickerSession.id
+      // Retain the presentation ID until onDismiss. consume() changes the
+      // picker session ID as soon as the first completion is accepted.
+      let request = cameraRequest?.id
       let finish: (Data?) -> Void = { data in
-        guard pickerSession.consume(.camera, id: request) else { return }
+        guard let request, cameraPicker, cameraRequest?.id == request,
+              pickerSession.consume(.camera, id: request) else { return }
+        cameraRequest?.end(id: request)
         cameraPicker = false
-        if let data { importCamera(data) }
+        if let data, cameraAllowed, cameraRequest?.context == editorIdentity { importCamera(data) }
+      }
+      let dismissed: () -> Void = {
+        guard let request, cameraRequest?.id == request else { return }
+        if cameraPicker { finish(nil) }
+        cameraRequest?.didDismiss(id: request)
       }
       return filePickerSurface
-      .sheet(isPresented: Binding(get: { cameraPicker && configuration.compactCamera }, set: { if !$0 { cameraPicker = false } })) {
+      .sheet(isPresented: Binding(get: { cameraPicker && configuration.compactCamera },
+                                  set: { if !$0 { finish(nil) } }), onDismiss: dismissed) {
         ComposerCompactCamera(completion: finish)
           .presentationDetents([.fraction(0.60)]).presentationDragIndicator(.hidden).presentationCornerRadius(30)
       }
-      .fullScreenCover(isPresented: Binding(get: { cameraPicker && !configuration.compactCamera }, set: { if !$0 { cameraPicker = false } })) {
+      .fullScreenCover(isPresented: Binding(get: { cameraPicker && !configuration.compactCamera },
+                                            set: { if !$0 { finish(nil) } }), onDismiss: dismissed) {
         ComposerCamera(completion: finish).ignoresSafeArea()
+      }
+      .onChange(of: cameraRequest) { _, _ in advanceCamera() }
+      .onChange(of: cameraAllowed) { _, allowed in if !allowed { cancelCamera() } }
+      .onChange(of: error) { _, value in
+        if value == nil { advanceCamera(); restoreFocusAfterPicker() }
+      }
+    }
+    private func restoreFocusAfterPicker() {
+      if pickerReturn.consume(in: editorIdentity, allowed: attached && !isGenerating && !configuration.inputLocked,
+                              active: scenePhase == .active, covered: blocksPickerFocus || attachmentSheet || error != nil) {
+        focused = true
       }
     }
     private var alertSurface: some View {
@@ -514,8 +604,21 @@
         Text(configuration.localize(error ?? ""))
       }
     }
-    private var focusLifecycleSurface: some View {
+    private var removalSurface: some View {
       alertSurface
+      .confirmationDialog(configuration.localize("Discard changes?"), isPresented: Binding(
+        get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
+      ), titleVisibility: .visible, presenting: pendingRemoval) { id in
+        Button(configuration.localize("Remove"), role: .destructive) {
+          pendingRemoval = nil
+          guard attachments.count == 1 else { return }
+          removeAttachment(id)
+        }
+        Button(configuration.localize("Cancel"), role: .cancel) { pendingRemoval = nil }
+      }
+    }
+    private var focusLifecycleSurface: some View {
+      removalSurface
       .accessibilityAction(.escape) {
         if portal.panel != .none {
           portal.dismiss()
@@ -529,9 +632,14 @@
       }
       .onChange(of: focused) { _, new in if !new && portal.panel != .none { portal.dismiss() } }
       .onChange(of: attachments.count) { _, count in
+        if activation.hasPendingSend { activation = ComposerActivationGate() }
         if portal.panel == .menu || (count == 0 && portal.panel == .attachments) { portal.dismiss() }
       }
+      .onChange(of: reducedMotion) { _, _ in
+        portal.animation = animation(.dismissal)
+      }
       .onChange(of: models) { _, items in
+        if portal.panel == .model { portal.dismiss() }
         if !items.indices.contains(model) {
           model = max(0, min(model, items.count - 1))
           portal.dismiss()
@@ -544,12 +652,22 @@
         markedInput = false
         resetTransientInput()
       }
+      .onChange(of: content.buffer) { _, _ in
+        markedInput = false
+        pendingRemoval = nil
+        actionGeneration = UUID()
+        activation = ComposerActivationGate()
+        resetVoiceInput()
+      }
       .onChange(of: pendingDictationSend) { _, send in
         if send {
           pendingDictationSend = false
-          let matches = pendingDictationContext == configuration.dictationContextID
+          let matches = pendingDictationContext == inputIdentity
           pendingDictationContext = nil
-          if matches && scenePhase == .active && !isGenerating && voiceAllowed && configuration.showMicrophone { submitOrStop() }
+          if matches && scenePhase == .active && !isGenerating && voiceAllowed && configuration.showMicrophone {
+            if ready { submitOrStop() }
+            else if focusBeforeVoice && !configuration.inputLocked { focused = true }
+          }
         }
       }
       .onChange(of: configuration.inputLocked) { _, locked in
@@ -559,16 +677,17 @@
     private var voiceAvailabilitySurface: some View {
       dictationLifecycleSurface
       .onChange(of: voiceAllowed) { _, allowed in
-        if !allowed { dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false }
+        if !allowed { resetVoiceInput() }
       }
       .onChange(of: configuration.showMicrophone) { _, visible in
-        if !visible { dictation.cancel(); recorder.cancel(); pendingDictationSend = false; revealDictation = false }
+        if !visible { resetVoiceInput() }
       }
       .onChange(of: isGenerating) { _, generating in
         if generating { resetTransientInput() }
+        else { activation = ComposerActivationGate() }
       }
       .onChange(of: dictation.active) { _, active in
-        if active { focused = false; softImpact(0.55) }
+        if active { focused = false }
         configuration.onDictationActivity(active, 0)
       }
       .onChange(of: dictation.levels) { _, levels in
@@ -577,8 +696,9 @@
       }
       .onDisappear { configuration.onDictationActivity(false, 0) }
       .onChange(of: text) { _, new in
+        if activation.hasPendingSend { activation = ComposerActivationGate() }
         if (dictation.active || dictation.pending) && new != dictation.draft.original {
-          dictation.cancel(); revealDictation = false
+          resetVoiceInput()
         }
       }
     }
@@ -616,25 +736,38 @@
         // context and background changes invalidate its request separately.
         guard !cameraPicker, !filePicker, !photoPicker else { return }
         attached = false
+        if attachmentActivity { configuration.onAttachmentActivityChanged?(false) }
         resetTransientInput()
       }
       .onChange(of: scenePhase) { _, phase in
-        if phase != .active && configuration.compactAttachmentMenu && portal.panel == .menu { portal.dismiss() }
+        if phase != .active && configuration.compactAttachmentMenu && portal.panel == .menu {
+          // Avoid an outgoing menu or a retained action in the app switcher.
+          portal.animation = nil
+          portal.dismiss()
+        } else if phase != .active { portal.dismiss() }
         if phase == .background { resetTransientInput() }
+        else if phase == .active { advanceCamera(); restoreFocusAfterPicker() }
       }
     }
     private func resetTransientInput() {
+      actionGeneration = UUID()
       cancelImports()
-      cameraPermissionGeneration = UUID()
+      activation = ComposerActivationGate()
+      cancelCamera()
       pickerSession.invalidate()
-      restorePickerFocus = false; restoreSheetFocus = false
-      photos = []; cameraPicker = false; photoPicker = false; filePicker = false
+      pickerReturn.cancel(); restoreSheetFocus = false
+      photos = []; photoPicker = false; filePicker = false
       pendingSheetAction = nil; attachmentSheet = false; sheetActions = []
-      pendingDictationContext = nil; pendingDictationSend = false; revealDictation = false
-      if dictation.active || dictation.pending || dictation.finishing { dictation.cancel() }
-      if recorder.active || recorder.pending { recorder.cancel() }
+      pendingRemoval = nil
+      resetVoiceInput()
       error = nil
       portal.dismiss()
+    }
+    private func resetVoiceInput() {
+      activeDictationContext = nil; pendingDictationContext = nil
+      pendingDictationSend = false; revealDictation = false
+      if dictation.active || dictation.pending || dictation.finishing { dictation.cancel() }
+      if recorder.active || recorder.pending { recorder.cancel() }
     }
     @ViewBuilder private func base(_ g: ComposerGeometry, progress: Double, sendProgress: Double)
       -> some View
@@ -652,15 +785,16 @@
           text: $text, focused: $focused, height: $textHeight,
           placeholder: configuration.placeholder, expansion: progress,
           maxHeight: min(240, max(32, configuration.maxTextHeight)), privateInput: editorPrivate,
-          locked: configuration.inputLocked, markedInput: $markedInput).id(editorIdentity), g.text,
+          secureEntry: configuration.secureEntry, singleLine: configuration.secureEntry,
+          locked: editorLocked, markedInput: $markedInput, onSubmitShortcut: submitFromKeyboard).id(inputIdentity), g.text,
         transitionPart: .text
       ).opacity(recorder.active ? 0 : 1)
       placed(
-        action("plus", title: configuration.attachmentTitle) { softImpact(0.4); toggleMenu() }.anchorPreference(
+        action("plus", title: configuration.attachmentTitle) { toggleMenu() }.anchorPreference(
           key: PlusAnchor.self, value: .bounds
         ) { $0 }, g.plus
       ).opacity(menuAvailable && !recorder.active ? 1 : 0).disabled(
-        !menuAvailable || recorder.pending || configuration.inputLocked)
+        !menuAvailable || recorder.pending || configuration.inputLocked || markedInput || attachmentActivity || isGenerating)
       placed(modelControl, g.model
       ).opacity(
         configuration.showModel && !models.isEmpty && !recorder.active
@@ -668,20 +802,21 @@
       ).allowsHitTesting(expanded && configuration.showModel && !models.isEmpty && !configuration.inputLocked)
         .accessibilityHidden(!expanded || !configuration.showModel || models.isEmpty)
       placed(action(configuration.microphoneSymbol, title: configuration.voiceTitle) { beginVoice() }, g.mic).opacity(
-        configuration.showMicrophone && !recorder.active ? 1 : 0
-      ).disabled(!configuration.showMicrophone || recorder.pending || configuration.inputLocked)
+        configuration.showMicrophone && voiceAllowed && !recorder.active ? 1 : 0
+      ).disabled(!configuration.showMicrophone || !voiceAllowed || recorder.pending || configuration.inputLocked || markedInput || importing || isGenerating)
       placed(
         Button(action: submitOrStop) {
-          Image(systemName: isGenerating ? "stop.fill" : "arrow.up").font(
+          Image(systemName: isGenerating ? "stop.fill" : configuration.sendSymbol).font(
             .system(size: 18, weight: .semibold)
           ).foregroundStyle(configuration.sendForeground).frame(width: 32, height: 32).background(
             configuration.accent, in: Circle()
           ).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(
+        }.buttonStyle(KelvinPressStyle()).accessibilityLabel(
           isGenerating ? configuration.stopTitle : configuration.sendTitle), g.send
-      ).opacity(recorder.active ? 0 : sendProgress).allowsHitTesting(ready || isGenerating)
-        .accessibilityHidden(!ready && !isGenerating)
-        .disabled(!isGenerating && (importing || !canSubmit(.init(text: text, attachments: attachments, model: currentModel))))
+      ).opacity(recorder.active ? 0 : sendProgress).allowsHitTesting(hasSubmission || isGenerating)
+        .accessibilityHidden(!hasSubmission && !isGenerating)
+        .accessibilityHint(Text(verbatim: isGenerating || ready ? "" : configuration.submissionHint ?? ""))
+        .disabled(!primaryEnabled)
     }
     private var modelLabel: some View {
       HStack(spacing: 4) {
@@ -695,14 +830,19 @@
       if configuration.useSystemModelMenu {
         Menu {
           ForEach(Array(models.enumerated()), id: \.offset) { entry in
-            Button { if models.indices.contains(entry.offset), models[entry.offset] == entry.element { model = entry.offset } } label: {
+            Button {
+              guard models.indices.contains(entry.offset), models[entry.offset] == entry.element,
+                    currentModel != entry.offset, !configuration.inputLocked else { return }
+              model = entry.offset
+              selectionChanged()
+            } label: {
               if entry.offset == currentModel { Label(entry.element, systemImage: "checkmark") }
               else { Text(entry.element) }
             }
           }
         } label: { modelLabel }.buttonStyle(.plain).disabled(configuration.inputLocked)
       } else {
-        Button { toggle(.model) } label: { modelLabel }.buttonStyle(.plain).disabled(configuration.inputLocked)
+        Button { toggle(.model) } label: { modelLabel }.buttonStyle(KelvinPressStyle()).disabled(configuration.inputLocked)
       }
     }
     private func placed<V: View>(_ view: V, _ f: ComposerGeometry.Frame, transitionPart: ComposerTransitionPart? = nil) -> some View {
@@ -718,12 +858,13 @@
         Image(systemName: icon).font(.system(size: 21, weight: .regular)).frame(
           maxWidth: .infinity, maxHeight: .infinity
         ).contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityLabel(title)
+      }.buttonStyle(KelvinPressStyle()).accessibilityLabel(title)
     }
     private func toggle(_ panel: ComposerPanel) {
       guard !configuration.inputLocked else { return }
-      portal.animation = motion
-      withAnimation(motion) { portal.panel = portal.panel == panel ? .none : panel }
+      portal.animation = animation(.dismissal)
+      if portal.panel == panel { portal.dismiss() }
+      else { portal.present(panel, using: motion) }
     }
     private func menuItems() -> [ComposerMenuAction] {
       var items: [ComposerMenuAction] = []
@@ -743,12 +884,13 @@
             run: {
               portal.dismiss()
               if let onPhotos { onPhotos(); return }
-              guard !importing else { return }
-              guard remaining > 0 else {
+              guard !attachmentActivity else { return }
+              pickerReturn.record(editorIdentity, wasFocused: focused || restoreSheetFocus)
+              guard readableBytes > 0 else {
                 error = "Attachment limit reached"
                 return
               }
-              restorePickerFocus = focused || restoreSheetFocus
+              focused = false
               pickerSession.begin(.photos)
               photoPicker = true
             }))
@@ -760,18 +902,27 @@
             run: {
               portal.dismiss()
               if let onFiles { onFiles(); return }
-              guard !importing else { return }
-              guard remaining > 0 else {
+              guard !attachmentActivity else { return }
+              pickerReturn.record(editorIdentity, wasFocused: focused || restoreSheetFocus)
+              guard readableBytes > 0 else {
                 error = "Attachment limit reached"
                 return
               }
-              restorePickerFocus = focused || restoreSheetFocus
+              focused = false
               pickerSession.begin(.files)
               filePicker = true
             }))
       }
       if configuration.showPassword {
         items.append(.init(id: "password", icon: "key.horizontal.fill", title: configuration.passwordTitle, run: { portal.dismiss(); onPassword() }))
+      }
+      if allowsLocalActions, let open = configuration.onDocuments {
+        items.append(.init(id: "documents", icon: "doc.text", title: configuration.localize("Kelvin Documents"),
+                           run: { portal.dismiss(); open() }))
+      }
+      if allowsLocalActions, let create = configuration.onNewTaskDraft {
+        items.append(.init(id: "newDraft", icon: "square.and.pencil", title: configuration.localize("New task draft"),
+                           run: { portal.dismiss(); create() }))
       }
       if configuration.showPlugins {
         items.append(
@@ -785,13 +936,24 @@
       for action in configuration.extraActions {
         items.append(.init(id: action.id, icon: action.icon, title: action.title, run: { portal.dismiss(); action.run() }))
       }
-      return items
+      // A native Menu can retain the original closures past a context change.
+      // The custom portal and sheet also verify their own presentation IDs.
+      let generation = actionGeneration
+      return items.map { item in
+        ComposerMenuAction(id: item.id, icon: item.icon, title: item.title, run: {
+          guard generation == actionGeneration, attached, scenePhase == .active,
+                !configuration.inputLocked, !markedInput, !isGenerating, !attachmentActivity else { return }
+          item.run()
+        })
+      }
     }
     private func toggleMenu() {
       if portal.panel == .menu { portal.dismiss(); return }
       guard !configuration.inputLocked, !isGenerating, !importing, scenePhase == .active else { return }
+      guard attached, !markedInput, !attachmentSheet, pendingSheetAction == nil, pendingRemoval == nil, !attachmentActivity else { return }
       let items = menuItems()
       guard !items.isEmpty else { return }
+      softImpact(0.4)
       if stableDockEnabled && (verticalSize == .compact || dynamicTypeSize.isAccessibilitySize || !(configuration.compactAttachmentMenu && hosted)) {
         pendingSheetAction = nil; sheetActions = items
         restoreSheetFocus = focused
@@ -803,20 +965,26 @@
       portal.useGlass = configuration.useLiquidGlass
       toggle(.menu)
     }
+    private func submitFromKeyboard() {
+      // A repeated shortcut must never cancel the response it just started.
+      guard !isGenerating else { return }
+      submitOrStop()
+    }
     private func submitOrStop() {
       guard attached, scenePhase == .active else { return }
       if isGenerating {
+        guard primaryEnabled, activation.accept(.stop, now: ProcessInfo.processInfo.systemUptime) else { return }
         softImpact()
         onStop()
         return
       }
-      guard ready, !importing else { return }
-      let payload = ComposerSubmission(text: text, attachments: attachments, model: currentModel)
-      guard canSubmit(payload) else { return }
+      guard let payload = validatedSubmission else { return }
+      guard activation.accept(.send, now: ProcessInfo.processInfo.systemUptime) else { return }
+      if pickerSession.source == .photos { pickerSession.invalidate() }
       softImpact(0.65)
       portal.dismiss()
       onSend(payload)
-      withAnimation(motion) {
+      withAnimation(stableDockEnabled ? nil : animation(.removal)) {
         if configuration.clearOnSend {
           text = ""
           attachments = []
@@ -824,44 +992,81 @@
         if configuration.dismissKeyboardOnSend { focused = false }
       }
     }
+    private var cameraAllowed: Bool {
+      attached && configuration.builtInCamera && configuration.showCamera && !configuration.inputLocked &&
+        !configuration.hasProtectedAttachment && !configuration.secureEntry &&
+        !isGenerating && !voicePanelVisible && !photoPicker && !filePicker
+    }
+    private func cancelCamera() {
+      cameraPermissionTask?.cancel()
+      cameraPermissionTask = nil
+      cameraPermissionGeneration = UUID()
+      if pickerSession.source == .camera { pickerSession.invalidate() }
+      cameraPicker = false
+      cameraRequest = nil
+    }
+    private func advanceCamera() {
+      guard var request = cameraRequest else { return }
+      let effect = request.advance(context: editorIdentity, allowed: cameraAllowed,
+                                   active: scenePhase == .active,
+                                   obstructed: error != nil || attachmentSheet || portal.panel != .none)
+      switch effect {
+      case .wait: return
+      case .discard: cancelCamera()
+      case .refocus:
+        pickerReturn.record(editorIdentity, wasFocused: true)
+        cancelCamera()
+        restoreFocusAfterPicker()
+      case .alert(let message):
+        error = message
+        cameraRequest = request
+      case .present:
+        cameraRequest = request
+        cameraPicker = true
+      }
+    }
     private func openCamera() {
       guard configuration.builtInCamera else {
         onCamera()
         return
       }
-      guard remaining > 0 else {
-        error = "Attachment limit reached"
+      guard cameraAllowed, cameraRequest == nil, !importing else { return }
+      pickerSession.begin(.camera)
+      let token = pickerSession.id
+      cameraPermissionGeneration = token
+      cameraRequest = ComposerCameraRequest(id: token, context: editorIdentity,
+                                            restoreFocus: focused || restoreSheetFocus)
+      guard readableBytes > 0 else {
+        cameraRequest?.resolve(id: token, failure: "Attachment limit reached")
         return
       }
       guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-        error = "Camera unavailable"
+        cameraRequest?.resolve(id: token, failure: "Camera unavailable")
         return
       }
       guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else {
-        error = "Camera permission is not configured."
+        cameraRequest?.resolve(id: token, failure: "Camera permission is not configured.")
         return
       }
-      let token = UUID(); cameraPermissionGeneration = token
-      let resume = focused || restoreSheetFocus
-      Task { @MainActor in
+      cameraPermissionTask = Task { @MainActor in
         let granted = await AVCaptureDevice.requestAccess(for: .video)
-        guard cameraPermissionGeneration == token, attached, scenePhase != .background, !configuration.inputLocked else { return }
-        if granted {
-          restorePickerFocus = resume
-          pickerSession.begin(.camera)
-          cameraPicker = true
-        } else {
-          error = "Camera access denied"
-        }
+        guard cameraPermissionGeneration == token, attached, !Task.isCancelled else { return }
+        cameraPermissionTask = nil
+        cameraRequest?.resolve(id: token, failure: granted ? nil : "Camera access denied")
       }
     }
+    private func selectionChanged() {
+      guard configuration.haptics, scenePhase == .active else { return }
+      if let feedback = configuration.onSelectionChanged { feedback(); return }
+      UISelectionFeedbackGenerator().selectionChanged()
+    }
     private func softImpact(_ intensity: CGFloat = 0.5) {
-      guard configuration.haptics else { return }
+      guard configuration.haptics, scenePhase == .active else { return }
       if let feedback = configuration.onSoftImpact { feedback(); return }
       UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: intensity)
     }
     private func beginVoice() {
-      guard !configuration.inputLocked, !markedInput, configuration.showMicrophone, voiceAllowed, !isGenerating, !importing, !dictation.active, !dictation.pending, !recorder.active, !recorder.pending else { return }
+      guard attached, scenePhase == .active, !configuration.inputLocked, !markedInput, configuration.showMicrophone, voiceAllowed, !isGenerating, !attachmentActivity, !dictation.active, !dictation.pending, !recorder.active, !recorder.pending else { return }
       portal.dismiss()
       focusBeforeVoice = focused
       if configuration.builtInRecording && !configuration.privateInput {
@@ -871,16 +1076,26 @@
       softImpact(0.4)
       focused = false
       revealDictation = !text.isEmpty
+      let request = inputIdentity
+      activeDictationContext = request
       dictation.start(original: text, locale: configuration.dictationLocale,
         allowsNetwork: configuration.allowsNetworkDictation && !configuration.privateInput, haptics: configuration.haptics,
         onFinish: { value, send in
-          withAnimation(motion) { text = value; revealDictation = false }
-          if send { pendingDictationContext = configuration.dictationContextID; pendingDictationSend = true }
+          guard activeDictationContext == request else { return }
+          activeDictationContext = nil
+          withAnimation(animation(.dismissal)) { text = value; revealDictation = false }
+          if send { pendingDictationContext = request; pendingDictationSend = true }
           else if focusBeforeVoice && scenePhase == .active { focused = true }
-        }, onError: { message in error = message; if focusBeforeVoice && scenePhase == .active { focused = true } })
+        }, onError: { message in
+          guard activeDictationContext == request else { return }
+          activeDictationContext = nil
+          error = message
+          if focusBeforeVoice && scenePhase == .active { focused = true }
+        })
     }
     private func cancelDictation() {
       softImpact()
+      activeDictationContext = nil
       dictation.cancel()
       pendingDictationSend = false
       revealDictation = false
@@ -903,19 +1118,19 @@
             Image(systemName: "xmark").font(.system(size: 17, weight: .medium))
               .foregroundStyle(.primary).frame(width: 32, height: 32)
               .background(.primary.opacity(0.07), in: Circle()).frame(width: 44, height: 44)
-          }.buttonStyle(.plain).accessibilityLabel(configuration.closeTitle)
+          }.buttonStyle(KelvinPressStyle()).accessibilityLabel(configuration.closeTitle)
           Text(voiceDuration(dictation.elapsed)).font(.caption.monospacedDigit())
             .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
             .frame(maxWidth: 82)
           Button {
             softImpact(0.4)
-            withAnimation(motion) { revealDictation.toggle() }
+            withAnimation(animation(.disclosure)) { revealDictation.toggle() }
           } label: {
             Group {
               if dictation.pending { ProgressView().controlSize(.small) }
               else { ComposerWave(levels: dictation.levels).foregroundStyle(configuration.foregroundAccent) }
             }.frame(minWidth: 44, maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
-          }.buttonStyle(.plain).disabled(dictation.pending)
+          }.buttonStyle(KelvinPressStyle()).disabled(dictation.pending)
             .accessibilityLabel(revealDictation ? configuration.dictationHideTitle : configuration.dictationRevealTitle)
           Button {
             softImpact(0.55); dictation.finish(send: false)
@@ -925,14 +1140,15 @@
               else { Image(systemName: "stop.fill").font(.system(size: 14, weight: .semibold)) }
             }.frame(width: 32, height: 32).background(.primary.opacity(0.07), in: Circle())
               .frame(width: 44, height: 44)
-          }.buttonStyle(.plain).disabled(dictation.finishing || dictation.pending).accessibilityLabel(configuration.dictationFinishTitle)
+          }.buttonStyle(KelvinPressStyle()).disabled(dictation.finishing || dictation.pending).accessibilityLabel(configuration.dictationFinishTitle)
           Button {
-            softImpact(0.65); dictation.finish(send: true)
+            // submitOrStop owns the accepted-send feedback.
+            dictation.finish(send: true)
           } label: {
             Image(systemName: "arrow.up").font(.system(size: 18, weight: .semibold))
               .foregroundStyle(configuration.sendForeground).frame(width: 32, height: 32)
               .background(configuration.accent, in: Circle()).frame(width: 44, height: 44)
-          }.buttonStyle(.plain).disabled(dictation.finishing || dictation.pending || isGenerating || importing)
+          }.buttonStyle(KelvinPressStyle()).disabled(dictation.finishing || dictation.pending || isGenerating || importing)
             .accessibilityLabel(configuration.sendTitle)
         }.padding(.horizontal, 1).frame(height: 46)
       }
@@ -956,7 +1172,7 @@
           Image(systemName: "xmark").font(.system(size: 18, weight: .medium)).foregroundStyle(.red)
             .frame(width: 32, height: 32).background(.red.opacity(0.13), in: Circle()).frame(
               width: 44, height: 44)
-        }.buttonStyle(.plain).accessibilityLabel(configuration.closeTitle)
+        }.buttonStyle(KelvinPressStyle()).accessibilityLabel(configuration.closeTitle)
         Text(voiceDuration(recorder.elapsed)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         ComposerWave(levels: recorder.levels).foregroundStyle(configuration.foregroundAccent)
         if !recorder.stopped {
@@ -965,7 +1181,7 @@
           } label: {
             Image(systemName: "stop.fill").font(.system(size: 14)).frame(width: 32, height: 32)
               .background(.primary.opacity(0.08), in: Circle()).frame(width: 44, height: 44)
-          }.buttonStyle(.plain).accessibilityLabel(configuration.stopTitle)
+          }.buttonStyle(KelvinPressStyle()).accessibilityLabel(configuration.stopTitle)
         }
         Button {
           if let url = recorder.finish() { onVoiceRecording(url) }
@@ -975,14 +1191,23 @@
             configuration.sendForeground
           ).frame(width: 32, height: 32).background(configuration.accent, in: Circle()).frame(
             width: 44, height: 44)
-        }.buttonStyle(.plain).accessibilityLabel(configuration.sendTitle)
+        }.buttonStyle(KelvinPressStyle()).accessibilityLabel(configuration.sendTitle)
       }
     }
     private func attachmentPreview(_ item: ComposerAttachment, size: CGFloat) -> some View {
-      Group {
+      let document = stableDockEnabled && item.preview == nil
+      return Group {
         if let image = item.preview {
           if stableDockEnabled { Image(uiImage: image).resizable().scaledToFit() }
           else { Image(uiImage: image).resizable().scaledToFill() }
+        } else if document {
+          HStack(spacing: 8) {
+            Image(systemName: "doc").font(.body).foregroundStyle(.secondary)
+            Text(verbatim: item.name).font(.caption)
+              .lineLimit(dynamicTypeSize.isAccessibilitySize ? 1 : 2).truncationMode(.middle)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .padding(.leading, 10).padding(.trailing, 44)
         } else {
           VStack(spacing: 6) {
             Image(systemName: "doc").font(.title2)
@@ -990,34 +1215,56 @@
           }
         }
       }
-      .frame(width: size, height: size).clipped().background(surface)
+      .frame(width: document ? min(250, max(178, availableWidth - 76)) : size, height: size)
+      .clipped().background(surface).privacySensitive()
       .clipShape(RoundedRectangle(cornerRadius: min(18, size / 6)))
       .accessibilityElement(children: .ignore).accessibilityLabel(item.name)
       .composerTransitionFrame(.attachment(item.id), enabled: configuration.reportsTransitionFrames && size == thumb && portal.panel == .none)
     }
+    private var canRemoveAttachment: Bool {
+      attached && scenePhase == .active && !configuration.inputLocked && !markedInput &&
+        !isGenerating && !voicePanelVisible && !attachmentActivity
+    }
+    private func removeAttachment(_ id: UUID) {
+      guard canRemoveAttachment, attachments.contains(where: { $0.id == id }) else { return }
+      if attachments.count == 1 { focused = false }
+      withAnimation(animation(.removal)) { attachments.removeAll { $0.id == id } }
+    }
     private func thumbnails(size: CGFloat, removable: Bool) -> some View {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 6) {
-          ForEach(attachments) { item in
-            ZStack(alignment: .topTrailing) {
-              if stableDockEnabled || portal.panel == .attachments {
-                attachmentPreview(item, size: size)
-              } else {
-                Button { toggle(.attachments) } label: { attachmentPreview(item, size: size) }
-                  .buttonStyle(.plain).accessibilityLabel(item.name)
+      ScrollViewReader { proxy in
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 6) {
+            ForEach(attachments) { item in
+              ZStack(alignment: .topTrailing) {
+                if stableDockEnabled || portal.panel == .attachments {
+                  attachmentPreview(item, size: size)
+                } else {
+                  Button { toggle(.attachments) } label: { attachmentPreview(item, size: size) }
+                    .buttonStyle(KelvinPressStyle()).accessibilityLabel(item.name)
+                }
+                if removable {
+                  Button {
+                    guard canRemoveAttachment else { return }
+                    if content.removingDiscardsCaption(fileCount: attachments.count) {
+                      pendingRemoval = item.id
+                    } else { removeAttachment(item.id) }
+                  } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(
+                      .white, .black.opacity(reducedTransparency ? 1 : 0.65)
+                    ).frame(width: 44, height: 44).contentShape(Rectangle())
+                  }.buttonStyle(KelvinPressStyle())
+                    .accessibilityLabel(configuration.localize("Remove") + " " + item.name)
+                    .accessibilityIdentifier("kelvin.composer.removeAttachment")
+                    .disabled(!canRemoveAttachment)
+                }
               }
-              if removable {
-                Button {
-                  withAnimation(motion) { attachments.removeAll { $0.id == item.id } }
-                } label: {
-                  Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(
-                    .white, .black.opacity(0.65)
-                  ).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                  .accessibilityLabel(configuration.localize("Remove") + " " + item.name)
-                  .accessibilityIdentifier("kelvin.composer.removeAttachment")
-              }
+              .id(item.id)
             }
+          }
+        }
+        .onChange(of: attachments.count) { old, current in
+          if stableDockEnabled, current > old, let id = attachments.last?.id {
+            proxy.scrollTo(id, anchor: .trailing)
           }
         }
       }
@@ -1026,68 +1273,77 @@
       VStack(alignment: .leading, spacing: 3) {
         thumbnails(size: 52, removable: !configuration.inputLocked).frame(height: 52)
         action("xmark", title: configuration.closeTitle) { portal.dismiss() }.frame(
-          width: 44, height: 36)
+          width: 44, height: 44)
       }
     }
     private var modelSelector: some View {
-      VStack(spacing: 10) {
-        HStack(spacing: 4) {
-          Text(configuration.modelPrefix)
-          Text(modelName).foregroundStyle(configuration.foregroundAccent)
-        }.font(.system(size: 20, weight: .medium))
-        ComposerModelTrack(
-          count: models.count, selection: Binding(get: { currentModel }, set: { model = $0 }),
-          accent: configuration.accent, thumb: configuration.sendForeground, glass: configuration.useLiquidGlass,
-          haptics: configuration.haptics, motion: motion, onDone: { portal.dismiss() })
-      }
+      let generation = portal.generation
+      return ComposerModelTrack(
+        models: models, prefix: configuration.modelPrefix, label: configuration.localize("Model"),
+        selection: Binding(get: { currentModel }, set: { newValue in
+          guard portal.generation == generation, portal.panel == .model, models.indices.contains(newValue) else { return }
+          model = newValue
+        }),
+        accent: configuration.accent, ink: configuration.foregroundAccent,
+        thumb: configuration.sendForeground, glass: configuration.useLiquidGlass,
+        onSelection: selectionChanged, onDone: { portal.dismiss(ifCurrent: generation) }
+      ).id(generation)
     }
     private func append(_ data: Data, name: String, token: UUID) async {
-      guard attached, !configuration.inputLocked, scenePhase != .background, importGeneration == token,
-            data.count > 0, data.count <= ComposerFileRead.absoluteItemLimit else { return }
-      let limits = configuration.importLimits
-      let bytes = attachments.reduce(0) { $0 + $1.data.count }
-      guard limits.permits(itemBytes: data.count, existingCount: attachments.count, existingBytes: bytes) else {
-        error = "Attachment limit reached"; return
-      }
+      guard attached, !configuration.inputLocked, scenePhase != .background, importGeneration == token else { return }
+      guard !data.isEmpty else { importFailure = "File unavailable"; return }
+      guard data.count <= readableBytes else { importFailure = "Attachment limit reached"; return }
       // ImageIO decode must not block keyboard layout, camera dismissal or scrolling.
       let worker = Task.detached(priority: .utility) { ComposerAttachment.thumbnailCG(data) }
       let preview = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
       guard !Task.isCancelled, attached, !configuration.inputLocked, scenePhase != .background,
             importGeneration == token else { return }
-      let currentBytes = attachments.reduce(0) { $0 + $1.data.count }
-      guard limits.permits(itemBytes: data.count, existingCount: attachments.count, existingBytes: currentBytes) else {
-        error = "Attachment limit reached"; return
-      }
+      guard data.count <= readableBytes else { importFailure = "Attachment limit reached"; return }
       let item = ComposerAttachment(name: name, data: data, preparedPreview: preview.map { UIImage(cgImage: $0) })
-      withAnimation(motion) { attachments.append(item) }
+      withAnimation(animation(.insertion)) { attachments.append(item) }
     }
     private func importCamera(_ data: Data) {
       guard attached, !importing, !configuration.inputLocked, scenePhase != .background else { return }
       importing = true
       let token = UUID(); importGeneration = token
       importTask = Task { @MainActor in
-        defer { if importGeneration == token { importing = false; importTask = nil } }
+        defer { finishImport(token) }
         await append(data, name: "Camera.jpg", token: token)
       }
     }
+    private func finishImport(_ token: UUID) {
+      guard importGeneration == token else { return }
+      importing = false; importTask = nil
+      // A partial batch leaves successful files in place. Wait until all
+      // outstanding items finish before interrupting the editor with one alert.
+      if let failure = importFailure, !Task.isCancelled { error = failure }
+      importFailure = nil
+    }
     private func cancelImports() {
       importGeneration = UUID(); importTask?.cancel(); importTask = nil; importing = false
+      importFailure = nil
     }
     private func importPhotos(_ items: [PhotosPickerItem]) {
       guard attached, !importing, !configuration.inputLocked, scenePhase != .background else { photos = []; return }
       importing = true
       let selected = Array(items.prefix(remaining)), token = UUID()
       importGeneration = token; photos = []
+      if items.count > selected.count { importFailure = "Attachment limit reached" }
       importTask = Task { @MainActor in
-        defer { if importGeneration == token { importing = false; importTask = nil } }
+        defer { finishImport(token) }
         for (i, item) in selected.enumerated() {
           guard !Task.isCancelled, importGeneration == token else { return }
           do {
+            guard readableBytes > 0 else { importFailure = "Attachment limit reached"; break }
             let photo = try await item.loadTransferable(type: ComposerImportedPhoto.self)
             guard !Task.isCancelled, importGeneration == token, attached else { return }
             if let photo { await append(photo.data, name: "Photo-\(i+1)", token: token) }
-            else { error = "Unable to read photo" }
-          } catch { if !Task.isCancelled, importGeneration == token { self.error = error.localizedDescription } }
+            else { importFailure = "Unable to read photo" }
+          } catch {
+            if !Task.isCancelled, importGeneration == token, !(error is CancellationError) {
+              importFailure = "Unable to read photo"
+            }
+          }
         }
       }
     }
@@ -1096,23 +1352,37 @@
       do {
         let selection = try result.get()
         let urls = Array(selection.prefix(remaining)), token = UUID()
-        if selection.count > urls.count { error = "Attachment limit reached" }
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty else {
+          if !selection.isEmpty { error = "Attachment limit reached" }
+          return
+        }
         importing = true; importGeneration = token
-        let limit = configuration.importLimits.maxItemBytes
+        if selection.count > urls.count { importFailure = "Attachment limit reached" }
         importTask = Task { @MainActor in
-          defer { if importGeneration == token { importing = false; importTask = nil } }
+          defer { finishImport(token) }
           for url in urls {
             guard !Task.isCancelled, importGeneration == token else { return }
             do {
+              let limit = readableBytes
+              guard limit > 0 else { importFailure = "Attachment limit reached"; break }
               let job = Task.detached(priority: .userInitiated) { try ComposerFileRead.read(url, limit: limit) }
               let data = try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
               guard !Task.isCancelled, importGeneration == token, attached else { return }
               await append(data, name: url.lastPathComponent, token: token)
-            } catch { if !Task.isCancelled, importGeneration == token { self.error = error.localizedDescription } }
+            } catch {
+              if !Task.isCancelled, importGeneration == token { reportFileFailure(error) }
+            }
           }
         }
-      } catch { self.error = error.localizedDescription }
+      } catch { reportFileFailure(error) }
+    }
+    private func reportFileFailure(_ failure: Error) {
+      // File-provider errors can carry a private path, name or account identifier.
+      let cause = failure as NSError
+      guard !(failure is CancellationError),
+            !(cause.domain == NSCocoaErrorDomain && cause.code == NSUserCancelledError) else { return }
+      let reason = cause.domain == "NativeComposerKit" && cause.code == 2 ? "Attachment limit reached" : "File unavailable"
+      if importing { importFailure = reason } else { error = reason }
     }
   }
 
@@ -1189,64 +1459,102 @@
     }
   }
   private struct ComposerModelTrack: View {
-    let count: Int
+    let models: [String]
+    let prefix: String
+    let label: String
     @Binding var selection: Int
     let accent: Color
+    let ink: Color
     let thumb: Color
     let glass: Bool
-    let haptics: Bool
-    let motion: Animation?
+    let onSelection: () -> Void
     let onDone: () -> Void
-    @State private var drag: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.layoutDirection) private var direction
+    @GestureState private var drag: CGFloat? = nil
+    @State private var lastTick: Int?
     @State private var dismissTask: Task<Void, Never>?
+
+    private var preview: Int {
+      guard let drag else { return selection }
+      return ComposerMotion.snap(Double(drag), count: models.count)
+    }
+
+    private func adjust(by amount: Int) {
+      dismissTask?.cancel()
+      let next = selection + amount
+      guard models.indices.contains(next) else { return }
+      withAnimation(KelvinInteractionMotion.selection.animation(reduced: reduced)) { selection = next }
+      onSelection()
+    }
+
     var body: some View {
+      VStack(spacing: 10) {
+        HStack(spacing: 4) {
+          Text(prefix)
+          if models.indices.contains(preview) { Text(models[preview]).foregroundStyle(ink) }
+        }.font(.title3.weight(.medium))
+        track
+      }
+      .onDisappear { dismissTask?.cancel() }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(label)
+      .accessibilityValue(models.indices.contains(selection) ? models[selection] : "")
+      .accessibilityAdjustableAction { direction in
+        if direction == .increment { adjust(by: 1) }
+        else if direction == .decrement { adjust(by: -1) }
+      }
+      .accessibilityAction(.default) { onDone() }
+      .accessibilityAction(.escape) { onDone() }
+    }
+
+    private var track: some View {
       GeometryReader { geo in
-        let width = max(1, geo.size.width - 20)
-        let diameter: CGFloat = 40
-        let travel = max(1, width - diameter - 6)
-        let snap = count > 1 ? CGFloat(selection) / CGFloat(count - 1) : 0
-        let fraction = drag ?? snap
+        let geometry = ComposerTrackGeometry(width: geo.size.width, rightToLeft: direction == .rightToLeft)
+        let snap = models.count > 1 ? CGFloat(selection) / CGFloat(models.count - 1) : 0
         ZStack(alignment: .leading) {
           Capsule().fill(accent)
           HStack {
-            ForEach(0..<max(1, count), id: \.self) { i in
+            ForEach(models.indices, id: \.self) { i in
               Circle().fill(thumb.opacity(0.35)).frame(width: 10, height: 10)
-              if i < max(1, count) - 1 { Spacer(minLength: 0) }
+              if i < models.count - 1 { Spacer(minLength: 0) }
             }
           }.padding(.horizontal, 24)
-          Circle().fill(thumb).shadow(color: .black.opacity(0.14), radius: 3).frame(
-            width: diameter, height: diameter
-          ).offset(x: 3 + travel * fraction)
-        }.frame(width: width, height: 46).padding(10).contentShape(Rectangle()).modifier(
-          ComposerGlass(radius: 34, enabled: glass, interactive: true)
-        )
+          Circle().fill(thumb).shadow(color: .black.opacity(0.14), radius: 3)
+            .frame(width: 40, height: 40)
+            .offset(x: geometry.offset(fraction: drag ?? snap))
+            .animation(drag == nil ? KelvinInteractionMotion.selection.animation(reduced: reduced) : nil, value: drag == nil)
+        }
+        .frame(width: max(1, geo.size.width - 20), height: 46)
+        .padding(10).contentShape(Rectangle())
+        .modifier(ComposerGlass(radius: 34, enabled: glass, interactive: true))
         .gesture(
-          DragGesture(minimumDistance: 0).onChanged { value in
-            dismissTask?.cancel()
-            let position = CGFloat(
-              ComposerMotion.clamp(Double((value.location.x - 10 - 3 - diameter / 2) / travel)))
-            drag = position
-            let next = ComposerMotion.snap(Double(position), count: count)
-            if next != selection {
-              selection = next
-              if haptics { UISelectionFeedbackGenerator().selectionChanged() }
+          DragGesture(minimumDistance: 0)
+            .updating($drag) { value, position, transaction in
+              // SwiftUI resets GestureState on interruption. The host sees
+              // only a completed gesture, never an intermediate preview.
+              transaction.animation = nil
+              position = geometry.position(at: value.location.x)
             }
-          }.onEnded { _ in
-            withAnimation(motion) { drag = nil }
-            dismissTask = Task { @MainActor in
-              try? await Task.sleep(nanoseconds: 140_000_000)
-              if !Task.isCancelled { onDone() }
+            .onChanged { value in
+              dismissTask?.cancel()
+              let next = ComposerMotion.snap(Double(geometry.position(at: value.location.x)), count: models.count)
+              if next != (lastTick ?? selection) { onSelection() }
+              lastTick = next
             }
-          })
-      }.frame(height: 66).onDisappear { dismissTask?.cancel() }.accessibilityLabel("Model")
-        .accessibilityValue("\(selection+1) / \(count)").accessibilityAdjustableAction {
-          direction in
-          if direction == .increment {
-            selection = min(max(0, count - 1), selection + 1)
-          } else if direction == .decrement {
-            selection = max(0, selection - 1)
-          }
-        }.accessibilityAction(.default) { onDone() }
+            .onEnded { value in
+              let next = ComposerMotion.snap(Double(geometry.position(at: value.location.x)), count: models.count)
+              guard models.indices.contains(next) else { return }
+              if selection != next { selection = next }
+              if reduced { onDone(); return }
+              dismissTask = Task { @MainActor in
+                do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+                guard !Task.isCancelled else { return }
+                onDone()
+              }
+            })
+        .onChange(of: drag == nil) { _, ended in if ended { lastTick = nil } }
+      }.frame(height: 66)
     }
   }
 #endif

@@ -1,47 +1,125 @@
 import SwiftUI
 import UIKit
 
-/// Only animate the state change that provides feedback. Native navigation,
-/// interactive keyboard dismissal and direct drags keep their system timing.
+import NativeComposerKit
+
+/// The app and the composer read one timing table. System presentations, text
+/// input and interactive scrolling retain UIKit's interruptible timing.
 enum KelvinMotion {
     static func press(_ reduced: Bool) -> Animation? {
-        reduced ? nil : .spring(response: 0.22, dampingFraction: 0.90, blendDuration: 0.06)
+        KelvinInteractionMotion.press.animation(reduced: reduced)
     }
     static func selection(_ reduced: Bool) -> Animation? {
-        reduced ? nil : .spring(response: 0.30, dampingFraction: 0.87, blendDuration: 0.08)
+        KelvinInteractionMotion.selection.animation(reduced: reduced)
     }
     static func presentation(_ reduced: Bool) -> Animation? {
-        reduced ? nil : .spring(response: 0.38, dampingFraction: 0.90, blendDuration: 0.10)
+        KelvinInteractionMotion.presentation.animation(reduced: reduced)
     }
     static func dismissal(_ reduced: Bool) -> Animation? {
-        reduced ? nil : .easeInOut(duration: 0.22)
+        KelvinInteractionMotion.dismissal.animation(reduced: reduced)
     }
     static func feedback(_ reduced: Bool) -> Animation? {
-        reduced ? nil : .easeOut(duration: 0.15)
+        KelvinInteractionMotion.feedback.animation(reduced: reduced)
     }
     static func scroll(_ reduced: Bool) -> Animation? {
-        reduced ? nil : .easeOut(duration: 0.22)
+        KelvinInteractionMotion.scroll.animation(reduced: reduced)
+    }
+    static func disclosure(_ reduced: Bool) -> Animation? {
+        KelvinInteractionMotion.disclosure.animation(reduced: reduced)
+    }
+    static func content(_ reduced: Bool) -> Animation? {
+        KelvinInteractionMotion.content.animation(reduced: reduced)
+    }
+    static func search(_ reduced: Bool) -> Animation? {
+        KelvinInteractionMotion.search.animation(reduced: reduced)
+    }
+    static func status(_ reduced: Bool) -> Animation? {
+        KelvinInteractionMotion.status.animation(reduced: reduced)
+    }
+    static func resize(_ reduced: Bool) -> Animation? {
+        KelvinInteractionMotion.resize.animation(reduced: reduced)
+    }
+    static func insertion(_ reduced: Bool) -> Animation? {
+        KelvinInteractionMotion.insertion.animation(reduced: reduced)
+    }
+    static func removal(_ reduced: Bool) -> Animation? {
+        KelvinInteractionMotion.removal.animation(reduced: reduced)
+    }
+    static func success(_ reduced: Bool) -> Animation? {
+        KelvinInteractionMotion.success.animation(reduced: reduced)
+    }
+    static func error(_ reduced: Bool) -> Animation? {
+        KelvinInteractionMotion.error.animation(reduced: reduced)
+    }
+
+    // Only public chrome can linger during removal. Never retain a rendered secret.
+    static func indicator(_ reduced: Bool) -> AnyTransition {
+        reduced ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity)
+    }
+
+    static func conceal(_ update: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, update)
     }
 }
 
-/// A rapid series of events may change state on every tap. Only tactile
-/// feedback is coalesced, never the user's action.
+// MARK: - Portable interaction policies
+/// One monotonic clock across both the keyboard dock and the app. Throttling
+/// here cannot suppress taps, state changes, system navigation or persistence.
+struct KelvinFeedbackGate {
+    enum Signal: Equatable { case selection, impact, success, error }
+    private var previous: (at: TimeInterval, signal: Signal)?
+
+    mutating func accept(_ signal: Signal, at now: TimeInterval, active: Bool) -> Bool {
+        guard active, now.isFinite, now >= 0 else { return false }
+        if let previous {
+            let interval = now - previous.at
+            guard interval >= 0.075 else { return false }
+            // Rapid results on the same control should not produce a buzz.
+            if signal == previous.signal && (signal == .success || signal == .error) && interval < 0.40 { return false }
+        }
+        previous = (now, signal)
+        return true
+    }
+}
+
+/// Only routing metadata is captured. A ticket cannot survive a lock, a
+/// workspace switch, a different destination or a second dismissal.
+struct KelvinFocusReturn {
+    enum Surface: Equatable { case drawer, activity, draft, connection, search, documents, secret, consent }
+    private var ticket: (surface: Surface, workspace: UUID, epoch: UUID)?
+    mutating func capture(_ surface: Surface, focused: Bool, workspace: UUID?, epoch: UUID) {
+        ticket = nil
+        guard focused, let workspace else { return }
+        ticket = (surface, workspace, epoch)
+    }
+    mutating func transfer(_ source: Surface, to next: Surface) {
+        guard ticket?.surface == source else { return }
+        ticket?.surface = next
+    }
+    mutating func cancel() { ticket = nil }
+    mutating func consume(_ surface: Surface, workspace: UUID?, epoch: UUID, permitted: Bool) -> Bool {
+        guard let pending = ticket, pending.surface == surface else { return false }
+        ticket = nil
+        return permitted && pending.workspace == workspace && pending.epoch == epoch
+    }
+}
+
+// MARK: - Device feedback
 @MainActor enum KelvinHaptics {
     private static let picker = UISelectionFeedbackGenerator()
     private static let impact = UIImpactFeedbackGenerator(style: .soft)
     private static let notification = UINotificationFeedbackGenerator()
-    private static var lastFeedback = -Double.infinity
-
-    private static func accept() -> Bool {
-        guard UIApplication.shared.applicationState == .active else { return false }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastFeedback >= 0.075 else { return false }
-        lastFeedback = now
-        return true
+    private static var gate = KelvinFeedbackGate()
+    private static func accept(_ signal: KelvinFeedbackGate.Signal) -> Bool {
+        gate.accept(signal, at: ProcessInfo.processInfo.systemUptime,
+                    active: UIApplication.shared.applicationState == .active)
     }
-    static func selection() { if accept() { picker.selectionChanged() } }
-    static func soft() { if accept() { impact.impactOccurred(intensity: 0.45) } }
-    static func success() { if accept() { notification.notificationOccurred(.success) } }
+    static func selection() { if accept(.selection) { picker.selectionChanged() } }
+    static func soft() { if accept(.impact) { impact.impactOccurred(intensity: 0.45) } }
+    static func success() { if accept(.success) { notification.notificationOccurred(.success) } }
+    static func error() { if accept(.error) { notification.notificationOccurred(.error) } }
 }
 
 // Design-only primitives. No provider, credential or persistence access.
@@ -50,10 +128,34 @@ enum KelvinDesign {
     static let radius: CGFloat = 28
     static let smallRadius: CGFloat = 18
     static let target: CGFloat = 44
+    enum Layout {
+        static let gutter: CGFloat = 16
+        static let rowGap: CGFloat = 12
+        static let rowHeight: CGFloat = 52
+        static let sectionGap: CGFloat = 24
+        static let symbolColumn: CGFloat = 32
+        static let inputHeight: CGFloat = 46
+        static let readableWidth: CGFloat = 480
+        static let rowInsets = EdgeInsets(top: 0, leading: gutter, bottom: 0, trailing: gutter)
+    }
+    enum TypeScale {
+        static let section = Font.headline
+        static let row = Font.body
+        static let detail = Font.subheadline
+        static let action = Font.body.weight(.semibold)
+        static let symbol = Font.title3.weight(.medium)
+    }
     static let foreground = adaptive(0x111111, 0xF5F5F5)
     static let surface = adaptive(0xF5F5F7, 0x232323)
     static let background = adaptive(0xFFFFFF, 0x101010)
-    static let line = adaptive(0x000000, 0xFFFFFF).opacity(0.10)
+    static let line = Color(uiColor: UIColor { traits in
+        let base: UIColor = traits.userInterfaceStyle == .dark ? .white : .black
+        return base.withAlphaComponent(traits.accessibilityContrast == .high ? 0.42 : 0.10)
+    })
+    static let secondaryLabel = Color(uiColor: UIColor { traits in
+        let label: UIColor = traits.accessibilityContrast == .high ? .label : .secondaryLabel
+        return label.resolvedColor(with: traits)
+    })
     static let cardSurface = surface
     static let dashboardBackground = background
     static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
@@ -110,13 +212,22 @@ struct KelvinCapsuleAction: ButtonStyle {
     @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var typeSize
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).multilineTextAlignment(.center)
+        // A multi-line label needs nearly the entire width at accessibility sizes.
+        let shape = RoundedRectangle(cornerRadius: typeSize.isAccessibilitySize ? KelvinDesign.smallRadius : KelvinDesign.Layout.rowHeight / 2, style: .continuous)
+        return configuration.label.font(KelvinDesign.TypeScale.action).multilineTextAlignment(.center)
+            .lineLimit(nil)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 8).frame(minHeight: 52)
-            .foregroundStyle(KelvinDesign.accentLabel(accent)).background(KelvinDesign.accentFill(accent), in: Capsule())
-            .contentShape(Capsule()).opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.45)
-            .animation(KelvinMotion.press(reduced), value: configuration.isPressed)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, KelvinDesign.pageInset)
+            .padding(.vertical, KelvinDesign.Layout.rowGap)
+            .frame(minHeight: KelvinDesign.Layout.rowHeight)
+            .foregroundStyle(enabled ? KelvinDesign.accentLabel(accent) : KelvinDesign.secondaryLabel)
+            .background(enabled ? KelvinDesign.accentFill(accent) : Color(uiColor: .tertiarySystemFill), in: shape)
+            .contentShape(shape)
+            .opacity(configuration.isPressed && enabled ? 0.82 : 1)
+            .animation(configuration.isPressed ? nil : KelvinMotion.press(reduced), value: configuration.isPressed)
     }
 }
 struct KelvinWalletCardSurface: ViewModifier {
@@ -148,10 +259,12 @@ struct KelvinLockMark: View {
 
 struct KelvinBrandWordmark: View {
     var width: CGFloat = 210
+    var matchesAppearance = false
+    @Environment(\.colorScheme) private var appearance
     var body: some View {
         Image("KelvinWordmark")
             .resizable()
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, matchesAppearance ? appearance : .dark)
             .scaledToFit()
             .frame(width: width)
             .accessibilityLabel("Kelvin")
@@ -219,12 +332,13 @@ struct KelvinIconButton: View {
     let action: () -> Void
     var body: some View {
         Button { if haptics { KelvinHaptics.soft() }; action() } label: {
-            Image(systemName: symbol).font(.system(size: 22, weight: .medium))
+            Image(systemName: symbol).font(KelvinDesign.TypeScale.symbol)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: KelvinDesign.target, height: KelvinDesign.target)
                 .foregroundStyle(prominent ? KelvinDesign.accentLabel(accent) : (neutral ? Color.primary : KelvinDesign.accent(accent)))
                 .modifier(KelvinCircleGlass(prominent: prominent, accent: KelvinDesign.accentFill(accent)))
                 .contentShape(Circle())
-        }.buttonStyle(.plain).accessibilityLabel(LocalizedStringKey(label))
+        }.buttonStyle(KelvinPressStyle()).accessibilityLabel(LocalizedStringKey(label))
     }
 }
 
@@ -232,17 +346,75 @@ struct KelvinPrimaryButton: View {
     let title: String
     let action: () -> Void
     var body: some View {
-        Button(action: action) { Text(LocalizedStringKey(title)).font(.headline).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(KelvinCapsuleAction())
+        Button(action: action) { Text(LocalizedStringKey(title)) }
+            .buttonStyle(KelvinCapsuleAction())
+    }
+}
+
+/// A single inline message, suitable for a list section or a full-width placeholder.
+/// Loading and recovery are mutually exclusive. This view never owns the request.
+struct KelvinStatePanel: View {
+    let title: String
+    var symbol: String? = nil
+    var detail: String? = nil
+    var loading = false
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: KelvinDesign.Layout.rowGap) {
+            if loading {
+                ProgressView().frame(minHeight: 28).accessibilityHidden(true)
+            } else if let symbol {
+                Image(systemName: symbol)
+                    .font(.title.weight(.medium))
+                    .foregroundStyle(KelvinDesign.secondaryLabel)
+                    .accessibilityHidden(true)
+            }
+            VStack(spacing: 5) {
+                Text(LocalizedStringKey(title)).font(KelvinDesign.TypeScale.section)
+                    .accessibilityAddTraits(.isHeader)
+                if let detail, !detail.isEmpty {
+                    Text(LocalizedStringKey(detail)).font(KelvinDesign.TypeScale.detail)
+                        .foregroundStyle(KelvinDesign.secondaryLabel)
+                }
+            }
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            if !loading, let actionTitle, let action {
+                Button(action: action) {
+                    Text(LocalizedStringKey(actionTitle)).font(KelvinDesign.TypeScale.action)
+                        .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, KelvinDesign.Layout.gutter)
+                        .frame(minWidth: KelvinDesign.target, minHeight: KelvinDesign.target)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.borderless)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: KelvinDesign.Layout.readableWidth)
+        .padding(.horizontal, KelvinDesign.Layout.gutter)
+        .padding(.vertical, KelvinDesign.Layout.sectionGap)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct KelvinGlassControl: ViewModifier {
+    let prominent: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.colorSchemeContrast) private var contrast
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), !reduced, contrast != .increased {
+            if prominent { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass) }
+        } else {
+            if prominent { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(.bordered) }
+        }
     }
 }
 
 extension View {
-    @ViewBuilder func kelvinGlass(prominent: Bool = false) -> some View {
-        if #available(iOS 26.0, *) {
-            if prominent { self.buttonStyle(.glassProminent) } else { self.buttonStyle(.glass) }
-        } else {
-            if prominent { self.buttonStyle(.borderedProminent) } else { self.buttonStyle(.bordered) }
-        }
+    func kelvinGlass(prominent: Bool = false) -> some View {
+        modifier(KelvinGlassControl(prominent: prominent))
     }
     func kelvinCard() -> some View {
         self.padding(18).frame(maxWidth: .infinity, alignment: .leading).modifier(KelvinWalletCardSurface())
@@ -271,10 +443,18 @@ struct KelvinLocalizedByteCount: View {
     var body: some View { Text(verbatim: bytes.formatted(.byteCount(style: .file).locale(regionalLocale))) }
 }
 struct KelvinPageTitle: View {
-    @Environment(\.locale) private var locale
     let title: String
     let subtitle: String
-    var body: some View { VStack(alignment: .leading, spacing: 6) { Text(LocalizedStringKey(title)).font(.system(.largeTitle, design: .default, weight: .semibold)).tracking(["ar", "ja", "ko", "hi"].contains(KelvinLanguage.descriptor(locale.identifier).id) ? 0 : -1.5).fixedSize(horizontal: false, vertical: true); Text(LocalizedStringKey(subtitle)).font(.subheadline).foregroundStyle(.secondary) }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(LocalizedStringKey(title)).font(.largeTitle.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            if !subtitle.isEmpty {
+                Text(LocalizedStringKey(subtitle)).font(KelvinDesign.TypeScale.detail)
+                    .foregroundStyle(KelvinDesign.secondaryLabel)
+            }
+        }.fixedSize(horizontal: false, vertical: true)
+    }
 }
 struct KelvinRow: View {
     let title: String
@@ -288,7 +468,7 @@ struct KelvinRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) { Text(LocalizedStringKey(title)).font(.body.weight(.medium)); Text(LocalizedStringKey(subtitle)).font(.caption).foregroundStyle(.secondary) }
             Spacer(minLength: 6); Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-        }.frame(minHeight: 56).contentShape(Rectangle()) }.buttonStyle(.plain)
+        }.frame(minHeight: 56).contentShape(Rectangle()) }.buttonStyle(KelvinPressStyle(scales: false))
     }
 }
 
@@ -299,16 +479,17 @@ struct KelvinRow: View {
 struct KelvinSettingsIcon: View {
     let symbol: String
     let size: CGFloat
+    @ScaledMetric(relativeTo: .body) private var preferredGlyph: CGFloat = 17
     // Accept the legacy colour argument so existing settings destinations remain source-compatible.
-    init(symbol: String, color _: Color, size: CGFloat = 30) {
+    init(symbol: String, color _: Color, size: CGFloat = KelvinDesign.Layout.symbolColumn) {
         self.symbol = symbol
         self.size = size
     }
     var body: some View {
-        Image(systemName: symbol).font(.system(size: size * 0.60, weight: .medium))
+        let pointSize = min(size * 0.78, preferredGlyph * size / KelvinDesign.Layout.symbolColumn)
+        Image(systemName: symbol).font(.system(size: pointSize, weight: .medium))
             .symbolRenderingMode(.monochrome).foregroundStyle(KelvinDesign.foreground)
             .frame(width: size, height: size)
-            .background(KelvinDesign.foreground.opacity(0.07), in: RoundedRectangle(cornerRadius: size * 0.30, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -319,34 +500,40 @@ struct KelvinSettingsRow: View {
     var color: Color = .gray
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: KelvinDesign.Layout.rowGap) {
             KelvinSettingsIcon(symbol: symbol, color: color)
-            if let value {
+            if let value, !value.isEmpty {
                 if dynamicTypeSize.isAccessibilitySize {
                     stacked(value)
                 } else {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
-                            Text(LocalizedStringKey(title)).font(.body).fixedSize()
+                            Text(LocalizedStringKey(title)).font(KelvinDesign.TypeScale.row).fixedSize()
                             Spacer(minLength: 6)
-                            Text(value).font(.subheadline).foregroundStyle(.secondary).fixedSize()
+                            Text(verbatim: value).font(KelvinDesign.TypeScale.detail)
+                                .foregroundStyle(KelvinDesign.secondaryLabel).fixedSize()
                         }
                         stacked(value)
                     }
                 }
             } else {
-                Text(LocalizedStringKey(title)).font(.body).fixedSize(horizontal: false, vertical: true)
+                Text(LocalizedStringKey(title)).font(KelvinDesign.TypeScale.row)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
             }
-        }.frame(minHeight: 52).padding(.vertical, 4).contentShape(Rectangle())
-            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-            .alignmentGuide(.listRowSeparatorLeading) { _ in 44 }
+        }.padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 12 : 8)
+            .frame(minHeight: KelvinDesign.Layout.rowHeight)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+            .listRowInsets(KelvinDesign.Layout.rowInsets)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in KelvinDesign.Layout.symbolColumn + KelvinDesign.Layout.rowGap }
     }
     private func stacked(_ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(LocalizedStringKey(title)).font(.body)
-            Text(value).font(.subheadline).foregroundStyle(.secondary)
-        }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            Text(LocalizedStringKey(title)).font(KelvinDesign.TypeScale.row)
+            Text(verbatim: value).font(KelvinDesign.TypeScale.detail).foregroundStyle(KelvinDesign.secondaryLabel)
+        }.lineLimit(nil).multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 struct KelvinSettingsGroup<Content: View>: View {
@@ -359,12 +546,16 @@ struct KelvinSettingsHeader: View {
     let title: String
     let detail: String
     var body: some View {
-        VStack(spacing: 6) {
-            KelvinSettingsIcon(symbol: symbol, color: color, size: 48)
-            Text(LocalizedStringKey(title)).font(.title3.weight(.semibold))
-                .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-            Text(LocalizedStringKey(detail)).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }.frame(maxWidth: .infinity).padding(.vertical, 8)
+        VStack(spacing: 8) {
+            KelvinSettingsIcon(symbol: symbol, color: color, size: 44)
+            Text(LocalizedStringKey(title)).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if !detail.isEmpty {
+                Text(LocalizedStringKey(detail)).font(KelvinDesign.TypeScale.detail)
+                    .foregroundStyle(KelvinDesign.secondaryLabel)
+            }
+        }.multilineTextAlignment(.center).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: KelvinDesign.Layout.readableWidth)
+            .frame(maxWidth: .infinity).padding(.vertical, KelvinDesign.Layout.rowGap)
             .listRowBackground(Color.clear).listRowSeparator(.hidden)
     }
 }
@@ -372,13 +563,17 @@ struct KelvinSettingsToggle: View {
     let title: String
     @Binding var isOn: Bool
     var body: some View {
-        Toggle(LocalizedStringKey(title), isOn: $isOn).frame(minHeight: 52)
-            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        Toggle(isOn: $isOn) {
+            Text(LocalizedStringKey(title)).font(KelvinDesign.TypeScale.row)
+                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        }.padding(.vertical, 8).frame(minHeight: KelvinDesign.Layout.rowHeight)
+            .listRowInsets(KelvinDesign.Layout.rowInsets)
     }
 }
 extension View {
     func kelvinSettingsList() -> some View {
-        self.listStyle(.insetGrouped).listSectionSpacing(24).environment(\.defaultMinListRowHeight, 52).scrollIndicators(.hidden)
+        self.listStyle(.insetGrouped).listSectionSpacing(KelvinDesign.Layout.sectionGap)
+            .environment(\.defaultMinListRowHeight, KelvinDesign.Layout.rowHeight)
     }
     func kelvinSettingsPage(_ title: String) -> some View {
         self.navigationTitle(LocalizedStringKey(title)).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
@@ -392,13 +587,15 @@ struct KelvinChoiceField<Value: Hashable>: View {
     let options: [(Value, String)]
     @State private var presented = false
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicType
     var body: some View {
         Button { presented = true } label: {
             HStack {
                 KelvinSettingsRow(title: title, symbol: symbol, value: options.first(where: { $0.0 == selection }).map { KelvinLanguage.text($0.1, locale: locale) })
                 Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(KelvinPressStyle(scales: false))
         .sheet(isPresented: $presented) {
             NavigationStack {
                 List {
@@ -409,14 +606,19 @@ struct KelvinChoiceField<Value: Hashable>: View {
                         } label: {
                             HStack {
                                 Text(LocalizedStringKey(option.1)).foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                 Spacer()
-                                if selection == option.0 { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.accentColor) }
-                            }.frame(minHeight: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selection == option.0 ? .isSelected : [])
+                                if selection == option.0 {
+                                    Image(systemName: "checkmark").font(KelvinDesign.TypeScale.action)
+                                        .foregroundStyle(Color.accentColor).accessibilityHidden(true)
+                                }
+                            }.frame(minHeight: KelvinDesign.target).contentShape(Rectangle())
+                        }.buttonStyle(KelvinPressStyle(scales: false)).accessibilityAddTraits(selection == option.0 ? .isSelected : [])
                     }
                 }.listStyle(.insetGrouped).navigationTitle(LocalizedStringKey(title)).navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { presented = false } } }
-            }.presentationDetents(options.count > 5 ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+            }.presentationDetents(dynamicType.isAccessibilitySize || options.count > 5 ? [.large] : [.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 }
@@ -424,15 +626,19 @@ struct KelvinChoiceField<Value: Hashable>: View {
 struct KelvinAccentField: View {
     @Binding var selection: String
     @State private var presented = false
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @ScaledMetric(relativeTo: .caption) private var swatchWidth: CGFloat = 82
     var body: some View {
         Button { presented = true } label: {
             HStack {
                 KelvinSettingsRow(title: "Accent color", symbol: "paintpalette")
                 Circle().fill(KelvinDesign.accentFill(selection)).frame(width: 24, height: 24)
+                    .overlay { Circle().strokeBorder(KelvinDesign.line, lineWidth: 1) }
+                    .accessibilityHidden(true)
                 Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-        }.buttonStyle(.plain).accessibilityValue(Text(LocalizedStringKey(selection)))
+        }.buttonStyle(KelvinPressStyle(scales: false)).accessibilityValue(Text(LocalizedStringKey(selection)))
         .sheet(isPresented: $presented) {
             NavigationStack {
                 ScrollView {
@@ -445,16 +651,19 @@ struct KelvinAccentField: View {
                             } label: {
                                 VStack(spacing: 8) {
                                     Circle().fill(KelvinDesign.accentFill(item.0)).frame(width: 48, height: 48)
-                                        .overlay { if selection == item.0 { Image(systemName: "checkmark").font(.headline).foregroundStyle(KelvinDesign.accentLabel(item.0)) } }
+                                        .overlay { Circle().strokeBorder(KelvinDesign.line, lineWidth: 1) }
+                                        .overlay { if selection == item.0 { Image(systemName: "checkmark").font(.headline).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(KelvinDesign.accentLabel(item.0)) } }
+                                        .accessibilityHidden(true)
                                     Text(LocalizedStringKey(item.0)).font(.caption).foregroundStyle(.primary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }.frame(maxWidth: .infinity, minHeight: 76)
-                            }.buttonStyle(.plain).accessibilityAddTraits(selection == item.0 ? .isSelected : [])
+                                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                                }.frame(maxWidth: .infinity, minHeight: 76).contentShape(Rectangle())
+                            }.buttonStyle(KelvinPressStyle(scales: false)).accessibilityAddTraits(selection == item.0 ? .isSelected : [])
                         }
                     }.padding(20)
                 }.navigationTitle("Accent color").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { presented = false } } }
-            }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+            }.presentationDetents(dynamicType.isAccessibilitySize ? [.large] : [.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 }
@@ -466,35 +675,54 @@ struct KelvinChatHeader: View {
     let action: () -> Void
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.verticalSizeClass) private var verticalSize
     private var status: String {
         let connection = KelvinLanguage.text(connected ? "Connected" : "Not connected", locale: locale)
         return connection + ", " + (modelName ?? "ChatGPT")
     }
     var body: some View {
         Button(action: action) {
-            let compact = typeSize.isAccessibilitySize || heightClass == .compact
-            let layout = compact ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 2))
-            layout {
-                Text(LocalizedStringKey(title)).font(.headline).foregroundStyle(.primary)
-                    .lineLimit(1).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                HStack(spacing: 4) {
-                    if !connected { Circle().fill(.orange).frame(width: 6, height: 6) }
-                    if !compact {
-                        Text(modelName ?? "ChatGPT").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            // At large sizes, keep one readable line in the system toolbar.
+            // The full connection state stays available to VoiceOver and on tap.
+            Group {
+                if typeSize >= .xxLarge || verticalSize == .compact {
+                    HStack(spacing: 6) {
+                        if !connected { connectionWarning }
+                        Text(LocalizedStringKey(title)).font(KelvinDesign.TypeScale.section)
+                        chevron
                     }
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                } else {
+                    VStack(spacing: 1) {
+                        Text(LocalizedStringKey(title)).font(KelvinDesign.TypeScale.section)
+                        HStack(spacing: 4) {
+                            if !connected { connectionWarning }
+                            Text(verbatim: modelName ?? "ChatGPT").font(.caption)
+                                .foregroundStyle(KelvinDesign.secondaryLabel)
+                            chevron
+                        }
+                    }
                 }
-            }.frame(minHeight: KelvinDesign.target).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(Text("ChatGPT connection and model"))
+            }.foregroundStyle(.primary).lineLimit(1)
+                .frame(minWidth: KelvinDesign.target, minHeight: KelvinDesign.target).contentShape(Rectangle())
+        }.buttonStyle(KelvinPressStyle(scales: false)).accessibilityLabel(Text("ChatGPT connection and model"))
             .accessibilityValue(Text(verbatim: status))
+    }
+    private var connectionWarning: some View {
+        Image(systemName: "exclamationmark.circle")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(KelvinDesign.secondaryLabel).accessibilityHidden(true)
+    }
+    private var chevron: some View {
+        Image(systemName: "chevron.down")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(KelvinDesign.secondaryLabel).accessibilityHidden(true)
     }
 }
 
 enum KelvinVaultCategory: String, CaseIterable, Hashable {
     case passwords, accessKeys, documents, notes
     var title: String {
-        switch self { case .passwords: return "Passwords"; case .accessKeys: return "Access keys"; case .documents: return "Documents"; case .notes: return "Secure notes" }
+        switch self { case .passwords: return "Passwords"; case .accessKeys: return "API keys"; case .documents: return "Documents"; case .notes: return "Secure notes" }
     }
     var color: Color { KelvinDesign.foreground }
     var symbol: String {
@@ -507,15 +735,16 @@ struct KelvinVaultCategoryTile: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: category.symbol).font(.title2.weight(.medium)).foregroundStyle(category.color)
+            VStack(alignment: .leading, spacing: KelvinDesign.Layout.rowGap) {
+                Image(systemName: category.symbol).font(KelvinDesign.TypeScale.symbol).foregroundStyle(category.color)
+                    .accessibilityHidden(true)
                 Text(LocalizedStringKey(category.title)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: KelvinDesign.radius))
-        }.buttonStyle(.plain)
+                .padding(.horizontal, KelvinDesign.Layout.gutter).padding(.vertical, KelvinDesign.Layout.rowGap)
+                .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.smallRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: KelvinDesign.smallRadius))
+        }.buttonStyle(KelvinPressStyle(scales: false))
     }
 }
 
@@ -524,34 +753,41 @@ private struct KelvinCircleGlass: ViewModifier {
     var prominent: Bool
     var accent: Color
     @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.colorSchemeContrast) private var contrast
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !reduced {
+        if #available(iOS 26.0, *), !reduced, contrast != .increased {
             content.glassEffect(.regular.tint(prominent ? accent : nil).interactive(), in: Circle())
         } else {
             content.background(prominent ? accent : KelvinDesign.surface, in: Circle())
+                .overlay { Circle().strokeBorder(KelvinDesign.line, lineWidth: 1).allowsHitTesting(false) }
         }
     }
 }
 
 // Native UITextField clear control and keyboard behavior, with Apple's public glass material.
 struct KelvinGlassSearch: View {
-    // A UIViewRepresentable in a VStack can absorb the ScrollView's height.
-    // Reserve one scalable text line and keep the capsule a full tap target.
-    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 30
     let prompt: String
     @Binding var text: String
     var autoFocus = false
     var onBeginEditing: () -> Void = {}
     var onSubmit: () -> Void = {}
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.body.weight(.medium)).foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").font(.body.weight(.medium)).foregroundStyle(KelvinDesign.secondaryLabel)
                 .accessibilityHidden(true)
             KelvinNativeSearchText(prompt: prompt, text: $text, autoFocus: autoFocus,
                                    onBeginEditing: onBeginEditing, onSubmit: onSubmit)
-        }.padding(.horizontal, 14)
-            .frame(height: max(46, lineHeight + 12))
+                .frame(minHeight: KelvinDesign.target)
+        }.padding(.horizontal, 14).padding(.vertical, 1)
+            .frame(minHeight: KelvinDesign.Layout.inputHeight)
             .overlayGlassCapsule()
+            .overlay {
+                if contrast == .increased {
+                    Capsule().strokeBorder(KelvinDesign.line, lineWidth: 1)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
     }
 }
 private struct KelvinNativeSearchText: UIViewRepresentable {
@@ -594,6 +830,7 @@ private struct KelvinNativeSearchText: UIViewRepresentable {
     }
     static func dismantleUIView(_ field: UITextField, coordinator: Coordinator) {
         field.delegate = nil
+        (field as? SearchTextField)?.setFocusRequest(false)
         field.removeTarget(coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
         field.resignFirstResponder()
         field.text = nil
@@ -601,23 +838,29 @@ private struct KelvinNativeSearchText: UIViewRepresentable {
     final class SearchTextField: UITextField {
         var autoFocus = false
         private var didFocus = false
+        private var requestID = UUID()
         func setFocusRequest(_ requested: Bool) {
             guard autoFocus != requested else { return }
             autoFocus = requested
+            requestID = UUID()
             didFocus = false
             if requested { focusIfNeeded() }
             else if isFirstResponder { resignFirstResponder() }
         }
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            if window == nil { requestID = UUID(); didFocus = false; return }
             focusIfNeeded()
         }
         private func focusIfNeeded() {
             guard autoFocus, !didFocus, window != nil else { return }
             didFocus = true
             guard !isFirstResponder else { return }
+            let token = requestID
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.autoFocus, self.window != nil, self.isEnabled else { return }
+                guard let self, token == self.requestID, self.autoFocus,
+                      let window = self.window, window.isKeyWindow, self.isEnabled,
+                      UIApplication.shared.applicationState == .active else { return }
                 self.becomeFirstResponder()
             }
         }

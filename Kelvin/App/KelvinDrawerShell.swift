@@ -2,6 +2,7 @@
 import SwiftUI
 import UIKit
 import QuartzCore
+import NativeComposerKit
 
 @MainActor private final class DisplayLinkProxy: NSObject {
     weak var owner: OverlayDriver?
@@ -17,38 +18,59 @@ import QuartzCore
     private var proxy: DisplayLinkProxy?
     private var start = 0.0, target = 0.0, startTime = 0.0, duration = 0.0
     private var initialVelocity = 0.0
-    weak var hostView: UIView?
-    var dragging = false
+    private var reduced = false
+    private var gesture: OverlayMotion.Drag?
+    private var presentation = OverlayMotion.Presentation()
+    var dragging: Bool { gesture != nil }
+
+    func didClose(presented: Bool) -> Bool {
+        presentation.didClose(presented: presented, active: active)
+    }
 
     func snap(_ open: Bool) {
         cancel()
-        dragging = false
+        gesture = nil
         drag(open ? 1 : 0)
         if active != open { active = open }
     }
-    func cancel() { link?.invalidate(); link = nil; proxy = nil }
-    func beginDrag() { cancel(); dragging = true; if !active { active = true } }
-    func drag(_ value: Double) {
+    private func cancel() { link?.invalidate(); link = nil; proxy = nil }
+    func beginDrag(translation: Double, threshold: Double, distance: Double) {
+        cancel()
+        gesture = OverlayMotion.Drag(progress: progress, translation: translation, threshold: threshold, distance: distance)
+        if !active { active = true }
+    }
+    func track(_ translation: Double) {
+        guard var session = gesture else { return }
+        session.track(translation)
+        gesture = session
+        drag(session.progress)
+    }
+    func release(translation: Double, pointsPerSecond: Double, wasOpen: Bool) -> (open: Bool, velocity: Double)? {
+        track(translation)
+        return gesture?.release(pointsPerSecond: pointsPerSecond, wasOpen: wasOpen)
+    }
+    private func drag(_ value: Double) {
         let next = OverlayMotion.clamp(value)
         if next != progress { progress = next }
     }
     func animate(to open: Bool, configuration: OverlayConfiguration, reduceMotion: Bool, velocity: Double = 0) {
         let nextTarget = open ? 1.0 : 0.0
         if link != nil, target == nextTarget, !dragging { return }
-        cancel(); dragging = false
+        cancel(); gesture = nil
         target = nextTarget
         let distance = abs(target - progress)
         guard distance > 0.0001 else { snap(open); return }
         if !active { active = true }
         start = progress; startTime = CACurrentMediaTime()
-        let requested = open ? configuration.openingDuration : configuration.closingDuration
-        let base = requested.isFinite ? max(0.08, requested) : 0.34
-        duration = reduceMotion ? 0.15 : max(0.10, base * (0.45 + 0.55 * distance))
-        initialVelocity = reduceMotion ? 0 : velocity * duration / (target - start)
+        reduced = reduceMotion
+        let timing = OverlayMotion.Settlement(from: start, open: open, velocity: velocity,
+                                               reduced: reduceMotion, configuration: configuration)
+        duration = timing.duration
+        initialVelocity = timing.initialVelocity
         let proxy = DisplayLinkProxy(); proxy.owner = self
         let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
         // Native display cadence on 60 Hz and ProMotion devices; no polling when idle.
-        let maximum = Float(hostView?.window?.windowScene?.screen.maximumFramesPerSecond ?? 60)
+        let maximum = Float(UIScreen.main.maximumFramesPerSecond)
         link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maximum), maximum: maximum, preferred: maximum)
         self.proxy = proxy; self.link = link
         link.add(to: .main, forMode: .common)
@@ -57,22 +79,9 @@ import QuartzCore
         guard link === self.link else { return }
         let t = OverlayMotion.clamp((link.targetTimestamp - startTime) / duration)
         if t >= 1 { snap(target == 1); return }
-        drag(start + (target - start) * OverlayMotion.settle(t, initialVelocity: initialVelocity))
+        let fraction = reduced ? OverlayMotion.smooth(t) : OverlayMotion.settle(t, initialVelocity: initialVelocity)
+        drag(start + (target - start) * fraction)
     }
-}
-
-// Resolve the screen of this scene, including external displays. Reading
-// the weak reference at settle time does not publish state on every frame.
-private struct OverlayScreenReader: UIViewRepresentable {
-    let driver: OverlayDriver
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView(frame: .zero)
-        view.isUserInteractionEnabled = false
-        view.accessibilityElementsHidden = true
-        driver.hostView = view
-        return view
-    }
-    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 /// A full-screen, interruptible navigation overlay. Mount once at the app's root.
@@ -81,6 +90,7 @@ private struct OverlayScreenReader: UIViewRepresentable {
 @MainActor public struct NavigationOverlay<Content: View, Menu: View, ClosedControls: View, OpenControls: View>: View {
     @Binding private var isPresented: Bool
     private let configuration: OverlayConfiguration
+    private let onOpening: () -> Void
     private let onClosed: () -> Void
     private let content: Content
     private let menu: Menu
@@ -89,20 +99,22 @@ private struct OverlayScreenReader: UIViewRepresentable {
     @StateObject private var driver = OverlayDriver()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.layoutDirection) private var direction
     @AccessibilityFocusState private var menuFocused: Bool
-    @State private var dragOrigin: Double? = nil
     @State private var rejected = false
     @GestureState private var gestureActive = false
     private let dragThreshold: CGFloat = 12
 
-    public init(isPresented: Binding<Bool>, configuration: OverlayConfiguration = .reference, onClosed: @escaping () -> Void = {},
+    public init(isPresented: Binding<Bool>, configuration: OverlayConfiguration = .reference,
+                onOpening: @escaping () -> Void = {}, onClosed: @escaping () -> Void = {},
                 @ViewBuilder content: () -> Content, @ViewBuilder menu: () -> Menu,
                 @ViewBuilder closedControls: () -> ClosedControls,
                 @ViewBuilder openControls: () -> OpenControls) {
-        _isPresented = isPresented; self.configuration = configuration; self.onClosed = onClosed
+        _isPresented = isPresented; self.configuration = configuration
+        self.onOpening = onOpening; self.onClosed = onClosed
         self.content = content(); self.menu = menu()
         self.closedControls = closedControls(); self.openControls = openControls()
     }
@@ -111,19 +123,23 @@ private struct OverlayScreenReader: UIViewRepresentable {
         GeometryReader { geometry in
             let p = driver.progress
             let f = OverlayMotion.Frame(progress: p)
-            let menuPosition = configuration.stableSidebar ? p : f.menuPosition
-            let menuOpacity = configuration.stableSidebar ? p : f.menuOpacity
             let sign = direction == .leftToRight ? 1.0 : -1.0
             let motion = !reduceMotion
             let menuWidth = CGFloat(OverlayLayout.menuWidth(availableWidth: Double(geometry.size.width), configuration: configuration))
             let dismissWidth = max(0, geometry.size.width - menuWidth)
+            let travel = OverlayLayout.dragDistance(width: Double(geometry.size.width),
+                                                    leadingSafeArea: Double(geometry.safeAreaInsets.leading),
+                                                    configuration: configuration)
+            let translation = configuration.stableSidebar ? travel * (1 - p) : max(0, configuration.menuTravel) * (1 - f.menuPosition)
+            let menuOpacity = !motion ? p : (configuration.stableSidebar ? (p > 0 ? 1.0 : 0.0) : f.menuOpacity)
+            let interactive = isPresented && driver.active && !(gestureActive && driver.dragging)
             ZStack(alignment: .bottom) {
                 // Do not conditionally insert the underlying content.
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .blur(radius: motion && !reduceTransparency ? max(0, configuration.backgroundBlur) * f.background : 0)
                     .offset(x: motion ? sign * configuration.backgroundTravel * f.background : 0)
-                    .allowsHitTesting(!driver.active)
+                    .allowsHitTesting(!driver.active && !isPresented)
                     .accessibilityHidden(driver.active)
 
                 backdrop(progress: f.background)
@@ -134,21 +150,18 @@ private struct OverlayScreenReader: UIViewRepresentable {
                 // Independent trailing hit target; never forward a tap to the underlying page.
                 // Placed below the menu and the floating controls so they keep priority.
                 if configuration.tapOutsideToDismiss {
-                    Button {
-                        if driver.dragging { dragOrigin = nil; rejected = true }
-                        isPresented = false
-                        driver.animate(to: false, configuration: configuration, reduceMotion: reduceMotion)
-                    } label: {
+                    Button(action: dismissMenu) {
                         Rectangle().fill(Color.clear)
                             .contentShape(Rectangle())
                             .frame(width: dismissWidth, height: geometry.size.height)
                     }
                     .buttonStyle(.plain)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    .allowsHitTesting(isPresented && driver.active && p > 0.12)
+                    .allowsHitTesting(interactive && p > 0.12)
                     .accessibilityHidden(!isPresented)
                     .accessibilityLabel("Close navigation menu")
                     .accessibilityIdentifier("overlayDismissArea")
+                    .accessibilityAction(.escape) { dismissMenu() }
                 }
 
                 // Menu and its scroll state persist across transitions.
@@ -161,11 +174,12 @@ private struct OverlayScreenReader: UIViewRepresentable {
                     }
                     .opacity(menuOpacity)
                     .blur(radius: motion && !reduceTransparency && p > 0 ? max(0, configuration.menuBlur) * (1 - f.menuFocus) : 0)
-                    .offset(x: motion ? -sign * max(0, configuration.menuTravel) * (1 - menuPosition) : 0)
-                    .allowsHitTesting(isPresented && driver.active && p > 0.74)
+                    .offset(x: motion ? -sign * translation : 0)
+                    .allowsHitTesting(interactive && p > 0.74)
+                    .accessibilityElement(children: .contain)
                     .accessibilityHidden(!isPresented)
                     .accessibilityFocused($menuFocused)
-                    .accessibilityAction(.escape) { isPresented = false }
+                    .accessibilityAction(.escape) { dismissMenu() }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
                 closedControls
@@ -177,56 +191,87 @@ private struct OverlayScreenReader: UIViewRepresentable {
 
                 // Full-width soft fade, including the physical bottom safe area.
                 // Do not clip a second material rectangle to the narrower menu column.
-                LinearGradient(colors: [.clear, (scheme == .dark ? Color.black : Color.white).opacity(0.52)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 90)
-                    .frame(maxWidth: .infinity)
-                    .ignoresSafeArea(.container, edges: .bottom)
-                    .opacity(configuration.stableSidebar ? 0 : f.controls)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                if !configuration.stableSidebar && !reduceTransparency {
+                    LinearGradient(colors: [.clear, (scheme == .dark ? Color.black : Color.white).opacity(0.52)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 90)
+                        .frame(maxWidth: .infinity)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .opacity(f.controls)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
 
                 openControls
                     .opacity(f.controls)
                     .blur(radius: motion && !reduceTransparency && p > 0 ? 5 * (1 - f.controls) : 0)
                     .offset(y: motion ? 9 * (1 - f.controls) : 0)
-                    .allowsHitTesting(isPresented && driver.active && p > 0.74)
+                    .allowsHitTesting(interactive && p > 0.74)
                     .accessibilityHidden(!isPresented)
-                    .accessibilityAction(.escape) { isPresented = false }
+                    .accessibilityAction(.escape) { dismissMenu() }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .simultaneousGesture(dragGesture(width: geometry.size.width, height: geometry.size.height, bottomSafeArea: geometry.safeAreaInsets.bottom, sign: sign), including: .all)
+            .simultaneousGesture(dragGesture(width: geometry.size.width, height: geometry.size.height,
+                                             bottomSafeArea: geometry.safeAreaInsets.bottom,
+                                             sign: sign, travel: travel), including: .all)
+            .onChange(of: travel) { _, _ in if driver.dragging { resetGesture() } }
         }
         // Display-link movement has its own timing. Do not strip animations
         // from search, keyboard or navigation transactions while the menu rests.
         .transaction(value: driver.progress) { $0.animation = nil }
-        .background { OverlayScreenReader(driver: driver).frame(width: 0, height: 0) }
-        .onAppear { driver.snap(isPresented) }
+        .onAppear {
+            if isPresented && !driver.active { onOpening() }
+            driver.snap(isPresented)
+            reportClosure()
+        }
         .onDisappear { driver.snap(isPresented) }
         .onChange(of: isPresented) { _, open in
             if open && !configuration.stableSidebar { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-            if driver.dragging { dragOrigin = nil; rejected = gestureActive }
+            if open && !driver.active { onOpening() }
+            if driver.dragging { rejected = gestureActive }
             driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion)
-            menuFocused = open
+            reportClosure()
         }
-        .onChange(of: driver.active) { _, active in if !active && !isPresented { onClosed() } }
+        // A fully transparent container is still absent from the accessibility
+        // tree on the first frame. Move focus when its controls become usable.
+        .onChange(of: voiceOver && isPresented && driver.progress > 0.74, initial: true) { _, visible in
+            menuFocused = visible
+        }
+        .onChange(of: driver.active) { _, _ in reportClosure() }
         .onChange(of: gestureActive) { _, active in
             if !active, driver.dragging {
                 // The system may cancel gestures (e.g. an interruption or competing recognizer).
-                dragOrigin = nil; rejected = false
                 driver.animate(to: isPresented, configuration: configuration, reduceMotion: reduceMotion)
             }
             if !active { rejected = false }
         }
-        .onChange(of: direction) { _, _ in
-            dragOrigin = nil; rejected = gestureActive; driver.snap(isPresented)
+        .onChange(of: direction) { _, _ in resetGesture() }
+        .onChange(of: configuration.edgeSwipeEnabled) { _, enabled in
+            if !enabled && driver.dragging && !isPresented { resetGesture() }
         }
-        .onChange(of: reduceMotion) { _, _ in
-            dragOrigin = nil; rejected = gestureActive; driver.snap(isPresented)
+        .onChange(of: configuration.closingSwipeEnabled) { _, enabled in
+            if !enabled && driver.dragging && isPresented { resetGesture() }
         }
+        .onChange(of: reduceMotion) { _, _ in resetGesture() }
+        .onChange(of: voiceOver) { _, _ in resetGesture() }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { dragOrigin = nil; rejected = gestureActive; driver.snap(isPresented) }
+            if phase != .active { resetGesture() }
         }
+    }
+
+    private func reportClosure() {
+        if driver.didClose(presented: isPresented) { onClosed() }
+    }
+    private func resetGesture() {
+        rejected = gestureActive
+        if isPresented && !driver.active { onOpening() }
+        driver.snap(isPresented)
+    }
+    private func dismissMenu() {
+        guard isPresented else { return }
+        rejected = gestureActive
+        isPresented = false
+        driver.animate(to: false, configuration: configuration, reduceMotion: reduceMotion)
     }
 
     @ViewBuilder private func backdrop(progress: Double) -> some View {
@@ -247,13 +292,14 @@ private struct OverlayScreenReader: UIViewRepresentable {
         }
     }
 
-    private func dragGesture(width: CGFloat, height: CGFloat, bottomSafeArea: CGFloat, sign: Double) -> some Gesture {
+    private func dragGesture(width: CGFloat, height: CGFloat, bottomSafeArea: CGFloat,
+                             sign: Double, travel: Double) -> some Gesture {
         DragGesture(minimumDistance: dragThreshold, coordinateSpace: .local)
             .updating($gestureActive) { _, state, _ in state = true }
             .onChanged { value in
-                guard !rejected, scenePhase == .active else { return }
+                guard !rejected, !voiceOver, scenePhase == .active else { return }
                 let x = Double(value.translation.width) * sign
-                if dragOrigin == nil {
+                if !driver.dragging {
                     // A drag that started over the native TabView bar or sidebar footer
                     // belongs to that control until lift-off, even if it later leaves it.
                     guard OverlayGesturePolicy.permitsStart(
@@ -263,28 +309,27 @@ private struct OverlayScreenReader: UIViewRepresentable {
                         translationX: Double(value.translation.width), translationY: Double(value.translation.height),
                         active: driver.active, progress: driver.progress, configuration: configuration
                     ) else { rejected = true; return }
-                    dragOrigin = OverlayMotion.dragOrigin(progress: driver.progress, initialTranslation: x,
-                                                          distance: dragDistance(width), threshold: Double(dragThreshold))
-                    driver.beginDrag()
+                    if !driver.active { onOpening() }
+                    driver.beginDrag(translation: x, threshold: Double(dragThreshold), distance: travel)
                     if driver.progress == 0 && !configuration.stableSidebar { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
                 }
-                if let origin = dragOrigin {
-                    driver.drag(OverlayMotion.dragProgress(origin: origin, translation: x, distance: dragDistance(width)))
-                }
+                driver.track(x)
             }
             .onEnded { value in
-                defer { dragOrigin = nil; rejected = false }
-                guard let origin = dragOrigin, driver.dragging else { return }
-                let projected = OverlayMotion.dragProgress(origin: origin, translation: Double(value.predictedEndTranslation.width) * sign, distance: dragDistance(width))
-                let open = OverlayMotion.destination(progress: driver.progress, predictedProgress: projected, wasOpen: isPresented)
-                if configuration.hapticsEnabled, open != isPresented { KelvinHaptics.selection() }
-                if open != isPresented { isPresented = open }
-                let velocity = Double(value.velocity.width) * sign / dragDistance(width)
-                driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion, velocity: velocity)
+                defer { rejected = false }
+                guard !rejected, !voiceOver, scenePhase == .active,
+                      let result = driver.release(translation: Double(value.translation.width) * sign,
+                                                  pointsPerSecond: Double(value.velocity.width) * sign,
+                                                  wasOpen: isPresented) else { return }
+                let permitted = result.open ? configuration.edgeSwipeEnabled : configuration.closingSwipeEnabled
+                let open = permitted ? result.open : isPresented
+                if open != isPresented {
+                    isPresented = open
+                    if configuration.hapticsEnabled { KelvinHaptics.selection() }
+                }
+                driver.animate(to: open, configuration: configuration, reduceMotion: reduceMotion,
+                               velocity: result.velocity)
             }
-    }
-    private func dragDistance(_ width: CGFloat) -> Double {
-        max(1, min(max(1, configuration.dragDistance), Double(width) * 0.75))
     }
 }
 
@@ -321,7 +366,7 @@ public struct OverlaySidebarRow: View {
             .frame(maxWidth: .infinity, minHeight: style == .primary ? 56 : 46, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KelvinPressStyle(scales: false))
     }
 }
 
@@ -362,12 +407,10 @@ public struct OverlayGlassCapsule: ViewModifier {
 public extension View {
     func overlayGlassCapsule() -> some View { modifier(OverlayGlassCapsule()) }
 }
-#endif
-
 // Compatibility for the existing service panel; same motion as the root.
 @MainActor struct KelvinDrawerShell<Sidebar: View, Content: View>: View {
     let isOpen: Bool
-    let onRequest: @MainActor @Sendable (Bool) -> Void
+    let onRequest: (Bool) -> Void
     let sidebar: Sidebar
     let content: Content
     let gestureEnabled: Bool
@@ -377,16 +420,6 @@ public extension View {
         NavigationOverlay(isPresented: Binding(get: { isOpen }, set: onRequest), configuration: config) {
             content
         } menu: { sidebar } closedControls: { EmptyView() } openControls: { EmptyView() }
-    }
-}
-
-#if os(iOS)
-private struct KelvinPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
-            .animation(KelvinMotion.press(reduceMotion), value: configuration.isPressed)
     }
 }
 

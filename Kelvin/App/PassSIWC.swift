@@ -12,7 +12,7 @@ private final class PassSIWCNoRedirect: NSObject, URLSessionTaskDelegate, @unche
 
 /// Apple's browser UI keeps the app's loopback listener available during sign-in.
 /// No embedded credential form, no access to browser cookies, no remote gateway.
-@MainActor final class PassSIWCBrowser: NSObject, @MainActor SFSafariViewControllerDelegate {
+@MainActor final class PassSIWCBrowser: NSObject, SFSafariViewControllerDelegate {
     private var listener: NWListener?
     private var safari: SFSafariViewController?
     private var pending: CheckedContinuation<(URL, PassSIWCConfiguration), Error>?
@@ -735,9 +735,12 @@ private enum PassSIWCKeychain {
             return (available, PassSIWCConfiguration.contextLimits(data, eligible: available))
         }
     }
-    private func response(_ prompt: String, model: String, value: PassSIWCCredential, context: Context, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil) async throws -> String {
+    private func response(_ prompt: String, model: String, value: PassSIWCCredential, context: Context, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, authorizePrompt: (@MainActor () throws -> Void)? = nil) async throws -> String {
         try requireOnline(context)
         let request = try PassSIWCInferenceTransport.request(prompt: prompt, model: model, access: value.access, webSearch: webSearch)
+        // Refresh may suspend after the caller validated its Vault epoch and
+        // history consent. Revocation here is a local stop, not a provider fault.
+        do { try authorizePrompt?() } catch { throw CancellationError() }
         do {
             let reply = try await PassSIWCInferenceTransport.execute(request, onEvent: onEvent)
             try requireOnline(context)
@@ -800,7 +803,7 @@ private enum PassSIWCKeychain {
         lastRestoreFailure = nil; lastFailure = nil; connectionStage = "VERIFIED"; publishConnection()
         return model
     }
-    func ask(model: String, prompt: String, operation: UUID, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil) async throws -> PassChatGPTStatus {
+    func ask(model: String, prompt: String, operation: UUID, webSearch: Bool = false, onEvent: (@Sendable (PassResponseEvent) -> Void)? = nil, quickPermit: KelvinQuickPermit? = nil, authorizePrompt: (@MainActor () throws -> Void)? = nil) async throws -> PassChatGPTStatus {
         guard inferenceID == nil, managementFlight == nil || isRestoring else { throw PassChatGPTError(code: "STATE_BUSY") }
         let context = try context()
         if let quickPermit { try quickPermit.checkProvider(owner: context.owner) }
@@ -820,7 +823,7 @@ private enum PassSIWCKeychain {
             else { guard UIApplication.shared.applicationState == .active else { throw PassChatGPTError(code: "AUTH_EXPIRED") } }
             let available = models
             let task = Task { @MainActor () throws -> String in
-                try await self.response(prompt, model: model, value: value, context: context, webSearch: webSearch, onEvent: onEvent)
+                try await self.response(prompt, model: model, value: value, context: context, webSearch: webSearch, onEvent: onEvent, authorizePrompt: authorizePrompt)
             }
             inferenceJob = task
             let reply = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })

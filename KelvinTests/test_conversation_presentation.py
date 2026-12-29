@@ -22,7 +22,7 @@ class ConversationPresentation(unittest.TestCase):
         chat=read('Kelvin/App/KelvinDirectSIWC.swift')
         preview=read('Kelvin/App/KelvinFilePreview.swift')
         save=read('Kelvin/App/KelvinStateDocuments.swift')
-        self.assertIn('stagedTurn = Message(id: token',chat)
+        self.assertIn('localTurn = Message(id: token',chat)
         self.assertIn('requestID: token',chat)
         self.assertIn('Message(id: requestID, role: .user',save)
         self.assertIn('KelvinChatMediaLayout.size(aspect: document.imageGeometry?.aspectRatio',chat)

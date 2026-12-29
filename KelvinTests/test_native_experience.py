@@ -23,13 +23,14 @@ class NativeExperience(unittest.TestCase):
         self.assertNotIn('.milliseconds(80)', host)
         self.assertNotIn('.milliseconds(110)', host)
         self.assertNotIn('Task.sleep', section('KelvinDirectSIWC.swift', 'private func scheduleFollow', 'private func requestLatest'))
-        self.assertIn('KelvinDraftDock(buffer: buffer)', chat)
+        self.assertIn('KelvinDraftDock(buffer: buffer, hasAttachment: hasAttachment', chat)
         self.assertIn('!writingNext && (job != nil || state.foregroundBusy)', chat)
-        send_gate = section('KelvinDirectSIWC.swift', 'private func canSubmit(_ submission:', 'private var composer:')
+        send_gate = section('KelvinDirectSIWC.swift', 'private func route(_ submission:', 'private var composer:')
         for condition in ('job == nil', '!state.busy', 'state.vaultAuthorized', 'scenePhase == .active'):
             self.assertIn(condition, send_gate)
         self.assertIn('guard generation == id, !Task.isCancelled', chat)
-        self.assertIn('if retryTurn == nil || draft == text', chat)
+        self.assertIn('if !retry || restored { buffer.text = "" }', chat)
+        self.assertIn('previous?.restoredRevision == buffer.revision', chat)
         self.assertIn('onBeginEditing: { searchPresented = true }', host)
         self.assertTrue(plistlib.loads((ROOT/'Kelvin/Info.plist').read_bytes())['CADisableMinimumFrameDurationOnPhone'])
 
@@ -93,22 +94,51 @@ class NativeExperience(unittest.TestCase):
         let scope = UUID()
         let key = KelvinVaultBrowseKey(workspace: scope, epoch: UUID(), itemsRevision: 1,
                                        documentsRevision: 1, recencyRevision: 0)
-        let docs = ["Travel", "unsharedXYZ"].map { name in
-            VaultDocumentSummary(id: UUID(), title: name, mediaType: "text/plain", byteCount: 20, createdAt: Date())
+        var docs = ["Travel", "unsharedXYZ", "Local only", "Receipt only"].map { name in
+            VaultDocumentSummary(id: UUID(), title: "filename.pdf", mediaType: "text/plain", byteCount: 20, createdAt: Date(), cardTitle: name)
         }
-        let browse = try KelvinVaultBrowseSnapshot(key: key, items: [], documents: docs)
+        docs[2].excludesOnlineContext = true
+        docs.append(.init(id: UUID(), title: "Travel filename.pdf", mediaType: "text/plain", byteCount: 20, createdAt: Date()))
+        var localCard = try VaultItem(workspace: scope, kind: .secureNote, title: "Travel local", username: "", secret: "fixture")
+        localCard.excludesOnlineContext = true
+        let browse = try KelvinVaultBrowseSnapshot(key: key, items: [localCard.summary], documents: docs)
         var turns: [Message] = []
         for i in 0..<48 {
             var message = Message(role: .user, text: i == 46 ? "unsharedXYZ" : "Travel \(i)")
             message.passContextApproved = i != 47
             turns.append(message)
         }
-        let snapshot = PassUnifiedSnapshot(messages: turns, topics: [], appendSegment: nil, topicByMessage: [:])
-        let ranked = try rankCandidates("Travel", secrets: ["unsharedXYZ"], snapshot: snapshot, browse: browse, records: [])
+        let since = Date(timeIntervalSince1970: 100)
+        var receipt = Message(role: .assistant, text: "Saved")
+        receipt.vaultDocumentIDs = [docs[3].id]
+        receipt.passOperation = .savedDocuments
+        turns.append(receipt)
+        var previous = Message(role: .assistant, text: "Travel pre-consent", date: .distantPast)
+        previous.passRememberedFact = "Travel old memory"
+        previous.passContextApproved = true
+        turns.append(previous)
+        let oldTopic = UUID(), approvedTopic = UUID(), current = UUID()
+        var approved = Message(role: .assistant, text: "Travel response")
+        approved.passContextApproved = true
+        approved.passTopicID = approvedTopic
+        approved.passTopicTitle = "Trip"
+        approved.passRememberedFact = "Approved fact"
+        var request = Message(id: current, role: .user, text: "Trip advice")
+        request.passContextApproved = true
+        approved.replyToID = current
+        turns += [request, approved]
+        let topics = [
+            PassTopic(id: oldTopic, title: "Local receipt", firstAnchor: receipt.id, latestAnchor: receipt.id, lastActivity: Date(), count: 1),
+            PassTopic(id: approvedTopic, title: "Trip", firstAnchor: current, latestAnchor: current, lastActivity: Date(), count: 1)
+        ]
+        let snapshot = PassUnifiedSnapshot(messages: turns, topics: topics, appendSegment: nil, topicByMessage: [:])
+        let ranked = try rankCandidates("Travel", secrets: ["unsharedXYZ"], snapshot: snapshot, browse: browse, records: [], since: since)
         precondition(ranked.recent.count == 12 && ranked.relevant.count <= 10)
         precondition(ranked.records.count == 1 && ranked.records[0].id == docs[0].id)
         let shared = (ranked.recent + ranked.relevant).map { $0.text }
         precondition(!shared.contains("Travel 47") && !shared.contains("unsharedXYZ"))
+        precondition(!shared.contains("Travel pre-consent") && ranked.facts == ["Approved fact"])
+        precondition(ranked.topics.map(\.id) == [approvedTopic] && shared.contains("Travel response"))
         precondition(Set(shared).count == shared.count)
         print("PASS thumbnail cancellation, single owner, context filtering and limits")
     }

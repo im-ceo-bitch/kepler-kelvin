@@ -1,4 +1,5 @@
 import SwiftUI
+import NativeComposerKit
 import UIKit
 import WebKit
 
@@ -12,6 +13,7 @@ struct KelvinFormaAvatar: View {
     var preview = ""
     var character = KelvinFormaCatalog.presets[0]
     var frozen = false
+    var onReady: ((Bool) -> Void)? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -25,7 +27,7 @@ struct KelvinFormaAvatar: View {
                      background: paper, paused: !active || scenePhase != .active, reduced: reduced || frozen, interactive: interactive,
                      shape: character.shape, expression: character.expression, skin: character.skin, preview: preview)
     }
-    private var rendersLive: Bool { active && !frozen && scenePhase == .active }
+    private var rendersLive: Bool { active && !frozen && scenePhase == .active && !reduced }
     private var safeSize: CGFloat { min(1024, max(1, size.isFinite ? size : 36)) }
     var body: some View {
         ZStack {
@@ -38,6 +40,7 @@ struct KelvinFormaAvatar: View {
         }
         .frame(width: safeSize, height: safeSize)
         .onChange(of: rendersLive) { _, _ in ready = false }
+        .onChange(of: ready && rendersLive) { _, available in onReady?(available) }
         .accessibilityHidden(true)
     }
 
@@ -129,10 +132,31 @@ private struct KelvinFormaThumbnail: View {
     let character: KelvinFormaCharacter
     var expressionOnly = false
     @Environment(\.colorScheme) private var scheme
+    private func thumbnail(_ name: String) -> UIImage? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "KelvinFormaResources/Thumbnails") else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }
     var body: some View {
         let mode = scheme == .dark ? "dark" : "light"
         let key = expressionOnly ? "expression-\(character.expression)" : "shape-\(character.shape)-\(character.skin)"
-        if let url = Bundle.main.url(forResource: "\(key)-\(mode)", withExtension: "png", subdirectory: "KelvinFormaResources/Thumbnails"), let image = UIImage(contentsOfFile: url.path) {
+        let base = thumbnail("\(key)-\(mode)")
+        if let image = base, !expressionOnly, character.expression != "neutre",
+           let expression = thumbnail("expression-\(character.expression)-light"),
+           let index = KelvinFormaCatalog.colors.firstIndex(of: character.skin) {
+            // Shape alpha includes the neutral eyes. Retint the silhouette, then
+            // use only the eyes inside the light expression's circular border.
+            let skin = KelvinFormaCatalog.hex[index]
+            Image(uiImage: image).renderingMode(.template).resizable().scaledToFit()
+                .foregroundStyle(KelvinDesign.adaptive(skin, character.skin == "encre" ? 0xF1EFE9 : skin))
+                .overlay {
+                    (scheme == .dark ? Color.black : Color.white).mask {
+                        Image(uiImage: expression).resizable().scaledToFit()
+                            .contrast(1.1).compositingGroup().luminanceToAlpha()
+                            .mask { Circle().scaleEffect(0.54) }
+                            .scaleEffect(character.shape == "goutte" ? 0.72 : 1)
+                    }
+                }.accessibilityHidden(true)
+        } else if let image = base {
             Image(uiImage: image).resizable().scaledToFit().accessibilityHidden(true)
         } else {
             Image(systemName: "person.crop.circle").font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
@@ -149,6 +173,7 @@ private struct KelvinFormaThumbnail: View {
     @State private var editor = false
     @State private var draft = KelvinFormaCharacter()
     @State private var preview = "idle"
+    @State private var previewReady = false
     @State private var editingName = false
     @FocusState private var nameFocused: Bool
     let onSave: (KelvinFormaCollection) -> Void
@@ -163,14 +188,14 @@ private struct KelvinFormaThumbnail: View {
     private let expressionLabels = ["Neutral", "Attentive", "Surprised", "Excited", "Happy", "Laughing", "Angry", "Sad", "Afraid", "Suspicious", "Confused", "Curious", "Proud", "Shy", "Bored", "Sleepy"]
     private let colorLabels = ["Ink", "Brown", "Red", "Orange", "Amber", "Green", "Turquoise", "Blue", "Purple", "Pink", "Gray", "Cream"]
     private let animationLabels = ["Idle", "Thinking", "Wink", "Wide", "Alert", "Notify", "Exclaim", "Sleep", "Egg", "Hexagon", "Play", "Orbit", "Burst", "Comet"]
-    private func tap() { KelvinHaptics.soft() }
-    private func change(_ action: () -> Void) { tap(); withAnimation(KelvinMotion.selection(reduced)) { action() } }
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    private func change(_ action: () -> Void) { KelvinHaptics.selection(); withAnimation(KelvinMotion.selection(reduced)) { action() } }
     private func begin(_ character: KelvinFormaCharacter) { change { draft = character; preview = "idle"; editor = true } }
-    private func close() { nameFocused = false; if editor { change { editor = false; preview = "idle" } } else { tap(); dismiss() } }
+    private func close() { nameFocused = false; if editor { change { editor = false; preview = "idle" } } else { dismiss() } }
     private func confirm() {
         nameFocused = false
         if editor { change { collection.store(draft); editor = false; preview = "idle" } }
-        else { tap(); onSave(collection); dismiss() }
+        else { onSave(collection); dismiss() }
     }
     var body: some View {
         VStack(spacing: 14) {
@@ -193,26 +218,29 @@ private struct KelvinFormaThumbnail: View {
     }
     private var topBar: some View {
         HStack {
-            KelvinIconButton(symbol: editor ? "chevron.left" : "xmark", label: editor ? "Back" : "Close", action: close)
+            KelvinIconButton(symbol: editor ? "chevron.left" : "xmark", label: editor ? "Back" : "Close", haptics: false, action: close)
             Spacer()
             Text(LocalizedStringKey(editor ? "Customize character" : "Characters")).font(.headline)
             Spacer()
-            KelvinIconButton(symbol: "checkmark", label: "Done", prominent: true, action: confirm)
-        }.padding(.horizontal, 20).padding(.vertical, 8).background(.regularMaterial)
+            KelvinIconButton(symbol: "checkmark", label: "Done", prominent: true, haptics: false, action: confirm)
+        }.padding(.horizontal, 20).padding(.vertical, 8).background { if opaque { KelvinDesign.background } else { Rectangle().fill(.regularMaterial) } }
     }
     private var hero: some View {
         VStack(spacing: 0) {
-            KelvinFormaAvatar(state: .idle, size: 214, active: true, interactive: true, preview: preview, character: current)
+            KelvinFormaAvatar(state: .idle, size: 214, active: true, interactive: true, preview: preview, character: current, onReady: { available in
+                previewReady = available
+                if !available { preview = "idle" }
+            })
                 .frame(height: 218)
             if editor {
                 TextField("Character name", text: $draft.name).font(.headline).multilineTextAlignment(.center)
                     .textFieldStyle(.plain).focused($nameFocused).submitLabel(.done).onSubmit { nameFocused = false }
                     .padding(.horizontal, 18).padding(.vertical, 11).frame(maxWidth: 230).overlayGlassCapsule()
             } else {
-                Button { draft = collection.selected; tap(); editingName = true } label: {
+                Button { draft = collection.selected; editingName = true } label: {
                     HStack(spacing: 7) { Text(current.name).font(.headline).lineLimit(1); Image(systemName: "pencil").font(.caption.weight(.medium)) }
                         .padding(.horizontal, 18).padding(.vertical, 10)
-                }.buttonStyle(.plain).overlayGlassCapsule().accessibilityLabel("Character name")
+                }.buttonStyle(KelvinPressStyle()).overlayGlassCapsule().accessibilityLabel("Character name")
             }
         }.frame(maxWidth: .infinity)
     }
@@ -223,28 +251,26 @@ private struct KelvinFormaThumbnail: View {
                 Button { begin(KelvinFormaCharacter()) } label: {
                     VStack(spacing: 8) { Image(systemName: "plus").font(.system(size: 30, weight: .medium)); Text("Create").font(.caption.weight(.medium)) }
                         .frame(maxWidth: .infinity).frame(height: 118).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 22))
-                }.buttonStyle(.plain)
+                }.buttonStyle(KelvinPressStyle())
                 ForEach(collection.custom + KelvinFormaCatalog.presets) { character in tile(character) }
             }
             Button { begin(collection.selected) } label: {
                 Label("Customize character", systemImage: "slider.horizontal.3").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 13)
-            }.buttonStyle(.plain).overlayGlassCapsule()
+            }.buttonStyle(KelvinPressStyle()).overlayGlassCapsule()
         }
     }
     private func tile(_ character: KelvinFormaCharacter) -> some View {
         let selected = collection.selected.id == character.id
-        return Button { change { collection.choose(character); preview = "idle" } } label: {
+        return Button { guard !selected else { return }; change { collection.choose(character); preview = "idle" } } label: {
             VStack(spacing: 2) {
-                if character.expression != "neutre" {
-                    KelvinFormaAvatar(state: .idle, size: 88, active: false, preview: "idle", character: character, frozen: true)
-                } else { KelvinFormaThumbnail(character: character).frame(width: 88, height: 88) }
+                KelvinFormaThumbnail(character: character).frame(width: 88, height: 88)
                 Text(character.id.hasPrefix("preset-") ? KelvinLanguage.text(shapeLabels[KelvinFormaCatalog.shapes.firstIndex(of: character.shape) ?? 0], locale: locale) : character.name).font(.caption).lineLimit(1)
             }.frame(maxWidth: .infinity).frame(height: 118)
                 .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 22))
                 .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(selected ? tint : .clear, lineWidth: 1.5) }
-        }.buttonStyle(.plain)
+        }.buttonStyle(KelvinPressStyle())
             .overlay(alignment: .topTrailing) {
-                if selected { Button { begin(character) } label: { Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).foregroundStyle(tint).accessibilityLabel("Customize character") }
+                if selected { Button { begin(character) } label: { Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(KelvinPressStyle()).foregroundStyle(tint).accessibilityLabel("Customize character") }
             }
             .contextMenu {
                 Button { begin(character) } label: { Label("Customize character", systemImage: "pencil") }
@@ -264,12 +290,12 @@ private struct KelvinFormaThumbnail: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 12) {
                 ForEach(KelvinFormaCatalog.colors.indices, id: \.self) { index in
                     let color = KelvinFormaCatalog.colors[index]
-                    Button { change { draft.skin = color; preview = "idle" } } label: {
+                    Button { guard draft.skin != color else { return }; change { draft.skin = color; preview = "idle" } } label: {
                         Circle().fill(color == "encre" ? KelvinDesign.adaptive(0x0A0A0C, 0xF1EFE9) : KelvinDesign.adaptive(KelvinFormaCatalog.hex[index], KelvinFormaCatalog.hex[index]))
                             .frame(width: 30, height: 30).padding(5)
                             .overlay { Circle().strokeBorder(draft.skin == color ? tint : KelvinDesign.line, lineWidth: draft.skin == color ? 2 : 0.5) }
                             .frame(minWidth: 44, minHeight: 44)
-                    }.buttonStyle(.plain).accessibilityLabel(LocalizedStringKey(colorLabels[index])).accessibilityAddTraits(draft.skin == color ? .isSelected : [])
+                    }.buttonStyle(KelvinPressStyle()).accessibilityLabel(LocalizedStringKey(colorLabels[index])).accessibilityAddTraits(draft.skin == color ? .isSelected : [])
                 }
             }
             Text("Expression").font(.title3.weight(.semibold))
@@ -279,15 +305,17 @@ private struct KelvinFormaThumbnail: View {
                     optionTile(title: expressionLabels[index], selected: draft.expression == expression, character: KelvinFormaCharacter(expression: expression), expressionOnly: true) { change { draft.expression = expression; preview = "idle" } }
                 }
             }
-            Text("Animations").font(.title3.weight(.semibold))
-            Text("Animation preview only").font(.caption).foregroundStyle(.secondary)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(KelvinFormaCatalog.animations.indices, id: \.self) { index in
-                    let animation = KelvinFormaCatalog.animations[index]
-                    Button { change { preview = animation } } label: {
-                        Text(LocalizedStringKey(animationLabels[index])).font(.caption.weight(.medium)).frame(maxWidth: .infinity, minHeight: 46)
-                            .background(KelvinDesign.surface, in: Capsule()).overlay { Capsule().strokeBorder(preview == animation ? tint : .clear, lineWidth: 1.5) }
-                    }.buttonStyle(.plain).accessibilityAddTraits(preview == animation ? .isSelected : [])
+            if !reduced && previewReady {
+                Text("Animations").font(.title3.weight(.semibold))
+                Text("Animation preview only").font(.caption).foregroundStyle(.secondary)
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(KelvinFormaCatalog.animations.indices, id: \.self) { index in
+                        let animation = KelvinFormaCatalog.animations[index]
+                        Button { guard preview != animation else { return }; change { preview = animation } } label: {
+                            Text(LocalizedStringKey(animationLabels[index])).font(.caption.weight(.medium)).frame(maxWidth: .infinity, minHeight: 46)
+                                .background(KelvinDesign.surface, in: Capsule()).overlay { Capsule().strokeBorder(preview == animation ? tint : .clear, lineWidth: 1.5) }
+                        }.buttonStyle(KelvinPressStyle()).accessibilityAddTraits(preview == animation ? .isSelected : [])
+                    }
                 }
             }
             Button("Reset to default") { change { draft.shape = "cercle"; draft.skin = "encre"; draft.expression = "neutre"; preview = "idle" } }.font(.subheadline).foregroundStyle(tint)
@@ -300,6 +328,6 @@ private struct KelvinFormaThumbnail: View {
                 Text(LocalizedStringKey(title)).font(.caption2).lineLimit(2).multilineTextAlignment(.center)
             }.frame(maxWidth: .infinity).frame(height: 93).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 18))
                 .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(selected ? tint : .clear, lineWidth: 1.5) }
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(KelvinPressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

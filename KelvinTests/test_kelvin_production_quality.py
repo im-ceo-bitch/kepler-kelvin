@@ -43,9 +43,10 @@ class ProductionQuality(unittest.TestCase):
         self.assertIn('index.position[KelvinChatRowIdentity.reply(stagedTurn.id)] == nil', timeline)
         self.assertNotIn('state.vaultMessages.map', timeline)
         self.assertNotIn('state.vaultMessages.contains', timeline)
-        send = chat.split('private func send(_ text: String)', 1)[1].split('\n}', 1)[0]
+        send = chat.split('final class KelvinPassSession:', 1)[1].split('\n}', 1)[0]
         self.assertIn('stagedTurn = Message(id: id', send)
-        self.assertIn('if generation == id { stagedTurn = nil', send)
+        self.assertIn('guard let self, generation == token else { return }', send)
+        self.assertIn('stagedTurn = nil', send.split('guard let self, generation == token', 1)[1])
         reload = chat.split('private func reloadDocuments()', 1)[1].split('private func open(', 1)[0]
         self.assertIn('state.loadVaultBrowseSnapshot(workspace: w)', reload)
         self.assertLess(reload.index('let key = chatBrowseKey'), reload.index('await state.loadVaultBrowseSnapshot'))

@@ -138,7 +138,7 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
     }
     func close() { cancelOperation(); accounts = []; summaries = [:]; analyses = [:]; accountErrors = [:]; scanErrors = [:]; loaded = false; message = nil }
     func startConnect(_ provider: KelvinMailProvider, email: KelvinMailAddress, work: Bool, days: Int, replacing: UUID? = nil, authorizeReturn: @escaping @MainActor () async throws -> Void) {
-        guard loaded, !busy, operation == nil else { return }
+        guard loaded, !busy, operation == nil, Self.configuredServices.contains(provider) else { return }
         let epoch = generation; busy = true; message = nil; progress = "Opening provider sign-in"
         operation = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -146,7 +146,8 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
     func startVerify(_ id: UUID) {
-        guard loaded, !busy, operation == nil, accounts.contains(where: { $0.id == id }) else { return }
+        guard loaded, !busy, operation == nil,
+              accounts.contains(where: { $0.id == id && Self.configuredServices.contains($0.provider) }) else { return }
         let epoch = generation; busy = true; message = nil; progress = "Verifying mail access"; summaries[id] = nil
         operation = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -157,7 +158,11 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
 
     func startRefreshAll(onlyStale: Bool = false) {
         guard loaded, !busy, operation == nil, !accounts.isEmpty else { return }
-        let ids = accounts.filter { !onlyStale || $0.analysisAt == nil || Date().timeIntervalSince($0.analysisAt ?? .distantPast) > 900 || $0.expires <= Date() }.map(\.id), epoch = generation
+        let now = Date(), epoch = generation
+        let ids = accounts.filter { account in
+            guard Self.configuredServices.contains(account.provider) else { return false }
+            return !onlyStale || now.timeIntervalSince(account.analysisAt ?? .distantPast) > 900 || account.expires <= now
+        }.map(\.id)
         guard !ids.isEmpty else { return }
         busy = true; message = nil; progress = "Verifying mail access"
         operation = Task { @MainActor [weak self] in
@@ -182,6 +187,11 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
         return KelvinMailAddress.provider(mxHosts: (result.Answer ?? []).filter { $0.type == 15 }.compactMap { $0.data.split(separator: " ").last.map(String.init) })
     }
 
+    // A saved account can outlive its provider configuration. Keep local access
+    // and disconnect available, but never attempt a refresh for such an account.
+    static let configuredServices = KelvinMailProvider.allCases.filter {
+        (try? KelvinMailModel.configuration($0)) != nil
+    }
     static func configuration(_ provider: KelvinMailProvider) throws -> KelvinMailOAuth {
         let bundle = Bundle.main
         let key = provider.google ? "KelvinMailGoogleClientID" : "KelvinMailMicrosoftClientID"
@@ -274,9 +284,10 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
         } catch { fail(error, epoch: epoch) }
     }
     private func verify(_ id: UUID, epoch: UUID) async {
+        guard var value = accounts.first(where: { $0.id == id }),
+              Self.configuredServices.contains(value.provider) else { return }
         do {
             try ensure(epoch); accountErrors[id] = nil
-            guard var value = accounts.first(where: { $0.id == id }) else { throw KelvinMailError.storage }
             progress = "Verifying mail access"
             let config = try Self.configuration(value.provider); guard value.client == config.client else { throw KelvinMailError.expired }
             let (token, scope) = try await tokens(config, fields: ["grant_type": "refresh_token", "refresh_token": value.refresh], previousScope: value.scope)
@@ -413,19 +424,26 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
     private func t(_ key: String) -> String { KelvinLanguage.text(key, locale: locale) }
     private var visible: Bool { pageVisible && authorized && model.loaded && state.vaultAuthorized && !state.sessionExpired && phase == .active }
     private var blocked: Bool { model.busy || discovering || saving }
+    private static let configuredServices = KelvinMailModel.configuredServices
+    private var serviceNames: String {
+        Self.configuredServices.map(\.title).joined(separator: " · ")
+    }
+    private var canRefresh: Bool {
+        model.accounts.contains { Self.configuredServices.contains($0.provider) }
+    }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: KelvinDesign.Layout.sectionGap) {
                 hero
                 operationStatus
                 if visible {
                     if !model.accounts.isEmpty { accountsSection }
                     connectSection
                     if !model.analyses.isEmpty || !model.scanErrors.isEmpty { intelligenceSection }
-                } else if phase == .active && !model.awaitingProvider && !model.busy {
-                    Button { Task { await unlock() } } label: { Label(t("Unlock"), systemImage: "lock.open") }.buttonStyle(KelvinMailCapsuleStyle()).disabled(unlocking)
+                } else if phase == .active && !model.awaitingProvider && !model.busy && !unlocking {
+                    Button { Task { await unlock() } } label: { Label(t("Unlock"), systemImage: "lock.open") }.buttonStyle(KelvinCapsuleAction())
                 }
-            }.padding(20).frame(maxWidth: 620).frame(maxWidth: .infinity)
+            }.padding(KelvinDesign.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(KelvinDesign.dashboardBackground.ignoresSafeArea()).kelvinSettingsPage("Connected Mail").privacySensitive().tint(accent)
@@ -469,46 +487,121 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
         return [lead, "\(domain) · \(workspaceName)", tail].joined(separator: "\n")
     }
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: "envelope.badge").font(.system(size: 34, weight: .medium)).foregroundStyle(accent).accessibilityHidden(true)
-            Text(t("Kelvin Intelligence")).font(.largeTitle.bold())
-            Text(t("Private mail connections")).font(.headline)
-            Label(t("On-device processing"), systemImage: "lock.shield").font(.footnote.weight(.medium)).foregroundStyle(accent)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(24).modifier(KelvinWalletCardSurface(radius: 32))
+        Label(t("On-device processing"), systemImage: "lock.shield")
+            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
+
     private var connectSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(t("Connect mail")).font(.title2.bold())
-            VStack(alignment: .leading, spacing: 16) {
-                Text(t("Enter your email address")).font(.headline)
-                HStack(spacing: 10) {
-                    Image(systemName: "envelope").foregroundStyle(accent)
-                    TextField(t("Enter your email address"), text: $email, prompt: Text(verbatim: "name@example.com")).keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().focused($emailFocused).submitLabel(.continue).onSubmit { startDiscovery() }
-                    if !email.isEmpty { Button { email = ""; discovered = nil; chooseProvider = false } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel(t("Clear")) }
-                }.padding(14).background(KelvinDesign.dashboardBackground, in: RoundedRectangle(cornerRadius: 18)).disabled(blocked)
-                if let provider = discovered { HStack { Label(provider.title, systemImage: "checkmark.circle").font(.subheadline.weight(.medium)).foregroundStyle(accent); Spacer(); if KelvinMailAddress(email)?.provider == nil { Button(t("Change provider")) { chooseProvider.toggle() }.font(.caption.weight(.medium)).disabled(blocked) } } }
-                if chooseProvider, let address = KelvinMailAddress(email), !address.unsupportedConsumer {
-                    Text(t("Choose your mail service")).font(.subheadline.weight(.medium))
-                    ForEach([KelvinMailProvider.workspace, .microsoft365, .gmail, .outlook]) { provider in
-                        Button { begin(provider, address: address, work: provider.work, days: 90) } label: {
-                            HStack { providerIcon(provider); Text(provider.title).foregroundStyle(.primary); Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary) }
-                        }.buttonStyle(.plain).disabled(blocked)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(t("Connect mail")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            if Self.configuredServices.isEmpty {
+                Label(t("Mail provider is not supported yet"), systemImage: "info.circle")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text(verbatim: serviceNames)
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                emailInput
+                serviceSelection
+                VStack(alignment: .leading, spacing: 5) {
+                    Label(t("Read-only access"), systemImage: "lock.shield").font(.footnote.weight(.medium))
+                    Text(t("Mail metadata only") + " · " + t("No mail sent or deleted") + " · " + t("No external AI access"))
+                    Text(t("Your provider may ask you to confirm sign-in."))
+                    if let address = KelvinMailAddress(email), address.provider == nil, !address.unsupportedConsumer,
+                       !chooseProvider, discovered == nil {
+                        Text(t("Only the domain is checked using Google DNS."))
                     }
-                } else {
-                    Button { startDiscovery() } label: { Text(t("Continue")) }.buttonStyle(KelvinMailCapsuleStyle()).disabled(KelvinMailAddress(email) == nil || blocked)
                 }
-                Label(t("Read-only access"), systemImage: "lock.shield").font(.footnote.weight(.medium))
-                Text(t("Mail metadata only") + " · " + t("No mail sent or deleted") + " · " + t("No external AI access")).font(.footnote).foregroundStyle(.secondary)
-                Text(t("Your provider may ask you to confirm sign-in.")).font(.footnote).foregroundStyle(.secondary)
-                if let address = KelvinMailAddress(email), address.provider == nil, !address.unsupportedConsumer {
-                    Text(t("Only the domain is checked using Google DNS.")).font(.caption).foregroundStyle(.secondary)
-                }
-            }.padding(20).modifier(KelvinWalletCardSurface(radius: 28))
-        }.onChange(of: email) { _, _ in discovered = nil; chooseProvider = false; if !model.busy && !discovering { model.message = nil } }
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onChange(of: email) { _, _ in
+            discovered = nil
+            chooseProvider = false
+            if !model.busy && !discovering { model.message = nil }
+        }
     }
+
+    private var emailInput: some View {
+        HStack(spacing: 6) {
+            TextField(t("Enter your email address"), text: $email, prompt: Text(verbatim: "name@example.com"))
+                .keyboardType(.emailAddress).textContentType(.emailAddress)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($emailFocused).submitLabel(.continue)
+                .onSubmit { startDiscovery() }
+                .accessibilityLabel(t("Enter your email address"))
+                .accessibilityIdentifier("kelvin.mail.email")
+            if !email.isEmpty {
+                Button { email = ""; emailFocused = true } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(minWidth: KelvinDesign.target, minHeight: KelvinDesign.target)
+                        .contentShape(Rectangle())
+                }.accessibilityLabel(t("Clear"))
+            }
+        }
+        .padding(.leading, KelvinDesign.Layout.gutter).padding(.trailing, 6).padding(.vertical, 4)
+        .frame(minHeight: KelvinDesign.Layout.rowHeight)
+        .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.smallRadius))
+        .disabled(blocked)
+    }
+
+    @ViewBuilder private var serviceSelection: some View {
+        let address = KelvinMailAddress(email)
+        let route = address?.provider ?? discovered
+        if address?.unsupportedConsumer == true {
+            unavailableProvider
+        } else if chooseProvider, let address {
+            Text(t("Choose your mail service")).font(.subheadline.weight(.medium))
+            VStack(spacing: 0) {
+                ForEach(Self.configuredServices) { provider in
+                    Button { begin(provider, address: address, work: provider.work, days: 90) } label: {
+                        HStack {
+                            providerIcon(provider)
+                            Text(verbatim: provider.title)
+                            Spacer()
+                            Image(systemName: "chevron.forward").foregroundStyle(.secondary).accessibilityHidden(true)
+                        }
+                        .frame(minHeight: KelvinDesign.target).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(blocked)
+                }
+            }
+        } else {
+            if let provider = discovered, address?.provider == nil {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: provider.title).font(.subheadline.weight(.semibold))
+                    Button(t("Change provider")) { chooseProvider = true }
+                        .font(.subheadline).frame(minHeight: KelvinDesign.target).disabled(blocked)
+                }
+            }
+            if let route, !Self.configuredServices.contains(route) {
+                unavailableProvider
+            } else {
+                Button { startDiscovery() } label: { Text(t("Continue")) }
+                    .buttonStyle(KelvinCapsuleAction()).disabled(address == nil || blocked)
+            }
+        }
+    }
+
+    private var unavailableProvider: some View {
+        Label(t("Mail provider is not supported yet"), systemImage: "info.circle")
+            .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("kelvin.mail.unsupported")
+    }
+
     private var accountsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack { Text(t("Connected Mail")).font(.title2.bold()); Spacer(); Button { model.startRefreshAll() } label: { Image(systemName: "arrow.clockwise").font(.title3.weight(.medium)) }.disabled(blocked).accessibilityLabel(t("Refresh all mail")) }
+            HStack {
+                Text(t("Mailbox overview")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if canRefresh {
+                    Button { model.startRefreshAll() } label: {
+                        Image(systemName: "arrow.clockwise").font(.title3.weight(.medium))
+                            .frame(minWidth: KelvinDesign.target, minHeight: KelvinDesign.target)
+                            .contentShape(Rectangle())
+                    }.disabled(blocked).accessibilityLabel(t("Refresh all mail"))
+                }
+            }
             ForEach([true, false], id: \.self) { isWork in
                 let group = model.accounts.filter { $0.work == isWork }
                 if !group.isEmpty {
@@ -521,15 +614,17 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(account.email).font(.headline).lineLimit(2)
                                         Text(account.provider.title).font(.caption).foregroundStyle(.secondary)
-                                        if let error = model.accountErrors[account.id] { Text(t(error)).font(.caption).foregroundStyle(.orange) }
+                                        if !Self.configuredServices.contains(account.provider) {
+                                            Text(t("Mail provider is not supported yet")).font(.caption).foregroundStyle(.secondary)
+                                        } else if let error = model.accountErrors[account.id] { Text(t(error)).font(.caption).foregroundStyle(.orange) }
                                         else if model.summaries[account.id] != nil { Label(t("Connection verified"), systemImage: "checkmark.circle").font(.caption).foregroundStyle(accent) }
                                         else { Text(t("Last verified") + ": " + KelvinLanguage.displayDate(account.checked, locale: locale)).font(.caption).foregroundStyle(.secondary) }
-                                    }; Spacer(); Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                    }; Spacer(); Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                                 }.padding(.vertical, 12).contentShape(Rectangle())
                             }.buttonStyle(.plain).disabled(blocked)
                             if account.id != group.last?.id { Divider() }
                         }
-                    }.padding(18).modifier(KelvinWalletCardSurface(radius: 28))
+                    }.padding(18).modifier(KelvinWalletCardSurface())
                 }
             }
         }
@@ -563,15 +658,15 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
                                         Spacer()
                                         if kind == .account, state.workspace != nil {
                                             let key = account.email + ":" + finding.id
-                                            Button { candidateEmail = account.email; candidateWorkspace = state.workspace; candidate = finding } label: { Image(systemName: savedCandidates.contains(key) ? "checkmark.circle.fill" : "plus.circle").font(.title2).foregroundStyle(accent) }.disabled(blocked || savedCandidates.contains(key)).accessibilityLabel(t("Save account clue?"))
+                                            Button { candidateEmail = account.email; candidateWorkspace = state.workspace; candidate = finding } label: { Image(systemName: savedCandidates.contains(key) ? "checkmark.circle.fill" : "plus.circle").font(.title2).foregroundStyle(accent).frame(minWidth: KelvinDesign.target, minHeight: KelvinDesign.target).contentShape(Rectangle()) }.disabled(blocked || savedCandidates.contains(key)).accessibilityLabel(t("Save account clue?"))
                                         }
                                     }
                                 }
                             }
                         }
-                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(KelvinWalletCardSurface(radius: 28))
+                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(KelvinWalletCardSurface())
                 } else if let error = model.scanErrors[account.id] {
-                    VStack(alignment: .leading, spacing: 8) { Text(account.email).font(.headline); Text(t(error)).font(.footnote).foregroundStyle(.orange); Button(t("Refresh")) { model.startVerify(account.id) }.disabled(blocked) }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(KelvinWalletCardSurface(radius: 28))
+                    VStack(alignment: .leading, spacing: 8) { Text(account.email).font(.headline); Text(t(error)).font(.footnote).foregroundStyle(.orange); if Self.configuredServices.contains(account.provider) { Button(t("Refresh")) { model.startVerify(account.id) }.disabled(blocked) } }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(KelvinWalletCardSurface())
                 }
             }
         }
@@ -583,7 +678,7 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
                 if saving { Text(t("Save")).font(.footnote).foregroundStyle(.secondary) }
                 else if unlocking { Text(t("Unlock")).font(.footnote).foregroundStyle(.secondary) }
                 else { Text(t(discovering ? "Detecting mail provider" : (model.progress ?? "Verifying mail access"))).font(.footnote).foregroundStyle(.secondary) }
-                if !saving && !unlocking { Button(t("Cancel")) { cancelDiscovery(); model.cancelOperation() }.font(.subheadline.weight(.semibold)) }
+                if !saving && !unlocking { Button(t("Cancel")) { cancelDiscovery(); model.cancelOperation() }.font(KelvinDesign.TypeScale.action).frame(minHeight: KelvinDesign.target) }
             }.frame(maxWidth: .infinity).padding(12)
         }
         if let message = model.message { Text(t(message)).font(.footnote).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently) }
@@ -591,8 +686,12 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
     private func startDiscovery() {
         guard visible, !blocked, let address = KelvinMailAddress(email) else { return }
         emailFocused = false; model.message = nil; chooseProvider = false
-        if address.unsupportedConsumer { model.message = KelvinMailError.unsupported.rawValue; return }
-        if let provider = address.provider ?? discovered { begin(provider, address: address, work: provider.work, days: 90); return }
+        guard !address.unsupportedConsumer, !Self.configuredServices.isEmpty else { return }
+        if let provider = address.provider ?? discovered {
+            guard Self.configuredServices.contains(provider) else { return }
+            begin(provider, address: address, work: provider.work, days: 90)
+            return
+        }
         discovering = true; let epoch = UUID(); discoveryEpoch = epoch
         discoveryTask = Task { @MainActor in
             let provider = await model.discover(address)
@@ -645,7 +744,11 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
     private func providerIcon(_ provider: KelvinMailProvider) -> some View {
-        Image(systemName: provider.google ? "envelope.fill" : "envelope.open.fill").font(.system(size: 19, weight: .medium)).foregroundStyle(provider.google ? Color.red : Color.blue).frame(width: 44, height: 44).background((provider.google ? Color.red : Color.blue).opacity(0.10), in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
+        Image(systemName: provider.google ? "envelope.fill" : "envelope.open.fill")
+            .font(KelvinDesign.TypeScale.symbol)
+            .foregroundStyle(KelvinDesign.secondaryLabel)
+            .frame(minWidth: KelvinDesign.Layout.symbolColumn, minHeight: KelvinDesign.target)
+            .accessibilityHidden(true)
     }
     private func configurationSheet(_ provider: KelvinMailProvider) -> some View {
         NavigationStack {
@@ -655,22 +758,17 @@ private final class KelvinMailNoRedirect: NSObject, URLSessionTaskDelegate {
                     Section { Label(t("Read-only access"), systemImage: "lock.shield"); Text(t("Mail metadata only")); Text(t("No mail sent or deleted")); Text(t("No external AI access")) }
                     Section {
                         Button(t("Save")) { model.update(id, work: work, days: days); selected = nil }
-                        Button(t("Verify connection")) { model.startVerify(id); selected = nil }
-                        Button(t("Reconnect")) { var current = account; current.work = work; current.days = days; reconnect = current; selected = nil }.disabled((try? KelvinMailModel.configuration(provider)) == nil)
+                        if Self.configuredServices.contains(provider) {
+                            Button(t("Verify connection")) { model.startVerify(id); selected = nil }
+                            Button(t("Reconnect")) { var current = account; current.work = work; current.days = days; reconnect = current; selected = nil }
+                        } else {
+                            Text(t("Mail provider is not supported yet")).foregroundStyle(.secondary)
+                        }
                         Link(t("Manage provider access"), destination: URL(string: provider.google ? "https://myaccount.google.com/connections" : (provider.work ? "https://myapplications.microsoft.com/" : "https://account.live.com/consent/Manage"))!)
                         Button(t("Disconnect"), role: .destructive) { selected = nil; removal = id }
                     }
                 }
             }.navigationTitle(provider.title).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Close")) { selected = nil } } }
         }.presentationDragIndicator(.visible)
-    }
-}
-
-private struct KelvinMailCapsuleStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.horizontal, 16).frame(minHeight: 52)
-            .foregroundStyle(.white).background(Color(red: 121.0/255, green: 72.0/255, blue: 197.0/255), in: Capsule())
-            .opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.45)
     }
 }

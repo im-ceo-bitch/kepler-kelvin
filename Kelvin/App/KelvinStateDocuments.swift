@@ -6,39 +6,74 @@ import KelvinPassKit
 // Main-actor isolation is inherited from AppState.
 extension AppState {
     func organizePassDocuments(_ ids: Set<UUID>? = nil, workspace w: UUID, model: String? = nil) async throws {
-        guard !busy, workspace == w else { throw KelvinError.denied }
-        guard let operation = beginOperation(.documents) else { throw KelvinError.busy }; defer { endOperation(operation); vaultDocumentGeneration += 1 }
+        guard !busy, !privateFileSyncBusy, workspace == w else { throw KelvinError.denied }
+        guard let operation = beginOperation(.documents) else { throw KelvinError.busy }
+        var changed = false
+        defer { endOperation(operation); if changed { vaultDocumentGeneration += 1 } }
         try await authorizeVaultAccess()
-        let epoch = vaultAuthorizationEpoch
+        let epoch = vaultAuthorizationEpoch, revision = vaultDocumentGeneration, localVault = vault
         let documents = try await loadPassDocuments(workspace: w)
-        for doc in documents where doc.category == nil && (ids?.contains(doc.id) ?? true) {
-            try Task.checkCancellation(); try requireVaultSession()
-            guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
-            let fields = [doc.title, doc.cardTitle ?? "", doc.caption ?? ""]
-            let options: [(String, VaultDocumentCategory)] = [("passport", .identity), ("recovery", .recovery), ("ticket", .travel), ("invoice", .finance), ("finance", .finance), ("work", .work), ("personal", .personal)]
-            let matches = Set(options.filter { LocalVaultIntelligence.score($0.0, fields) > 0 }.map { $0.1 })
-            try vault.categorizeDocument(doc.id, workspace: w, category: matches.count == 1 ? (matches.first ?? doc.resolvedCategory) : doc.resolvedCategory)
+        let changes = try await KelvinBackground.run {
+            let options: [(String, VaultDocumentCategory)] = [("passport", .identity), ("recovery", .recovery),
+                ("ticket", .travel), ("invoice", .finance), ("finance", .finance), ("work", .work), ("personal", .personal)]
+            let terms = options.map { (LocalVaultIntelligence.searchTerms($0.0), $0.1) }
+            var output = [(UUID, VaultDocumentCategory)]()
+            for doc in documents where doc.category == nil && (ids?.contains(doc.id) ?? true) {
+                try Task.checkCancellation()
+                let fields = [doc.title, doc.cardTitle ?? "", doc.caption ?? ""]
+                let words = Set(LocalVaultIntelligence.words(fields.joined(separator: " ")))
+                let matches = Set(terms.filter { LocalVaultIntelligence.score($0.0, matching: words) > 0 }.map { $0.1 })
+                let category = matches.count == 1 ? (matches.first ?? doc.resolvedCategory) : doc.resolvedCategory
+                output.append((doc.id, category))
+            }
+            return output
         }
+        for (id, category) in changes {
+            try checkTransfer(epoch)
+            guard workspace == w, !privateFileSyncBusy, revision == vaultDocumentGeneration else { throw KelvinError.denied }
+            try await KelvinBackground.run { try localVault.categorizeDocument(id, workspace: w, category: category) }
+            changed = true
+        }
+        try checkTransfer(epoch)
+        guard workspace == w, revision == vaultDocumentGeneration else { throw KelvinError.denied }
     }
     func setPassDocumentCategory(_ id: UUID, workspace w: UUID, category: VaultDocumentCategory) async throws {
-        try await authorizeVaultAccess(); guard workspace == w, !busy, !privateFileSyncBusy else { throw KelvinError.denied }
-        try vault.categorizeDocument(id, workspace: w, category: category); vaultDocumentGeneration += 1
+        guard !busy, !privateFileSyncBusy, workspace == w else { throw KelvinError.denied }
+        guard let operation = beginOperation(.documents) else { throw KelvinError.busy }
+        defer { endOperation(operation) }
+        let epoch = vaultAuthorizationEpoch, localVault = vault
+        try await authorizeVaultAccess()
+        try checkTransfer(epoch)
+        guard workspace == w, !privateFileSyncBusy else { throw KelvinError.denied }
+        try await KelvinBackground.run { try localVault.categorizeDocument(id, workspace: w, category: category) }
+        vaultDocumentGeneration += 1
     }
     func searchPassDocuments(_ query: String, workspace w: UUID, model: String?) async throws -> [VaultDocumentSummary] {
+        let epoch = vaultAuthorizationEpoch, revision = vaultDocumentGeneration
         let documents = try await loadPassDocuments(workspace: w)
-        return LocalVaultSearch.documents(documents, query: query)
+        let result = try await KelvinBackground.run { LocalVaultSearch.documents(documents, query: query) }
+        try checkTransfer(epoch)
+        guard workspace == w, vaultDocumentGeneration == revision else { throw KelvinError.denied }
+        return result
     }
     func savePassDocumentExchange(_ values: [VaultDocument], description: String, workspace w: UUID, topic: PassOnlineTopic? = nil, requestID: UUID = UUID()) async throws {
         guard !busy, workspace == w, store != nil, !values.isEmpty, values.allSatisfy({ $0.workspaceID == w }) else { throw KelvinError.denied }
         guard let operation = beginOperation(.documents) else { throw KelvinError.busy }; defer { endOperation(operation); vaultDocumentGeneration += 1 }
-        try await authorizeVaultAccess(); try requireVaultSession(); try Task.checkCancellation()
         let epoch = vaultAuthorizationEpoch
+        try await authorizeVaultAccess(); try checkTransfer(epoch)
+        guard workspace == w else { throw KelvinError.denied }
         let localVault = vault
         try TrustEngine.rejectSecrets([description] + [topic?.title, topic?.recordTitle].compactMap { $0 }, protectedValues: try await localVault.protectedValues())
         try checkTransfer(epoch)
-        try await Task.detached(priority: .userInitiated) { try localVault.addDocuments(values) }.value
+        guard workspace == w else { throw KelvinError.denied }
+        let protectedDocuments = values.map { value in
+            var document = value
+            document.excludesOnlineContext = true
+            return document
+        }
+        try await Task.detached(priority: .userInitiated) { try localVault.addDocuments(protectedDocuments) }.value
         do {
-            try Task.checkCancellation(); try requireVaultSession()
+            try Task.checkCancellation(); try checkTransfer(epoch)
             guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
             let heading = topic?.recordTitle ?? values.first?.cardTitle ?? values.first?.title ?? KelvinLanguage.text("Attachments")
             let user = Message(id: requestID, role: .user, text: description.isEmpty ? KelvinLanguage.text("Attachments") : description)
@@ -59,9 +94,18 @@ extension AppState {
     func loadPassDocuments(workspace w: UUID) async throws -> [VaultDocumentSummary] {
         try requireVaultSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
         let localVault = vault; let epoch = vaultAuthorizationEpoch
-        let result = try await KelvinBackground.run { try localVault.listDocuments(workspace: w) }
+        let key = vaultBrowseKey(workspace: w)
+        let result: [VaultDocumentSummary]
+        if let flight = vaultBrowseFlight, flight.key == key {
+            result = try await flight.task.value.documents
+        } else if let snapshot = vaultBrowseSnapshot, snapshot.key == key {
+            result = snapshot.documents
+        } else {
+            result = try await KelvinBackground.run { try localVault.listDocuments(workspace: w) }
+        }
         try Task.checkCancellation(); try checkTransfer(epoch)
-        guard workspace == w else { throw KelvinError.denied }; return result
+        guard workspace == w, key.documentsRevision == vaultDocumentGeneration else { throw KelvinError.denied }
+        return result
     }
     func savePassDocuments(_ documents: [VaultDocument], workspace w: UUID) async throws {
         guard let operation = beginOperation(.documents) else { throw KelvinError.busy }; defer { endOperation(operation); vaultDocumentGeneration += 1 }
@@ -72,16 +116,15 @@ extension AppState {
     func loadPassDocument(_ id: UUID, workspace w: UUID, maximumBytes: Int = VaultDocument.maximumBytes) async throws -> VaultDocument {
         try requireVaultSession(); guard workspace == w, vaultAuthorized,
             maximumBytes > 0, maximumBytes <= VaultDocument.maximumBytes else { throw KelvinError.denied }
-        let localVault = vault; let epoch = vaultAuthorizationEpoch
+        let localVault = vault; let epoch = vaultAuthorizationEpoch, revision = vaultDocumentGeneration
         let document = try await KelvinBackground.run { try localVault.revealDocument(id, workspace: w, maximumBytes: maximumBytes) }
         try Task.checkCancellation(); try checkTransfer(epoch)
-        guard workspace == w else { throw KelvinError.denied }; return document
+        guard workspace == w, revision == vaultDocumentGeneration else { throw KelvinError.denied }
+        return document
     }
     func listVaultDocuments(workspace w: UUID) async throws -> [VaultDocumentSummary] {
-        try requireInteractiveSession(); guard workspace == w, vaultAuthorized else { throw KelvinError.denied }
-        let epoch = vaultAuthorizationEpoch, localVault = vault
-        let documents = try await KelvinBackground.run { try localVault.listDocuments(workspace: w) }
-        try checkTransfer(epoch); guard workspace == w else { throw KelvinError.wrongWorkspace }; return documents
+        try requireInteractiveSession()
+        return try await loadPassDocuments(workspace: w)
     }
     func addVaultDocument(_ document: VaultDocument) async throws {
         try await authorizeVaultAccess(); guard !busy, !privateFileSyncBusy, workspace == document.workspaceID else { throw KelvinError.wrongWorkspace }
@@ -91,9 +134,7 @@ extension AppState {
     }
     func revealVaultDocument(_ id: UUID, workspace w: UUID) async throws -> VaultDocument {
         try await authorizeVaultAccess(); guard workspace == w else { throw KelvinError.wrongWorkspace }
-        let epoch = vaultAuthorizationEpoch, localVault = vault
-        let document = try await KelvinBackground.run { try localVault.revealDocument(id, workspace: w) }
-        try checkTransfer(epoch); guard workspace == w else { throw KelvinError.wrongWorkspace }; return document
+        return try await loadPassDocument(id, workspace: w)
     }
     enum VaultFileMutation: Sendable {
         case rename(String), category(VaultDocumentCategory), duplicate, move(UUID), delete

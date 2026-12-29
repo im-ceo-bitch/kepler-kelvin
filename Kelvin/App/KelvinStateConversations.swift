@@ -75,14 +75,16 @@ extension AppState {
         guard workspace == id else { throw KelvinError.wrongWorkspace }; try await setChats(store, workspace: id, preferred: conversation); memories = records; memoryRevision = UUID(); scheduleCloudSync()
     }
     func addWorkspace(_ name: String) async {
-        guard !busy, initialRestoreComplete, !cloudConflict, !sessionExpired, let store else { return }
-        guard let operation = beginOperation(.conversation) else { return }; defer { endOperation(operation) }
-        do { _ = try await store.createWorkspace(name); workspaces = await store.workspaces(); memoryRevision = UUID(); scheduleCloudSync() } catch { reportOperationError(error) }
+        do { try await saveVaultWorkspace(name) }
+        catch { reportOperationError(error) }
     }
     func saveVaultWorkspace(_ name: String, rename id: UUID? = nil) async throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 120, !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-              !busy, initialRestoreComplete, !cloudConflict, let store else { throw KelvinError.invalidInput }
+              !busy, initialRestoreComplete, !cloudConflict, let store,
+              id == nil || workspaces.contains(where: { $0.id == id }),
+              !workspaces.contains(where: { $0.id != id && $0.name.compare(name, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame })
+        else { throw KelvinError.invalidInput }
         try requireInteractiveSession()
         guard vaultAuthorized, let operation = beginOperation(.conversation) else { throw KelvinError.denied }
         defer { endOperation(operation) }
@@ -135,17 +137,30 @@ extension AppState {
     }
     func setAnswerState(_ id: UUID, feedback: Int? = nil, checklistKey: String? = nil, checked: Bool = false) async {
         guard !busy, !sessionExpired, let w = workspace, let store else { return }
-        let privateAnswer = vaultMessages.contains { $0.id == id && $0.role == .assistant }
-        guard privateAnswer || !cloudConflict else { return }
+        let privateAnswer = passIndex.messagesByID[id] != nil
+        if privateAnswer {
+            guard passCatalogWorkspace == w, let offset = passIndex.messagesByID[id],
+                  vaultMessages.indices.contains(offset), vaultMessages[offset].id == id,
+                  vaultMessages[offset].role == .assistant else { return }
+        } else {
+            guard !cloudConflict, messages.contains(where: { $0.id == id && $0.role == .assistant }) else { return }
+        }
         guard let operation = beginOperation(.conversation) else { return }; defer { endOperation(operation) }
         let epoch = vaultAuthorizationEpoch
         do {
-            if privateAnswer { try checkTransfer(epoch) }
-            try await store.updateAnswer(id, workspace: w, feedback: feedback, checklistKey: checklistKey, checked: checked)
-            guard workspace == w else { throw KelvinError.denied }
+            if privateAnswer { try checkTransfer(epoch) } else { try requireInteractiveSession() }
+            try await store.updateAnswer(id, workspace: w, feedback: feedback, checklistKey: checklistKey, checked: checked, privateChat: privateAnswer)
+        } catch {
+            if !Task.isCancelled, workspace == w, epoch == vaultAuthorizationEpoch { reportOperationError(error) }
+            return
+        }
+        // The value is committed. A cancelled presentation refresh can only
+        // schedule a reload, never report that the change itself failed.
+        do {
+            guard workspace == w, epoch == vaultAuthorizationEpoch else { throw KelvinError.denied }
             if privateAnswer { try checkTransfer(epoch); try await refreshPassHistory(store, workspace: w) }
             else { try await refresh(w) }
-        } catch { reportOperationError(error) }
+        } catch { cloudSelectionNeedsReload = true }
     }
     func retryInput(for answer: Message) -> String? {
         guard !chatReadOnly, answer.role == .assistant, GlobalContextSelection.safeHistory(messages).contains(answer), let index = messages.firstIndex(where: { $0.id == answer.id }) else { return nil }

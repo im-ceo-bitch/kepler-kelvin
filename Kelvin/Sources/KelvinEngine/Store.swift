@@ -3,6 +3,9 @@ public protocol DataCipher: Sendable { func seal(_ data: Data) throws -> Data; f
 public actor MemoryStore {
     private typealias State = MemoryState
     private var state: State
+    // Uniqueness must span all private segments, including archived ones. Build
+    // lazily and invalidate on wholesale changes. The index contains no text.
+    private var privatePassLocations: [UUID: Int]?
     private let database: EncryptedMemoryDatabase
     private let checkpointURL: URL
     private let checkpointCipher: any DataCipher
@@ -63,6 +66,7 @@ public actor MemoryStore {
     }
     private func commit(_ next: State) throws {
         try database.write(from:state,to:next); state = next
+        privatePassLocations = nil
     }
     private func check(_ id: UUID) throws { guard state.workspaces.contains(where: {$0.id == id}) else { throw KelvinError.wrongWorkspace } }
     // Account cloud payload excludes private archived chats and all vault/file bytes.
@@ -401,8 +405,47 @@ public actor MemoryStore {
         target.links?.removeAll { drop.contains($0.from) || drop.contains($0.to) }
     }
     func mergeRemoteDeletions(_ incoming: MemoryState) throws { var next = state; Self.applyDeletions(from: incoming, to: &next); if next != state { try commit(next) } }
+    private func privatePassLocation(_ id: UUID) throws -> Int? {
+        if privatePassLocations == nil {
+            var locations = [UUID: Int]()
+            for (index, conversation) in state.conversations.enumerated() where conversation.localOnly == true && conversation.vaultOnly == true {
+                try Task.checkCancellation()
+                for message in conversation.messages {
+                    // Ambiguous legacy identities may never be replayed.
+                    locations[message.id] = locations[message.id] == nil ? index : -1
+                }
+            }
+            privatePassLocations = locations
+        }
+        return privatePassLocations?[id]
+    }
+
+    // Retry can race presentation repair after a successful SQLite commit.
+    // Only a matching linked chat turn in this workspace is eligible for replay.
+    func committedPassAnswer(requestID: UUID, text: String, workspace: UUID) throws -> String? {
+        try Task.checkCancellation()
+        try check(workspace)
+        guard let index = try privatePassLocation(requestID) else { return nil }
+        guard state.conversations.indices.contains(index) else { throw KelvinError.invalidInput }
+        let segment = state.conversations[index]
+        guard segment.workspaceID == workspace, segment.deletedAt == nil,
+              segment.vaultOnly == true, segment.localOnly == true,
+              let position = segment.messages.firstIndex(where: { $0.id == requestID }),
+              segment.messages.indices.contains(position + 1) else { throw KelvinError.denied }
+        let user = segment.messages[position], answer = segment.messages[position + 1]
+        guard user.role == .user, user.text.utf8.elementsEqual(text.utf8), GlobalContextSelection.safeTurn(user),
+              answer.role == .assistant, answer.replyToID == requestID,
+              answer.passOperation == nil, !answer.text.isEmpty else { throw KelvinError.denied }
+        return answer.text
+    }
+
     // Atomic transcript commit: no empty conversation or detached message on a failed write.
     func appendVaultExchange(user: Message, assistant: Message, conversation: UUID?, workspace: UUID, privateChat: Bool, separatePrivateThread: Bool = false, preferredTitle: String? = nil) throws -> UUID {
+        try Task.checkCancellation()
+        guard user.id != assistant.id else { throw KelvinError.invalidInput }
+        if privateChat {
+            guard try privatePassLocation(user.id) == nil, try privatePassLocation(assistant.id) == nil else { throw KelvinError.invalidInput }
+        }
         try check(workspace)
         guard user.role == .user, assistant.role == .assistant, !user.text.isEmpty, !assistant.text.isEmpty,
               user.text.utf8.count <= 200_000, assistant.text.utf8.count <= 200_000,
@@ -440,7 +483,12 @@ public actor MemoryStore {
         let start = next.conversations[index].messages.count
         try database.append(to: next.conversations[index], position: index, startingAt: start, messages: [user, assistant], create: index == state.conversations.count)
         next.conversations[index].messages += [user, assistant]; let id = next.conversations[index].id
-        state = next; return id
+        state = next
+        if privateChat {
+            privatePassLocations?[user.id] = index
+            privatePassLocations?[assistant.id] = index
+        }
+        return id
     }
     func appendAlternative(_ message: Message, conversation: UUID, workspace: UUID) throws {
         try check(workspace)
@@ -449,9 +497,21 @@ public actor MemoryStore {
         try database.append(to: state.conversations[i], position: i, startingAt: state.conversations[i].messages.count, messages: [message], create: false)
         state.conversations[i].messages.append(message)
     }
-    func updateAnswer(_ id: UUID, workspace: UUID, feedback: Int? = nil, checklistKey: String? = nil, checked: Bool = false) throws {
+    func updateAnswer(_ id: UUID, workspace: UUID, feedback: Int? = nil, checklistKey: String? = nil, checked: Bool = false, privateChat: Bool = false) throws {
+        try Task.checkCancellation()
         try check(workspace)
-        guard let i = state.conversations.firstIndex(where: { $0.workspaceID == workspace && $0.deletedAt == nil && $0.messages.contains(where: { $0.id == id && $0.role == .assistant }) }), let j = state.conversations[i].messages.firstIndex(where: { $0.id == id }) else { throw KelvinError.missingRecord }
+        let location: Int?
+        if privateChat { location = try privatePassLocation(id) }
+        else {
+            location = state.conversations.firstIndex {
+                $0.workspaceID == workspace && $0.deletedAt == nil && $0.vaultOnly != true &&
+                $0.messages.contains(where: { $0.id == id && $0.role == .assistant })
+            }
+        }
+        guard let i = location, state.conversations.indices.contains(i),
+              state.conversations[i].workspaceID == workspace, state.conversations[i].deletedAt == nil,
+              let j = state.conversations[i].messages.firstIndex(where: { $0.id == id && $0.role == .assistant })
+        else { throw KelvinError.missingRecord }
         var next = state
         if let feedback { guard (-1...1).contains(feedback) else { throw KelvinError.invalidInput }; next.conversations[i].messages[j].feedback = feedback }
         if let checklistKey {

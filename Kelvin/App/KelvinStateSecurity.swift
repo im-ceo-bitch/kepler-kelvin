@@ -6,6 +6,7 @@ import KelvinPassKit
 // Main-actor isolation is inherited from AppState.
 extension AppState {
     func claimVaultReveal(_ owner: UUID) { vaultRevealOwner = owner }
+    func revokeVaultReveal() { if vaultRevealOwner != nil { vaultRevealOwner = nil } }
     // Legacy callers can request online restoration, never enable an offline assistant.
     func setPassOfflineMode(_ enabled: Bool) {
         guard !enabled, !retired, !sessionExpired else { return }

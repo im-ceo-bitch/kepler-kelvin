@@ -113,45 +113,28 @@ enum KelvinChatMediaLayout {
 /// as a source-code block during streaming. Respect ordinary fenced code.
 enum KelvinMarkdownStream {
     static func visibleSource(_ source: String) -> String {
-        // The input is cumulative. Scan scalars once, without materializing
-        // substrings for every line or normalizing the already visible prefix.
-        guard source.utf8.contains(UInt8(ascii: "`")) || source.utf8.contains(UInt8(ascii: "~")) else { return source }
-        let scalars = source.unicodeScalars
-        var fence: (symbol: Unicode.Scalar, length: Int, hiddenFrom: String.Index?)?
-        var lineStart = scalars.startIndex
-        var prefixEnd = lineStart
-        while lineStart < scalars.endIndex {
-            var end = lineStart
-            while end < scalars.endIndex {
-                switch scalars[end].value {
-                case 10...13, 0x85, 0x2028, 0x2029: break
-                default: scalars.formIndex(after: &end); continue
-                }
-                break
-            }
-            let line = scalars[lineStart..<end]
-            let body = line.drop(while: { $0.properties.isWhitespace })
-            if let first = body.first, first == "`" || first == "~" {
-                let run = body.prefix(while: { $0 == first })
-                let count = run.count
+        // Most replies never need the private-card fence scan.
+        guard source.contains("```") || source.contains("~~~") else { return source }
+        var lines: [String] = []
+        var fence: (symbol: Character, length: Int, card: Bool, start: Int)?
+        let chunks = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        for raw in chunks {
+            let line = String(raw)
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let first = trimmed.first, (first == "`" || first == "~") {
+                let count = trimmed.prefix(while: { $0 == first }).count
                 if count >= 3 {
-                    let rest = String(body[run.endIndex...]).trimmingCharacters(in: .whitespaces)
+                    let rest = trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces)
                     if let active = fence {
                         if active.symbol == first, count >= active.length, rest.isEmpty { fence = nil }
                     } else {
-                        let pending = end == scalars.endIndex && !rest.isEmpty && "kelvin-card".hasPrefix(rest)
-                        fence = (first, count, rest == "kelvin-card" || pending ? prefixEnd : nil)
+                        fence = (first, count, rest == "kelvin-card" || (!rest.isEmpty && "kelvin-card".hasPrefix(rest) && lines.count == chunks.count - 1), lines.count)
                     }
                 }
             }
-            guard end < scalars.endIndex else { break }
-            prefixEnd = end
-            lineStart = scalars.index(after: end)
-            if scalars[end] == "\r", lineStart < scalars.endIndex, scalars[lineStart] == "\n" {
-                scalars.formIndex(after: &lineStart)
-            }
+            lines.append(line)
         }
-        if let cutoff = fence?.hiddenFrom { return String(scalars[..<cutoff]) }
+        if let active = fence, active.card { return lines.prefix(active.start).joined(separator: "\n") }
         return source
     }
 }
@@ -237,10 +220,19 @@ enum LocalVaultIntelligence {
         ["google", "гугл", "гугла", "gmail"], ["account", "accounts", "аккаунт", "аккаунта", "аккаунте", "учетка", "учётка"],
         ["archive", "archives", "архив", "архива", "zip"], ["update", "обновление", "обновления", "обнову"], ["app", "application", "приложение", "приложения"]
     ]
+    // Preserve the first matching group if an alias is ever shared.
+    private static let canonicalWord: [String: String] = {
+        var result = [String: String]()
+        for group in aliases {
+            guard let canonical = group.first else { continue }
+            for word in group where result[word] == nil { result[word] = canonical }
+        }
+        return result
+    }()
     private static let stop: Set<String> = ["найди","найти","покажи","показать","где","мой","мои","мне","от","для","на","в","с","пожалуйста","find","show","search","my","the","for","of","please","retrieve","get","look","up","можешь","можно","находится","отыщи","верни","достань","поищи","пожалуй","выведи","из","этот","эту","это","тот","свой","своего","моего","мою","моей","меня","у","сохраненный","сохраненную","сохраненное","сохранял","saved","a","an","to","me","can","you","could","would","give","find"]
     static func words(_ text: String) -> [String] {
         let raw = text.prefix(16000).lowercased().replacingOccurrences(of: "ё", with: "е").split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        let normalized = raw.filter { !stop.contains($0) }.map { word in aliases.first(where: { $0.contains(word) })?.first ?? word }
+        let normalized = raw.filter { !stop.contains($0) }.map { word in canonicalWord[word] ?? word }
         // Account is a generic descriptor when a specific service is named; password remains a type constraint.
         return normalized.contains("password") && normalized.count > 2 ? normalized.filter { $0 != "account" } : normalized
     }
@@ -255,8 +247,21 @@ enum LocalVaultIntelligence {
         }
         return edits + x.count-i + y.count-j <= 1
     }
+    // The first 24 distinct terms in input order. A Set prefix made long
+    // queries depend on randomized hash order, even across rows in one list.
+    static func searchTerms(_ query: String) -> [String] {
+        var seen = Set<String>()
+        var terms = [String]()
+        for term in words(query) where seen.insert(term).inserted {
+            terms.append(term)
+            if terms.count == 24 { break }
+        }
+        return terms
+    }
     static func score(_ query: String, _ fields: [String]) -> Int {
-        let q = Array(Set(words(query))).prefix(24), candidate = Set(words(fields.joined(separator: " ")))
+        score(searchTerms(query), matching: Set(words(fields.joined(separator: " "))))
+    }
+    static func score(_ q: [String], matching candidate: Set<String>) -> Int {
         guard !q.isEmpty, !candidate.isEmpty else { return 0 }
         var result = 0
         for word in q {
@@ -352,9 +357,10 @@ enum PassLocalDialogue {
         return (title, body)
     }
     // Explicit credential syntax only. No guessing the secret boundary or displaying it in history.
+    private static let credentialPattern = try? NSRegularExpression(
+        pattern: #"(?i)^(?:сохрани|добавь|save|add|store)\s+(пароль|password|ключ|api key|key|токен|token)\s*([^:=\n]*?)\s*[:=]\s*(.+)$"#, options: [.dotMatchesLineSeparators])
     static func credential(_ text: String) -> (title: String, value: String, kind: String, label: String)? {
-        let pattern = #"(?i)^(?:сохрани|добавь|save|add|store)\s+(пароль|password|ключ|api key|key|токен|token)\s*([^:=\n]*?)\s*[:=]\s*(.+)$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]), let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        guard let regex = credentialPattern, let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let a = Range(m.range(at: 1), in: text), let b = Range(m.range(at: 2), in: text), let c = Range(m.range(at: 3), in: text) else { return nil }
         let label = normalized(String(text[a])); let password = ["пароль", "password"].contains(label)
         let title = String(text[b]).trimmingCharacters(in: .whitespacesAndNewlines), value = String(text[c]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -665,5 +671,57 @@ enum PassOnlineContract {
         let result = instructions + "\n" + String(decoding: encoded, as: UTF8.self)
         guard result.utf8.count <= budget else { throw KelvinError.budgetExceeded }
         return result
+    }
+}
+
+/// A single decision for the button, keyboard shortcut and the final commit.
+/// Never trim or silently truncate a message to make it fit the transport limit.
+enum KelvinPassSubmissionPolicy {
+    static func isCredential(_ input: String) -> Bool {
+        guard input.utf8.count <= 2500, input.contains(":") || input.contains("=") else { return false }
+        return PassLocalDialogue.credential(input.trimmingCharacters(in: .whitespacesAndNewlines)) != nil
+    }
+
+    static func explanation(_ input: String, attachment: Bool, organize: Bool) -> String? {
+        if input.utf8.count > 2500 { return "Message exceeds the 2,500-byte limit." }
+        if attachment && isCredential(input) { return "Use only a description, not protected values" }
+        if attachment && organize && input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Describe the attachment before sending"
+        }
+        return nil
+    }
+
+    static func title(_ description: String) -> String {
+        var result = ""
+        for character in description {
+            guard !character.isNewline, result.utf8.count + character.utf8.count <= 160 else { break }
+            result.append(character)
+        }
+        let heading = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        return heading.isEmpty ? "…" : heading
+    }
+
+    static func localCard(description: String, labels: [String]) -> VaultCardMetadata {
+        var metadata = VaultCardMetadata()
+        metadata.title = title(description)
+        metadata.kind = labels.allSatisfy { $0 == "Password" } ? "password" : "apiKey"
+        return metadata
+    }
+
+    enum Route: Equatable {
+        case chat, files, card, credential, blocked
+    }
+
+    static func resolve(text: String, files: Bool, fields: Bool, ready: Bool,
+                        connected: Bool, organize: Bool, credential: Bool) -> Route {
+        guard ready, !(files && fields), text.utf8.count <= 2_500 else { return .blocked }
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if files || fields {
+            guard !credential, !organize || (connected && hasText) else { return .blocked }
+            return files ? .files : .card
+        }
+        guard hasText else { return .blocked }
+        if credential { return .credential }
+        return connected ? .chat : .blocked
     }
 }

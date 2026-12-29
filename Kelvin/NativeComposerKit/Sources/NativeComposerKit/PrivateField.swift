@@ -5,6 +5,7 @@ import UIKit
 /// Reuses the same persistent UITextView as NativeComposer, without chat actions.
 /// This is for metadata and ordinary notes, NOT password or recovery-key entry.
 public struct NativePrivateField: View {
+    @Environment(\.isEnabled) private var enabled
     @Binding private var text: String
     @State private var focused = false
     @State private var measured: CGFloat = 32
@@ -20,7 +21,7 @@ public struct NativePrivateField: View {
     }
     public var body: some View {
         NativeText(text: $text, focused: $focused, height: $measured, placeholder: prompt,
-                   expansion: 1, maxHeight: maximum, privateInput: true, keyboardType: keyboardType, singleLine: singleLine)
+                   expansion: 1, maxHeight: maximum, privateInput: true, keyboardType: keyboardType, singleLine: singleLine, locked: !enabled)
             .frame(height: max(minimum, measured))
             .accessibilityLabel(prompt)
     }

@@ -19,7 +19,7 @@ class WorkspacePlatform(unittest.TestCase):
             ids=re.findall(r'([A-F0-9]{24}) = \{ isa = PBXBuildFile; fileRef = '+ref+r';',P)
             phases=re.findall(r'isa = PBXSourcesBuildPhase; .*?files = \(([^)]+)\);',P)
             counts=[sum(phase.count(i) for i in ids) for phase in phases]
-            self.assertEqual(counts, [1,0,1] if 'Shared/' in path else [0,0,1] if '/Mac/' in path else [1,0,0])
+            self.assertEqual(counts, [1,0,1,0] if 'Shared/' in path else [0,0,1,0] if '/Mac/' in path else [1,0,0,0])
         build=ET.parse(ROOT/'Kelvin.xcodeproj/xcshareddata/xcschemes/KelvinMac.xcscheme').find('.//BuildableReference')
         self.assertEqual(build.attrib['BlueprintName'],'KelvinMac')
         self.assertEqual(build.attrib['BuildableName'],'KelvinMac.app')

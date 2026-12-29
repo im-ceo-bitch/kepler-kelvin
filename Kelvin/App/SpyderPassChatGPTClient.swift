@@ -35,7 +35,7 @@ struct PassChatGPTError: Error {
 enum PassCloudPrivacy {
     static func permits(_ text: String, secrets: [String], maxBytes: Int = 2500) -> Bool {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              text.utf8.count <= maxBytes,
+              text.utf8.count <= maxBytes, !KelvinPasteGuard.shared.matches(text),
               !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && $0.value != 10 && $0.value != 9 }) else { return false }
         let patterns = [
             #"KVC1-[A-Za-z0-9_-]{43}"#,
@@ -78,5 +78,71 @@ struct PassSIWCModelSnapshot: Codable {
     func matches(subject: String, clientID: String, connectionID: UUID? = nil) -> Bool {
         self.subject == subject && self.clientID == clientID && self.connectionID == connectionID && !models.isEmpty && models.count <= 80 &&
         models.allSatisfy(PassChatGPTStatus.validModel) && models.contains(selected)
+    }
+}
+
+// Short-lived paste protection for a value the user just copied or typed.
+// No keychain access, clipboard reads, account ID, network, or persisted index.
+// These process-randomized Swift hashes are transient equality hints only.
+final class KelvinPasteGuard: @unchecked Sendable {
+    static let shared = KelvinPasteGuard()
+    private struct Hint {
+        let length: Int
+        let prefix: Int
+        let whole: Int
+        let expires: ContinuousClock.Instant
+    }
+    private let lock = NSLock()
+    private var hints: [Hint] = []
+
+    private func fingerprint(_ bytes: UnsafeRawBufferPointer) -> Int {
+        var hasher = Hasher()
+        hasher.combine(bytes: bytes)
+        return hasher.finalize()
+    }
+
+    func remember(_ value: String, now: ContinuousClock.Instant = .now) {
+        guard (1...8192).contains(value.utf8.count) else { return }
+        let hint = Data(value.utf8).withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Hint in
+            Hint(length: raw.count, prefix: fingerprint(.init(rebasing: raw.prefix(4))),
+                 whole: fingerprint(raw), expires: now.advanced(by: .seconds(300)))
+        }
+        lock.withLock {
+            hints.removeAll { $0.expires <= now || $0.whole == hint.whole }
+            if hints.count >= 16 { hints.removeFirst() }
+            hints.append(hint)
+        }
+    }
+
+    func matches(_ text: String, now: ContinuousClock.Instant = .now) -> Bool {
+        let live = lock.withLock {
+            hints.removeAll { $0.expires <= now }
+            return hints
+        }
+        guard !live.isEmpty, !text.isEmpty else { return false }
+        return Data(text.utf8).withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
+            let groups = Dictionary(grouping: live) { min($0.length, 4) }
+            var budget = 4 * 1024 * 1024
+            for (width, group) in groups where width <= raw.count {
+                let byPrefix = Dictionary(grouping: group, by: \.prefix)
+                for offset in 0...(raw.count - width) {
+                    let prefix = fingerprint(.init(rebasing: raw[offset..<(offset + width)]))
+                    guard let possible = byPrefix[prefix] else { continue }
+                    for hint in possible {
+                        let end = offset + hint.length
+                        guard end <= raw.count else { continue }
+                        // Avoid matching a single digit inside unrelated prose.
+                        if hint.length < 4 {
+                            let word = { (b: UInt8) in b >= 128 || (48...57).contains(b) ||
+                                (65...90).contains(b) || (97...122).contains(b) }
+                            if (offset > 0 && word(raw[offset - 1])) || (end < raw.count && word(raw[end])) { continue }
+                        }
+                        budget -= hint.length
+                        if budget < 0 || fingerprint(.init(rebasing: raw[offset..<end])) == hint.whole { return true }
+                    }
+                }
+            }
+            return false
+        }
     }
 }

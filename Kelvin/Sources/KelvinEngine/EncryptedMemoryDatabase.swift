@@ -82,11 +82,6 @@ final class EncryptedMemoryDatabase {
         let candidate = try EncryptedMemoryDatabase(file: temp, cipher: cipher, create: true)
         _ = try candidate.read(); try candidate.close()
         try linkNew(temp, to: file)
-        // Finish publishing before opening the live connection. Removing the
-        // second link after sqlite3_open_v2 changes the vnode under SQLite and
-        // can make the first BEGIN IMMEDIATE fail with SQLITE_IOERR_VNODE.
-        // Only unlink our staging name. The no-replace destination stays intact.
-        try fm.removeItem(at: temp)
         let db = try EncryptedMemoryDatabase(file: file, cipher: cipher, create: false)
         return (db, try db.read())
     }
@@ -201,6 +196,7 @@ final class EncryptedMemoryDatabase {
         for (i,message) in messages.enumerated() {
             rows.append(Row(key: Identity(kind: "message", workspace: workspace, parent: parent, id: message.id.uuidString), position: startingAt+i, payload: .message(message)))
         }
+        try Task.checkCancellation()
         try execute("BEGIN IMMEDIATE")
         do {
             guard try dataVersion() == observedDataVersion else { throw KelvinError.busy }
@@ -213,6 +209,9 @@ final class EncryptedMemoryDatabase {
                 let code = bytes.withUnsafeBytes { sqlite3_bind_blob(put,6,$0.baseAddress,Int32(bytes.count),Self.transient) }
                 guard code == SQLITE_OK, sqlite3_step(put) == SQLITE_DONE else { throw KelvinError.denied }
             }
+            // Last cancellable boundary. Once SQLite commits, let the actor
+            // publish the exact persisted state even if presentation disappears.
+            try Task.checkCancellation()
             try execute("COMMIT")
         } catch { try? execute("ROLLBACK"); throw error }
     }
@@ -228,6 +227,7 @@ final class EncryptedMemoryDatabase {
             guard sqlite3_bind_int64(put, 5, Int64(position)) == SQLITE_OK else { throw KelvinError.denied }
             let code = bytes.withUnsafeBytes { sqlite3_bind_blob(put, 6, $0.baseAddress, Int32(bytes.count), Self.transient) }
             guard code == SQLITE_OK, sqlite3_step(put) == SQLITE_DONE, sqlite3_changes(db) == 1 else { throw KelvinError.missingRecord }
+            try Task.checkCancellation()
             try execute("COMMIT")
         } catch { try? execute("ROLLBACK"); throw error }
     }

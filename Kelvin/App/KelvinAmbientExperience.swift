@@ -79,7 +79,7 @@ import NativeComposerKit
             KelvinDesign.background.ignoresSafeArea().accessibilityHidden(true)
             KelvinAmbientEdge(accent: accent, levels: levels,
                               active: presented && scenePhase == .active && (listening || job != nil || speech.speaking != nil),
-                              reduceMotion: reduceMotion)
+                              reduceMotion: reduceMotion || reduceTransparency)
                 .ignoresSafeArea(.container).allowsHitTesting(false).accessibilityHidden(true)
             VStack(spacing: 12) {
                 if !scrollControls { header }
@@ -88,7 +88,7 @@ import NativeComposerKit
                         if scrollControls { header }
                         if !authenticated { authenticationPanel }
                         else if mode == .chat { chatPanel }
-                        else { capturePanel }
+                        else { capturePanel.disabled(job != nil) }
                         if !notice.isEmpty {
                             Label(LocalizedStringKey(notice), systemImage: "exclamationmark.circle")
                                 .font(.footnote).foregroundStyle(.primary)
@@ -101,6 +101,15 @@ import NativeComposerKit
                 if authenticated && !scrollControls { footer }
             }.padding(.horizontal, 12).padding(.bottom, 8)
             .frame(maxWidth: 560)
+        }
+        .opacity(scenePhase == .active ? 1 : 0)
+        .accessibilityHidden(scenePhase != .active)
+        .allowsHitTesting(scenePhase == .active && presented)
+        .transaction { transaction in
+            if scenePhase != .active || !presented {
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
         }
         .privacySensitive().accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { requestExit() }
@@ -135,7 +144,7 @@ import NativeComposerKit
             }
             Spacer(minLength: 4)
             Button { requestExit() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .buttonStyle(.plain).accessibilityLabel("Close")
+                .buttonStyle(KelvinPressStyle()).accessibilityLabel("Close")
         }.padding(12).background {
             if reduceTransparency { RoundedRectangle(cornerRadius: 32).fill(KelvinDesign.surface) }
             else { RoundedRectangle(cornerRadius: 32).fill(.regularMaterial) }
@@ -192,9 +201,13 @@ import NativeComposerKit
             } else {
                 Text(mode == .password ? LocalizedStringKey("Save password") : LocalizedStringKey("Save private note")).font(.title2.bold())
                 TextField("Title", text: $title).focused($entryFocus, equals: .title).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                    .submitLabel(mode == .password ? .next : .done)
+                    .onSubmit { entryFocus = mode == .password ? .login : nil }
                 if mode == .password {
                     TextField("Username (optional)", text: $login).focused($entryFocus, equals: .login).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                        .submitLabel(.next).onSubmit { entryFocus = .secret }
                     SecureField("Password", text: $secret).focused($entryFocus, equals: .secret).textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                        .submitLabel(.done).onSubmit { entryFocus = nil }
                 } else {
                     NativePrivateField(KelvinLanguage.text("Secure note", locale: locale), text: $secret, minimumHeight: 64, maximumHeight: 180, singleLine: false)
                         .padding(8).background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 14))
@@ -214,6 +227,7 @@ import NativeComposerKit
         c.accentInk = accent
         c.sendForeground = KelvinDesign.accentLabel(accentName)
         c.onSoftImpact = { KelvinHaptics.soft() }
+        c.onSelectionChanged = { KelvinHaptics.selection() }
         c.useLiquidGlass = true; c.useStableChatDock = true
         c.showCamera = false; c.showPhotos = false; c.showFiles = false; c.showPlugins = false; c.showPassword = false; c.showModel = false
         c.privateInput = true; c.allowPrivateOnDeviceDictation = true; c.allowPrivateTextSuggestions = false
@@ -255,8 +269,9 @@ import NativeComposerKit
                 .frame(maxWidth: .infinity).frame(minHeight: 44)
                 .foregroundStyle(mode == value ? accent : Color.primary)
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(job != nil || review != nil)
-        .accessibilityAddTraits(mode == value ? .isSelected : [])
+        }.buttonStyle(KelvinPressStyle(scales: false)).disabled(job != nil || review != nil)
+            .animation(KelvinMotion.selection(reduceMotion), value: mode == value)
+            .accessibilityAddTraits(mode == value ? .isSelected : [])
     }
     private func switchMode(_ newMode: KelvinQuickMode) {
         guard job == nil, mode != newMode else { return }
@@ -321,7 +336,7 @@ import NativeComposerKit
             defer { if generation == token { live.reset(); stream = nil; job = nil } }
             do {
                 let result = try await state.vaultChatReply(text, model: model, workspace: workspace, requestID: token,
-                    onEvent: { event in Task { @MainActor in live.receive(event, id: token) } })
+                    onEvent: live.receiver(for: token))
                 try Task.checkCancellation(); try state.requireInteractiveSession()
                 guard generation == token, state.workspace == workspace else { return }
                 guard generation == token, scenePhase == .active else { return }
@@ -333,6 +348,7 @@ import NativeComposerKit
     private func save() {
         guard canSave, let workspace = state.workspace else { return }
         let token = UUID(); generation = token; notice = ""; entryFocus = nil
+        let epoch = state.vaultAuthorizationEpoch
         let kind: VaultItem.Kind = mode == .password ? .password : .secureNote
         var metadata = VaultCardMetadata(); metadata.title = title.trimmingCharacters(in: .whitespacesAndNewlines); metadata.kind = kind.rawValue
         var fields: [VaultSecretField] = []
@@ -343,10 +359,16 @@ import NativeComposerKit
             do {
                 try state.requireInteractiveSession()
                 _ = try await state.saveVaultCard(workspace: workspace, metadata: metadata, fields: fields, description: "", privateChat: true)
-                guard generation == token, state.workspace == workspace, scenePhase == .active else { return }
-                secret = ""; login = ""; title = ""; receipt = true
+                guard !Task.isCancelled, generation == token, state.workspace == workspace, presented,
+                      state.vaultAuthorizationEpoch == epoch, available else { return }
+                KelvinMotion.conceal { secret = ""; login = ""; title = ""; receipt = true }
                 KelvinHaptics.success()
-            } catch { if generation == token && !Task.isCancelled { notice = "Unable to save protected attachment. Retry." } }
+            } catch {
+                guard !Task.isCancelled, generation == token, state.workspace == workspace, presented,
+                      state.vaultAuthorizationEpoch == epoch, available else { return }
+                notice = "Unable to save protected attachment. Retry."
+                KelvinHaptics.error()
+            }
         }
     }
     private func cancelWork() {
@@ -364,8 +386,10 @@ import NativeComposerKit
         discardPresented = true
     }
     private func finish(continueInChat: Bool) {
+        guard presented else { return }
+        presented = false
         discardPresented = false
-        reset()
+        KelvinMotion.conceal { reset() }
         if continueInChat { continueChat() } else { close() }
     }
     // Security revocation bypasses the user-initiated discard confirmation.
@@ -386,7 +410,7 @@ private struct KelvinAmbientEdge: View {
                 .strokeBorder(gradient, lineWidth: reduceMotion ? 2 : 2 + CGFloat(voiceLevel * 3))
                 .padding(2).opacity(active ? 1 : 0.25)
         }.onReceive(levels.removeDuplicates()) { level in
-            if voiceLevel != level { voiceLevel = level }
+            if active && !reduceMotion && voiceLevel != level { voiceLevel = level }
         }
     }
 }

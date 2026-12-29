@@ -14,9 +14,12 @@ class UnifiedConversation(unittest.TestCase):
     def test_model_metadata_boundary(self):
         core=(ROOT/'Kelvin/Core/ExecutionDomain.swift').read_text().split('enum PassOnlineContract',1)[1]
         state=source('KelvinStateIntelligence.swift')
-        self.assertIn('availableRecords: c.records.map(\.description)',state)
+        self.assertIn(r'availableRecords: c.records.map(\.description)',state)
         self.assertIn('recordIndices.allSatisfy', core)
-        self.assertIn('cards.contains($0.id) : docs.contains($0.id)',state)
+        refilter = state.split('if !selected.isEmpty {', 1)[1].split('let descriptions = selected.map', 1)[0]
+        self.assertIn('loadVaultBrowseSnapshot(workspace: w, force: true)', refilter)
+        self.assertIn('guard candidates.browseKey == live.key', refilter)
+        self.assertIn('reference.kind == .card ? live.itemsByID[reference.id] != nil : live.documentsByID[reference.id] != nil', refilter)
         self.assertIn('passRememberedFact',state)
         self.assertNotIn('kelvin.vault.offline.',source('PassSIWC.swift'))
         self.assertNotIn('kelvin.vault.offline.',source('KelvinIdentity.swift'))

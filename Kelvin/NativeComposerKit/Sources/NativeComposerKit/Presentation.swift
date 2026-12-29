@@ -15,9 +15,19 @@
     var menuActions: [ComposerMenuAction] = []
     var useGlass = true
     var compactMenu = false
-    var animation: Animation? = .spring(response: 0.38, dampingFraction: 0.90, blendDuration: 0.10)
+    var animation: Animation? = KelvinInteractionMotion.dismissal.animation(reduced: false)
+    private(set) var generation = UUID()
+    func present(_ newPanel: ComposerPanel, using opening: Animation?) {
+      generation = UUID()
+      if newPanel != .menu { menuActions = [] }
+      withAnimation(opening) { panel = newPanel }
+    }
+    func dismiss(ifCurrent expected: UUID) {
+      if generation == expected { dismiss() }
+    }
     func dismiss() {
       guard panel != .none || !menuActions.isEmpty else { return }
+      generation = UUID()
       withAnimation(animation) { panel = .none }
       menuActions = []
     }
@@ -95,7 +105,9 @@
                 .fixedSize(horizontal: false, vertical: true)
               Spacer(minLength: 0)
             }.padding(.horizontal, 10).frame(minHeight: 58).contentShape(Rectangle())
-          }.buttonStyle(.plain).accessibilityIdentifier("kelvin.composer.menu." + item.id)
+          }.buttonStyle(KelvinPressStyle(scales: false))
+            .accessibilityLabel(item.title)
+            .accessibilityIdentifier("kelvin.composer.menu." + item.id)
         }
       }
     }
@@ -125,6 +137,7 @@
     private var hidesBottomBar: Bool { focused || dockedKeyboard }
     private var showsBottomBar: Bool { !hidesBottomBar && BottomBar.self != EmptyView.self }
     @ViewBuilder private func attachmentMenu(in proxy: GeometryProxy, anchor: Anchor<CGRect>) -> some View {
+      let generation = portal.generation
       let rect = proxy[anchor]
       let w = min(CGFloat(260), max(1, proxy.size.width - 16))
       let leading = direction == .rightToLeft ? rect.maxX + 2 - w : rect.minX - 2
@@ -134,19 +147,18 @@
       let bottom = max(top + 74, proxy.size.height - proxy.safeAreaInsets.bottom - 8)
       let availableAbove = max(0, min(bottom, rect.minY - 6) - top)
       let availableHeight = availableAbove >= 74 ? availableAbove : bottom - top
-      let h = portal.compactMenu ? min(naturalHeight, availableHeight) : naturalHeight
-      let clippedRows: CGFloat? = portal.compactMenu ? max(0, h - 16) : nil
+      let h = min(naturalHeight, availableHeight)
+      let clippedRows: CGFloat? = max(0, h - 16)
       let compactY = min(max(top + h / 2, rect.minY - h / 2 - 6), bottom - h / 2)
-      if portal.compactMenu {
-        Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }.accessibilityHidden(true)
-      }
+      Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss(ifCurrent: generation) }.accessibilityHidden(true)
       ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: w, maxHeight: clippedRows, activate: portal.activate)
-        .accessibilityAction(.escape) { portal.dismiss() }
-        .position(x: x + w / 2, y: portal.compactMenu ? compactY : max(h / 2 + 8, rect.midY - h / 2 + 14))
-        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.94, anchor: .bottomLeading).combined(with: .opacity))
+        .id(generation)
+        .accessibilityAction(.escape) { portal.dismiss(ifCurrent: generation) }
+        .position(x: x + w / 2, y: portal.compactMenu ? compactY : min(bottom - h / 2, max(top + h / 2, rect.midY - h / 2 + 14)))
+        .transition(reduceMotion ? .identity : .scale(scale: 0.94, anchor: direction == .rightToLeft ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
     }
     public var body: some View {
-      content.accessibilityHidden(portal.panel == .menu).overlay {
+      content.accessibilityHidden(portal.panel != .none).overlay {
         if portal.panel != .none {
           Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
             .accessibilityHidden(true)
@@ -155,16 +167,16 @@
         VStack(spacing: showsBottomBar ? 8 : 0) {
           composer.environment(\.composerPortal, portal).accessibilityHidden(portal.panel == .menu)
           if showsBottomBar {
-            bottomBar.accessibilityHidden(portal.panel == .menu).overlay {
+            bottomBar.accessibilityHidden(portal.panel != .none).overlay {
               if portal.panel != .none {
                 Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
                   .accessibilityHidden(true)
               }
-            }.transition(.opacity.combined(with: .offset(y: 12)))
+            }.transition(reduceMotion ? .identity : .opacity)
           }
         }
         .animation(
-          reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.90, blendDuration: 0.10),
+          KelvinInteractionMotion.feedback.animation(reduced: reduceMotion),
           value: showsBottomBar)
       }.overlayPreferenceValue(PlusAnchor.self) { anchor in
         GeometryReader { proxy in

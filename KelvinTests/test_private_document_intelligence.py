@@ -10,11 +10,12 @@ KIT = (ROOT/'Kelvin/KelvinPassKit/Sources/KelvinPassKit/PrivateDocumentIntent.sw
 
 class PrivateDocumentIntelligence(unittest.TestCase):
     def test_route_before_network_review(self):
-        review = CHAT.split('private func review(_ input: String)', 1)[1].split('private func performLocal',1)[0]
+        review = CHAT.split('private func submitOnline(', 1)[1].split('private func approvePending',1)[0]
         self.assertIn('PassLocalDialogue.credential(text)',review)
         self.assertNotIn('LocalVaultIntelligence.route',review)
         self.assertNotIn('KelvinPrivateDocumentIntent.route',review)
-        self.assertIn('send(text)',review)
+        self.assertIn('send(text, once: once)',review)
+        self.assertLess(review.index('PassLocalDialogue.credential(text)'),review.index('pendingSubmission = submission'))
         self.assertIn('presentDocumentAction(.help)',CHAT)
         self.assertIn('state.vaultChatReply(text',CHAT)
     def test_reuses_transfer_and_viewer(self):
@@ -27,7 +28,10 @@ class PrivateDocumentIntelligence(unittest.TestCase):
         sheet = CHAT.split('struct KelvinPrivateDocumentActionSheet: View',1)[1]
         for text in ('state.workspace == request.workspace', 'state.kelvinDocumentAuthorizationToken(workspace: request.workspace) == request.authorization', 'try Task.checkCancellation()', 'state.sessionExpired', 'protectedDataWillBecomeUnavailableNotification', 'openJob?.cancel()', 'document.workspaceID == request.workspace'):
             self.assertIn(text,sheet)
-        self.assertIn('if phase == .background { cancelFollow();', CHAT); self.assertIn('didLoadDocuments = false; documentRequest = nil;',CHAT)
+        self.assertIn('if phase == .background { clearPrivateState()', CHAT)
+        teardown = CHAT.split('private func clearPrivateState()',1)[1].split('private var passPrivacySurface',1)[0]
+        for step in ('cancelFollow()', 'didLoadDocuments = false', 'documentRequest = nil', 'cancelSavingFiles()', 'secure.reset()'):
+            self.assertIn(step, teardown)
         self.assertIn('&& documentRequest == nil',CHAT)
     def test_pure_metadata_router(self):
         self.assertIn('public let metadata: [String]', KIT)
@@ -37,7 +41,7 @@ class PrivateDocumentIntelligence(unittest.TestCase):
         self.assertIn('requested.isSubset(of:',KIT)
     def test_documents_remain_in_four_tab_shell(self):
         root = (APP/'KelvinRoot.swift').read_text().split('private func menuButton',1)[0]
-        self.assertEqual(root.count('.tabItem {'),4)
+        self.assertEqual(root.count('.tabItem {'),3)
         self.assertRegex(root, r'KelvinVaultChat\(\s*state: state,')
         self.assertIn('.tag(Page.chat)', root)
 

@@ -9,6 +9,24 @@ private final class PlaceholderTextView: UITextView {
     var centeredSingleLine = false
     var rightToLeft = false
     var didLayout: (() -> Void)?
+    var didAttach: (() -> Void)?
+    var submitDraft: (() -> Void)?
+    // Keep plain Return and Shift–Return with the native multiline editor.
+    // The command is installed only on this view, never on a hidden tab.
+    override var keyCommands: [UIKeyCommand]? {
+        guard submitDraft != nil, isEditable else { return super.keyCommands }
+        let send = UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(sendDraft(_:)))
+        return [send] + (super.keyCommands ?? [])
+    }
+    @objc private func sendDraft(_ command: UIKeyCommand) {
+        guard isFirstResponder, isEditable, markedTextRange == nil else { return }
+        submitDraft?()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { didAttach?() }
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
         defer { didLayout?() }
@@ -46,16 +64,9 @@ struct NativeText: UIViewRepresentable {
     // The binding holds committed text only. The host must not submit a stale
     // prefix midway through an IME candidate selection.
     var markedInput: Binding<Bool> = .constant(false)
+    var onSubmitShortcut: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    // The host already measured the text and reserved space for the controls.
-    // A non-scrolling UITextView otherwise insists on its portrait intrinsic
-    // height for the first layout pass after a rotation.
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-        guard let width = proposal.width, let height = proposal.height,
-              width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
-        return CGSize(width: width, height: height)
-    }
     func makeUIView(context: Context) -> UITextView {
         let v = PlaceholderTextView()
         let c = context.coordinator
@@ -67,8 +78,6 @@ struct NativeText: UIViewRepresentable {
         v.textContainerInset = UIEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
         v.textContainer.lineFragmentPadding = 0
         v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        v.clipsToBounds = true
         v.hint.textColor = .placeholderText
         v.hint.font = v.font
         v.hint.adjustsFontForContentSizeCategory = true
@@ -88,6 +97,15 @@ struct NativeText: UIViewRepresentable {
         v.selectedRange = NSRange(location: (text as NSString).length, length: 0)
         c.synchronizedText = text
         v.delegate = c
+        if onSubmitShortcut != nil {
+            v.submitDraft = { [weak c] in c?.submitIfPossible() }
+        }
+        // updateUIView may request focus before insertion into its window.
+        // Reconcile once on attachment, without polling or delaying typing.
+        v.didAttach = { [weak v, weak c] in
+            guard let v, let c else { return }
+            c.synchronizeFocus(v)
+        }
         v.didLayout = { [weak v, weak c] in
             guard let v, let c else { return }
             c.scheduleMeasure(v)
@@ -121,6 +139,8 @@ struct NativeText: UIViewRepresentable {
     static func dismantleUIView(_ v: UITextView, coordinator: Coordinator) {
         coordinator.invalidate()
         (v as? PlaceholderTextView)?.didLayout = nil
+        (v as? PlaceholderTextView)?.didAttach = nil
+        (v as? PlaceholderTextView)?.submitDraft = nil
         v.delegate = nil
         v.text = ""
         v.resignFirstResponder()
@@ -156,6 +176,11 @@ struct NativeText: UIViewRepresentable {
         init(_ parent: NativeText) { self.parent = parent }
         func invalidate() { invalidated = true; synchronizedText = "" }
 
+        func submitIfPossible() {
+            guard !invalidated, !applyingExternal, !composing, !parent.locked,
+                  !parent.singleLine, !parent.secureEntry, parent.focused else { return }
+            parent.onSubmitShortcut?()
+        }
         func configureTraits(_ v: UITextView) {
             let restricted = parent.privateInput || parent.secureEntry
             let key = "\(restricted)|\(parent.secureEntry)|\(parent.keyboardType.rawValue)|\(parent.singleLine)"
@@ -170,6 +195,10 @@ struct NativeText: UIViewRepresentable {
             v.smartInsertDeleteType = restricted ? .no : .default
             v.autocapitalizationType = restricted ? .none : .sentences
             v.textContentType = nil
+            // Private fields and protected descriptions stay inside the editor.
+            // Ordinary chat retains native drag, dictation and writing assistance.
+            v.textDragInteraction?.isEnabled = !restricted
+            if #available(iOS 18.0, *) { v.writingToolsBehavior = restricted ? .none : .default }
             if #available(iOS 17.0, *) { v.inlinePredictionType = restricted ? .no : .default }
             if v.isFirstResponder { v.reloadInputViews() }
         }
@@ -182,24 +211,16 @@ struct NativeText: UIViewRepresentable {
             let old = v.text ?? ""
             guard old != incoming else { return }
             applyingExternal = true
-            let oldLength = (old as NSString).length
             let previous = v.selectedRange
             measured = nil
             v.text = incoming
             if incoming.isEmpty, v.contentOffset.y != 0 { v.setContentOffset(.zero, animated: false) }
-            let length = (incoming as NSString).length
-            if previous.location == NSNotFound || previous.location >= oldLength || incoming.hasPrefix(old) {
-                // A clear, draft restore or appended dictation puts the insertion point at the end.
-                v.selectedRange = NSRange(location: length, length: 0)
-            } else {
-                let start = min(previous.location, length)
-                v.selectedRange = NSRange(location: start, length: min(previous.length, length - start))
-            }
+            v.selectedRange = ComposerDraftSelection.afterReplacement(old: old, new: incoming, selection: previous)
             applyingExternal = false
             (v as? PlaceholderTextView)?.refreshHint()
         }
         func synchronizeFocus(_ v: UITextView) {
-            guard !focusQueued, (parent.focused && !parent.locked) != v.isFirstResponder else { return }
+            guard !invalidated, !focusQueued, (parent.focused && !parent.locked) != v.isFirstResponder else { return }
             focusQueued = true
             DispatchQueue.main.async { [weak self, weak v] in
                 guard let self else { return }; self.focusQueued = false
@@ -210,9 +231,15 @@ struct NativeText: UIViewRepresentable {
             }
         }
         func textView(_ v: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            if parent.secureEntry && ((v.text ?? "") as NSString).replacingCharacters(in: range, with: text).utf8.count > 8192 { return false }
+            guard !invalidated, !parent.locked else { return false }
+            if parent.secureEntry {
+                let value = (v.text ?? "") as NSString
+                guard range.location >= 0, range.length >= 0, range.location <= value.length,
+                      range.length <= value.length - range.location,
+                      value.replacingCharacters(in: range, with: text).utf8.count <= 8192 else { return false }
+            }
             if parent.singleLine && text == "\n" && v.markedTextRange == nil { v.resignFirstResponder(); return false }
-            return !parent.locked
+            return true
         }
         func textViewDidBeginEditing(_ v: UITextView) {
             guard !invalidated, !parent.locked else { return }
@@ -279,16 +306,13 @@ struct NativeText: UIViewRepresentable {
                 guard self.measured != key else { return }
                 let fit = v.sizeThatFits(CGSize(width: key.width, height: .greatestFiniteMagnitude))
                 let metrics = ComposerEditorMetrics(fittingHeight: fit.height, lineHeight: key.lineHeight, limit: key.limit)
-                let resized = self.measured?.width != key.width || self.measured?.limit != key.limit
                 self.measured = key
-                let toggled = v.isScrollEnabled != metrics.scrolling
-                if toggled && !key.marked {
+                if v.isScrollEnabled != metrics.scrolling && !key.marked {
                     v.isScrollEnabled = metrics.scrolling
                     if !metrics.scrolling && v.contentOffset.y != 0 { v.setContentOffset(.zero, animated: false) }
-                }
-                if (resized || toggled), metrics.scrolling, !key.marked,
-                   v.isFirstResponder, v.selectedRange.location != NSNotFound {
-                    v.scrollRangeToVisible(v.selectedRange)
+                    if metrics.scrolling, v.isFirstResponder, v.selectedRange.location != NSNotFound {
+                        v.scrollRangeToVisible(v.selectedRange)
+                    }
                 }
                 let value = metrics.height
                 if abs(value - self.parent.height) > 0.5 { self.parent.height = value }

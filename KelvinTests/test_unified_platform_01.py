@@ -17,14 +17,16 @@ STORE = (ROOT / 'Kelvin/Sources/KelvinEngine/Store.swift').read_text().split('st
 class UnifiedPlatform(unittest.TestCase):
     def test_tab_order_and_drawer(self):
         tabs = SHELL.split('TabView(selection: selectedTab)',1)[1].split('}',1)[0]
-        self.assertEqual(tabs.split('{',1)[1].split(), ['chatTab','activityTab','vaultTab','identityTab'])
-        self.assertEqual(re.findall(r'\.tabItem \{ Label\("([^"]+)"', SHELL), ['Kelvin','Activity','Vault','Kelvin ID'])
-        for key in ['Kelvin','Activity','Vault','Kelvin ID']:
+        self.assertEqual(tabs.split('{',1)[1].split(), ['chatTab','vaultTab','identityTab'])
+        self.assertEqual(re.findall(r'\.tabItem \{ Label\("([^"]+)"', SHELL), ['Kelvin Pass','Vault','Kelvin ID'])
+        self.assertIn('Button(action: onAccount)', SHELL)
+        self.assertIn('kelvin.sidebar.id', SHELL)
+        for key in ['Kelvin Pass','Activity','Vault']:
             self.assertIn(f'OverlaySidebarRow("{key}"',SHELL)
         self.assertIn('page != .chat || !passNavigationBlocked', SHELL)
         self.assertIn('newTaskDraft: beginDraft', SHELL)
         self.assertIn('self.newTaskDraft = newTaskDraft', CHAT)
-        self.assertIn('value: ".kelvinpass", route: .transfer', SHELL)
+        self.assertIn('link("Wallet", "wallet.pass", route: .transfer)', SHELL)
         self.assertIn('KelvinChatHeader(title: "Kelvin"', CHAT)
 
     def test_target_isolation(self):
@@ -32,7 +34,7 @@ class UnifiedPlatform(unittest.TestCase):
         ref, = re.findall(r'([A-F0-9]{24}) = \{ isa = PBXFileReference; [^\n]+path = "Kelvin/App/KelvinActivity.swift";', p)
         build, = re.findall(r'([A-F0-9]{24}) = \{ isa = PBXBuildFile; fileRef = '+ref+r';', p)
         phases = re.findall(r'isa = PBXSourcesBuildPhase; .*?files = \(([^)]+)\);',p)
-        self.assertEqual([f.count(build) for f in phases], [1,0,0])
+        self.assertEqual([f.count(build) for f in phases], [1,0,0,0])
 
     def test_activity_reads_real_operations_and_does_not_execute_drafts(self):
         for token in ['state.runningLocalOperations','state.queuedLocalOperations','state.kelvinTransferHistory',
@@ -50,7 +52,10 @@ class UnifiedPlatform(unittest.TestCase):
                       'state.workspace == scope.workspace','state.store === store','phase == .active',
                       'try state.requireInteractiveSession()', '.privacySensitive()', 'state.authorizeVaultAccess()'):
             self.assertIn(token, VIEW)
-        self.assertIn('phase == .background { draftRoute = nil',SHELL)
+        self.assertIn('phase == .background { closeActivity(); resetVaultSearch()', SHELL)
+        close = SHELL.split('private func closeActivity()',1)[1].split('}',1)[0]
+        for token in ['draftRoute = nil', 'activityPresented = false', 'activityPending = false']:
+            self.assertIn(token, close)
         self.assertIn('onChange(of: state.vaultAuthorizationEpoch)',SHELL)
         self.assertIn('operationLedger.resetActivityScope()',STATE)
         self.assertNotIn('let text:', VIEW.split('struct KelvinActivityDraftRoute:',1)[1].split('private struct KelvinActivityScope:',1)[0])

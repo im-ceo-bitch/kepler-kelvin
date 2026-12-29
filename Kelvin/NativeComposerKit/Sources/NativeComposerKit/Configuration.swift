@@ -13,6 +13,15 @@
   }
   public struct ComposerConfiguration {
     public var extraActions: [ComposerExtraAction] = []
+    /// Host-owned local actions. Omit when unavailable in the active context.
+    public var onDocuments: (() -> Void)?
+    public var onNewTaskDraft: (() -> Void)?
+    /// A boolean only. The host need not inspect the pending files to hold a route.
+    public var onAttachmentActivityChanged: ((Bool) -> Void)?
+    /// Already localized. Shares the reason presented by the host for disabled Send.
+    public var submissionHint: String?
+    /// Keep the Stop control in place until the current cancellation finishes.
+    public var isStopping = false
     public var localize: (String) -> String = { $0 }
     public var placeholder = "Отправить сообщение"
     public var modelPrefix = "6.2"
@@ -57,6 +66,7 @@
     public var haptics = true
     /// Let the host coordinate its feedback generators across the whole app.
     public var onSoftImpact: (() -> Void)?
+    public var onSelectionChanged: (() -> Void)?
     public var reportsTransitionFrames = false
     public var privateInput = false
     /// Explicit host opt-in for ordinary chat text only. Never enable for secret values.
@@ -84,6 +94,7 @@
     public var pluginTitle = "Плагины"
     public var closeTitle = "Закрыть"
     public var voiceTitle = "Голосовой ввод"
+    public var sendSymbol = "arrow.up"
     public var sendTitle = "Отправить"
     public var stopTitle = "Остановить"
     public var attachmentTitle = "Вложения"

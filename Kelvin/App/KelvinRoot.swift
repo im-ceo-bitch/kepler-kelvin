@@ -11,8 +11,11 @@ import UserNotifications
 import AVFoundation
 
 @MainActor struct KelvinInterfaceHost: View {
-    private enum Page: Hashable { case chat, activity, vault, you }
+    private enum Page: Hashable { case chat, vault, you }
     @StateObject private var state: AppState
+    @State private var resumeJob: Task<Void, Never>?
+    @State private var resumeTicket: UUID?
+    @StateObject private var passSession = KelvinPassSession()
     @ObservedObject var identity: KelvinIdentity
     @Environment(\.scenePhase) private var scenePhase
     @Binding var incomingDocument: KelvinExternalPass?
@@ -21,7 +24,25 @@ import AVFoundation
         _incomingDocument = incomingDocument
     }
     @State private var page: Page = .chat
-    // Only a route identifier crosses tabs. Text stays inside the protected Activity tree.
+    // Activity is presented over the originating stack. No tabs or search state change.
+    @State private var focusReturn = KelvinFocusReturn()
+    @AccessibilityFocusState private var menuFocus: Page?
+    @State private var activityPresented = false
+    @State private var activityPending = false
+    // SwiftUI clears a sheet's binding before its dismissal animation has ended.
+    @State private var activitySheetOnScreen = false
+    private var presentingActivity: Bool { activityPresented || activityPending || draftRoute != nil || activitySheetOnScreen }
+    private var availableDocument: Binding<KelvinExternalPass?> {
+        // A file arriving from another app must not discard unsaved Quick Access fields.
+        if quickMode != nil || menu { return .constant(nil) }
+        return presentingActivity ? .constant(nil) : $incomingDocument
+    }
+    private func activityDidDismiss() {
+        activitySheetOnScreen = false
+        restorePassFocus(.activity)
+        restorePassFocus(.draft)
+        receiveQuickAccess()
+    }
     @State private var draftRoute: KelvinActivityDraftRoute?
     @ObservedObject private var quickRouter = KelvinQuickAccessRouter.shared
     @State private var quickMode: KelvinQuickMode?
@@ -36,7 +57,6 @@ import AVFoundation
     @State private var pendingMenuOpen = false
     @State private var visibleRoots: Set<Page> = []
     @State private var focused = false
-    @State private var keyboard = false
     @State private var systemKeyboard = false
     @State private var launch = true
     @AppStorage("kelvin.ui.accent") private var accent = KelvinDesign.defaultAccent
@@ -45,9 +65,9 @@ import AVFoundation
     private var drawerConfig: OverlayConfiguration {
         var config = OverlayConfiguration.kelvinReference
         config.edgeWidth = 24
-        config.edgeSwipeEnabled = visibleRoots.contains(page) && !focused && !keyboard && !systemKeyboard && !launch && (!passNavigationBlocked || state.readingDuringReply) && quickMode == nil && draftRoute == nil
+        config.edgeSwipeEnabled = !presentingActivity && visibleRoots.contains(page) && !focused && !systemKeyboard && !launch && (!passNavigationBlocked || state.readingDuringReply) && quickMode == nil && draftRoute == nil
         config.hapticsEnabled = true
-        config.closingSwipeEnabled = !systemKeyboard && !keyboard
+        config.closingSwipeEnabled = !systemKeyboard
         return config
     }
     private func rootChrome<V: View>(_ view: V, page root: Page) -> some View {
@@ -61,68 +81,88 @@ import AVFoundation
         NavigationStack {
             rootChrome(
                 KelvinVaultChat(
-                    state: state,
+                    state: state, session: passSession,
                     focused: $focused,
                     rootActive: page == .chat,
-                    keyboardVisibilityChanged: { keyboard = $0 },
-                    openStorage: { _ in page = .vault },
+                    openStorage: { _ in changeSection(.vault) },
                     navigationBlocked: { passNavigationBlocked = $0 },
                     newTaskDraft: beginDraft
                 )
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
-                        menuButton
+                        menuButton.accessibilityFocused($menuFocus, equals: .chat)
                     }
                 },
                 page: .chat
             )
         }
-        .toolbar(keyboard || systemKeyboard || focused ? .hidden : .visible, for: .tabBar)
-        .tabItem { Label("Kelvin", systemImage: "message.fill") }
+        .toolbar(systemKeyboard || focused ? .hidden : .visible, for: .tabBar)
+        .tabItem { Label("Kelvin Pass", systemImage: "message.fill") }
         .tag(Page.chat)
     }
 
     private func beginDraft() {
-        guard page == .chat, scenePhase == .active, !passNavigationBlocked,
+        guard page == .chat, scenePhase == .active, !passNavigationBlocked, !presentingActivity, quickMode == nil,
               state.vaultAuthorized, !state.sessionExpired, !state.retired,
               let workspace = state.workspace, state.store != nil, incomingDocument == nil else { return }
+        focusReturn.capture(.draft, focused: focused, workspace: workspace, epoch: state.vaultAuthorizationEpoch)
+        revokeVisibleSecret()
         focused = false
         draftRoute = KelvinActivityDraftRoute(workspace: workspace, epoch: state.vaultAuthorizationEpoch)
-        page = .activity
     }
 
-    private var activityTab: some View {
-        NavigationStack {
-            rootChrome(
-                KelvinActivityHome(state: state, active: page == .activity, route: $draftRoute)
-                    .navigationTitle("Activity")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } }
-                    .privacySensitive(),
-                page: .activity
-            )
+    private func requestActivity() {
+        guard menu, !presentingActivity, !passNavigationBlocked, quickMode == nil,
+              incomingDocument == nil, scenePhase == .active, !state.sessionExpired, !state.retired else { return }
+        focusReturn.transfer(.drawer, to: .activity)
+        activityPending = true
+        menu = false
+    }
+
+    private func drawerClosed() {
+        sidebarSearch = false
+        guard activityPending else {
+            if !menu && incomingDocument == nil && quickMode == nil && scenePhase == .active {
+                restorePassFocus(.drawer)
+                if !focused { menuFocus = page }
+                receiveQuickAccess()
+            } else { focusReturn.cancel() }
+            return
         }
-        .tabItem { Label("Activity", systemImage: "waveform.path.ecg") }
-        .tag(Page.activity)
+        activityPending = false
+        guard !menu, scenePhase == .active, !passNavigationBlocked, quickMode == nil,
+              incomingDocument == nil, !state.sessionExpired, !state.retired else {
+            focusReturn.cancel()
+            return
+        }
+        activityPresented = true
+    }
+
+    private func closeActivity() {
+        cancelMenuRequest()
+        activityPending = false
+        activityPresented = false
+        draftRoute = nil
     }
 
     private var vaultPlaceholder: some View {
-        VStack(spacing: 14) {
+        Group {
             if state.bootstrapPhase == .idle || state.bootstrapPhase == .opening || state.bootstrapPhase == .restoring {
-                ProgressView()
-                if !state.session.isLocal {
-                    Text("Restoring Kelvin Cloud…").foregroundStyle(.secondary)
-                }
+                KelvinStatePanel(title: state.session.isLocal ? "Preparing Kelvin" : "Restoring Kelvin Cloud…", loading: true)
             } else {
-                Text(LocalizedStringKey(state.store == nil ? "Unable to open local memory" : "Not synced"))
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Retry") { Task { await state.start() } }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(state.foregroundBusy)
+                KelvinStatePanel(title: state.store == nil ? "Unable to open local memory" : "Not synced",
+                                 symbol: "exclamationmark.circle", actionTitle: "Retry") {
+                    Task { await state.start() }
+                }.disabled(state.foregroundBusy)
             }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // Draw the actual title and surface on selection. A fast first mount needs no spinner.
+    private var initialSurface: some View {
+        KelvinDesign.background.overlay {
+            KelvinDelayedIndicator()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(20)
     }
 
     @ViewBuilder private var vaultContent: some View {
@@ -137,7 +177,7 @@ import AVFoundation
                 vaultPlaceholder
             }
         } else {
-            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+            initialSurface
         }
     }
 
@@ -145,19 +185,9 @@ import AVFoundation
         NavigationStack {
             rootChrome(
                 vaultContent
-                    .navigationTitle("Kelvin.passwords")
+                    .navigationTitle("Vault")
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) { menuButton }
-                        ToolbarItem(placement: .principal) {
-                            VStack(alignment: .leading, spacing: 0) {
-                                KelvinWordmark(width: 72)
-                                Text("passwords").font(.system(size: 12, weight: .bold)).foregroundStyle(.primary)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Kelvin passwords")
-                        }
-                    }
+                    .toolbar { ToolbarItem(placement: .topBarLeading) { menuButton.accessibilityFocused($menuFocus, equals: .vault) } }
                     .privacySensitive(),
                 page: .vault
             )
@@ -170,7 +200,7 @@ import AVFoundation
 
     @ViewBuilder private var identityContent: some View {
         if identityMountReady { KelvinSimpleSettings(state: state, identity: identity) }
-        else { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true) }
+        else { initialSurface }
     }
 
     private var identityTab: some View {
@@ -179,7 +209,7 @@ import AVFoundation
                 identityContent
                     .navigationTitle("Kelvin ID")
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .topBarLeading) { menuButton } },
+                    .toolbar { ToolbarItem(placement: .topBarLeading) { menuButton.accessibilityFocused($menuFocus, equals: .you) } },
                 page: .you
             )
         }
@@ -196,25 +226,25 @@ import AVFoundation
         Binding(get: { page }, set: { requested in
             guard requested != page else { return }
             // Leaving a protected composer tears down its working state.
-            guard draftRoute == nil, page != .chat || !passNavigationBlocked else {
+            guard !presentingActivity, page != .chat || !passNavigationBlocked else {
                 if draftRoute == nil { state.status = KelvinLanguage.text("Finish or close the current entry first.") }
                 return
             }
-            KelvinHaptics.selection()
+            revokeVisibleSecret()
+            cancelMenuRequest()
             page = requested
+            KelvinHaptics.selection()
         })
     }
 
     private var tabs: some View {
         TabView(selection: selectedTab) {
             chatTab
-            activityTab
             vaultTab
             identityTab
         }
         .onChange(of: page) { _, _ in
             focused = false
-            keyboard = false
             pendingMenuOpen = false
             resetVaultSearch()
         }
@@ -232,50 +262,90 @@ import AVFoundation
             guard !Task.isCancelled, page == .vault else { return }
             vaultMountReady = true
         }
-        .onChange(of: state.workspace) { _, _ in draftRoute = nil; resetVaultSearch() }
-        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in draftRoute = nil }
+        .onChange(of: state.workspace) { _, _ in closeActivity(); resetVaultSearch() }
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in cancelMenuRequest(); draftRoute = nil }
         .onChange(of: state.vaultAuthorized) { _, allowed in
-            if !allowed { draftRoute = nil; resetVaultSearch() }
+            if !allowed { closeActivity(); resetVaultSearch() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { draftRoute = nil; resetVaultSearch() }
+            if phase == .background { closeActivity(); resetVaultSearch() }
         }
     }
 
     private var drawerMenu: some View {
-        KelvinConversationMenu(state: state, searchPresented: $sidebarSearch, chatSelected: page == .chat,
+        KelvinConversationMenu(state: state, drawerPresented: $menu, searchPresented: $sidebarSearch, chatSelected: page == .chat,
             navigationBlocked: passNavigationBlocked,
             onDismiss: { menu = false },
-            onOpen: { page = .chat; menu = false },
-            onHome: { page = .chat; menu = false },
-            onActivity: { page = .activity; menu = false },
-            onVault: { page = .vault; menu = false },
-            onAccount: { page = .you; menu = false })
+            onOpen: { changeSection(.chat) },
+            onHome: { changeSection(.chat) },
+            onActivity: requestActivity,
+            onVault: { changeSection(.vault) },
+            onAccount: { changeSection(.you) })
     }
 
     private var drawerSurface: some View {
-        NavigationOverlay(isPresented: $menu, configuration: drawerConfig, onClosed: { sidebarSearch = false }) {
+        NavigationOverlay(isPresented: $menu, configuration: drawerConfig, onOpening: revokeVisibleSecret, onClosed: drawerClosed) {
             tabs
         } menu: {
             drawerMenu
         } closedControls: { EmptyView() } openControls: { EmptyView() }
     }
 
+    private func changeSection(_ destination: Page) {
+        cancelMenuRequest()
+        revokeVisibleSecret()
+        if page != destination { KelvinHaptics.selection() }
+        page = destination
+        menu = false
+    }
+    private func revokeVisibleSecret() {
+        guard state.vaultRevealOwner != nil else { return }
+        KelvinMotion.conceal { state.revokeVaultReveal() }
+    }
+    private func cancelMenuRequest() {
+        pendingMenuOpen = false
+        focusReturn.cancel()
+    }
+    private func restorePassFocus(_ surface: KelvinFocusReturn.Surface) {
+        let safe = page == .chat && visibleRoots.contains(.chat) && !menu && !pendingMenuOpen && !presentingActivity && scenePhase == .active
+            && !launch && quickMode == nil && quickRouter.pending == nil && incomingDocument == nil
+            && !passNavigationBlocked && state.vaultAuthorized && !state.retired && !state.sessionExpired
+            && UIApplication.shared.isProtectedDataAvailable
+        if focusReturn.consume(surface, workspace: state.workspace, epoch: state.vaultAuthorizationEpoch, permitted: safe) {
+            focused = true
+        }
+    }
+    private func finishKeyboardDismissal() {
+        guard pendingMenuOpen else { return }
+        pendingMenuOpen = false
+        guard scenePhase == .active, incomingDocument == nil, !focused, !menu, !presentingActivity,
+              quickMode == nil, (!passNavigationBlocked || state.readingDuringReply),
+              !state.sessionExpired, !state.retired, visibleRoots.contains(page) else {
+            focusReturn.cancel()
+            return
+        }
+        menu = true
+    }
     private var keyboardSurface: some View {
         drawerSurface
             .onChange(of: menu) { _, opened in
-                if !opened && sidebarSearch && systemKeyboard {
+                if opened { activityPending = false; menuFocus = nil }
+                if !opened && sidebarSearch {
+                    sidebarSearch = false
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in systemKeyboard = true }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in systemKeyboard = false }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-                guard pendingMenuOpen else { return }
-                pendingMenuOpen = false
-                guard scenePhase == .active, incomingDocument == nil, !focused,
-                      quickMode == nil, (!passNavigationBlocked || state.readingDuringReply), draftRoute == nil else { return }
-                menu = true
+            .onChange(of: focused) { _, editing in if editing && pendingMenuOpen { cancelMenuRequest() } }
+            // Use the same window-local keyboard geometry as the composer. An
+            // interactive willHide is reversible and cannot settle a menu request.
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+                if pendingMenuOpen, note.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false {
+                    cancelMenuRequest()
+                }
+            }
+            .kelvinDockedKeyboardChanged { docked in
+                systemKeyboard = docked
+                if !docked { finishKeyboardDismissal() }
             }
     }
 
@@ -312,7 +382,8 @@ import AVFoundation
     @ViewBuilder private var quickOverlay: some View {
         if let mode = quickMode {
             KelvinAmbientExperience(state: state, initialMode: mode, close: { dismissQuickAccess() }, continueChat: { page = .chat; dismissQuickAccess() })
-                .transition(reducedMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+                .transition(reducedMotion ? .identity :
+                    .asymmetric(insertion: .opacity.combined(with: .offset(y: -12)), removal: .identity))
                 .zIndex(2)
         }
     }
@@ -327,11 +398,14 @@ import AVFoundation
             .overlay { quickOverlay }
             .allowsHitTesting(!launch)
             .accessibilityHidden(launch)
-            .overlay { if launch { KelvinLaunchMark().transition(.opacity) } }
+            .overlay { if launch { KelvinLaunchMark().transition(reducedMotion ? .identity : .opacity) } }
     }
 
     private var quickAccessSurface: some View {
         presentationSurface
+            .onChange(of: quickMode == nil && !passNavigationBlocked) { _, ready in
+                if ready { receiveQuickAccess() }
+            }
             .onChange(of: quickRouter.pending?.id) { _, _ in receiveQuickAccess() }
             .onChange(of: launch) { _, _ in receiveQuickAccess() }
             .onChange(of: state.workspace) { _, _ in
@@ -343,7 +417,8 @@ import AVFoundation
                 if phase == ScenePhase.active { receiveQuickAccess() }
             }
             .onChange(of: incomingDocument != nil) { _, present in
-                if present { dismissQuickAccess() } else { receiveQuickAccess() }
+                if present { cancelMenuRequest(); revokeVisibleSecret(); activityPending = false; menu = false }
+                else { receiveQuickAccess() }
             }
             .onAppear { receiveQuickAccess() }
     }
@@ -377,11 +452,40 @@ import AVFoundation
         }
         guard !Task.isCancelled, UIApplication.shared.applicationState == .active,
               UIApplication.shared.isProtectedDataAvailable else { return }
+        guard !state.retired, !state.sessionExpired else { return }
         state.resumeScheduledSync()
+    }
+
+    // Foreground and protected-data notifications can describe the same unlock.
+    // A cancelled task must not clear a newer task's handle on its way out.
+    private func scheduleResume() {
+        guard resumeJob == nil, !state.retired, !state.sessionExpired else { return }
+        let ticket = UUID()
+        resumeTicket = ticket
+        resumeJob = Task { @MainActor in
+            defer {
+                if resumeTicket == ticket {
+                    resumeJob = nil
+                    resumeTicket = nil
+                }
+            }
+            await Task.yield()
+            guard resumeTicket == ticket, !Task.isCancelled, !state.retired, !state.sessionExpired else { return }
+            await resumeHost()
+        }
+    }
+
+    private func cancelResume() {
+        resumeTicket = nil
+        resumeJob?.cancel()
+        resumeJob = nil
     }
 
     private func hostSceneChanged(_ phase: ScenePhase) {
         if phase == ScenePhase.background {
+            cancelResume()
+            DeviceLogins.forgetIndexReceipt()
+            passSession.invalidate()
             pendingMenuOpen = false
             menu = false
             sidebarSearch = false
@@ -389,7 +493,7 @@ import AVFoundation
             state.lockVaultAccess()
             KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
         } else if phase == ScenePhase.active {
-            Task { await resumeHost() }
+            scheduleResume()
         }
     }
 
@@ -398,18 +502,30 @@ import AVFoundation
             .task { await bootstrapHost() }
             .task { await runPeriodicSync() }
             .onChange(of: scenePhase) { _, phase in hostSceneChanged(phase) }
+            .onChange(of: state.vaultAuthorizationEpoch) { _, _ in passSession.invalidate(); state.vaultRecent.reset() }
+            .onChange(of: state.workspace) { _, _ in passSession.invalidate() }
+            .onChange(of: state.session.account.id) { _, _ in passSession.invalidate() }
+            .onChange(of: state.vaultAuthorized && !state.sessionExpired && !state.retired) { _, safe in
+                if !safe { passSession.invalidate() }
+                if state.retired || state.sessionExpired { cancelResume() }
+            }
+            .onDisappear { if state.retired || state.sessionExpired { passSession.invalidate() } }
     }
 
     private func protectedDataAvailable() {
         if scenePhase == ScenePhase.active {
-            Task { await resumeHost() }
+            scheduleResume()
         }
     }
 
     private func protectedDataUnavailable() {
+        passSession.invalidate()
+        cancelResume()
+        DeviceLogins.forgetIndexReceipt()
         pendingMenuOpen = false
         menu = false
         sidebarSearch = false
+        closeActivity()
         resetVaultSearch()
         state.suspendScheduledSync(clearBaseline: true)
         state.lockVaultAccess()
@@ -420,13 +536,18 @@ import AVFoundation
 
     private var protectedSurface: some View {
         lifecycleSurface
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                KelvinMarkdownCache.shared.clear()
+                KelvinThumbnailCache.shared.clear()
+                state.vaultBrowseSnapshot?.discardSearchWords()
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in protectedDataAvailable() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in protectedDataUnavailable() }
-            .onChange(of: state.sessionExpired) { _, expired in
-                if expired && identity.session == state.session && !identity.working { identity.expired() }
+            .onChange(of: state.sessionExpired && !identity.working, initial: true) { _, expired in
+                if expired && identity.session == state.session { identity.expired() }
             }
             .onDisappear {
+                cancelResume()
                 state.suspendScheduledSync(clearBaseline: true)
                 KelvinMarkdownCache.shared.clear(); KelvinThumbnailCache.shared.clear()
             }
@@ -438,7 +559,24 @@ import AVFoundation
 
     var body: some View {
         protectedSurface
-            .fullScreenCover(item: $incomingDocument) { incoming in
+            .sheet(isPresented: $activityPresented, onDismiss: activityDidDismiss) {
+                NavigationStack {
+                    KelvinActivityHome(state: state, active: activityPresented)
+                        .navigationTitle("Activity")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Close") { activityPresented = false }
+                                    .accessibilityIdentifier("kelvin.activity.close")
+                            }
+                        }
+                }.privacySensitive().onAppear { activitySheetOnScreen = true }
+            }
+            .sheet(item: $draftRoute, onDismiss: activityDidDismiss) { request in
+                KelvinNewTaskSheet(state: state, request: request)
+                    .onAppear { activitySheetOnScreen = true }
+            }
+            .fullScreenCover(item: availableDocument) { incoming in
                 KelvinExternalDocumentSheet(state: state, incoming: incoming)
             }
             .alert("Kelvin", isPresented: statusPresented) {
@@ -455,41 +593,61 @@ import AVFoundation
             .disabled(launch || state.workspace == nil || passNavigationBlocked || state.busy || incomingDocument != nil || quickMode != nil)
     }
     private func receiveQuickAccess() {
-        guard scenePhase == .active, !launch, state.workspace != nil, incomingDocument == nil, quickRouter.pending != nil else { return }
+        guard !presentingActivity, scenePhase == .active, !launch, state.workspace != nil,
+              incomingDocument == nil, quickRouter.pending != nil, !state.retired else { return }
+        // Leave one request with the owner until a safe hand-off. consume
+        // verifies its account and expiry, including after an interrupted sheet.
+        guard !passNavigationBlocked, draftRoute == nil, quickMode == nil, !state.sessionExpired else { return }
+        if menu { cancelMenuRequest(); menu = false; return }
         guard let mode = quickRouter.consume(account: state.session.account.id) else { return }
-        guard !passNavigationBlocked, draftRoute == nil, quickMode == nil, !state.sessionExpired else {
-            state.status = KelvinLanguage.text("Finish or close the current entry first."); return
-        }
         openQuickAccess(mode)
     }
     private func openQuickAccess(_ mode: KelvinQuickMode) {
-        guard !launch, !passNavigationBlocked, draftRoute == nil, state.workspace != nil, incomingDocument == nil, quickMode == nil, !state.sessionExpired else { return }
-        focused = false; menu = false; pendingMenuOpen = false; sidebarSearch = false
+        guard !launch, !passNavigationBlocked, !presentingActivity, state.workspace != nil, incomingDocument == nil, quickMode == nil, !state.sessionExpired else { return }
+        cancelMenuRequest(); revokeVisibleSecret()
+        focused = false; menu = false; sidebarSearch = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if mode == .chat { page = .chat; state.jumpToPassLatest(); return }
         withAnimation(KelvinMotion.presentation(reducedMotion)) { quickMode = mode }
     }
     private func dismissQuickAccess() {
         guard quickMode != nil else { return }
-        withAnimation(KelvinMotion.dismissal(reducedMotion)) { quickMode = nil }
+        // Removing an authenticated screen must not retain its last frame.
+        KelvinMotion.conceal { quickMode = nil }
     }
     private var menuButton: some View {
         // System toolbar provides the glass surround; do not nest another glass circle.
         Button {
-            guard !pendingMenuOpen, !menu, draftRoute == nil, !passNavigationBlocked || state.readingDuringReply else { return }
-            KelvinHaptics.selection()
+            guard !menu, !presentingActivity, !passNavigationBlocked || state.readingDuringReply,
+                  scenePhase == .active, incomingDocument == nil, quickMode == nil else { return }
+            if pendingMenuOpen { cancelMenuRequest(); return }
+            revokeVisibleSecret()
+            focusReturn.capture(.drawer, focused: page == .chat && focused, workspace: state.workspace, epoch: state.vaultAuthorizationEpoch)
             focused = false
-            if systemKeyboard || keyboard {
+            if systemKeyboard {
                 pendingMenuOpen = true
                 let resigned = UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 // A detached or hardware keyboard may have no responder and no didHide.
-                if !resigned { pendingMenuOpen = false; menu = true }
+                if !resigned { finishKeyboardDismissal() }
             } else { menu = true }
         } label: {
             Image(systemName: "line.3.horizontal").font(.system(size: 22, weight: .medium))
         }.accessibilityLabel("Menu")
             .accessibilityIdentifier("kelvin.sidebar.open")
-            .disabled((passNavigationBlocked && !state.readingDuringReply) || draftRoute != nil)
+            .disabled((passNavigationBlocked && !state.readingDuringReply) || presentingActivity)
+    }
+}
+
+private struct KelvinDelayedIndicator: View {
+    @State private var waiting = false
+    var body: some View {
+        Color.clear.overlay {
+            if waiting { ProgressView("Preparing Kelvin") }
+        }
+        .task {
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            if !Task.isCancelled { waiting = true }
+        }
     }
 }
 
@@ -560,6 +718,7 @@ import AVFoundation
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
     @ObservedObject var state: AppState
+    @Binding var drawerPresented: Bool
     @Binding var searchPresented: Bool
     let chatSelected: Bool
     let navigationBlocked: Bool
@@ -569,6 +728,7 @@ import AVFoundation
     let onActivity: () -> Void
     let onVault: () -> Void
     let onAccount: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var results: [PassTopic] = []
     @State private var limit = ConversationPolicy.pageSize
@@ -585,30 +745,34 @@ import AVFoundation
                 KelvinGlassSearch(prompt: KelvinLanguage.text("Search discussions", locale: locale), text: $query, autoFocus: searchPresented, onBeginEditing: { searchPresented = true })
                     .accessibilityIdentifier("kelvin.sidebar.search")
                 if searchPresented {
-                    Button { KelvinHaptics.selection(); searchPresented = false; query = "" } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.buttonStyle(.plain)
+                    Button { searchPresented = false; query = "" } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.buttonStyle(KelvinPressStyle())
+                        .transition(KelvinMotion.indicator(reduceMotion))
                         .accessibilityLabel("Cancel").accessibilityIdentifier("kelvin.sidebar.cancelSearch")
                 }
             }.padding(.horizontal, 18).disabled(!unlocked)
+                .animation(KelvinMotion.search(reduceMotion), value: searchPresented)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    if !filtering {
-                        OverlaySidebarRow("Kelvin", systemImage: "message", style: .primary) { state.jumpToPassLatest(); onHome() }.disabled(blocked)
-                        OverlaySidebarRow("Activity", systemImage: "waveform.path.ecg", style: .primary, action: onActivity).disabled(navigationBlocked)
-                        OverlaySidebarRow("Vault", systemImage: "lock.shield", style: .primary, action: onVault).disabled(navigationBlocked)
-                        OverlaySidebarRow("Kelvin ID", systemImage: "person.crop.circle", style: .primary, action: onAccount).disabled(navigationBlocked)
-                    }
+                    OverlaySidebarRow("Kelvin Pass", systemImage: "message", style: .secondary) { state.jumpToPassLatest(); onHome() }.disabled(blocked)
+                    OverlaySidebarRow("Activity", systemImage: "waveform.path.ecg", action: onActivity)
+                        .accessibilityIdentifier("kelvin.sidebar.activity")
+                        .disabled(navigationBlocked)
+                    OverlaySidebarRow("Vault", systemImage: "lock.shield", action: onVault).disabled(navigationBlocked)
                     if unlocked {
                         Text("Discussions").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 18).padding(.bottom, 4)
                         ForEach(Array(matches.prefix(limit))) { topic in
                             Button {
-                                Task { if await state.openPassChat(topic.id) { KelvinHaptics.selection(); onOpen() } }
+                                // Validate the session, then change the anchor and
+                                // drawer selection in the same main-actor turn.
+                                guard !blocked, unlocked, drawerPresented, state.openPassChat(topic.id) else { return }
+                                onOpen()
                             } label: {
                                 HStack(spacing: 10) {
                                     Text(topic.title == "Previous discussions" ? KelvinLanguage.text("Previous discussions", locale: locale) : topic.title).font(.body).lineLimit(2).foregroundStyle(.primary)
                                     Spacer(minLength: 4)
                                     Image(systemName: "arrow.turn.down.right").font(.caption).foregroundStyle(.tertiary)
                                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 8).contentShape(Rectangle())
-                            }.buttonStyle(.plain).disabled(blocked)
+                            }.buttonStyle(KelvinPressStyle(scales: false)).disabled(blocked)
                             .accessibilityIdentifier("kelvin.topic." + topic.id.uuidString)
                         }
                         if matches.isEmpty && !searching { Text(filtering ? "No matching records." : "No discussions yet").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12) }
@@ -622,7 +786,7 @@ import AVFoundation
             Divider()
             Button(action: onAccount) {
                 Label("Kelvin ID", systemImage: "person.crop.circle").frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            }.buttonStyle(.plain).padding(.horizontal, 24).disabled(navigationBlocked)
+            }.buttonStyle(KelvinPressStyle(scales: false)).padding(.horizontal, 24).accessibilityIdentifier("kelvin.sidebar.id").disabled(navigationBlocked)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .privacySensitive()
         .task(id: SearchKey(query: query, revision: state.passHistoryRevision, enabled: unlocked)) {
@@ -663,15 +827,20 @@ final class KelvinMarkdownCache: NSObject, @unchecked Sendable {
     private var generation = UUID()
     func clear() { lock.lock(); generation = UUID(); cache.removeAllObjects(); lock.unlock() }
     func cachedDocument(_ text: String) -> MarkdownDocumentModel? {
-        lock.lock(); defer { lock.unlock() }; return cache.object(forKey: text as NSString)?.document
+        let key = text as NSString
+        lock.lock(); let hit = cache.object(forKey: key)?.document; lock.unlock()
+        // String equivalence is not byte identity. A decomposed code literal
+        // must round-trip exactly even when the rendered glyphs look identical.
+        guard let hit, hit.source.utf8.elementsEqual(text.utf8) else { return nil }
+        return hit
     }
     func revision() -> UUID { lock.lock(); defer { lock.unlock() }; return generation }
     func document(_ text: String, expected: UUID? = nil) -> MarkdownDocumentModel {
         let key = text as NSString
         lock.lock(); let epoch = expected ?? generation; let existing = generation == epoch ? cache.object(forKey: key) : nil; lock.unlock()
-        if let existing { return existing.document }
+        if let existing, existing.document.source.utf8.elementsEqual(text.utf8) { return existing.document }
         let doc = MarkdownDocumentModel(source: text)
-        lock.lock(); if generation == epoch, text.utf8.count <= 256 * 1024 { cache.setObject(Entry(doc), forKey: key, cost: max(1, text.utf8.count * 4)) }; lock.unlock()
+        lock.lock(); if !Task.isCancelled, generation == epoch, text.utf8.count <= 256 * 1024 { cache.setObject(Entry(doc), forKey: key, cost: max(1, text.utf8.count * 4)) }; lock.unlock()
         return doc
     }
     func warm(_ texts: [String]) async {
@@ -707,20 +876,21 @@ struct KelvinAnswerRender: View {
     // Never automatically contact a URL suggested by a model: this is a
     // private Vault. Local file previews use authenticated record IDs separately.
     private func imageContent(_ image: MarkdownImage) -> AnyView {
-        AnyView(Button {
-            if interactive, let url = safeImageURL(image) { openURL(url) }
+        let destination = safeImageURL(image)
+        return AnyView(Button {
+            if interactive, let destination { openURL(destination) }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "photo").font(.title2)
+                Image(systemName: "photo").font(.title2).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(image.alt.isEmpty ? KelvinLanguage.text("Photo") : image.alt).lineLimit(3)
-                    if let host = safeImageURL(image)?.host { Text(host).font(.caption).foregroundStyle(.secondary) }
+                    if let host = destination?.host { Text(host).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 4)
-                if safeImageURL(image) != nil { Image(systemName: "arrow.up.right").font(.caption) }
+                if destination != nil { Image(systemName: "arrow.up.right").font(.caption).accessibilityHidden(true) }
             }.padding(12).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                 .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: 12))
-        }.buttonStyle(.plain).disabled(!interactive || safeImageURL(image) == nil).privacySensitive())
+        }.buttonStyle(.plain).disabled(!interactive || destination == nil).privacySensitive())
     }
     var body: some View {
         KelvinRichResponseView(document: document, theme: theme, imageContent: imageContent,
@@ -744,6 +914,27 @@ struct KelvinAnswerRender: View {
     }
 }
 
+private struct KelvinParsingIndicator: View {
+    @State private var delayed = false
+    var body: some View {
+        Color.clear.overlay(alignment: .topLeading) {
+            if delayed { ProgressView().controlSize(.small).padding(.top, 4) }
+        }.task {
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            if !Task.isCancelled { delayed = true }
+        }
+    }
+}
+
+/// A change in literal UTF-8 must restart the parser, including NFC/NFD
+/// changes that compare equal under Swift String's canonical equivalence.
+private struct KelvinAnswerSource: Equatable {
+    let text: String
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text.utf8.elementsEqual(rhs.text.utf8)
+    }
+}
+
 struct KelvinAnswer: View {
     let text: String
     var interactive = true
@@ -753,16 +944,17 @@ struct KelvinAnswer: View {
     @State private var parsed: MarkdownDocumentModel?
     var body: some View {
         Group {
-            if let document = (parsed?.source == text ? parsed : nil) ?? KelvinMarkdownCache.shared.cachedDocument(text) {
+            if let document = (parsed?.source.utf8.elementsEqual(text.utf8) == true ? parsed : nil) ?? KelvinMarkdownCache.shared.cachedDocument(text) {
                 KelvinAnswerRender(document: document, interactive: interactive, checklistState: checklistState, onChecklist: onChecklist, onCopyCode: onCopyCode)
             } else {
                 // Reserve the rough text height without flashing raw syntax.
                 Text(verbatim: text).font(.body).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
-                    .hidden().accessibilityHidden(true).overlay(alignment: .topLeading) { ProgressView().controlSize(.small).padding(.top, 4) }
+                    .hidden().accessibilityHidden(true).overlay { KelvinParsingIndicator() }
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.task(id: text) {
+        }.task(id: KelvinAnswerSource(text: text)) {
             let source = text
+            if parsed?.source.utf8.elementsEqual(source.utf8) == true { return }
             if let hit = KelvinMarkdownCache.shared.cachedDocument(source) { parsed = hit; return }
             let epoch = KelvinMarkdownCache.shared.revision()
             let worker = Task.detached(priority: .userInitiated) { KelvinMarkdownCache.shared.document(source, expected: epoch) }
@@ -772,43 +964,107 @@ struct KelvinAnswer: View {
     }
 }
 
-// Only the trailing live row observes streaming state. At most one parse is
-// running; newer snapshots replace pending work instead of queueing per token.
+// Events arrive on the provider's serial delegate queue. Only one wake-up is
+// needed for a burst of cumulative snapshots, including the final delivery.
+// The mutex protects the hand-off, never Markdown parsing or a UI callback.
+private final class KelvinReplyInbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: PassResponseEvent?
+    private var started = false
+    private var closed = false
+
+    func offer(_ event: PassResponseEvent) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !closed else { return false }
+        switch event {
+        case .completed:
+            // The provider emits its last approved .text before .completed.
+            // Closing input must leave that already scheduled text intact.
+            closed = true
+            return false
+        case .text(let snapshot):
+            guard !snapshot.isEmpty else { return false }
+            started = true
+        case .thinking, .webSearch:
+            guard !started else { return false }
+        }
+        let needsDelivery = pending == nil
+        pending = event
+        return needsDelivery
+    }
+
+    func drain() -> PassResponseEvent? {
+        lock.lock(); defer { lock.unlock() }
+        defer { pending = nil }
+        return pending
+    }
+
+    func invalidate() {
+        lock.lock(); defer { lock.unlock() }
+        closed = true
+        pending = nil
+    }
+}
+
+// Only the trailing live row observes streaming state. The inbox, the pending
+// snapshot and the single parser are scoped to exactly one presentation.
 @MainActor final class KelvinLiveReply: ObservableObject {
     @Published private(set) var document: MarkdownDocumentModel?
     @Published private(set) var phase = "Thinking…"
     private var token = UUID()
+    private var inbox = KelvinReplyInbox()
     private var latest = ""
-    private var presented = ""
     private var worker: Task<Void, Never>?
-    func begin(_ id: UUID) { reset(); token = id }
+
+    func begin(_ id: UUID) {
+        reset()
+        token = id
+        inbox = KelvinReplyInbox()
+    }
     func reset() {
+        inbox.invalidate()
         worker?.cancel()
         worker = nil
         token = UUID()
         latest = ""
-        presented = ""
         if document != nil { document = nil }
         if phase != "Thinking…" { phase = "Thinking…" }
     }
-    func context(_ id: UUID) { if token == id && latest.isEmpty { phase = "Restoring context…" } }
+    func context(_ id: UUID) {
+        if token == id && latest.isEmpty && phase != "Restoring context…" { phase = "Restoring context…" }
+    }
+
+    func receiver(for id: UUID) -> @Sendable (PassResponseEvent) -> Void {
+        guard token == id else { return { _ in } }
+        let session = inbox
+        return { [weak self, session] event in
+            guard session.offer(event) else { return }
+            Task { @MainActor [weak self, session] in
+                guard let self, self.inbox === session, let event = session.drain() else { return }
+                self.receive(event, id: id)
+            }
+        }
+    }
     func receive(_ event: PassResponseEvent, id: UUID) {
         guard token == id else { return }
         switch event {
         case .text(let snapshot):
-            guard !snapshot.isEmpty, snapshot != latest else { return }
-            latest = snapshot; schedule(id)
+            guard !snapshot.isEmpty, !snapshot.utf8.elementsEqual(latest.utf8) else { return }
+            latest = snapshot
+            schedule(id)
         case .thinking: if latest.isEmpty && phase != "Thinking…" { phase = "Thinking…" }
         case .webSearch: if latest.isEmpty && phase != "Searching the web…" { phase = "Searching the web…" }
         case .completed: break
         }
     }
+
     private func schedule(_ id: UUID) {
         guard worker == nil else { return }
-        worker = Task { @MainActor [weak self] in
+        let session = inbox
+        worker = Task { @MainActor [weak self, session] in
             guard let self else { return }
-            defer { if self.token == id { self.worker = nil } }
-            while self.token == id, !Task.isCancelled, self.presented != self.latest {
+            defer { if self.token == id && self.inbox === session { self.worker = nil } }
+            while self.token == id, self.inbox === session, !Task.isCancelled {
                 let snapshot = self.latest
                 let previous = self.document?.source
                 let parsed: MarkdownDocumentModel?
@@ -816,19 +1072,25 @@ struct KelvinAnswer: View {
                     parsed = try await KelvinBackground.run {
                         let visible = KelvinMarkdownStream.visibleSource(snapshot)
                         try Task.checkCancellation()
-                        guard visible != previous else { return nil }
+                        if let previous, visible.utf8.count == previous.utf8.count {
+                            guard visible != previous || !visible.utf8.elementsEqual(previous.utf8) else { return nil }
+                        }
+                        // Only the storage path warms the shared cache. Never
+                        // cache intermediate fragments of an uncommitted reply.
+                        if let ready = KelvinMarkdownCache.shared.cachedDocument(visible) { return ready }
                         return MarkdownDocumentModel(source: visible)
                     }
                 } catch { return }
-                guard !Task.isCancelled, self.token == id else { return }
-                self.presented = snapshot
-                if let parsed {
+                guard !Task.isCancelled, self.token == id, self.inbox === session else { return }
+                let current = self.latest.utf8.elementsEqual(snapshot.utf8)
+                // A later authoritative response may replace, rather than
+                // extend, the last delta. Do not publish a superseded variant.
+                if let parsed, current || self.latest.utf8.starts(with: snapshot.utf8) {
                     var t = Transaction(); t.disablesAnimations = true
                     withTransaction(t) { self.document = parsed }
                 }
-                // Transport already coalesces deltas. Coalesce only if the parser
-                // is falling behind. Never sleep after the last visible snapshot.
-                if self.presented != self.latest { await Task.yield() }
+                if current { break }
+                await Task.yield()
             }
         }
     }
@@ -838,10 +1100,15 @@ struct KelvinAnswer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let document = live.document, !document.blocks.isEmpty {
+                // Preserve horizontal panning in wide code and tables. The
+                // renderer disables actions and text selection until commit.
                 KelvinAnswerRender(document: document, interactive: false)
-                    .allowsHitTesting(false)
             } else {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(LocalizedStringKey(live.phase)).foregroundStyle(.secondary) }
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(LocalizedStringKey(live.phase)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }.accessibilityElement(children: .combine)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("kelvin.liveReply")
@@ -870,6 +1137,37 @@ struct KelvinAnswer: View {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { Task { @MainActor in if self.utterance === utterance { self.utterance = nil; self.speaking = nil } } }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { Task { @MainActor in if self.utterance === utterance { self.utterance = nil; self.speaking = nil } } }
 }
+@MainActor private enum KelvinSelectionCopy {
+    static func perform(_ selection: String, message: Message, state: AppState) async -> Bool {
+        guard state.vaultAuthorized, !state.retired, !state.sessionExpired,
+              UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable,
+              !Task.isCancelled else { return false }
+        let authorization = state.vaultAuthorizationEpoch
+        let scope = state.workspace
+        do {
+            // Validate the original response AND the selected range on every
+            // invocation, including copies from the continuous selection sheet.
+            let safe = try await state.answerTextForExport(message, plainText: selection)
+            try Task.checkCancellation()
+            guard state.vaultAuthorized, state.workspace == scope, state.vaultAuthorizationEpoch == authorization,
+                  !state.retired, !state.sessionExpired, UIApplication.shared.applicationState == .active,
+                  UIApplication.shared.isProtectedDataAvailable else { return false }
+            let board = UIPasteboard.general
+            let before = board.changeCount
+            board.setItems([[UTType.plainText.identifier: safe]], options: [.localOnly: true])
+            guard board.changeCount != before else { return false }
+            KelvinHaptics.soft()
+            return true
+        } catch is CancellationError { return false }
+        catch {
+            if !Task.isCancelled, state.workspace == scope, state.vaultAuthorizationEpoch == authorization {
+                state.status = KelvinLanguage.text("Protected content cannot be exported.")
+            }
+            return false
+        }
+    }
+}
+
 @MainActor struct KelvinAnswerActions: View {
     @ObservedObject var state: AppState
     let message: Message
@@ -877,56 +1175,116 @@ struct KelvinAnswer: View {
     var branch: (() -> Void)? = nil
     var retry: ((Bool) -> Void)? = nil
     @State private var copied = false
+    @State private var copySequence: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var share: SharePayload?
     @State private var sources = false
     @State private var actionJob: Task<Void, Never>?
+    @State private var actionToken = UUID()
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.locale) private var locale
     @Environment(\.kelvinRegionalLocale) private var regionalLocale
-    private struct SharePayload: Identifiable { let id = UUID(); let text: String }
-    private enum Export { case copy, speech, share }
+    private struct SharePayload: Identifiable {
+        let id = UUID()
+        let text: String
+        let selection: Bool
+    }
+    private enum Export { case copy, speech, share, select }
+    private var authorized: Bool {
+        state.vaultAuthorized && !state.retired && !state.sessionExpired && state.workspace != nil
+    }
+    private func cancelAction() {
+        actionToken = UUID()
+        actionJob?.cancel()
+        actionJob = nil
+    }
+    private func invalidateActions() {
+        cancelAction()
+        share = nil; sources = false; copySequence = nil; copied = false; speech.stop()
+    }
     private func export(_ operation: Export) {
-        guard actionJob == nil else { return }
         if operation == .speech && speech.speaking == message.id { speech.stop(); return }
+        guard actionJob == nil, authorized, scenePhase == .active else { return }
+        let token = UUID(), epoch = state.vaultAuthorizationEpoch, workspace = state.workspace
+        actionToken = token
         actionJob = Task { @MainActor in
-            defer { actionJob = nil }
+            defer { if actionToken == token { actionJob = nil } }
             do {
                 let raw = message.text
                 let revision = KelvinMarkdownCache.shared.revision()
-                let plain = try await KelvinBackground.run { KelvinMarkdownCache.shared.document(raw, expected: revision).plainText }
+                let savedChecks = message.checklistState ?? [:]
+                let plain = try await KelvinBackground.run {
+                    KelvinMarkdownCache.shared.document(raw, expected: revision).exportText(checklistState: savedChecks)
+                }
                 try Task.checkCancellation()
                 let text = try await state.answerTextForExport(message, plainText: plain)
                 try Task.checkCancellation()
+                guard actionToken == token, authorized, state.vaultAuthorizationEpoch == epoch,
+                      state.workspace == workspace, UIApplication.shared.applicationState == .active,
+                      UIApplication.shared.isProtectedDataAvailable else { return }
                 switch operation {
-                case .copy: UIPasteboard.general.setItems([[UTType.plainText.identifier: text]], options: [.localOnly: true]); copied = true; KelvinHaptics.soft()
+                case .copy:
+                    let pasteboard = UIPasteboard.general
+                    let before = pasteboard.changeCount
+                    pasteboard.setItems([[UTType.plainText.identifier: text]], options: [.localOnly: true])
+                    guard pasteboard.changeCount != before else { return }
+                    copied = true
+                    copySequence = UUID()
+                    KelvinHaptics.soft()
                 case .speech: if !speech.play(text, id: message.id, language: locale.identifier) { state.status = KelvinLanguage.text("Read-aloud voice unavailable for this language.", locale: locale) }
-                case .share: share = SharePayload(text: text)
+                case .share, .select: share = SharePayload(text: text, selection: operation == .select)
                 }
-            } catch is CancellationError {} catch { state.status = KelvinLanguage.text("Protected content cannot be exported.") }
+            } catch is CancellationError {} catch {
+                if actionToken == token && !Task.isCancelled && authorized && state.vaultAuthorizationEpoch == epoch {
+                    state.status = KelvinLanguage.text("Protected content cannot be exported.")
+                }
+            }
         }
     }
     private func icon(_ symbol: String, _ label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(Text(label))
+        Button(action: action) {
+            Image(systemName: symbol).font(.body.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .contentTransition(reduced ? .identity : .opacity)
+                .animation(KelvinMotion.feedback(reduced), value: symbol)
+                .frame(width: KelvinDesign.target, height: KelvinDesign.target).contentShape(Rectangle())
+        }.buttonStyle(KelvinPressStyle()).accessibilityLabel(Text(label))
     }
     private var controls: some View {
         HStack(spacing: 0) {
             icon(copied ? "checkmark" : "doc.on.doc", copied ? "Copied" : "Copy message") { export(.copy) }
+                .disabled(actionJob != nil)
             icon(message.feedback == 1 ? "hand.thumbsup.fill" : "hand.thumbsup", "Good answer") { Task { await state.setAnswerState(message.id, feedback: message.feedback == 1 ? 0 : 1) } }.disabled(state.busy)
                 .accessibilityAddTraits(message.feedback == 1 ? .isSelected : [])
             icon(message.feedback == -1 ? "hand.thumbsdown.fill" : "hand.thumbsdown", "Bad answer") { Task { await state.setAnswerState(message.id, feedback: message.feedback == -1 ? 0 : -1) } }.disabled(state.busy)
                 .accessibilityAddTraits(message.feedback == -1 ? .isSelected : [])
             icon(speech.speaking == message.id ? "stop.fill" : "speaker.wave.2", speech.speaking == message.id ? "Stop" : "Read aloud") { export(.speech) }
+                .disabled(actionJob != nil && speech.speaking != message.id)
             icon("square.and.arrow.up", "Share message") { export(.share) }
+                .disabled(actionJob != nil)
             Menu {
+                Button { export(.select) } label: { Label("Select", systemImage: "text.cursor") }
+                    .disabled(actionJob != nil)
+                    .accessibilityIdentifier("kelvin.answer.select")
                 Section { Text(KelvinLanguage.displayDate(message.date, includingTime: true, locale: regionalLocale)) }
                 if let branch { Button { branch() } label: { Label("Branch in new chat", systemImage: "arrow.triangle.branch") }.disabled(state.busy) }
-                Section {
-                    if let retry {
+                if let retry {
+                    Section {
                         Button { retry(false) } label: { Label("Regenerate answer", systemImage: "arrow.clockwise") }.disabled(state.busy)
                         Button { retry(true) } label: { Label("Search the web", systemImage: "globe") }.disabled(state.busy)
-                    } else { Text(message.responseModel ?? KelvinLanguage.text("Model not reported")) }
-                } header: { Text(message.responseModel ?? KelvinLanguage.text("Model not reported")) }
-            } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel("More actions")
+                    } header: { Text(message.responseModel ?? KelvinLanguage.text("Model not reported")) }
+                } else if let model = message.responseModel {
+                    Text(verbatim: model)
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.body.weight(.medium))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .frame(width: KelvinDesign.target, height: KelvinDesign.target)
+                    .contentShape(Rectangle())
+            }
+                .accessibilityLabel("More actions")
+                .accessibilityIdentifier("kelvin.answer.more")
         }.fixedSize(horizontal: true, vertical: false)
     }
     @ViewBuilder private var sourceButton: some View {
@@ -936,14 +1294,47 @@ struct KelvinAnswer: View {
             }.buttonStyle(.plain)
         }
     }
-    var body: some View {
+    @ViewBuilder private func exportSheet(_ payload: SharePayload) -> some View {
+        if authorized && payload.selection {
+            // A single TextKit surface allows a range to span headings, lists,
+            // code and paragraphs. Only the checked plain text enters this sheet.
+            NavigationStack {
+                ScrollView {
+                    KelvinAnswerRender(document: MarkdownDocumentModel(source: payload.text,
+                        blocks: [.paragraph([.text(payload.text)])]), onCopyCode: { selection in
+                            await KelvinSelectionCopy.perform(selection, message: message, state: state)
+                        })
+                        .padding(.horizontal, KelvinDesign.pageInset)
+                        .padding(.vertical, 12)
+                }
+                .navigationTitle("Select")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { share = nil }.accessibilityIdentifier("kelvin.answer.selection.done")
+                    }
+                }
+            }
+            .privacySensitive().opacity(scenePhase == .active ? 1 : 0)
+            .accessibilityHidden(scenePhase != .active)
+        } else if authorized {
+            KelvinChatShareSheet(text: payload.text)
+        }
+    }
+
+    private var toolbar: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) { controls; sourceButton }.fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: 0) { controls; sourceButton }
                 .fixedSize(horizontal: true, vertical: false)
             ScrollView(.horizontal) { HStack(spacing: 4) { controls; sourceButton } }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }.foregroundStyle(.secondary)
-            .sheet(item: $share) { KelvinChatShareSheet(text: $0.text) }
+    }
+    var body: some View {
+        toolbar
+            .disabled(!authorized)
+            .sheet(item: $share) { payload in exportSheet(payload) }
             .sheet(isPresented: $sources) {
                 NavigationStack {
                     List {
@@ -960,13 +1351,24 @@ struct KelvinAnswer: View {
                         }
                     }.navigationTitle("Sources").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sources = false } } }
                 }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+                    .privacySensitive().opacity(authorized && scenePhase == .active ? 1 : 0)
+                    .accessibilityHidden(!authorized || scenePhase != .active)
             }
-            .task(id: copied) { if copied { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { copied = false } } }
-            .onChange(of: locale.identifier) { _, _ in actionJob?.cancel(); speech.stop() }
-            .onChange(of: state.vaultAuthorizationEpoch) { _, _ in
-                actionJob?.cancel(); share = nil; sources = false; copied = false; speech.stop()
+            .task(id: copySequence) {
+                guard let sequence = copySequence, copied else { return }
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled, copySequence == sequence { copied = false }
             }
-            .onDisappear { actionJob?.cancel() }
+            .onChange(of: locale.identifier) { _, _ in cancelAction(); speech.stop() }
+            .onChange(of: state.vaultAuthorizationEpoch) { _, _ in invalidateActions() }
+            .onChange(of: state.workspace) { _, _ in invalidateActions() }
+            .onChange(of: message.id) { _, _ in invalidateActions() }
+            .onChange(of: authorized) { _, allowed in if !allowed { invalidateActions() } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { invalidateActions() }
+                else if phase != .active { cancelAction() }
+            }
+            .onDisappear { cancelAction() }
     }
 }
 @MainActor struct KelvinCompletedAnswer: View {
@@ -982,60 +1384,18 @@ struct KelvinAnswer: View {
                          checklistState: message.checklistState ?? [:], onChecklist: state.busy ? nil : { key, checked in
                 Task { await state.setAnswerState(message.id, checklistKey: key, checked: checked) }
             }, onCopyCode: { code in
-                do {
-                    let safe = try await state.answerTextForExport(message, plainText: code)
-                    try Task.checkCancellation()
-                    UIPasteboard.general.setItems([[UTType.plainText.identifier: safe]], options: [.localOnly: true])
-                    KelvinHaptics.soft()
-                    return true
-                } catch is CancellationError { return false }
-                catch {
-                    if !Task.isCancelled { state.status = KelvinLanguage.text("Protected content cannot be exported.") }
-                    return false
-                }
+                await KelvinSelectionCopy.perform(code, message: message, state: state)
             })
             KelvinAnswerActions(state: state, message: message, speech: speech, branch: branch, retry: retry)
         }
     }
 }
-private struct KelvinIDWalletCard: View {
-    let account: KelvinAccount
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                KelvinBrandWordmark(width: 122)
-                Spacer(minLength: 12)
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 25, weight: .medium)).foregroundStyle(.white)
-                    .accessibilityHidden(true)
-            }
-            Spacer(minLength: 20)
-            Text("Kelvin ID").font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.66))
-            Text("Personal Account").font(.title2.weight(.semibold)).foregroundStyle(.white)
-            Text(verbatim: account.email ?? (account.provider == "local" ? KelvinLanguage.text("Local profile") : account.id))
-                .font(.subheadline).foregroundStyle(.white.opacity(0.74))
-                .lineLimit(2).truncationMode(.middle)
-            Spacer(minLength: 12)
-            Rectangle().fill(Color.white.opacity(0.16)).frame(height: 1)
-            Text(verbatim: "Kelvin Passwords Wallet")
-                .font(.subheadline.weight(.medium)).foregroundStyle(.white)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 224)
-        .background(Color.black, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .privacySensitive()
-    }
-}
-
 // Value-only settings routes. Memory and Contexts share this router to avoid
 // recursive destination construction and unbounded generic view expansion.
 private enum KelvinIDRoute: Hashable {
     case profile, iCloud, transfer, devices, privacy, appearance, language, more
     case technologies, about, blog, privacyPolicy, terms, legalHistory, mail
-    case cloud, memory, contexts, connections, notifications, help, encryptedVault
+    case cloud, memory, contexts, chatGPT, connections, notifications, help, encryptedVault
     case context(UUID)
 }
 
@@ -1048,70 +1408,69 @@ private enum KelvinIDRoute: Hashable {
     @State private var logoutDialog = false
     @State private var deleteAccountDialog = false
     @State private var vaultProtectionChanging = false
-    @State private var walletMode: KelvinWalletMode?
+    @State private var managingAutoFill = false
     @AppStorage(KelvinLanguage.preferenceKey) private var language = KelvinLanguage.system
     @AppStorage("kelvin.context.memory") private var useMemory = false
     @AppStorage("kelvin.context.suggestions") private var suggestMemory = false
     @AppStorage("kelvin.context.relatedHistory") private var useRelatedHistory = false
     @Environment(\.locale) private var locale
     private var contextTitle: String? { state.workspaces.first { $0.id == state.workspace }?.name }
-    private var personalContext: Workspace? { state.workspaces.first { $0.name.caseInsensitiveCompare("Personal") == .orderedSame } }
-    private func link(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, route: KelvinIDRoute) -> some View {
-        NavigationLink(value: route) { KelvinSettingsRow(title: title, symbol: symbol, value: value, color: color) }
-            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+    private var providerStatus: String {
+        let status = account.status()
+        let label = account.connected ? (account.inferenceTested && status.verified ? "Connected" : "Account saved") : "Not connected"
+        return KelvinLanguage.text(label, locale: locale)
     }
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                rootCard {
-                    rootLink("My profile", "person.crop.circle.fill", .gray, value: state.session.account.email, route: .profile)
-                }
-                KelvinIDWalletCard(account: state.session.account)
-                walletActions
-                connectedMailSettings
-                rootCard {
-                    rootLink("iCloud", "icloud", .gray, route: .iCloud)
-                    rootDivider
-                    rootLink("Kelvin Pass", "lock.doc", Color.accentColor, value: ".kelvinpass", route: .transfer)
-                    rootDivider
-                    rootLink("Devices", "iphone.and.arrow.forward", .gray, route: .devices)
-                }
-                rootCard {
-                    rootLink("Privacy", "lock.shield.fill", .gray, route: .privacy)
-                }
-                rootCard {
-                    rootLink("Appearance", "circle.lefthalf.filled", .gray, route: .appearance)
-                    rootDivider
-                    rootLink("Language", "globe", .gray, route: .language)
-                    rootDivider
-                    rootLink("More settings", "slider.horizontal.3", .gray, route: .more)
-                }
-                rootCard {
-                    rootLink("Kelvin Technologies", "square.stack.3d.up", Color.accentColor, route: .technologies)
-                    rootDivider
-                    rootLink("About Kelvin", "info.circle", .gray, route: .about)
-                    rootDivider
-                    rootLink("Blog", "newspaper", .gray, route: .blog)
-                    rootDivider
-                    rootLink("Privacy Policy", "hand.raised", .gray, route: .privacyPolicy)
-                    rootDivider
-                    rootLink("Terms of Use", "doc.text", .gray, route: .terms)
-                    rootDivider
-                    rootLink("Legal history", "clock.arrow.circlepath", .gray, route: .legalHistory)
-                }
-            }.padding(.horizontal, KelvinDesign.pageInset).padding(.vertical, 16)
-                .frame(maxWidth: 620).frame(maxWidth: .infinity)
+    private func link(_ title: String, _ symbol: String, value: String? = nil, route: KelvinIDRoute) -> some View {
+        NavigationLink(value: route) { KelvinSettingsRow(title: title, symbol: symbol, value: value) }
+            .listRowInsets(KelvinDesign.Layout.rowInsets)
+            .accessibilityIdentifier(route == .mail ? "kelvin.connectedMail.entry" : "kelvin.id." + title)
+    }
+    private var profileLink: some View {
+        NavigationLink(value: KelvinIDRoute.profile) {
+            HStack(spacing: KelvinDesign.Layout.rowGap) {
+                KelvinSettingsIcon(symbol: "person.crop.circle", color: .primary, size: 40)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("My profile").font(.headline)
+                    if let email = state.session.account.email, !email.isEmpty {
+                        Text(verbatim: email).font(KelvinDesign.TypeScale.detail).foregroundStyle(KelvinDesign.secondaryLabel)
+                    } else if state.session.isLocal {
+                        Text("Local profile").font(KelvinDesign.TypeScale.detail).foregroundStyle(KelvinDesign.secondaryLabel)
+                    }
+                }.lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+            }.padding(.vertical, 12).accessibilityElement(children: .combine)
         }
-        .scrollIndicators(.hidden)
-        .scrollEdgeEffectHidden(true, for: .all)
-        .background(KelvinDesign.dashboardBackground.ignoresSafeArea())
+        .listRowInsets(KelvinDesign.Layout.rowInsets)
+        .accessibilityIdentifier("kelvin.id.My profile")
+        .privacySensitive()
+    }
+    var body: some View {
+        List {
+            Section {
+                profileLink
+                link("Wallet", "wallet.pass", route: .transfer)
+            }
+            Section("Kelvin Intelligence") {
+                link("ChatGPT", "sparkles", value: providerStatus, route: .chatGPT)
+                link("Connected Mail", "envelope", route: .mail)
+                link("Memory", "brain", route: .memory)
+                link("Contexts", "square.stack", value: contextTitle, route: .contexts)
+            }
+            Section {
+                link("Privacy", "lock.shield", route: .privacy)
+                link("Devices", "iphone.and.arrow.forward", route: .devices)
+                link("iCloud", "icloud", route: .iCloud)
+                if !state.session.isLocal { link("Kelvin Cloud", "lock.icloud", route: .cloud) }
+            }
+            Section {
+                link("Appearance", "circle.lefthalf.filled", route: .appearance)
+                link("Language", "globe", route: .language)
+                link("More settings", "slider.horizontal.3", route: .more)
+            }
+        }
+        .kelvinSettingsList()
         .privacySensitive()
         .navigationDestination(for: KelvinIDRoute.self) { route in
             destination(for: route)
-        }
-        .sheet(item: $walletMode) { mode in
-            NavigationStack { KelvinWalletTransferPage(state: state, mode: mode, modal: true) }
         }
     }
     // Only the selected route constructs its destination. Do not put destination
@@ -1134,87 +1493,37 @@ private enum KelvinIDRoute: Hashable {
         case .legalHistory: return AnyView(legalHistoryPage)
         case .mail: return AnyView(KelvinConnectedMailPage(state: state))
         case .cloud: return AnyView(cloudPage)
-        case .memory: return AnyView(KelvinMemoryPage(state: state, context: personalContext, personal: true))
+        case .memory: return AnyView(KelvinPersonalContextSelection(state: state).id(state.vaultAuthorizationEpoch))
         case .contexts: return AnyView(KelvinContextsPage(state: state))
+        case .chatGPT: return AnyView(chatGPTPage)
         case .connections: return AnyView(connectionPage)
         case .notifications: return AnyView(KelvinNotificationsPage())
         case .help: return AnyView(helpPage)
         case .encryptedVault: return AnyView(KelvinVaultCloudSettings(state: state).toolbar(.hidden, for: .tabBar))
         case .context(let id):
-            return AnyView(KelvinMemoryPage(state: state, context: state.workspaces.first { $0.id == id }, personal: false))
+            return AnyView(KelvinMemoryPage(state: state, context: state.workspaces.first { $0.id == id }, personal: false).id(state.vaultAuthorizationEpoch))
         }
-    }
-    private func rootCard<Content: View>(@ViewBuilder content: () -> Content) -> AnyView {
-        AnyView(VStack(spacing: 0, content: content)
-            .padding(.horizontal, 16).padding(.vertical, 4)
-            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous)))
-    }
-    private var rootDivider: some View { Divider().padding(.leading, 44) }
-    private func rootLink(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, route: KelvinIDRoute) -> some View {
-        NavigationLink(value: route) {
-            HStack(spacing: 10) {
-                KelvinSettingsIcon(symbol: symbol, color: color)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(LocalizedStringKey(title)).font(.body).fixedSize(horizontal: false, vertical: true)
-                    if let value { Text(verbatim: value).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle) }
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-            }.foregroundStyle(.primary).frame(minHeight: 52).padding(.vertical, 4).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityIdentifier("kelvin.id." + title)
-    }
-    private var walletActions: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
-            walletCapsule("Download wallet", symbol: "arrow.down.to.line", prominent: true, mode: .export)
-            walletCapsule("Import wallet", symbol: "arrow.up.from.line", prominent: false, mode: .importFile)
-        }
-    }
-    private func walletCapsule(_ title: String, symbol: String, prominent: Bool, mode: KelvinWalletMode) -> some View {
-        Button { walletMode = mode } label: {
-            HStack(spacing: 5) {
-                Image(systemName: symbol).font(.subheadline.weight(.semibold)).fixedSize().accessibilityHidden(true)
-                Text(LocalizedStringKey(title)).font(.subheadline.weight(.semibold))
-                    .lineLimit(1).minimumScaleFactor(0.65).allowsTightening(true)
-            }
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 52)
-                .foregroundStyle(prominent ? Color.white : Color.primary)
-                .background(prominent ? Color.black : KelvinDesign.surface, in: Capsule())
-                .contentShape(Capsule())
-        }.buttonStyle(.plain)
-            .disabled(state.busy || state.workspace == nil)
-    }
-    private var connectedMailSettings: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Kelvin Intelligence", systemImage: "fingerprint").font(.headline).foregroundStyle(Color.accentColor)
-            Text("Private mail connections").font(.subheadline).foregroundStyle(.secondary)
-            NavigationLink(value: KelvinIDRoute.mail) {
-                Text("Connect mail").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(Color(red: 121.0/255, green: 72.0/255, blue: 197.0/255), in: Capsule())
-                    .contentShape(Capsule())
-            }.buttonStyle(.plain).accessibilityIdentifier("kelvin.connectedMail.entry")
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
-            .background(KelvinDesign.surface, in: RoundedRectangle(cornerRadius: KelvinDesign.radius, style: .continuous))
     }
     private var iCloudPage: some View { KelvinPrivateFileSyncPage(state: state) }
     private var transferPage: some View { KelvinPassCenterPage(state: state) }
     private var devicesPage: some View {
-        KelvinAccountSessionsPage(token: state.session.isLocal ? nil : state.session.token)
+        KelvinAccountSessionsPage(state: state)
     }
     private var moreSettingsPage: some View {
         List {
-            if !state.session.isLocal { KelvinSettingsGroup { link("Kelvin Cloud", "icloud.fill", .cyan, route: .cloud) } }
-            KelvinSettingsGroup {
-                link("Memory", "brain", .green, route: .memory)
-                link("Contexts", "square.stack.fill", .blue, value: contextTitle, route: .contexts)
-                link("Connections", "link", .accentColor, value: account.connected ? "ChatGPT" : nil, route: .connections)
+            Section {
+                link("Notifications and sounds", "bell", route: .notifications)
+                link("Help", "questionmark.circle", route: .help)
             }
-            KelvinSettingsGroup {
-                link("Notifications and sounds", "bell.fill", .red, route: .notifications)
-                link("Help", "questionmark.circle", .orange, route: .help)
+            Section {
+                link("Kelvin Technologies", "square.stack.3d.up", route: .technologies)
+                link("About Kelvin", "info.circle", route: .about)
+                link("Blog", "newspaper", route: .blog)
+            }
+            Section {
+                link("Privacy Policy", "hand.raised", route: .privacyPolicy)
+                link("Terms of Use", "doc.text", route: .terms)
+                link("Legal history", "clock.arrow.circlepath", route: .legalHistory)
             }
         }.kelvinSettingsList().kelvinSettingsPage("More settings")
     }
@@ -1222,18 +1531,17 @@ private enum KelvinIDRoute: Hashable {
     private var legalHistoryPage: some View { KelvinLegalHistoryPage(accountID: state.session.account.id) }
     private var accountPage: some View {
         List {
-            Section {
-                KelvinSettingsHeader(symbol: "person.crop.circle.fill", color: .red, title: "Kelvin ID", detail: state.session.account.email ?? state.session.account.provider.capitalized)
-            }
-            Section {
-                LabeledContent("Account", value: state.session.account.email ?? state.session.account.id).textSelection(.enabled)
-                LabeledContent("Sign-in method", value: state.session.account.provider.capitalized)
-                if !state.session.isLocal {
-                Button { spyderAccountSheet = true } label: { KelvinSettingsRow(title: "Spyder ID", symbol: "fingerprint", color: .gray) }
-                NavigationLink(value: KelvinIDRoute.devices) { KelvinSettingsRow(title: "Active sessions", symbol: "iphone.and.arrow.forward", color: .orange) }
+            Section("Kelvin ID") {
+                if state.session.isLocal {
+                    Label("Local profile", systemImage: "iphone")
+                } else {
+                    LabeledContent("Account", value: state.session.account.email ?? state.session.account.id).textSelection(.enabled)
+                    LabeledContent("Sign-in method", value: state.session.account.provider.capitalized)
+                    Button { spyderAccountSheet = true } label: { KelvinSettingsRow(title: "Spyder ID", symbol: "fingerprint", color: .gray) }
+                    NavigationLink(value: KelvinIDRoute.devices) { KelvinSettingsRow(title: "Active sessions", symbol: "iphone.and.arrow.forward", color: .orange) }
                 }
                 if !identity.error.isEmpty { Text(identity.error).font(.caption).foregroundStyle(.red) }
-            }
+            }.privacySensitive()
             KelvinLegalLinks()
             Section {
                 Button("Sign out", role: .destructive) { logoutDialog = true }.disabled(state.busy || identity.working)
@@ -1244,7 +1552,12 @@ private enum KelvinIDRoute: Hashable {
         .confirmationDialog(LocalizedStringKey(state.session.isLocal ? "Delete local profile?" : "Delete Kelvin Cloud account?"), isPresented: $deleteAccountDialog, titleVisibility: .visible) {
             Button("Permanently delete Kelvin account", role: .destructive) { Task { await state.manageAccount(identity: identity, delete: true) } }
             Button("Cancel", role: .cancel) {}
-        } message: { Text(LocalizedStringKey(state.session.isLocal ? "Permanently deletes this device-only profile and its Vault. Exported copies are unchanged." : "Deletes your Kelvin account, cloud data, Vault and all Kelvin sessions. Confirm your identity to continue. Independent Spyder ID and exported files are unchanged.")) }
+        } message: {
+            let warning = KelvinLanguage.text(state.session.isLocal ? "Permanently deletes this device-only profile and its Vault. Exported copies are unchanged." : "Deletes your Kelvin account, cloud data, Vault and all Kelvin sessions. Confirm your identity to continue. Independent Spyder ID and exported files are unchanged.", locale: locale)
+            let localData = KelvinLanguage.text("Deleting your account also removes AutoFill passwords and passkeys on this iPhone.", locale: locale)
+            let backups = state.session.isLocal ? "" : "\n\n" + KelvinLanguage.text("Deleting your account also erases the recovery keys for your iCloud passkey backups.", locale: locale)
+            Text(verbatim: warning + "\n\n" + localData + backups)
+        }
         .confirmationDialog("Sign out?", isPresented: $logoutDialog, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await state.manageAccount(identity: identity, delete: false) } }.disabled(state.busy || identity.working)
             Button("Cancel", role: .cancel) {}
@@ -1278,18 +1591,29 @@ private enum KelvinIDRoute: Hashable {
             Section { KelvinSettingsHeader(symbol: "lock.shield.fill", color: .gray, title: "Your data under your control", detail: "Manage access to personal information.") }
             Section {
                 Toggle(isOn: Binding(get: { state.vaultFaceIDEnabled }, set: { enabled in
+                    guard !vaultProtectionChanging, !state.busy, !state.retired, !state.sessionExpired,
+                          enabled != state.vaultFaceIDEnabled else { return }
                     vaultProtectionChanging = true
                     Task { @MainActor in
                         defer { vaultProtectionChanging = false }
                         do { try await state.setVaultFaceID(enabled) }
                         catch { state.status = KelvinLanguage.text("Authentication was not completed.") }
                     }
-                })) { Label("Face ID at app entry", systemImage: "faceid") }.disabled(vaultProtectionChanging)
+                })) { Label("Face ID at app entry", systemImage: "faceid") }
+                    .disabled(vaultProtectionChanging || state.busy || state.retired || state.sessionExpired)
                 if vaultProtectionChanging { ProgressView() }
-            } header: { Text("Vault protection") } footer: { Text("Off by default. When enabled, unlock once on entry or return from background. Cards do not require another prompt during the session.") }
+                Button {
+                    state.revokeVaultReveal()
+                    managingAutoFill = true
+                } label: {
+                    KelvinSettingsRow(title: "Passwords & AutoFill", symbol: "person.badge.key", color: .blue)
+                }
+                .disabled(state.busy || state.sessionExpired || !state.vaultAuthorized || vaultProtectionChanging)
+                .accessibilityIdentifier("kelvin.id.autofill")
+            } header: { Text("Vault protection") } footer: { Text("AutoFill and sensitive actions may require another check.") }
             Section {
                 Toggle("Organize file metadata on device", isOn: Binding(get: { state.documentIntelligenceEnabled }, set: { state.setDocumentIntelligence($0) }))
-            } footer: { Text("File names, titles, descriptions and search queries are processed on your device, never by external AI.") }
+            } footer: { Text("Vault search is local. Chat captions may be sent to ChatGPT with your permission.") }
             Section {
                 KelvinSettingsToggle(title: "Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
                 HStack { Text("Current chat context"); Spacer(); Text("Always on").foregroundStyle(.secondary) }
@@ -1302,16 +1626,22 @@ private enum KelvinIDRoute: Hashable {
             }
             KelvinLegalLinks()
         }.kelvinSettingsList().kelvinSettingsPage("Privacy")
+        .sheet(isPresented: $managingAutoFill) { KelvinLogins(state: state) }
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in managingAutoFill = false }
         .onChange(of: useMemory) { _, _ in state.scheduleCloudSync() }
         .onChange(of: useRelatedHistory) { _, _ in state.scheduleCloudSync() }
         .onChange(of: suggestMemory) { _, _ in state.scheduleCloudSync() }
     }
+    private var chatGPTPage: some View {
+        ScrollView {
+            KelvinDirectSIWCCard(enabled: state.canManageProvider, select: { _ in }, autoSelect: false)
+                .padding(KelvinDesign.Layout.gutter)
+        }.kelvinSettingsPage("ChatGPT")
+    }
     private var connectionPage: some View {
         List {
             Section("Artificial intelligence") {
-                NavigationLink {
-                    ScrollView { KelvinDirectSIWCCard(enabled: state.canManageProvider, select: { _ in }, autoSelect: false).padding(16) }.kelvinSettingsPage("ChatGPT")
-                } label: { KelvinSettingsRow(title: "ChatGPT", symbol: "sparkles", value: KelvinLanguage.text(account.connected ? (account.inferenceTested ? "Connected" : "Account saved") : "Not connected", locale: locale), color: .gray) }
+                link("ChatGPT", "sparkles", value: providerStatus, route: .chatGPT)
             }
         }.kelvinSettingsList().kelvinSettingsPage("Connections")
     }
@@ -1340,7 +1670,9 @@ private enum KelvinIDRoute: Hashable {
         List {
             Section { KelvinSettingsHeader(symbol: "questionmark.circle.fill", color: .orange, title: "Help", detail: "Manage your Kelvin account and data.") }
             Section {
-                NavigationLink(value: KelvinIDRoute.cloud) { KelvinSettingsRow(title: "Kelvin Cloud", symbol: "icloud.fill", color: .cyan) }
+                if !state.session.isLocal {
+                    link("Kelvin Cloud", "lock.icloud", route: .cloud)
+                }
                 NavigationLink(value: KelvinIDRoute.privacy) { KelvinSettingsRow(title: "Privacy", symbol: "lock.shield.fill", color: .gray) }
                 NavigationLink(value: KelvinIDRoute.connections) { KelvinSettingsRow(title: "Connections", symbol: "link", color: .accentColor) }
             }
@@ -1593,8 +1925,83 @@ private extension MemoryCategory {
         }
     }
 }
+// Names are editable and localized. Selecting a role never changes the active
+// conversation, enables model access or falls back to a similarly named space.
+enum KelvinPersonalContext {
+    static func resolve(_ value: String, in spaces: [Workspace]) -> Workspace? {
+        guard let id = UUID(uuidString: value) else { return nil }
+        return spaces.first { $0.id == id }
+    }
+    static func preferenceKey(account: String) -> String {
+        "kelvin.id.personal-context.v1." + DeviceLogins.scope(account)
+    }
+}
+
+@MainActor private struct KelvinPersonalContextSelection: View {
+    @ObservedObject var state: AppState
+    @AppStorage private var selection: String
+    @State private var choosing = false
+
+    init(state: AppState) {
+        self.state = state
+        _selection = AppStorage(wrappedValue: "", KelvinPersonalContext.preferenceKey(account: state.session.account.id))
+    }
+
+    var body: some View {
+        if state.vaultAuthorized && !state.sessionExpired {
+            if let context = KelvinPersonalContext.resolve(selection, in: state.workspaces), !choosing {
+                KelvinMemoryPage(state: state, context: context, personal: true)
+                    .id(context.id)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { choosing = true } label: { Image(systemName: "person.crop.circle.badge.checkmark") }
+                                .accessibilityLabel("Choose your personal context").disabled(state.busy)
+                        }
+                    }
+            } else {
+                List {
+                    Section {
+                        ForEach(state.workspaces) { context in
+                            Button {
+                                guard !state.busy, state.vaultAuthorized, !state.sessionExpired,
+                                      state.workspaces.contains(where: { $0.id == context.id }) else { return }
+                                selection = context.id.uuidString
+                                choosing = false
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(verbatim: context.name).foregroundStyle(.primary)
+                                        if state.workspace == context.id {
+                                            Text("Active context").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if selection == context.id.uuidString { Image(systemName: "checkmark") }
+                                }.frame(minHeight: KelvinDesign.target).contentShape(Rectangle())
+                            }
+                            .accessibilityAddTraits(selection == context.id.uuidString ? .isSelected : [])
+                            .disabled(state.busy)
+                        }
+                        NavigationLink { KelvinNewContextPage(state: state) } label: {
+                            Label("New context", systemImage: "plus.circle.fill")
+                        }.disabled(state.busy)
+                    } header: { Text("Choose your personal context") }
+                      footer: { Text("Only approved records in the active context can be shared with ChatGPT when enabled.") }
+                }
+                .kelvinSettingsList().kelvinSettingsPage("Memory")
+                .privacySensitive()
+            }
+        }
+    }
+}
+
 @MainActor private struct KelvinContextsPage: View {
     @ObservedObject var state: AppState
+    @AppStorage private var selection: String
+    init(state: AppState) {
+        self.state = state
+        _selection = AppStorage(wrappedValue: "", KelvinPersonalContext.preferenceKey(account: state.session.account.id))
+    }
     var body: some View {
         List {
             Section {
@@ -1604,9 +2011,11 @@ private extension MemoryCategory {
                 ForEach(state.workspaces) { context in
                     NavigationLink(value: KelvinIDRoute.context(context.id)) {
                         HStack(spacing: 14) {
-                            KelvinSettingsIcon(symbol: context.name.caseInsensitiveCompare("Personal") == .orderedSame ? "person.fill" : "folder.fill", color: context.name.caseInsensitiveCompare("Personal") == .orderedSame ? .blue : .orange)
+                            let personal = context.id.uuidString == selection
+                            KelvinSettingsIcon(symbol: personal ? "person.fill" : "folder.fill", color: personal ? .blue : .orange)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(context.name).foregroundStyle(.primary)
+                                Text(verbatim: context.name).foregroundStyle(.primary)
+                                if personal { Text("Personal context on this device").font(.caption).foregroundStyle(.secondary) }
                                 if context.id == state.workspace { Text("Active context").font(.caption).foregroundStyle(.secondary) }
                             }
                             Spacer()
@@ -1615,7 +2024,7 @@ private extension MemoryCategory {
                 }
                 NavigationLink { KelvinNewContextPage(state: state) } label: { Label("New context", systemImage: "plus.circle.fill") }.disabled(state.busy)
             }
-        }.kelvinSettingsList().kelvinSettingsPage("Contexts")
+        }.kelvinSettingsList().kelvinSettingsPage("Contexts").privacySensitive()
     }
 }
 @MainActor private struct KelvinNewContextPage: View {
@@ -1623,19 +2032,28 @@ private extension MemoryCategory {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var saving = false
+    @State private var failed = false
     var body: some View {
         List {
-            Section { TextField("Name", text: $name) }
+            Section {
+                TextField("Name", text: $name).disabled(saving)
+                if failed { Text("Operation not authorized or unavailable").foregroundStyle(.secondary) }
+            }
             Section { Button("Create") {
-                saving = true
+                guard !saving else { return }
+                saving = true; failed = false
+                let epoch = state.vaultAuthorizationEpoch
                 Task { @MainActor in
                     defer { saving = false }
-                    let before = Set(state.workspaces.map(\.id))
-                    await state.addWorkspace(name.trimmingCharacters(in: .whitespacesAndNewlines))
-                    if state.workspaces.contains(where: { !before.contains($0.id) }) { dismiss() }
+                    do {
+                        try state.checkTransfer(epoch)
+                        try await state.saveVaultWorkspace(name)
+                        try state.checkTransfer(epoch)
+                        dismiss()
+                    } catch { failed = true }
                 }
             }.disabled(state.busy || saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 120) }
-        }.kelvinSettingsList().kelvinSettingsPage("New context")
+        }.kelvinSettingsList().kelvinSettingsPage("New context").privacySensitive()
     }
 }
 @MainActor private struct KelvinMemoryPage: View {
@@ -1655,11 +2073,15 @@ private extension MemoryCategory {
             }
             if let context {
                 Section {
-                    LabeledContent("Context", value: context.name)
-                    if personal { KelvinSettingsToggle(title: "Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy) }
-                    else if state.workspace != context.id {
+                    LabeledContent { Text(verbatim: context.name) } label: {
+                        if personal { Text("Personal context on this device") } else { Text("Context") }
+                    }
+                    if state.workspace != context.id {
                         Button("Use this context") { Task { await state.select(context.id) } }.disabled(state.busy)
-                    } else { Label("Active context", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    } else {
+                        Label("Active context", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        KelvinSettingsToggle(title: "Use approved memory in ChatGPT", isOn: $useMemory).disabled(state.busy)
+                    }
                 } footer: { Text("Only approved records in the active context can be shared with ChatGPT when enabled.") }
                 if loading { Section { ProgressView().frame(maxWidth: .infinity) } }
                 if !notice.isEmpty { Section { Text(notice).foregroundStyle(.secondary); Button("Refresh") { Task { await reload() } } } }
@@ -1679,6 +2101,7 @@ private extension MemoryCategory {
             } else { Section { Text("No context available yet.").foregroundStyle(.secondary); NavigationLink(value: KelvinIDRoute.contexts) { KelvinSettingsRow(title: "Contexts", symbol: "square.stack.fill", color: .accentColor) } } }
         }.kelvinSettingsList().navigationTitle(personal ? Text("Memory") : Text(context?.name ?? KelvinLanguage.text("Context")))
         .navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
+        .privacySensitive()
         .task(id: state.memoryRevision.uuidString + (context?.id.uuidString ?? "")) { await reload() }
         .onChange(of: useMemory) { _, _ in state.scheduleCloudSync() }
     }
@@ -1691,7 +2114,7 @@ private extension MemoryCategory {
             records = result; loadedContext = id; loading = false
         } catch {
             guard !Task.isCancelled else { return }
-            records = []; loadedContext = nil; notice = error.localizedDescription; loading = false
+            records = []; loadedContext = nil; notice = KelvinLanguage.text("Unable to open local memory"); loading = false
         }
     }
 }
@@ -1761,7 +2184,11 @@ private extension MemoryCategory {
                     Button { commit(plan) } label: { HStack { Text("Import selected conversations"); Spacer(); Text(KelvinLanguage.displayNumber(selected.count, locale: regionalLocale)) } }.disabled(!consent || selected.isEmpty || working || state.busy)
                 }
             }
-        }.kelvinSettingsList().kelvinSettingsPage("Import ChatGPT history")
+        }.kelvinSettingsList().privacySensitive().kelvinSettingsPage("Import ChatGPT history")
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in
+            picking = false; plan = nil; selected = []; consent = false
+            completed = nil; importedIDs = []; analyzed = nil; notice = ""
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls): if let url = urls.first { load(url) }
@@ -1778,6 +2205,7 @@ private extension MemoryCategory {
         }
     }
     private func commit(_ plan: ChatGPTImportPlan) {
+        guard !working, consent, !selected.isEmpty else { return }
         let chats = plan.conversations.filter { selected.contains($0.id) }
         working = true; notice = ""
         Task {
@@ -1787,6 +2215,7 @@ private extension MemoryCategory {
         }
     }
     private func analyze() {
+        guard !working, !importedIDs.isEmpty, state.workspace == context.id, useMemory else { return }
         working = true; notice = ""; analyzed = nil
         Task {
             defer { working = false }
@@ -1848,11 +2277,11 @@ private extension MemoryCategory {
                 }
                 NavigationLink { KelvinMemoryEditor(state: state, context: context, original: nil) } label: { Label("Add memory", systemImage: "plus.circle.fill") }.disabled(state.busy)
             } footer: { Text("Edit or delete individual memories. Sharing is controlled for each record.") }
-        }.kelvinSettingsList().kelvinSettingsPage(suggestionsOnly ? "Review memory suggestions" : "Manage memory")
+        }.kelvinSettingsList().privacySensitive().kelvinSettingsPage(suggestionsOnly ? "Review memory suggestions" : "Manage memory")
         .task(id: state.memoryRevision) {
             loading = true; notice = ""
             do { let result = try await state.memoryRecords(in: context.id); guard !Task.isCancelled else { return }; records = result; loading = false }
-            catch { if !Task.isCancelled { records = []; notice = error.localizedDescription; loading = false } }
+            catch { if !Task.isCancelled { records = []; notice = KelvinLanguage.text("Unable to open local memory"); loading = false } }
         }
     }
 }
@@ -1877,6 +2306,10 @@ private extension MemoryCategory {
     }
     var body: some View {
         List {
+            Section {
+                LabeledContent("Account", value: state.session.account.email ?? state.session.account.provider.capitalized)
+                LabeledContent("Memory context", value: context.name)
+            }.privacySensitive()
             if let original, !original.confirmed, original.source == "model-suggestion" {
                 Section {
                     Text("Review this suggestion before saving. It is not used in answers until approved.")
@@ -1895,7 +2328,7 @@ private extension MemoryCategory {
             } footer: { Text("Keep passwords, keys and recovery phrases in the Vault, not memory.") }
             if !notice.isEmpty { Section { Text(notice).foregroundStyle(.red) } }
             if original != nil { Section { Button("Delete", role: .destructive) { deleting = true } } }
-        }.kelvinSettingsList().kelvinSettingsPage(original == nil ? "Add memory" : "Edit memory")
+        }.kelvinSettingsList().privacySensitive().kelvinSettingsPage(original == nil ? "Add memory" : "Edit memory")
         .task {
             guard let original, original.source == "model-suggestion", !original.confirmed else { return }
             if let target = original.supersedesID, let all = try? await state.memoryRecords(in: context.id) {
@@ -1907,22 +2340,36 @@ private extension MemoryCategory {
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(LocalizedStringKey(original?.confirmed == false ? "Approve" : "Save")) { save() }.disabled(saving || state.busy || original?.isCurrent == false || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf8.count > 100_000) } }
         .confirmationDialog("Delete memory?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
-                guard let original else { return }; saving = true
+                guard let original, !saving, !state.busy else { return }
+                saving = true
+                let epoch = state.vaultAuthorizationEpoch
                 Task { @MainActor in
                     defer { saving = false }
-                    do { try await state.deleteMemory(original, in: context.id); dismiss() }
-                    catch { notice = error.localizedDescription }
+                    do {
+                        try state.checkTransfer(epoch)
+                        try await state.deleteMemory(original, in: context.id)
+                        try state.checkTransfer(epoch)
+                        dismiss()
+                    }
+                    catch { notice = KelvinLanguage.text("Operation not authorized or unavailable") }
                 }
             }
             Button("Cancel", role: .cancel) {}
         }
     }
     private func save() {
+        guard !saving, !state.busy else { return }
         saving = true; notice = ""
+        let epoch = state.vaultAuthorizationEpoch
         Task { @MainActor in
             defer { saving = false }
-            do { try await state.saveMemory(in: context.id, original: original, category: category, text: draft, share: share); dismiss() }
-            catch { notice = error.localizedDescription }
+            do {
+                try state.checkTransfer(epoch)
+                try await state.saveMemory(in: context.id, original: original, category: category, text: draft, share: share)
+                try state.checkTransfer(epoch)
+                dismiss()
+            }
+            catch { notice = KelvinLanguage.text("Operation not authorized or unavailable") }
         }
     }
 }
@@ -1960,11 +2407,11 @@ private struct KelvinMemoryCategoryPage: View {
                     }
                 }
             }
-        }.kelvinSettingsList().kelvinSettingsPage("Memory history")
+        }.kelvinSettingsList().privacySensitive().kelvinSettingsPage("Memory history")
         .task(id: state.memoryRevision) {
             loading = true; notice = ""
             do { let result = try await state.memoryRecords(in: context.id); guard !Task.isCancelled else { return }; records = result; loading = false }
-            catch { if !Task.isCancelled { records = []; notice = error.localizedDescription; loading = false } }
+            catch { if !Task.isCancelled { records = []; notice = KelvinLanguage.text("Unable to open local memory"); loading = false } }
         }
     }
 }
@@ -2075,13 +2522,50 @@ private struct KelvinAccountSessionRow: Decodable, Identifiable {
     }
     var iconColor: Color { (platform ?? "").localizedCaseInsensitiveContains("Android") ? .green : .blue }
 }
-private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinAccountSessionRow] }
+private struct KelvinAccountSessionsResponse: Decodable {
+    let sessions: [KelvinAccountSessionRow]
+
+    var isUnambiguous: Bool {
+        var ids = Set<String>()
+        var currentCount = 0
+        for session in sessions {
+            guard !session.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  ids.insert(session.id).inserted else { return false }
+            if session.current { currentCount += 1 }
+        }
+        return currentCount == 1
+    }
+}
 @MainActor private struct KelvinAccountSessionsPage: View {
-    let token: String?
+    @ObservedObject var state: AppState
+    private var token: String? { state.session.isLocal ? nil : state.session.token }
+    private struct WorkstationRoute: Identifiable {
+        let id = UUID()
+        let workspace: UUID
+        let epoch: UUID
+    }
+    @State private var route: WorkstationRoute?
+    @State private var opening = false
+    @State private var accessFailed = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var rows: [KelvinAccountSessionRow] = []
+    private struct SessionList {
+        let current: KelvinAccountSessionRow?
+        let others: [KelvinAccountSessionRow]
+        init(_ rows: [KelvinAccountSessionRow] = []) {
+            current = rows.first { $0.current }
+            others = rows.filter { !$0.current }
+        }
+    }
+    @State private var list = SessionList()
+    @State private var refreshRevision = UUID()
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private static let relativeActivity = RelativeDateTimeFormatter()
+    @State private var sessionRequest = UUID()
+    private var canManage: Bool {
+        phase == .active && state.vaultAuthorized && !state.sessionExpired && !state.retired
+    }
     @State private var loading = false
     @State private var loaded = false
     @State private var editing = false
@@ -2089,18 +2573,59 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
     @State private var selected: KelvinAccountSessionRow?
     @State private var confirmation = false
     @State private var allConfirmation = false
-    private var otherRows: [KelvinAccountSessionRow] { rows.filter { !$0.current } }
-    private var current: KelvinAccountSessionRow? { rows.first { $0.current } }
+    private var otherRows: [KelvinAccountSessionRow] { list.others }
+    private var current: KelvinAccountSessionRow? { list.current }
     var body: some View {
         List {
             currentSection
             if token != nil { otherSection }
             if loading || !notice.isEmpty { statusSection }
+            Section {
+                if token == nil {
+                    KelvinSettingsRow(title: "Workstations", symbol: "laptopcomputer",
+                                      value: KelvinLanguage.text("Sign in to connect Mac", locale: locale))
+                } else {
+                    Button {
+                        accessFailed = false
+                        opening = true
+                    } label: {
+                        HStack {
+                            KelvinSettingsRow(title: "Workstations", symbol: "laptopcomputer")
+                            if opening { ProgressView() }
+                            else { Image(systemName: "chevron.forward").font(.caption).accessibilityHidden(true) }
+                        }
+                    }
+                    .accessibilityIdentifier("kelvin.id.Workstations")
+                    .disabled(opening || editing || state.workspace == nil || state.sessionExpired)
+                    if accessFailed { Text("Authentication was not completed.").foregroundStyle(.secondary) }
+                }
+            }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(30)
-        .scrollIndicators(.hidden)
+        .kelvinSettingsList()
         .kelvinSettingsPage("Devices")
+        .task(id: opening) {
+            guard opening, token != nil, let workspace = state.workspace else { return }
+            defer { opening = false }
+            let epoch = state.vaultAuthorizationEpoch
+            do {
+                try await state.authorizeVaultAccess()
+                try state.requireInteractiveSession()
+                guard state.vaultAuthorized, epoch == state.vaultAuthorizationEpoch,
+                      state.workspace == workspace, !Task.isCancelled else { return }
+                route = WorkstationRoute(workspace: workspace, epoch: epoch)
+            } catch { if !Task.isCancelled { accessFailed = true } }
+        }
+        .sheet(item: $route) { request in
+            KelvinWorkspaceMobile(state: state, drafts: [], scope: request.workspace,
+                                  epoch: request.epoch, devicesOnly: true)
+        }
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in clearSessions() }
+        .onChange(of: state.vaultAuthorized) { _, authorized in
+            if !authorized { clearSessions() }
+            else if canManage && !loading { refreshRevision = UUID() }
+        }
+        .onChange(of: state.sessionExpired || state.retired) { _, invalid in if invalid { clearSessions() } }
+        .onChange(of: state.workspace) { _, _ in route = nil; opening = false }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if token != nil {
@@ -2110,8 +2635,15 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
             }
         }
         .refreshable { await refresh() }
-        .task { await refresh() }
-        .onChange(of: phase) { _, next in if next == .active { Task { await refresh() } } }
+        .task(id: refreshRevision) {
+            await Task.yield()
+            if !Task.isCancelled { await refresh() }
+        }
+        .onDisappear { if route == nil { clearSessions() } }
+        .onChange(of: phase) { _, next in
+            if next == .active && route == nil && !opening && !loading { refreshRevision = UUID() }
+            if next == .background { clearSessions() }
+        }
         .confirmationDialog("End this session?", isPresented: $confirmation, titleVisibility: .visible) {
             Button("Sign out session", role: .destructive) { if let row = selected { Task { await revoke(row.id) } } }
             Button("Cancel", role: .cancel) { selected = nil }
@@ -2142,10 +2674,16 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
             ForEach(otherRows) { row in
                 HStack(spacing: 10) {
                     if editing {
-                        Button(role: .destructive) { choose(row) } label: { Image(systemName: "minus.circle.fill").font(.title2).foregroundStyle(.red) }
-                            .buttonStyle(.borderless).accessibilityLabel("Sign out session")
+                        Button(role: .destructive) { choose(row) } label: {
+                            Image(systemName: "minus.circle.fill").font(.title2).foregroundStyle(.red)
+                                .frame(minWidth: KelvinDesign.target, minHeight: KelvinDesign.target)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.borderless)
+                            .accessibilityHidden(true)
                     }
-                    Button { choose(row) } label: { deviceRow(row, thisDevice: false) }.buttonStyle(.plain)
+                    Button { choose(row) } label: { deviceRow(row, thisDevice: false) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Sign out session")
                 }
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) { Button("Sign out session", role: .destructive) { choose(row) } }
@@ -2156,7 +2694,10 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
     private var statusSection: some View {
         Section {
             if loading { HStack { ProgressView(); Text("Checking…") } }
-            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary); Button("Refresh") { Task { await refresh() } }.disabled(loading) }
+            if !notice.isEmpty {
+                Text(notice).font(.footnote).foregroundStyle(.secondary)
+                Button("Refresh") { refreshRevision = UUID() }.disabled(loading)
+            }
         }
     }
     private func deviceRow(_ row: KelvinAccountSessionRow?, thisDevice: Bool) -> some View {
@@ -2168,7 +2709,9 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
         let symbol = thisDevice ? localSymbol : (row?.symbol ?? "iphone")
         let color: Color = thisDevice ? .blue : (row?.iconColor ?? .blue)
         return HStack(alignment: .center, spacing: 13) {
-            KelvinSettingsIcon(symbol: symbol, color: color, size: 32)
+            if !typeSize.isAccessibilitySize {
+                KelvinSettingsIcon(symbol: symbol, color: color, size: 32)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: model).font(.body.weight(.semibold)).foregroundStyle(.primary)
                 Text(verbatim: detail).font(.subheadline).foregroundStyle(.primary)
@@ -2181,44 +2724,85 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
                 } else {
                     Text("Last activity unknown").font(.subheadline).foregroundStyle(.secondary)
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(maxWidth: .infinity, minHeight: 60, alignment: .leading).contentShape(Rectangle())
+            }.lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
     }
     private func activity(_ seconds: Int) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(seconds))
         if Date().timeIntervalSince(date) >= 7 * 24 * 60 * 60 {
             return KelvinLanguage.displayDate(date, locale: locale)
         }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = locale; formatter.unitsStyle = .full
+        let formatter = Self.relativeActivity
+        if formatter.locale != locale { formatter.locale = locale }
         return formatter.localizedString(for: date, relativeTo: Date())
     }
-    private func choose(_ row: KelvinAccountSessionRow) { guard !loading, !row.current else { return }; selected = row; confirmation = true }
+    private func clearSessions() {
+        refreshRevision = UUID()
+        sessionRequest = UUID()
+        loading = false; loaded = false; list = SessionList(); selected = nil; editing = false
+        confirmation = false; allConfirmation = false
+        route = nil; opening = false; accessFailed = false; notice = ""
+    }
+    private func choose(_ row: KelvinAccountSessionRow) {
+        guard canManage, !loading, loaded, !row.current, otherRows.contains(where: { $0.id == row.id }) else { return }
+        selected = row; confirmation = true
+    }
     private func refresh() async {
-        guard let token, !loading else { return }
-        loading = true; notice = ""; defer { loading = false }
+        guard let token, canManage, !loading, !confirmation, !allConfirmation else { return }
+        let request = UUID(), epoch = state.vaultAuthorizationEpoch
+        sessionRequest = request; loading = true; notice = ""
+        defer { if sessionRequest == request { loading = false } }
         do {
+            try state.checkTransfer(epoch)
             let result: KelvinAccountSessionsResponse = try await KelvinCloudAPI.request("sessions", token: token)
-            guard result.sessions.filter({ $0.current }).count == 1 else { throw KelvinError.invalidResponse }
-            rows = result.sessions; loaded = true
+            guard sessionRequest == request else { return }
+            try Task.checkCancellation()
+            try state.checkTransfer(epoch)
+            guard result.isUnambiguous, self.token == token else { throw KelvinError.invalidResponse }
+            list = SessionList(result.sessions); loaded = true; selected = nil
             if otherRows.isEmpty { editing = false }
-        } catch { loaded = false; rows = []; editing = false; selected = nil; notice = KelvinLanguage.text("Unable to load sessions. Retry.") }
+        } catch {
+            guard sessionRequest == request, !Task.isCancelled else { return }
+            loaded = false; list = SessionList(); editing = false; selected = nil
+            notice = KelvinLanguage.text("Unable to load sessions. Retry.")
+        }
     }
     private func revoke(_ id: String?) async {
-        guard let token, !loading else { return }
-        loading = true; notice = ""
+        guard let token, canManage, !loading, loaded, current != nil, !otherRows.isEmpty else { return }
+        if let id {
+            guard id == selected?.id, otherRows.contains(where: { $0.id == id }) else { return }
+        }
+        let request = UUID(), epoch = state.vaultAuthorizationEpoch
+        sessionRequest = request; loading = true; notice = ""
         do {
+            try state.checkTransfer(epoch)
             try await AppleVault.authorizeManagement(reason: KelvinLanguage.text("Authorize Kelvin Vault management"), cancelTitle: KelvinLanguage.text("Cancel"))
-            guard phase == .active else { throw KelvinError.denied }
+            try await state.awaitActiveAfterAuthentication(epoch)
+            try state.checkTransfer(epoch)
+            guard sessionRequest == request, self.token == token else { throw KelvinError.denied }
+        } catch {
+            guard sessionRequest == request else { return }
+            // No server request occurred. Keep the list after a cancelled challenge.
+            loading = false; selected = nil
+            notice = KelvinLanguage.text("Authentication was not completed.")
+            return
+        }
+        do {
             let result: KelvinCloudAPI.ResultOK
             if let id { result = try await KelvinCloudAPI.post("sessions/revoke", ["id": id], token: token) }
             else { result = try await KelvinCloudAPI.post("sessions/revoke-others", KelvinCloudAPI.Empty(), token: token) }
-            guard result.ok else { throw KelvinError.invalidResponse }
-            loading = false; selected = nil; editing = false
+            guard sessionRequest == request else { return }
+            try state.checkTransfer(epoch)
+            guard result.ok, self.token == token else { throw KelvinError.invalidResponse }
+            loading = false; loaded = false; list = SessionList(); selected = nil; editing = false
             await refresh()
         } catch {
+            guard sessionRequest == request else { return }
             // A lost reply can follow a successful revoke. Do not keep actionable stale sessions.
-            loading = false; loaded = false; rows = []; selected = nil; editing = false
+            loading = false; loaded = false; list = SessionList(); selected = nil; editing = false
             notice = KelvinLanguage.text("Unable to end sessions. Retry.")
         }
     }
@@ -2237,28 +2821,45 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
     var body: some View {
         List {
             Section {
-                KelvinSettingsHeader(symbol: "lock.doc.fill", color: Color.accentColor, title: "Kelvin Pass", detail: ".kelvinpass · 1.0")
-            }
-            Section {
+                NavigationLink { KelvinWalletTransferPage(state: state, mode: .export) } label: { Label("Download wallet", systemImage: "arrow.down.to.line") }
+                NavigationLink { KelvinWalletTransferPage(state: state, mode: .importFile) } label: { Label("Import wallet", systemImage: "arrow.up.from.line") }
+            } footer: { Text("Only Vault cards are exported. AutoFill passwords, passkeys and files are excluded.") }
+            .disabled(unavailable)
+            Section("Kelvin Documents") {
                 Button { launch(.create(.choose)) } label: { Label("Create Kelvin Pass", systemImage: "doc.badge.plus") }
                 Button { launch(.open(query: "")) } label: { Label("Open document", systemImage: "folder") }
             }.disabled(unavailable)
             Section {
-                NavigationLink { KelvinWalletTransferPage(state: state, mode: .export) } label: { Label("Download wallet", systemImage: "arrow.down.to.line") }
-                NavigationLink { KelvinWalletTransferPage(state: state, mode: .importFile) } label: { Label("Import wallet", systemImage: "arrow.up.from.line") }
-            } footer: { Text("Passwords, keys and private text only. No files or photos.") }
-            .disabled(unavailable)
-            Section {
                 NavigationLink { KelvinTransferHistoryPage(state: state) } label: { Label("Transfer history", systemImage: "clock.arrow.circlepath") }
                 Button { launch(.open(query: ""), recovery: true) } label: { Label("Recover document", systemImage: "key.horizontal") }.disabled(unavailable)
             } footer: { Text("Recovery requires the original file and its separately saved key.") }
+            Section {
+                if !state.session.isLocal {
+                    NavigationLink(value: KelvinIDRoute.encryptedVault) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Vault sync")
+                            Text(LocalizedStringKey(state.vaultCloudStatus)).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                NavigationLink(value: KelvinIDRoute.iCloud) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("iCloud file sync")
+                        if !state.session.isLocal {
+                            Text(LocalizedStringKey(state.privateFileSyncStatus)).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } footer: {
+                Text(LocalizedStringKey(state.session.isLocal ? "Only on this iPhone. Shared across spaces in this account. Keep your originals in Passwords." : "Wallet export and Kelvin sync exclude AutoFill. Passwords stay on this iPhone. New passkeys use separate encrypted iCloud backups."))
+            }
             Section {
                 NavigationLink { KelvinTechnologiesPage() } label: { Label("About format", systemImage: "info.circle") }
             }
             if authorizationJob != nil { Section { ProgressView().frame(maxWidth: .infinity) } }
             if failed { Section { Text("Operation not authorized or unavailable").foregroundStyle(.secondary) } }
         }
-        .kelvinSettingsList().kelvinSettingsPage("Kelvin Pass")
+        .kelvinSettingsList().kelvinSettingsPage("Wallet")
         .sheet(item: $request) { value in KelvinPrivateDocumentActionSheet(state: state, request: value) }
         .privacySensitive()
 
@@ -2344,7 +2945,7 @@ private struct KelvinAccountSessionsResponse: Decodable { let sessions: [KelvinA
             Section("Recovery") {
                 Text("Recovery requires the original file and its separately saved key.")
                 Text("If both the password and recovery key are lost, Kelvin cannot restore the document.")
-                Text("Passwords, keys and private text only. No files or photos.")
+                Text("Only Vault cards are exported. AutoFill passwords, passkeys and files are excluded.")
             }
         }.kelvinSettingsList().kelvinSettingsPage("Kelvin Technologies")
     }
@@ -2368,6 +2969,63 @@ private struct KelvinPassFile: FileDocument {
     }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
+/// A recovery code must never be copied to the general cross-device clipboard
+/// through the text selection menu. Feedback follows an acknowledged write.
+@MainActor struct KelvinRecoveryValue: View {
+    @ObservedObject var state: AppState
+    let value: String
+    @Environment(\.scenePhase) private var phase
+    @State private var feedback: Int?
+    @State private var failed = false
+
+    private var visible: Bool {
+        phase == .active && !value.isEmpty && state.vaultAuthorized && !state.sessionExpired &&
+        !state.retired && UIApplication.shared.isProtectedDataAvailable
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if visible {
+                Text(verbatim: value)
+                    .font(.body.monospaced())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.disabled)
+                    .accessibilityHidden(true)
+                    .transition(.identity)
+                Button(action: copy) {
+                    Label(LocalizedStringKey(feedback == nil ? "Copy securely" : "Copied locally for 30 seconds"),
+                          systemImage: feedback == nil ? "doc.on.doc" : "checkmark")
+                        .frame(minHeight: KelvinDesign.target)
+                }.buttonStyle(.borderless)
+                if failed { Text("Operation not authorized or unavailable").font(.footnote).foregroundStyle(.secondary) }
+            }
+        }
+        .privacySensitive()
+        .transaction { $0.animation = nil; $0.disablesAnimations = true }
+        .onChange(of: value) { _, _ in clearFeedback() }
+        .onChange(of: visible) { _, available in if !available { clearFeedback() } }
+        .task(id: feedback) {
+            guard let change = feedback else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            if !Task.isCancelled, feedback == change { feedback = nil }
+        }
+    }
+    private func clearFeedback() { feedback = nil; failed = false }
+    private func copy() {
+        guard visible, UIApplication.shared.applicationState == .active else { return }
+        let board = UIPasteboard.general
+        let previous = board.changeCount
+        if feedback == previous { return }
+        board.setItems([[UTType.utf8PlainText.identifier: value]],
+                       options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
+        guard board.changeCount != previous else {
+            feedback = nil; failed = true; KelvinHaptics.error()
+            return
+        }
+        failed = false; feedback = board.changeCount; KelvinHaptics.success()
+    }
+}
+
 @MainActor struct KelvinWalletTransferPage: View {
     @ObservedObject var state: AppState
     let mode: KelvinWalletMode
@@ -2377,7 +3035,13 @@ private struct KelvinPassFile: FileDocument {
     @State private var password = ""
     @State private var confirmation = ""
     @State private var data: Data?
-    @State private var file: KelvinPassFile?
+    private struct ExportReview {
+        let file: KelvinPassFile
+        let count: Int
+        let epoch: UUID
+    }
+    @State private var review: ExportReview?
+    @State private var transferJob: Task<Void, Never>?
     @State private var fileName = ""
     @State private var importer = false
     @State private var exporter = false
@@ -2395,25 +3059,70 @@ private struct KelvinPassFile: FileDocument {
     }
     var body: some View {
         List {
-            Section { KelvinSettingsHeader(symbol: "lock.doc", color: .gray, title: exporting ? "Download wallet" : "Import wallet", detail: "Kelvin Passwords Wallet") }
-            if !exporting { fileSection }
-            if exporting || !isInteractiveFile { passwordSection }
-            actionSection
+            if let review {
+                reviewSection(review)
+            } else {
+                if !exporting { fileSection }
+                if exporting || !isInteractiveFile { passwordSection }
+                actionSection
+            }
             historySection
         }
+        .scrollDismissesKeyboard(.interactively)
         .kelvinSettingsList().kelvinSettingsPage(exporting ? "Download wallet" : "Import wallet")
+        .navigationBarBackButtonHidden(working)
+        .interactiveDismissDisabled(working)
         .toolbar { if modal { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) } } }
         .fileImporter(isPresented: $importer, allowedContentTypes: [.kelvinInteractivePass, .kelvinPass, .data]) { result in selectFile(result) }
-        .fileExporter(isPresented: $exporter, document: file, contentType: .kelvinInteractivePass, defaultFilename: "Kelvin") { result in
-            file = nil
-            if case .success = result { state.recordKelvinTransfer(.export); notice = KelvinLanguage.text("Encrypted wallet exported.") }
-            else if case .failure = result { notice = KelvinLanguage.text("Wallet export was not completed.") }
+        .fileExporter(isPresented: $exporter, document: review?.file, contentType: .kelvinInteractivePass, defaultFilename: "Kelvin") { result in
+            guard let prepared = review, prepared.epoch == state.vaultAuthorizationEpoch, !state.sessionExpired else {
+                review = nil
+                return
+            }
+            switch result {
+            case .success:
+                review = nil
+                state.recordKelvinTransfer(.export)
+                notice = KelvinLanguage.text("Encrypted wallet exported.")
+            case .failure(let error):
+                if !((error as? CocoaError)?.code == .userCancelled) {
+                    notice = KelvinLanguage.text("Wallet export was not completed.")
+                }
+            }
         }
         .sheet(item: $viewer) { document in KelvinVaultProtectedPassViewer(state: state, document: document) }
-        .onChange(of: phase) { _, value in if value == .background { cancelFileRead(); password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false } }
-        .onDisappear { cancelFileRead(); password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false; data = nil; if !exporter { file = nil } }
+        .onChange(of: phase) { _, value in if value == .background { clearTransfer() } }
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in clearTransfer() }
+        .onChange(of: state.workspace) { _, _ in clearTransfer() }
+        .onChange(of: state.sessionExpired) { _, expired in if expired { clearTransfer() } }
+        .onDisappear { if !exporter { clearTransfer() } }
         .privacySensitive()
-
+    }
+    private func clearTransfer() {
+        cancelFileRead()
+        transferJob?.cancel()
+        password = ""; confirmation = ""; recoveryKey = ""; recoverySaved = false
+        data = nil; fileName = ""; review = nil; exporter = false; importer = false; viewer = nil; notice = ""
+    }
+    private func reviewSection(_ prepared: ExportReview) -> some View {
+        Section {
+            LabeledContent("Items") { KelvinLocalizedNumber(number: prepared.count) }
+                .accessibilityIdentifier("kelvin.wallet.count")
+            if prepared.count == 0 { Text("No protected items here yet.").foregroundStyle(.secondary) }
+            Text("Only Vault cards are exported. AutoFill passwords, passkeys and files are excluded.")
+                .font(KelvinDesign.TypeScale.detail).foregroundStyle(KelvinDesign.secondaryLabel)
+            KelvinPrimaryButton(title: "Save to Files") {
+                do {
+                    try state.checkTransfer(prepared.epoch)
+                    notice = ""; exporter = true
+                } catch {
+                    clearTransfer()
+                    notice = KelvinLanguage.text("Authentication was not completed.")
+                }
+            }.disabled(exporter || phase != .active)
+            Button("Cancel") { clearTransfer() }.disabled(exporter)
+            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+        } header: { Text("Encrypted export") }
     }
     private var historySection: some View { KelvinTransferHistoryRows(events: state.kelvinTransferHistory) }
     private var fileSection: some View {
@@ -2431,8 +3140,7 @@ private struct KelvinPassFile: FileDocument {
                 if recoveryKey.isEmpty {
                     Button("Generate recovery key") { do { recoveryKey = try KelvinPassSecurityEngine.generateRecoveryKey(); recoverySaved = false } catch { notice = KelvinLanguage.text("Wallet export failed.") } }
                 } else {
-                    Text(verbatim: recoveryKey).font(.system(.footnote, design: .monospaced)).privacySensitive()
-                            Button("Copy") { UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: recoveryKey]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)]) }
+                    KelvinRecoveryValue(state: state, value: recoveryKey)
                     Toggle("I saved the recovery key separately", isOn: $recoverySaved)
                     Button("Remove recovery key", role: .destructive) { recoveryKey = ""; recoverySaved = false }
                 }
@@ -2442,19 +3150,35 @@ private struct KelvinPassFile: FileDocument {
     }
     private var actionSection: some View {
         Section {
-            KelvinPrimaryButton(title: exporting ? "Create encrypted wallet" : (isInteractiveFile ? "Open document" : "Restore protected records")) { Task { await run() } }.disabled(!ready)
+            KelvinPrimaryButton(title: exporting ? "Create encrypted wallet" : (isInteractiveFile ? "Open document" : "Restore protected records")) {
+                guard transferJob == nil, ready else { return }
+                transferJob = Task { @MainActor in
+                    defer { transferJob = nil }
+                    guard !Task.isCancelled else { return }
+                    await run()
+                }
+            }.disabled(!ready || transferJob != nil)
             if working { ProgressView().frame(maxWidth: .infinity) }
             if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-        } footer: { Text("Passwords, keys and private text only. No files or photos.") }
+        } footer: {
+            if exporting { Text("Only Vault cards are exported. AutoFill passwords, passkeys and files are excluded.") }
+        }
     }
     private func cancelFileRead() {
         importGeneration = UUID(); importJob?.cancel(); importJob = nil
     }
     private func selectFile(_ result: Result<URL, Error>) {
-        cancelFileRead(); data = nil; fileName = ""; notice = ""
         guard !working else { return }
         let url: URL
-        do { url = try result.get() } catch { notice = KelvinLanguage.text("Unable to open Kelvin.pass."); return }
+        do { url = try result.get() }
+        catch {
+            // Closing Files leaves the current choice and draft untouched.
+            if error is CancellationError || (error as? CocoaError)?.code == .userCancelled { return }
+            notice = KelvinLanguage.text("Unable to open Kelvin.pass.")
+            return
+        }
+        cancelFileRead()
+        data = nil; fileName = ""; notice = ""; password = ""
         let generation = importGeneration
         importJob = Task { @MainActor in
             defer { if generation == importGeneration { importJob = nil } }
@@ -2490,9 +3214,10 @@ private struct KelvinPassFile: FileDocument {
         let recovery = recoveryKey.isEmpty ? nil : recoveryKey
         do {
             if exporting {
-                let bytes = try await state.exportWallet(password: secret, recoveryKey: recovery)
-                guard phase == .active else { throw KelvinError.denied }
-                file = KelvinPassFile(data: bytes); exporter = true
+                let result = try await state.exportWallet(password: secret, recoveryKey: recovery)
+                try Task.checkCancellation()
+                try state.checkTransfer(result.epoch)
+                review = ExportReview(file: KelvinPassFile(data: result.bytes), count: result.count, epoch: result.epoch)
             } else if let bytes = data, isInteractiveFile, let workspace = state.workspace {
                 let name = try KelvinVaultProjection.filename((fileName as NSString).deletingPathExtension)
                 viewer = try VaultDocument(workspace: workspace, title: name, mediaType: KelvinVaultProjection.mimeType, bytes: bytes)
@@ -2501,7 +3226,10 @@ private struct KelvinPassFile: FileDocument {
                 let count = try await state.importWallet(data: bytes, password: secret)
                 data = nil; fileName = ""; notice = KelvinLanguage.format("Imported records: %lld.", Int64(count))
             }
-        } catch { notice = KelvinLanguage.text(exporting ? "Wallet export failed." : "Import failed. Check the password or conflicting records.") }
+        } catch {
+            guard !Task.isCancelled else { return }
+            notice = KelvinLanguage.text(exporting ? "Wallet export failed." : "Import failed. Check the password or conflicting records.")
+        }
     }
 }
 
@@ -2519,10 +3247,15 @@ private struct KelvinPassFile: FileDocument {
             Section { KelvinSettingsHeader(symbol: "icloud", color: .cyan, title: "iCloud", detail: "Documents and photos") }
             if state.session.isLocal { Section { Text("Sign in to the same Kelvin account on your devices to sync encrypted files.") } }
             else { settingsSection; categories; statusSection }
+            Section("Passwords & AutoFill") {
+                Text(LocalizedStringKey(state.session.isLocal ? "Only on this iPhone. Shared across spaces in this account. Keep your originals in Passwords." : "Wallet export and Kelvin sync exclude AutoFill. Passwords stay on this iPhone. New passkeys use separate encrypted iCloud backups."))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .kelvinSettingsList().kelvinSettingsPage("iCloud")
         .sheet(isPresented: $setup) { NavigationStack { setupPage } }
-        .onChange(of: phase) { _, value in if value == .background { recovery = ""; acknowledged = false } }
+        .onChange(of: phase) { _, value in if value == .background { resetRecovery() } }
+        .onChange(of: state.vaultAuthorizationEpoch) { _, _ in resetRecovery() }
         .privacySensitive()
     }
     private var settingsSection: some View {
@@ -2561,7 +3294,7 @@ private struct KelvinPassFile: FileDocument {
             }
             Section {
                 if creating {
-                    Text(verbatim: recovery).font(.body.monospaced()).textSelection(.enabled).privacySensitive()
+                    KelvinRecoveryValue(state: state, value: recovery)
                     Toggle("I saved this recovery code", isOn: $acknowledged)
                 } else { SecureField("Recovery code", text: $recovery).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive() }
                 KelvinPrimaryButton(title: "Enable encrypted sync") { Task { await configure() } }.disabled(working || state.busy || recovery.isEmpty || (creating && !acknowledged))
@@ -2573,6 +3306,9 @@ private struct KelvinPassFile: FileDocument {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { setup = false; recovery = "" }.disabled(working) } }
         .onDisappear { recovery = ""; creating = false; acknowledged = false }
         .privacySensitive()
+    }
+    private func resetRecovery() {
+        recovery = ""; acknowledged = false; creating = false; setup = false
     }
     private func enableOrResume() {
         guard !working, !state.busy else { return }

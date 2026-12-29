@@ -46,6 +46,21 @@ private final class EventTrace: @unchecked Sendable {
         let contextFixture = Data(#"{"models":[{"slug":"gpt-test","visibility":"list","context_window":262144},{"slug":"hidden","visibility":"hidden","context_window":100000},{"slug":"bad","visibility":"list","context_window":"large"},{"slug":"duplicate","visibility":"list","context_window":128000},{"slug":"duplicate","visibility":"list","context_window":256000}]}"#.utf8)
         check(PassSIWCConfiguration.contextLimits(contextFixture,eligible:["openai/gpt-test","openai/hidden","openai/bad","openai/duplicate"]) == ["openai/gpt-test":262144],"only unambiguous numeric context capability")
         check(PassSIWCConfiguration.contextLimits(modelData,eligible:models).isEmpty,"missing context capability remains unknown")
+        // Intercept before URLRequest construction. Never send the synthetic value.
+        let paste = KelvinPasteGuard.shared
+        let now = ContinuousClock.now
+        let sample = "example-🍋-701.9"
+        paste.remember(sample, now: now)
+        check(!paste.matches("example-🍋-701.8"), "different suffix")
+        for text in [sample, "caption " + sample, "history [" + sample + "]", "quick " + sample,
+                     "title=" + sample, "diagnostic " + sample] {
+            check(!PassCloudPrivacy.permits(text, secrets: []), "paste policy")
+            check((try? PassSIWCInferenceTransport.request(prompt:text,model:"openai/gpt-test",access:"fixture")) == nil,
+                "refuse request before transport")
+        }
+        paste.remember("70", now: now)
+        check(paste.matches("code 70.") && !paste.matches("6709"), "short token")
+        check(!paste.matches(sample, now: now.advanced(by: .seconds(301))), "expired hints")
         let largeRequest = try PassSIWCInferenceTransport.request(prompt:String(repeating:"a",count:32768),model:"openai/gpt-test",access:"fixture")
         check((largeRequest.httpBody?.count ?? 0) > 32768,"large context transport")
         check((try? PassSIWCInferenceTransport.request(prompt:String(repeating:"a",count:262145),model:"openai/gpt-test",access:"fixture")) == nil,"bounded transport")

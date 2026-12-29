@@ -12,18 +12,23 @@ class UnifiedNavigation(unittest.TestCase):
         nav = CHAT.split('private var preventsNavigation:',1)[1].split('\n',1)[0]
         self.assertIn('documentRequest != nil',nav)
         self.assertIn('navigationBlocked(preventsNavigation)',CHAT)
-        self.assertIn('!state.passChatAtLimit && scenePhase',CHAT)
+        gates = CHAT.split('private func route(_ submission:',1)[1].split('private var composer:',1)[0]
+        self.assertIn('!state.passChatAtLimit',gates)
+        self.assertIn('scenePhase == .active',gates)
         self.assertIn('privateIntent == nil && documentRequest == nil',CHAT)
         self.assertIn('navigationBlocked(false); focused = false;',CHAT)
-        self.assertIn('stop(); cancelSavingFiles(); documentRequest = nil',CHAT)
+        hide = CHAT.split('private func releaseHiddenChat()',1)[1].split('private func cancelLocal()',1)[0]
+        self.assertIn('cancelLocal(); cancelSavingFiles(); documentRequest = nil',hide)
+        self.assertIn('if !safe { session.invalidate() }',hide)
+        self.assertNotIn('session.cancel()',hide)
         self.assertIn('rootActive ? state.passNavigationRevision : nil',CHAT)
         self.assertIn('proxy.scrollTo(rowID, anchor: .top)',CHAT)
-    def test_four_tabs_and_external_viewer(self):
+    def test_three_tabs_and_external_viewer(self):
         host = SHELL.split('private func menuButton',1)[0]
-        self.assertEqual(host.count('.tabItem {'),4)
+        self.assertEqual(host.count('.tabItem {'),3)
         self.assertIn('navigationBlocked: { passNavigationBlocked = $0 }',host)
         self.assertIn('!passNavigationBlocked',host)
-        self.assertIn('.fullScreenCover(item: $incomingDocument)',host)
+        self.assertIn('.fullScreenCover(item: availableDocument)',host)
         self.assertIn('KelvinExternalDocumentSheet(state: state, incoming: incoming)',host)
         self.assertIn('private struct KelvinConversationMenu:',SHELL)
         self.assertIn('NavigationOverlay(isPresented: $menu',SHELL)

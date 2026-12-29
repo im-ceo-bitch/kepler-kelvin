@@ -60,6 +60,18 @@ public enum OverlayLayout {
         let reserved = min(requestedDismiss, width * 0.45)
         return max(0, min(width * fraction, maximum, width - reserved))
     }
+
+    /// The solid sidebar travels exactly its own width. The legacy floating
+    /// menu uses the shorter gesture distance configured by its host.
+    static func dragDistance(width: Double, leadingSafeArea: Double = 0, configuration: OverlayConfiguration) -> Double {
+        if configuration.stableSidebar {
+            // In landscape the sidebar also covers the leading safe-area inset.
+            let inset = leadingSafeArea.isFinite ? max(0, leadingSafeArea) : 0
+            return max(1, menuWidth(availableWidth: width, configuration: configuration) + inset)
+        }
+        let distance = configuration.dragDistance.isFinite ? configuration.dragDistance : 260
+        return max(1, min(distance, width * 0.75))
+    }
 }
 
 /// Decide gesture ownership from the original touch, not its current position.
@@ -76,7 +88,10 @@ public enum OverlayGesturePolicy {
         if reserved > 0 && y >= max(0, height - reserved - max(0, bottomSafeArea)) { return false }
         let dx = isRightToLeft ? -translationX : translationX
         guard abs(dx) > abs(translationY) * 1.25 else { return false }
-        if active { return configuration.closingSwipeEnabled && !(progress >= 0.999 && dx > 0) }
+        if active {
+            if dx > 0 { return configuration.edgeSwipeEnabled && progress < 0.999 }
+            return configuration.closingSwipeEnabled && progress > 0
+        }
         let leading = isRightToLeft ? width - x : x
         return configuration.edgeSwipeEnabled && dx > 0 && leading <= max(0, configuration.edgeWidth)
     }
@@ -92,13 +107,73 @@ public enum OverlayMotion {
     public static func smooth(_ x: Double) -> Double {
         let t = clamp(x); return t * t * (3 - 2 * t)
     }
-    /// Match a forward release velocity without overshoot. The velocity is
-    /// measured in fractions of the remaining distance per animation duration.
+    /// Position and velocity are continuous at release and at rest. For a
+    /// forward velocity v in 0...5 the derivative is nonnegative throughout.
     public static func settle(_ time: Double, initialVelocity: Double = 0) -> Double {
-        let t = clamp(time), k = 6.0
-        let v = initialVelocity.isFinite ? min(k, max(0, initialVelocity)) : 0
-        let coefficient = k - v
-        return clamp((1 - (1 + coefficient * t) * exp(-k * t)) / (1 - (1 + coefficient) * exp(-k)))
+        let t = clamp(time), u = 1 - t
+        let v = initialVelocity.isFinite ? min(5, max(0, initialVelocity)) : 0
+        return clamp(1 - u * u * u * u * u * (1 + (5 - v) * t))
+    }
+
+    /// Velocity is measured in fractions of the full panel width per second.
+    struct Settlement {
+        let duration: Double
+        let initialVelocity: Double
+
+        init(from progress: Double, open: Bool, velocity: Double, reduced: Bool,
+             configuration: OverlayConfiguration) {
+            let remaining = (open ? 1.0 : 0.0) - clamp(progress)
+            let requested = open ? configuration.openingDuration : configuration.closingDuration
+            let base = requested.isFinite ? min(1, max(0.08, requested)) : 0.32
+            let speed = velocity.isFinite && remaining != 0 ? max(0, velocity / remaining) : 0
+            let natural = base * (0.4 + 0.6 * abs(remaining))
+            // Shorten a fling instead of clipping its release velocity. A tiny
+            // remaining distance still gets a few display frames to settle.
+            duration = reduced ? 0.13 : max(0.06, min(natural, speed > 0 ? 5 / speed : natural))
+            initialVelocity = reduced ? 0 : min(5, speed * duration)
+        }
+    }
+
+    /// Stores incremental translation so dragging beyond a stop does not
+    /// accumulate a dead zone when the finger reverses direction.
+    struct Drag {
+        private(set) var progress: Double
+        let distance: Double
+        private var translation: Double
+
+        init(progress: Double, translation: Double, threshold: Double, distance: Double) {
+            self.distance = distance.isFinite ? max(1, distance) : 1
+            self.translation = translation.isFinite ? translation : 0
+            let origin = dragOrigin(progress: progress, initialTranslation: self.translation,
+                                    distance: self.distance, threshold: threshold)
+            self.progress = dragProgress(origin: origin, translation: self.translation, distance: self.distance)
+        }
+
+        mutating func track(_ next: Double) {
+            guard next.isFinite else { return }
+            progress = dragProgress(origin: progress, translation: next - translation, distance: distance)
+            translation = next
+        }
+
+        func release(pointsPerSecond: Double, wasOpen: Bool) -> (open: Bool, velocity: Double) {
+            let velocity = pointsPerSecond.isFinite ? pointsPerSecond / distance : 0
+            // Project from the final displayed position, not from the original
+            // touch, which may have travelled well beyond the panel edge.
+            let predicted = progress + velocity * 0.14
+            return (destination(progress: progress, predictedProgress: predicted, wasOpen: wasOpen), velocity)
+        }
+    }
+
+    /// A cancelled peek has no committed opening. Reversing an in-flight
+    /// dismissal keeps one presentation alive until it actually rests closed.
+    struct Presentation {
+        private var committed = false
+        mutating func didClose(presented: Bool, active: Bool) -> Bool {
+            if presented { committed = true }
+            guard committed, !presented, !active else { return false }
+            committed = false
+            return true
+        }
     }
     /// Consume the recognition threshold once. A reversal then tracks the
     /// finger continuously, including when it interrupts an existing settle.
@@ -109,7 +184,7 @@ public enum OverlayMotion {
     public static func dragProgress(origin: Double, translation: Double, distance: Double) -> Double {
         clamp(origin + translation / max(1, distance))
     }
-    /// Projected end translation from DragGesture. Small drags revert to the original state.
+    /// Small drags revert to the original state.
     public static func destination(progress: Double, predictedProgress: Double, wasOpen: Bool) -> Bool {
         let p = clamp(progress), q = clamp(predictedProgress)
         if abs(q - p) > 0.18 && abs(p - (wasOpen ? 1 : 0)) > 0.045 { return q > p }
@@ -170,8 +245,7 @@ public struct KelvinSidebarChat: Identifiable, Equatable, Sendable {
 }
 
 public extension OverlayConfiguration {
-    /// Preserve the existing display-link physics. Widen only the sidebar's text area
-    /// to match the reference, while reserving an independent trailing dismiss target.
+    /// Keep an independent trailing dismiss target and stationary app content.
     static var kelvinReference: Self {
         var value = Self.reference
         value.menuWidthFraction = 0.90
@@ -181,7 +255,6 @@ public extension OverlayConfiguration {
         // The solid sidebar and trailing scrim separate the layers without
         // re-blurring the live timeline on each interactive display frame.
         value.backgroundBlur = 0
-        value.menuTravel = 36
         value.reservedBottomGestureHeight = 112
         return value
     }

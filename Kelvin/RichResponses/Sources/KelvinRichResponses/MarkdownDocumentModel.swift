@@ -9,7 +9,13 @@ public struct MarkdownDocumentModel: Equatable, Sendable {
         self.source = source
         blocks = Document(parsing: source, options: [.disableSmartOpts]).children.map(MarkdownBlock.convert)
     }
-    public var plainText: String { blocks.map(\.plainText).joined(separator: "\n\n") }
+    public var plainText: String { exportText(checklistState: [:]) }
+
+    /// Match the displayed checklist state when selecting, copying, sharing or
+    /// reading aloud. The parsed source stays immutable and safe to reuse.
+    public func exportText(checklistState: [String: Bool]) -> String {
+        MarkdownBlock.renderText(blocks, path: "", persisted: checklistState, separator: "\n\n")
+    }
     public init(source: String, blocks: [MarkdownBlock]) {
         self.source = source
         self.blocks = blocks
@@ -68,20 +74,42 @@ public indirect enum MarkdownBlock: Equatable, Sendable {
     case unsupported(kind: MarkdownUnsupportedKind, source: String)
 }
 extension MarkdownBlock {
-    public var plainText: String {
+    public var plainText: String { renderText(path: "", persisted: [:]) }
+
+    fileprivate static func renderText(_ blocks: [MarkdownBlock], path: String,
+                                       persisted: [String: Bool], separator: String = "\n") -> String {
+        blocks.enumerated().map { index, block in
+            block.renderText(path: path + String(index) + ".", persisted: persisted)
+        }.joined(separator: separator)
+    }
+
+    private func renderText(path: String, persisted: [String: Bool]) -> String {
         switch self {
         case .paragraph(let content), .heading(_, let content): return content.map(\.plainText).joined()
-        case .quote(let blocks): return blocks.map(\.plainText).joined(separator: "\n")
+        case .quote(let blocks): return Self.renderText(blocks, path: path, persisted: persisted)
         case .rule: return ""
-        case .list(let start, let items): return items.enumerated().map { index, item in
-            let prefix = item.checked.map { $0 ? "☑ " : "☐ " } ?? start.map { "\($0 + index). " } ?? "• "
-            return prefix + item.blocks.map(\.plainText).joined(separator: "\n")
-        }.joined(separator: "\n")
+        case .list(let start, let items):
+            return items.enumerated().map { index, item in
+                let itemPath = path + String(index) + "."
+                let prefix: String
+                if let initial = item.checked {
+                    let checked = persisted[itemPath + "99999"] ?? initial
+                    prefix = checked ? "☑ " : "☐ "
+                } else {
+                    prefix = start.map { "\($0 + index). " } ?? "• "
+                }
+                return prefix + Self.renderText(item.blocks, path: itemPath, persisted: persisted)
+            }.joined(separator: "\n")
         case .code(let language, let content):
-            if language == "kelvin-card", let card = KelvinResponseCard.parse(content) {
-                return ([card.title] + card.items.map { item in item.label + (item.value.map { ": \($0)" } ?? "") + (item.unit.map { " " + $0 } ?? "") }).joined(separator: "\n")
+            guard language == "kelvin-card", let card = KelvinResponseCard.parse(content) else { return content }
+            let rows = card.items.enumerated().map { index, item -> String in
+                if card.kind == .checklist {
+                    let checked = item.displayedCheck(saved: persisted[path + String(index)], local: nil)
+                    return (checked ? "☑ " : "☐ ") + item.label
+                }
+                return item.label + (item.value.map { ": \($0)" } ?? "") + (item.unit.map { " " + $0 } ?? "")
             }
-            return content
+            return ([card.title] + rows).joined(separator: "\n")
         case .table(let header, let rows, _): return ([header] + rows).map { $0.map { $0.map(\.plainText).joined() }.joined(separator: " | ") }.joined(separator: "\n")
         case .unsupported(_, let source): return source
         }
@@ -134,6 +162,16 @@ extension MarkdownInline {
 @nonexhaustive public enum MarkdownAction: Equatable, Sendable {
     case openLink(URL), image(MarkdownImage), copyCode(String)
     case unsupported(kind: MarkdownUnsupportedKind, source: String)
+    /// Only internally generated image and disclosure actions may use the
+    /// presentation scheme. Untrusted Markdown destinations stay inert text.
+    static func externalURL(_ destination: String) -> URL? {
+        guard !destination.isEmpty, destination.utf8.count <= 8192,
+              !destination.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              let url = URL(string: destination),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
     var presentationURL: URL? {
         var components = URLComponents()
         components.scheme = "chatgpt-markdown"

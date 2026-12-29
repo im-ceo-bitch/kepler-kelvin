@@ -22,6 +22,10 @@ struct FixtureVault { func protectedValues() async throws -> [String] { ["fixtur
     var workspaces: [Workspace] = []
     var workspace: UUID?
     var memoryRevision = UUID()
+    var vaultAuthorizationEpoch = UUID(), authorized = true
+    func checkTransfer(_ epoch: UUID) throws {
+        guard vaultAuthorizationEpoch == epoch, authorized else { throw KelvinError.denied }
+    }
     var syncCount = 0
     func scheduleCloudSync() { syncCount += 1 }
     func refresh(_ context: UUID) async throws { guard workspace == context else { throw KelvinError.wrongWorkspace }; memoryRevision = UUID(); scheduleCloudSync() }
@@ -58,7 +62,11 @@ struct FixtureVault { func protectedValues() async throws -> [String] { ["fixtur
         try await state.deleteMemory(edited[0], in: project.id)
         let after = try await state.memoryRecords(in: project.id), still = try await state.memoryRecords(in: personal.id)
         precondition(after.isEmpty && still == a && !state.busy && state.workspace == personal.id)
-        print("11 scoped settings memory scenarios passed")
+        state.authorized = false
+        do { _ = try await state.memoryRecords(in: personal.id); fatalError("locked read") } catch KelvinError.denied {}
+        do { try await state.saveMemory(in: personal.id, original: nil, category: .identity, text: "Stale edit", share: false); fatalError("locked save") } catch KelvinError.denied {}
+        do { try await state.deleteMemory(a[0], in: personal.id); fatalError("locked deletion") } catch KelvinError.denied {}
+        print("14 scoped settings memory scenarios passed")
     }
 }
 '''

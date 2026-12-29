@@ -62,6 +62,33 @@ extension RichResponseChecks {
         XCTAssertTrue(MarkdownTableLayout.widths(header: [], rows: rows, columnWidth: 150, scale: 1).isEmpty)
     }
 
+    func testExportMatchesPersistedNestedSelectionsWithoutMutatingSource() {
+        let nested = MarkdownListItem(checked: true, blocks: [.paragraph([.text("First")])])
+        let card = #"{"version":1,"kind":"checklist","title":"Plan","items":[{"label":"Second","checked":false}]}"#
+        let doc = MarkdownDocumentModel(source: "fixture", blocks: [
+            .quote([.list(start: nil, items: [nested])]),
+            .code(language: "kelvin-card", content: card)
+        ])
+        let saved = ["0.0.0.99999": false, "1.0": true]
+        XCTAssertEqual(doc.exportText(checklistState: saved), "☐ First\n\nPlan\n☑ Second")
+        XCTAssertEqual(doc.plainText, "☑ First\n\nPlan\n☐ Second")
+        XCTAssertEqual(doc.source, "fixture")
+    }
+
+    func testUntrustedDestinationsCannotDispatchLocalActions() throws {
+        XCTAssertEqual(MarkdownAction.externalURL("https://example.invalid/path")?.host, "example.invalid")
+        XCTAssertEqual(MarkdownAction.externalURL("HTTP://example.invalid/path")?.host, "example.invalid")
+        for destination in ["file:///private", "javascript:alert(0)", "//example.invalid/path",
+                            "https://user@example.invalid", "https://example.invalid/\npath",
+                            "https://example.invalid/" + String(repeating: "a", count: 8192)] {
+            XCTAssertNil(MarkdownAction.externalURL(destination))
+        }
+        let local = MarkdownAction.image(.init(source: "https://example.invalid", alt: "Photo"))
+        let url = try XCTUnwrap(local.presentationURL)
+        XCTAssertNil(MarkdownAction.externalURL(url.absoluteString))
+        XCTAssertEqual(MarkdownAction.decodePresentationURL(url), local)
+    }
+
     func testStructuredMarkdownDoesNotLeakPresentationURLsIntoCopy() {
         let model = MarkdownDocumentModel(source: "Read **A** [link](https://example.org) and `let x`.\n\n- [x] One\n- [ ] Two")
         XCTAssertEqual(model.plainText, "Read A link and let x.\n\n☑ One\n☐ Two")
@@ -96,6 +123,48 @@ import Testing
     #expect(attempted == [selection])
     view.isSelectable = false
     view.copy(nil)
+    #expect(view.export == nil)
+}
+
+@MainActor @Test func streamedTextPreservesStylesAndReplacesCorrections() {
+    let view = ResponseTextView(frame: CGRect(x: 0, y: 0, width: 280, height: 100), textContainer: nil)
+    view.isEditable = false
+    view.isSelectable = false
+    let intro = "👋 Привет"
+    let initial = NSAttributedString(string: intro, attributes: [.foregroundColor: UIColor.label])
+    view.install(initial, streaming: true)
+    let appended = NSMutableAttributedString(attributedString: view.textStorage)
+    appended.append(NSAttributedString(string: " مرحبا"))
+    view.install(appended, streaming: true)
+    #expect(view.text == intro + " مرحبا")
+    let corrected = NSAttributedString(string: intro + " مرحبا!",
+        attributes: [.foregroundColor: UIColor.systemBlue])
+    view.install(corrected, streaming: true)
+    #expect(view.text == corrected.string)
+    let ink = view.textStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor
+    #expect(ink == .systemBlue)
+    view.install(NSAttributedString(string: "Other"), streaming: true)
+    #expect(view.text == "Other")
+}
+
+@MainActor @Test func selectionSurvivesRestylingButNeverMovesAcrossEdits() async {
+    let view = ResponseTextView(frame: CGRect(x: 0, y: 0, width: 280, height: 100), textContainer: nil)
+    view.isEditable = false
+    view.isSelectable = true
+    let source = "A 👋 Привет\nمرحبا"
+    view.install(NSAttributedString(string: source), streaming: false)
+    let selection = NSRange(location: 2, length: source.utf16.count - 2)
+    view.selectedRange = selection
+    view.install(NSAttributedString(string: source, attributes: [.foregroundColor: UIColor.label]), streaming: false)
+    #expect(view.selectedRange == selection)
+    var copied = false
+    view.authorizeCopy = { _ in copied = true; return true }
+    view.copy(nil)
+    let pending = view.export
+    view.install(NSAttributedString(string: "New text"), streaming: false)
+    await pending?.value
+    #expect(!copied)
+    #expect(view.selectedRange.length == 0)
     #expect(view.export == nil)
 }
 #endif

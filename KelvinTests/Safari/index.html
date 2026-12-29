@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Kelvin · Проверка ключа входа</title>
+<style>
+:root { color-scheme: light dark; font: -apple-system-body; }
+body { max-width: 34rem; margin: 7vh auto; padding: 1.25rem; font-family: system-ui,sans-serif; line-height: 1.45; }
+h1 { font-size: 1.55rem; line-height: 1.2; }
+button { display: block; font: inherit; min-height: 48px; width: 100%; padding: .6em; margin: .75rem 0; border: 1px solid; border-radius: .8em; background: transparent; }
+button:enabled { color: LinkText; }
+output { display:block; margin: 1.25em 0; font-weight: 600; }
+small { display: block; margin-block: 1em; }
+</style>
+<main>
+<small>Kelvin Vault · Safari</small>
+<h1>Проверка ключа входа</h1>
+<p>Используйте отдельный тестовый домен и тестовый iCloud. Выберите Kelvin в системном окне. На устройстве и в iCloud появится настоящий ключ для вымышленного аккаунта.</p>
+<button disabled id="create">Создать тестовый ключ</button>
+<button disabled id="verify">Проверить вход</button>
+<button disabled id="exclude">Проверить запрет повторной регистрации</button>
+<output id="result" aria-live="polite">Требуются HTTPS и поддержка WebAuthn.</output>
+<small>Оставьте эту вкладку открытой. После перезагрузки страницы данные для проверки исчезнут. По окончании удалите тестовый ключ в Kelvin с устройства и из iCloud.</small>
+</main>
+<script type="module" src="trial.mjs"></script>
+</html>

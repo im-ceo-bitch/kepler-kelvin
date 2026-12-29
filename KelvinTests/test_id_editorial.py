@@ -66,8 +66,15 @@ class EditorialTests(unittest.TestCase):
         self.assertIn('db: db, check: check)', IDENTITY)
     def test_session_failure_disables_stale_actions(self):
         source=ROOT_SOURCE.split('@MainActor private struct KelvinAccountSessionsPage:',1)[1].split('private enum KelvinWalletMode',1)[0]
-        self.assertIn('loading = false; loaded = false; rows = []; selected = nil; editing = false', source)
+        clear = source.split('private func clearSessions()', 1)[1].split('private func choose(', 1)[0]
+        refresh = source.split('private func refresh() async', 1)[1].split('private func revoke(', 1)[0].split('} catch {', 1)[1]
+        revoke = source.split('private func revoke(', 1)[1].split('// Shared document actions', 1)[0].rsplit('} catch {', 1)[1]
+        for path in (clear, refresh, revoke):
+            for reset in ('loaded = false', 'list = SessionList()', 'selected = nil', 'editing = false'):
+                self.assertIn(reset, path)
+        self.assertIn('sessionRequest = UUID()', clear)
+        self.assertIn('confirmation = false; allConfirmation = false', clear)
         self.assertIn('withAnimation(KelvinMotion.selection(reduceMotion))',source)
         motion=(ROOT/'Kelvin/App/KelvinDesign.swift').read_text().split('static func selection(_ reduced: Bool)',1)[1].split('static func presentation',1)[0]
-        self.assertIn('reduced ? nil :',motion)
+        self.assertIn('KelvinInteractionMotion.selection.animation(reduced: reduced)',motion)
 if __name__ == '__main__': unittest.main()
